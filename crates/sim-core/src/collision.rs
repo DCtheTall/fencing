@@ -562,16 +562,23 @@ pub fn resolve_blade_body_collisions(
                 // `hit.normal` points from blade (A) toward body (B); positive closing means blade moving into body
                 let closing = (blade_vel - body_vel).dot(hit.normal).max(0.0);
                 let inv_m = attacker_blade.effective_inv_mass(s, hit.u_a);
-                // Low restitution (0.14) + firm Baumgarte bias so steel deflects cleanly off padded jacket/arms
-                let bias = (hit.penetration / dt) * 0.48;
-                let j_mag = clamp((1.14 * closing + bias) / inv_m, 0.0, 4.8);
+                // Padded fencing jacket: zero bounce (restitution = 0.0), gentle compliant push-out,
+                // and strong jacket velocity damping to prevent high-frequency contact chatter/flicker.
+                let is_torso = cap.zone == TargetZone::Torso;
+                let bias_gain = if is_torso { 0.10 } else { 0.14 };
+                let bias = (hit.penetration / dt) * bias_gain;
+                let j_mag = clamp((0.65 * closing + bias) / inv_m, 0.0, 1.35);
+
+                // Padded jacket absorbs blade oscillation energy on contact
+                let retain = if is_torso { 0.68 } else { 0.76 };
+                attacker_blade.damp_on_jacket_contact(s, retain);
 
                 if j_mag > 1e-5 {
                     let push_out = -hit.normal.scale(j_mag);
                     attacker_blade.apply_contact_impulse(attacker_facing, s, hit.u_a, push_out);
-                    // When the stiffer forte/mid-blade presses against an arm or torso, also push the hand/arm out
+                    // Gentle linear arm pushback when forte/mid-blade presses into torso/arms
                     if s <= 1 {
-                        attacker_blade.apply_arm_linear_impulse(push_out.scale(0.28));
+                        attacker_blade.apply_arm_linear_impulse(push_out.scale(0.16));
                     }
                     collided = true;
 

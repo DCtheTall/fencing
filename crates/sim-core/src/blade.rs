@@ -329,6 +329,20 @@ impl BladeState {
         }
     }
 
+    /// Simulates a padded 800N fencing jacket absorbing blade vibration and kinetic energy on contact,
+    /// eliminating high-frequency chatter/flickering when pressing against torso or arms.
+    pub fn damp_on_jacket_contact(&mut self, seg_idx: usize, retain: f64) {
+        let r = clamp(retain, 0.2, 1.0);
+        let root_r = lerp(r, 1.0, 0.35);
+        self.root_omega_pitch *= root_r;
+        self.root_omega_yaw *= root_r;
+        let seg = seg_idx.min(BLADE_SEGMENTS - 1);
+        for j in 0..=seg {
+            self.bend_vel_pitch[j] *= r;
+            self.bend_vel_yaw[j] *= r;
+        }
+    }
+
     /// Reconstructs `self.nodes[0..=4]` from `wrist_pos`, `facing`, and accumulated pitch/yaw angles.
     pub fn rebuild_nodes(&mut self, facing: f64, wrist_pos: Vec3) {
         let fwd = Vec3::new(facing, 0.0, 0.0);
