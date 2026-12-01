@@ -1052,26 +1052,28 @@ impl FencerState {
             .cross(shoulder_axis)
             .normalize_or(fwd.scale(0.5) + right.scale(-0.86));
 
-        let min_reach = lerp(0.06, 0.14, inside_blend);
         let reach = lerp(
-            min_reach,
+            0.06,
             UPPER_ARM_LEN + FOREARM_LEN - 0.015,
             self.arm_extension,
         );
-        // Push retracted inside-line wrist cleanly in front of the chest plane so forearm crosses over torso
-        let chest_clearance = chest_front.scale(0.14 * inside_retract);
+        // Base wrist target for normal/extended & outside-line poses
         let retract_outside_offset = right.scale(-0.04 * outside_retract);
-        let wrist_target = sword_shoulder
+        let base_wrist_target = sword_shoulder
             + fwd.scale(reach)
-            + up.scale(self.line_y - 0.04 * inside_retract)
+            + up.scale(self.line_y)
             + right.scale(self.line_lat)
-            + chest_clearance
             + retract_outside_offset;
+        // Full inside-line retraction (Quarte 4 / Septime 7) brings the hand directly in front of the
+        // chest/abdomen plane so the upper arm tucks straight down alongside the torso.
+        let inside_retract_wrist =
+            chest + chest_front.scale(0.175) + up.scale(self.line_y) + shoulder_axis.scale(-0.02);
+        let wrist_target = base_wrist_target.lerp(inside_retract_wrist, inside_retract);
 
         let normal_elbow_pole = up.scale(-0.85) + right.scale(0.45) + fwd.scale(-0.20);
         let outside_retract_pole = fwd.scale(-0.75) + up.scale(-0.55) + right.scale(0.65);
-        // Inside-line retraction drops elbow straight down to the side, clear of the torso
-        let inside_retract_pole = up.scale(-0.96) + right.scale(0.62) + fwd.scale(0.12);
+        // Inside-line retraction drops the upper arm straight down outside the torso along shoulder_axis
+        let inside_retract_pole = up.scale(-0.92) + shoulder_axis.scale(0.65);
         let retract_elbow_pole = outside_retract_pole.lerp(inside_retract_pole, inside_blend);
         let sword_elbow_pole = normal_elbow_pole.lerp(retract_elbow_pole, retract_blend);
         let (sword_elbow, sword_wrist) = solve_two_bone_ik(
