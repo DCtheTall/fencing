@@ -2,8 +2,8 @@
 
 use serde::Serialize;
 use sim_core::{
-    ArmCmd, BladeParams, BoneInstance, EventKind, FootworkCmd, FormParams, GuardLine, InputState,
-    MatchState, PrismVertex, Weapon,
+    ArmCmd, BalanceParams, BladeParams, BoneInstance, EventKind, FootworkCmd, FormParams,
+    GuardLine, InputState, MatchState, PrismVertex, Weapon,
 };
 use wasm_bindgen::prelude::*;
 
@@ -26,6 +26,7 @@ fn event_kind_label(k: EventKind) -> &'static str {
         EventKind::BladeContact => "Blade Contact",
         EventKind::BladeBeat => "Blade Beat",
         EventKind::GuardBlock => "Guard Block",
+        EventKind::CorpsACorpsHalt => "Corps-a-Corps Halt",
     }
 }
 
@@ -35,6 +36,7 @@ fn event_kind_label(k: EventKind) -> &'static str {
 pub struct HudSnapshot {
     pub tick: u32,
     pub state_hash: String,
+    pub match_phase: &'static str,
     pub p1_x: f32,
     pub p1_vx: f32,
     pub p1_hip_y: f32,
@@ -46,6 +48,11 @@ pub struct HudSnapshot {
     pub p1_torque_sat: f32,
     pub p1_tip_speed: f32,
     pub p1_max_bend_deg: f32,
+    pub p1_com_offset: f32,
+    pub p1_lunge_mult: f32,
+    pub p1_parry_mult: f32,
+    pub corps_a_corps_ms: f32,
+    pub in_corps_a_corps: bool,
     pub p2_x: f32,
     pub distance: f32,
     pub bone_count: usize,
@@ -170,6 +177,37 @@ impl WasmMatch {
         };
     }
 
+    /// Updates tunable CoM balance & corps-à-corps parameters live from the Posture Sandbox sliders.
+    pub fn set_balance_params(
+        &mut self,
+        stability_threshold: f64,
+        swing_momentum_gain: f64,
+        swing_recovery_rate: f64,
+        max_penalty: f64,
+        corps_a_corps_grace_secs: f64,
+    ) {
+        let d = BalanceParams::default();
+        let safe = |v: f64, lo: f64, hi: f64, fallback: f64| -> f64 {
+            if v.is_finite() {
+                v.clamp(lo, hi)
+            } else {
+                fallback
+            }
+        };
+        self.state.balance_params = BalanceParams {
+            stability_threshold: safe(stability_threshold, 0.25, 0.90, d.stability_threshold),
+            swing_momentum_gain: safe(swing_momentum_gain, 0.01, 0.20, d.swing_momentum_gain),
+            swing_recovery_rate: safe(swing_recovery_rate, 1.0, 12.0, d.swing_recovery_rate),
+            max_penalty: safe(max_penalty, 0.0, 0.70, d.max_penalty),
+            corps_a_corps_grace_secs: safe(
+                corps_a_corps_grace_secs,
+                0.05,
+                0.60,
+                d.corps_a_corps_grace_secs,
+            ),
+        };
+    }
+
     /// Steps the simulation by one `60 Hz` tick and refreshes the contiguous `BoneInstance` buffer.
     #[allow(clippy::too_many_arguments)]
     pub fn step(
@@ -259,6 +297,7 @@ impl WasmMatch {
         let snap = HudSnapshot {
             tick: self.state.tick,
             state_hash: self.state_hash_hex(),
+            match_phase: self.state.phase.label(),
             p1_x: p1.root_x as f32,
             p1_vx: p1.root_vx as f32,
             p1_hip_y: p1.hip_y as f32,
@@ -270,6 +309,11 @@ impl WasmMatch {
             p1_torque_sat: p1.blade.torque_saturation as f32,
             p1_tip_speed: p1.blade.tip_speed as f32,
             p1_max_bend_deg: (p1.blade.max_bend_angle * rad_to_deg) as f32,
+            p1_com_offset: p1.com_offset_ratio as f32,
+            p1_lunge_mult: p1.lunge_mult as f32,
+            p1_parry_mult: p1.parry_mult as f32,
+            corps_a_corps_ms: (self.state.corps_a_corps_timer * 1000.0) as f32,
+            in_corps_a_corps: self.state.in_corps_a_corps,
             p2_x: p2.root_x as f32,
             distance: (p2.root_x - p1.root_x).abs() as f32,
             bone_count: self.bones.len(),
@@ -287,8 +331,8 @@ mod tests {
     #[test]
     fn wasm_match_zero_copy_buffer_is_populated() {
         let mut m = WasmMatch::new(42);
-        assert_eq!(m.bones_count(), 36);
-        assert_eq!(m.bones_f32_len(), 288);
+        assert_eq!(m.bones_count(), 40);
+        assert_eq!(m.bones_f32_len(), 320);
         assert!(!m.bones_ptr().is_null());
         assert_eq!(m.torso_count(), 2);
         assert_eq!(m.torso_verts_f32_len(), 64);

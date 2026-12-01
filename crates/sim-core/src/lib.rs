@@ -9,12 +9,17 @@ pub mod replay;
 pub mod sim;
 
 pub use blade::{BladeParams, BladeState, BLADE_NODES, BLADE_SEGMENTS, SEG_LEN};
-pub use collision::{EventKind, SimEvent};
-pub use fencer::{BoneInstance, FencerState, FootworkState, FormParams, PrismVertex, SkeletonPose};
+pub use collision::{EventKind, SimEvent, TORSO_CAPSULE_RADIUS};
+pub use fencer::{
+    BalanceParams, BoneInstance, FencerState, FootworkState, FormParams, PrismVertex, SkeletonPose,
+};
 pub use input::{ArmCmd, FootworkCmd, GuardLine, InputState};
 pub use math::{Fnv1a64, Quat, Vec3};
 pub use replay::{ReplayFrame, ReplayLog, SNAPSHOT_INTERVAL};
-pub use sim::{MatchState, Weapon, PHYSICS_SUBSTEPS, SUBSTEP_DT, TICK_DT, TICK_RATE_HZ};
+pub use sim::{
+    MatchPhase, MatchState, Weapon, CORPS_A_CORPS_PAUSE_TICKS, PHYSICS_SUBSTEPS, SUBSTEP_DT,
+    TICK_DT, TICK_RATE_HZ,
+};
 
 #[cfg(test)]
 mod tests {
@@ -369,7 +374,7 @@ mod tests {
         let mut bones = Vec::new();
         m.write_bones(&mut bones);
         assert_eq!(core::mem::size_of::<BoneInstance>(), 32);
-        assert_eq!(bones.len(), 36); // 18 bones per fencer (bottom half of abdomen/pelvis + limbs)
+        assert_eq!(bones.len(), 40); // 20 bones per fencer (includes CoM plumb line & base-of-support bracket)
         for b in &bones {
             assert!(b.radius > 0.0);
             for c in b.start.iter().chain(b.end.iter()) {
@@ -683,5 +688,104 @@ mod tests {
             up_bend > side_bend * 1.05,
             "upward bend ({up_bend:.4}) should exceed sideways bend ({side_bend:.4})"
         );
+    }
+
+    #[test]
+    fn wild_swinging_degrades_balance_compared_to_compact_parry() {
+        // Compact parry: small controlled wrist shift
+        let mut compact = MatchState::new(Weapon::Epee, 101);
+        for t in 0..45 {
+            let yaw = if t % 20 < 10 { 0.18 } else { -0.18 };
+            compact.step(
+                InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Neutral,
+                    GuardLine::Sixte,
+                    0.0,
+                    yaw,
+                ),
+                InputState::default(),
+            );
+        }
+        let compact_lunge_mult = compact.fencers[0].lunge_mult;
+
+        // Wild swinging: rapid full-range flailing every 6 ticks
+        let mut wild = MatchState::new(Weapon::Epee, 101);
+        let mut min_wild_lunge_mult = 1.0_f64;
+        for t in 0..45 {
+            let sign = if (t / 6) % 2 == 0 { 1.0 } else { -1.0 };
+            wild.step(
+                InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Extend,
+                    GuardLine::Sixte,
+                    sign * 0.95,
+                    sign * 0.95,
+                ),
+                InputState::default(),
+            );
+            min_wild_lunge_mult = min_wild_lunge_mult.min(wild.fencers[0].lunge_mult);
+        }
+
+        assert!(
+            compact_lunge_mult > 0.95,
+            "compact blade work should preserve balance, got lunge_mult={compact_lunge_mult:.3}"
+        );
+        assert!(
+            min_wild_lunge_mult < compact_lunge_mult - 0.12,
+            "wild swinging should degrade lunge_mult ({min_wild_lunge_mult:.3}) vs compact ({compact_lunge_mult:.3})"
+        );
+    }
+
+    #[test]
+    fn corps_a_corps_separates_bodies_and_halts_after_200ms_grace() {
+        let mut m = MatchState::new(Weapon::Epee, 202);
+        m.place_fencer(0, -0.35);
+        m.place_fencer(1, 0.35);
+
+        let mut saw_halt = false;
+        let mut reset_sep = 0.0_f64;
+        let mut min_torso_sep = f64::INFINITY;
+        for _ in 0..90 {
+            let was_halt = matches!(m.phase, MatchPhase::HaltCorpsACorps { .. });
+            m.step(
+                InputState::new(
+                    FootworkCmd::Advance,
+                    ArmCmd::Neutral,
+                    GuardLine::Sixte,
+                    0.0,
+                    0.0,
+                ),
+                InputState::new(
+                    FootworkCmd::Advance,
+                    ArmCmd::Neutral,
+                    GuardLine::Sixte,
+                    0.0,
+                    0.0,
+                ),
+            );
+            let sep = (m.fencers[1].root_x - m.fencers[0].root_x).abs();
+            min_torso_sep = min_torso_sep.min(sep);
+            if matches!(m.phase, MatchPhase::HaltCorpsACorps { .. }) {
+                saw_halt = true;
+            } else if was_halt {
+                reset_sep = sep;
+            }
+        }
+
+        assert!(
+            min_torso_sep > 0.25,
+            "soft separation must prevent fencers from clipping through each other, min_sep={min_torso_sep:.3}"
+        );
+        assert!(
+            saw_halt,
+            "sustained corps-a-corps past 200 ms must trigger HaltCorpsACorps"
+        );
+        assert!(
+            reset_sep > 2.0,
+            "fencers should reset to en-garde separation after corps-a-corps halt, got {reset_sep:.3}"
+        );
+        assert!(m.fencers[0].root_x.abs() < fencer::PISTE_HALF_LENGTH);
+        assert!(m.fencers[1].root_x.abs() < fencer::PISTE_HALF_LENGTH);
     }
 }

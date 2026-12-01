@@ -2,12 +2,13 @@ import type { CameraMode } from "../renderer/camera";
 import type { WireframeStyle } from "../renderer/wireframePipeline";
 import { ARM, FOOTWORK, GUARD_LINE } from "../input/controller";
 
-export type SandboxMode = "form" | "blade";
+export type SandboxMode = "posture" | "blade" | "form";
 export type TargetBladeMode = "solo" | "static" | "oscillating";
+export type PostureDummyMode = "stationary" | "advancing" | "solo";
 
 export interface ContactEventJs {
   tick: number;
-  kind: "Blade Beat" | "Blade Contact" | "Guard Block";
+  kind: "Blade Beat" | "Blade Contact" | "Guard Block" | "Corps-a-Corps Halt";
   x: number;
   y: number;
   z: number;
@@ -19,6 +20,7 @@ export interface ContactEventJs {
 export interface HudSnapshot {
   tick: number;
   stateHash: string;
+  matchPhase: string;
   p1X: number;
   p1Vx: number;
   p1HipY: number;
@@ -30,6 +32,11 @@ export interface HudSnapshot {
   p1TorqueSat: number;
   p1TipSpeed: number;
   p1MaxBendDeg: number;
+  p1ComOffset: number;
+  p1LungeMult: number;
+  p1ParryMult: number;
+  corpsACorpsMs: number;
+  inCorpsACorps: boolean;
   p2X: number;
   distance: number;
   boneCount: number;
@@ -83,6 +90,22 @@ export const DEFAULT_BLADE_TUNING: BladeTuning = {
   whipCoupling: 1.8,
 };
 
+export interface BalanceTuning {
+  stabilityThreshold: number;
+  swingMomentumGain: number;
+  swingRecoveryRate: number;
+  maxPenalty: number;
+  corpsACorpsGraceSecs: number;
+}
+
+export const DEFAULT_BALANCE_TUNING: BalanceTuning = {
+  stabilityThreshold: 0.55,
+  swingMomentumGain: 0.065,
+  swingRecoveryRate: 4.0,
+  maxPenalty: 0.45,
+  corpsACorpsGraceSecs: 0.200,
+};
+
 export interface SandboxCallbacks {
   onModeChange: (mode: SandboxMode) => void;
   onCameraChange: (mode: CameraMode) => void;
@@ -96,12 +119,15 @@ export interface SandboxCallbacks {
   onSetArm: (arm: number | null) => void;
   onCenterWrist: () => void;
   onFlickDemo: () => void;
+  onWildSwingDemo: () => void;
   onTargetModeChange: (mode: TargetBladeMode) => void;
   onTargetLineChange: (line: number) => void;
   onTargetDistanceChange: (dist: number) => void;
+  onPostureDummyChange: (mode: PostureDummyMode) => void;
   onDepthPrepassToggle: (enabled: boolean) => void;
   onFormTuningChange: (tuning: FormTuning) => void;
   onBladeTuningChange: (tuning: BladeTuning) => void;
+  onBalanceTuningChange: (tuning: BalanceTuning) => void;
 }
 
 export class FormSandboxUI {
@@ -111,38 +137,41 @@ export class FormSandboxUI {
   private lockBadge: HTMLElement;
   private formSlidersHost: HTMLElement;
   private bladeSlidersHost: HTMLElement;
+  private balanceSlidersHost: HTMLElement;
   private bladeControlsSec: HTMLElement;
-  private formTriggersSec: HTMLElement;
+  private postureControlsSec: HTMLElement;
   private statEls: {
+    phase: HTMLElement;
     footwork: HTMLElement;
-    line: HTMLElement;
-    wristAim: HTMLElement;
-    torqueSat: HTMLElement;
+    comOffset: HTMLElement;
+    balanceMult: HTMLElement;
+    corpsTimer: HTMLElement;
     tipSpeed: HTMLElement;
-    maxBend: HTMLElement;
     contact: HTMLElement;
     hash: HTMLElement;
   };
   private formTuning: FormTuning = { ...DEFAULT_FORM_TUNING };
   private bladeTuning: BladeTuning = { ...DEFAULT_BLADE_TUNING };
+  private balanceTuning: BalanceTuning = { ...DEFAULT_BALANCE_TUNING };
 
   constructor(container: HTMLElement, cb: SandboxCallbacks) {
     container.innerHTML = `
       <div class="panel panel-left">
         <div class="panel-header">
-          <span class="badge">PHASE 2</span>
+          <span class="badge">PHASE 3</span>
           <h1>Fencing Engine Sandbox</h1>
         </div>
         <div class="btn-row" id="mode-btns" style="margin-bottom:8px">
-          <button data-mode="blade" class="active">Blade Sandbox</button>
-          <button data-mode="form">Form Sandbox</button>
+          <button data-mode="posture" class="active">Posture</button>
+          <button data-mode="blade">Blade</button>
+          <button data-mode="form">Form</button>
         </div>
         <div id="hud-stats" class="stats-grid"></div>
         <div class="section">
           <div class="section-title">Camera</div>
           <div class="btn-row" id="cam-btns">
-            <button data-cam="side">Side</button>
-            <button data-cam="shoulder" class="active">Shoulder</button>
+            <button data-cam="side" class="active">Side</button>
+            <button data-cam="shoulder">Shoulder</button>
             <button data-cam="front34">Front 3/4</button>
             <button data-cam="orbit">Free Orbit</button>
           </div>
@@ -162,8 +191,21 @@ export class FormSandboxUI {
           </div>
         </div>
 
-        <div class="section" id="blade-controls-sec">
-          <div class="section-title">Blade &amp; Target Test <span id="lock-badge" class="badge" style="float:right">UNLOCKED</span></div>
+        <div class="section" id="posture-controls-sec">
+          <div class="section-title">Posture &amp; Corps-à-Corps <span id="lock-badge" class="badge" style="float:right">UNLOCKED</span></div>
+          <div class="btn-row" id="posture-dummy-btns">
+            <button data-pdummy="stationary" class="active">Stationary Dummy</button>
+            <button data-pdummy="advancing">Advancing Dummy</button>
+            <button data-pdummy="solo">Solo Balance</button>
+          </div>
+          <div class="btn-row" style="margin-top:6px">
+            <button id="btn-wild-swing">Wild Swing Demo</button>
+            <button id="btn-center-posture">Center Aim (C)</button>
+          </div>
+        </div>
+
+        <div class="section" id="blade-controls-sec" style="display:none">
+          <div class="section-title">Blade &amp; Target Test</div>
           <div class="btn-row" id="target-mode-btns">
             <button data-tmode="solo">Solo Flick</button>
             <button data-tmode="static" class="active">Static Target</button>
@@ -185,7 +227,7 @@ export class FormSandboxUI {
           </div>
         </div>
 
-        <div class="section" id="form-triggers-sec">
+        <div class="section">
           <div class="section-title">Guard Lines &amp; Forms</div>
           <div class="btn-row" id="line-btns">
             <button data-line="${GUARD_LINE.QUARTE}">4 Quarte</button>
@@ -209,13 +251,13 @@ export class FormSandboxUI {
           <div class="section-title">Controls</div>
           <div><b>Mouse (Locked):</b> Wrist Torque &nbsp;|&nbsp; <kbd>LMB</kbd>/<kbd>RMB</kbd> Ext/Ret</div>
           <div><kbd>D</kbd>/<kbd>A</kbd> Step (hold=sweep) &nbsp;|&nbsp; <kbd>Space</kbd> Lunge (hold=deep)</div>
-          <div><kbd>1</kbd>-<kbd>4</kbd> Arm Line Drive &nbsp;|&nbsp; <kbd>C</kbd> Center &nbsp;|&nbsp; <kbd>R</kbd> Reset</div>
+          <div><kbd>Shift</kbd> Flèche &nbsp;|&nbsp; <kbd>1</kbd>-<kbd>4</kbd> Lines &nbsp;|&nbsp; <kbd>R</kbd> Reset</div>
         </div>
       </div>
 
       <div class="panel panel-right">
         <div class="panel-header">
-          <h2 id="tuning-title">Blade Physics Tuning</h2>
+          <h2 id="tuning-title">Balance &amp; Posture Tuning</h2>
           <label class="toggle-inline">
             <input type="checkbox" id="chk-depth" checked />
             Occlusion
@@ -230,29 +272,30 @@ export class FormSandboxUI {
             <button data-wire="doubleRing">Double Ring</button>
           </div>
         </div>
-        <div id="blade-sliders" class="sliders"></div>
+        <div id="balance-sliders" class="sliders"></div>
+        <div id="blade-sliders" class="sliders" style="display:none"></div>
         <div id="form-sliders" class="sliders" style="display:none"></div>
       </div>
     `;
 
     const statsEl = container.querySelector("#hud-stats") as HTMLElement;
     statsEl.innerHTML = `
-      <div><span class="k">Form</span><span class="v accent" data-stat="footwork">-</span></div>
-      <div><span class="k">Guard</span><span class="v" data-stat="line">-</span></div>
-      <div><span class="k">Wrist P/Y</span><span class="v mono" data-stat="wristAim">0° / 0°</span></div>
-      <div><span class="k">Torque Sat</span><span class="v" data-stat="torqueSat">0%</span></div>
+      <div><span class="k">Phase</span><span class="v accent" data-stat="phase">Fence</span></div>
+      <div><span class="k">Form</span><span class="v" data-stat="footwork">-</span></div>
+      <div><span class="k">CoM Offset</span><span class="v" data-stat="comOffset">0%</span></div>
+      <div><span class="k">Lunge / Parry</span><span class="v" data-stat="balanceMult">100%</span></div>
+      <div><span class="k">Corps-à-Corps</span><span class="v mono" data-stat="corpsTimer">0 ms</span></div>
       <div><span class="k">Tip Speed</span><span class="v" data-stat="tipSpeed">0.0 m/s</span></div>
-      <div><span class="k">Max Bend</span><span class="v" data-stat="maxBend">0.0°</span></div>
-      <div style="grid-column:span 2"><span class="k">Last Contact (P1 u / P2 u)</span><span class="v mono" data-stat="contact">None</span></div>
+      <div style="grid-column:span 2"><span class="k">Last Event</span><span class="v mono" data-stat="contact">None</span></div>
       <div style="grid-column:span 2"><span class="k">Tick / Hash</span><span class="v mono" data-stat="hash">0</span></div>
     `;
     this.statEls = {
+      phase: statsEl.querySelector('[data-stat="phase"]') as HTMLElement,
       footwork: statsEl.querySelector('[data-stat="footwork"]') as HTMLElement,
-      line: statsEl.querySelector('[data-stat="line"]') as HTMLElement,
-      wristAim: statsEl.querySelector('[data-stat="wristAim"]') as HTMLElement,
-      torqueSat: statsEl.querySelector('[data-stat="torqueSat"]') as HTMLElement,
+      comOffset: statsEl.querySelector('[data-stat="comOffset"]') as HTMLElement,
+      balanceMult: statsEl.querySelector('[data-stat="balanceMult"]') as HTMLElement,
+      corpsTimer: statsEl.querySelector('[data-stat="corpsTimer"]') as HTMLElement,
       tipSpeed: statsEl.querySelector('[data-stat="tipSpeed"]') as HTMLElement,
-      maxBend: statsEl.querySelector('[data-stat="maxBend"]') as HTMLElement,
       contact: statsEl.querySelector('[data-stat="contact"]') as HTMLElement,
       hash: statsEl.querySelector('[data-stat="hash"]') as HTMLElement,
     };
@@ -261,10 +304,11 @@ export class FormSandboxUI {
     this.lineButtons = Array.from(container.querySelectorAll<HTMLButtonElement>("#line-btns button"));
     this.camButtons = Array.from(container.querySelectorAll<HTMLButtonElement>("#cam-btns button"));
     this.lockBadge = container.querySelector("#lock-badge") as HTMLElement;
+    this.balanceSlidersHost = container.querySelector("#balance-sliders") as HTMLElement;
     this.bladeSlidersHost = container.querySelector("#blade-sliders") as HTMLElement;
     this.formSlidersHost = container.querySelector("#form-sliders") as HTMLElement;
     this.bladeControlsSec = container.querySelector("#blade-controls-sec") as HTMLElement;
-    this.formTriggersSec = container.querySelector("#form-triggers-sec") as HTMLElement;
+    this.postureControlsSec = container.querySelector("#posture-controls-sec") as HTMLElement;
     const tuningTitle = container.querySelector("#tuning-title") as HTMLElement;
 
     const wireGroup = (selector: string, handler: (btn: HTMLButtonElement) => void) => {
@@ -280,18 +324,24 @@ export class FormSandboxUI {
 
     wireGroup("#mode-btns", (b) => {
       const mode = b.dataset.mode as SandboxMode;
-      const isBlade = mode === "blade";
-      this.bladeControlsSec.style.display = isBlade ? "" : "none";
-      this.bladeSlidersHost.style.display = isBlade ? "" : "none";
-      this.formSlidersHost.style.display = isBlade ? "none" : "";
-      this.formTriggersSec.style.display = "";
-      tuningTitle.textContent = isBlade ? "Blade Physics Tuning" : "Form & Footwork Tuning";
+      this.postureControlsSec.style.display = mode === "posture" ? "" : "none";
+      this.bladeControlsSec.style.display = mode === "blade" ? "" : "none";
+      this.balanceSlidersHost.style.display = mode === "posture" ? "" : "none";
+      this.bladeSlidersHost.style.display = mode === "blade" ? "" : "none";
+      this.formSlidersHost.style.display = mode === "form" ? "" : "none";
+      tuningTitle.textContent =
+        mode === "posture"
+          ? "Balance & Posture Tuning"
+          : mode === "blade"
+            ? "Blade Physics Tuning"
+            : "Form & Footwork Tuning";
       cb.onModeChange(mode);
     });
 
     wireGroup("#cam-btns", (b) => cb.onCameraChange(b.dataset.cam as CameraMode));
     wireGroup("#wire-btns", (b) => cb.onWireframeStyleChange(b.dataset.wire as WireframeStyle));
     wireGroup("#speed-btns", (b) => cb.onSpeedChange(Number(b.dataset.speed)));
+    wireGroup("#posture-dummy-btns", (b) => cb.onPostureDummyChange(b.dataset.pdummy as PostureDummyMode));
     wireGroup("#target-mode-btns", (b) => cb.onTargetModeChange(b.dataset.tmode as TargetBladeMode));
     wireGroup("#target-line-btns", (b) => cb.onTargetLineChange(Number(b.dataset.tline)));
     wireGroup("#line-btns", (b) => cb.onSetLine(Number(b.dataset.line)));
@@ -318,13 +368,29 @@ export class FormSandboxUI {
     });
     container.querySelector("#btn-reset")?.addEventListener("click", () => cb.onReset());
     container.querySelector("#btn-center-wrist")?.addEventListener("click", () => cb.onCenterWrist());
+    container.querySelector("#btn-center-posture")?.addEventListener("click", () => cb.onCenterWrist());
     container.querySelector("#btn-flick-demo")?.addEventListener("click", () => cb.onFlickDemo());
+    container.querySelector("#btn-wild-swing")?.addEventListener("click", () => cb.onWildSwingDemo());
     container.querySelector("#btn-lunge")?.addEventListener("click", () => cb.onTriggerFootwork(FOOTWORK.LUNGE));
     container.querySelector("#btn-recover")?.addEventListener("click", () => cb.onTriggerFootwork(FOOTWORK.RECOVER));
     container.querySelector("#btn-fleche")?.addEventListener("click", () => cb.onTriggerFootwork(FOOTWORK.FLECHE));
 
     const chkDepth = container.querySelector("#chk-depth") as HTMLInputElement;
     chkDepth.addEventListener("change", () => cb.onDepthPrepassToggle(chkDepth.checked));
+
+    // Build Balance & Posture Sliders
+    this.buildSliders(
+      this.balanceSlidersHost,
+      [
+        { key: "stabilityThreshold", label: "Stability Threshold", min: 0.25, max: 0.85, step: 0.05, unit: "" },
+        { key: "swingMomentumGain", label: "Swing Momentum Gain", min: 0.01, max: 0.16, step: 0.005, unit: "" },
+        { key: "swingRecoveryRate", label: "Balance Recovery", min: 1.5, max: 10.0, step: 0.5, unit: "/s" },
+        { key: "maxPenalty", label: "Max Off-Balance Penalty", min: 0.10, max: 0.65, step: 0.05, unit: "" },
+        { key: "corpsACorpsGraceSecs", label: "Corps-à-Corps Grace", min: 0.08, max: 0.50, step: 0.02, unit: "s" },
+      ],
+      this.balanceTuning,
+      () => cb.onBalanceTuningChange({ ...this.balanceTuning }),
+    );
 
     // Build Blade Physics Sliders
     this.buildSliders(
@@ -421,17 +487,27 @@ export class FormSandboxUI {
   }
 
   public updateHud(snap: HudSnapshot): void {
+    this.statEls.phase.textContent = snap.matchPhase;
+    this.statEls.phase.style.color = snap.matchPhase.startsWith("HALT") ? "#ff7666" : "#5ee7f6";
     this.statEls.footwork.textContent = snap.p1Footwork;
-    this.statEls.line.textContent = snap.p1Line;
-    this.statEls.wristAim.textContent = `${snap.p1WristPitchDeg.toFixed(0)}° / ${snap.p1WristYawDeg.toFixed(0)}°`;
-    this.statEls.torqueSat.textContent = `${(snap.p1TorqueSat * 100).toFixed(0)}%`;
+    this.statEls.comOffset.textContent = `${(snap.p1ComOffset * 100).toFixed(0)}%`;
+    this.statEls.comOffset.style.color =
+      snap.p1ComOffset > 0.85 ? "#ff7666" : snap.p1ComOffset > 0.55 ? "#ffcf5c" : "#4dffb8";
+    this.statEls.balanceMult.textContent = `${(snap.p1LungeMult * 100).toFixed(0)}%`;
+    this.statEls.corpsTimer.textContent = snap.inCorpsACorps
+      ? `${snap.corpsACorpsMs.toFixed(0)} ms`
+      : "0 ms";
+    this.statEls.corpsTimer.style.color = snap.inCorpsACorps ? "#ffcf5c" : "#e6eef8";
     this.statEls.tipSpeed.textContent = `${snap.p1TipSpeed.toFixed(1)} m/s`;
-    this.statEls.maxBend.textContent = `${snap.p1MaxBendDeg.toFixed(1)}°`;
     if (snap.lastContact) {
       const c = snap.lastContact;
-      const p1Zone = c.p1U < 0.35 ? "Forte" : c.p1U > 0.65 ? "Foible" : "Mid";
-      const p2Zone = c.p2U < 0.35 ? "Forte" : c.p2U > 0.65 ? "Foible" : "Mid";
-      this.statEls.contact.textContent = `${c.kind} (${p1Zone} ${(c.p1U * 100).toFixed(0)}% vs ${p2Zone} ${(c.p2U * 100).toFixed(0)}%)`;
+      if (c.kind === "Corps-a-Corps Halt") {
+        this.statEls.contact.textContent = `HALT Corps-à-Corps (tick ${c.tick})`;
+      } else {
+        const p1Zone = c.p1U < 0.35 ? "Forte" : c.p1U > 0.65 ? "Foible" : "Mid";
+        const p2Zone = c.p2U < 0.35 ? "Forte" : c.p2U > 0.65 ? "Foible" : "Mid";
+        this.statEls.contact.textContent = `${c.kind} (${p1Zone} ${(c.p1U * 100).toFixed(0)}% vs ${p2Zone} ${(c.p2U * 100).toFixed(0)}%)`;
+      }
     } else {
       this.statEls.contact.textContent = "None";
     }

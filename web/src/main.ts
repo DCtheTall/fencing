@@ -2,12 +2,14 @@ import "./style.css";
 import initWasm, { WasmMatch } from "./wasm-pkg/sim_wasm";
 import { ArenaCamera } from "./renderer/camera";
 import { WireframeRenderer, type ContactMarker } from "./renderer/wireframePipeline";
-import { ARM, GUARD_LINE, SandboxInputController } from "./input/controller";
+import { ARM, FOOTWORK, GUARD_LINE, SandboxInputController } from "./input/controller";
 import {
   FormSandboxUI,
+  type BalanceTuning,
   type BladeTuning,
   type FormTuning,
   type HudSnapshot,
+  type PostureDummyMode,
   type SandboxMode,
   type TargetBladeMode,
 } from "./ui/formSandbox";
@@ -29,17 +31,26 @@ async function bootstrap(): Promise<void> {
 
   const match = new WasmMatch(42);
   const camera = new ArenaCamera();
-  camera.setMode("shoulder");
+  camera.setMode("side");
   camera.attachPointerControls(canvas);
 
-  let sandboxMode: SandboxMode = "blade";
+  let sandboxMode: SandboxMode = "posture";
+  let postureDummyMode: PostureDummyMode = "stationary";
   let targetMode: TargetBladeMode = "static";
   let targetLine: number = GUARD_LINE.SIXTE;
   let targetDistance = 2.1;
 
   const setupArenaPositions = () => {
     match.reset(42);
-    if (sandboxMode === "blade") {
+    if (sandboxMode === "posture") {
+      if (postureDummyMode === "solo") {
+        match.place_fencer(0, -2.0);
+        match.place_fencer(1, 3.5);
+      } else {
+        match.place_fencer(0, -0.95);
+        match.place_fencer(1, 0.95);
+      }
+    } else if (sandboxMode === "blade") {
       if (targetMode === "solo") {
         match.place_fencer(0, -2.0);
         match.place_fencer(1, 3.5);
@@ -53,7 +64,7 @@ async function bootstrap(): Promise<void> {
   setupArenaPositions();
 
   const input = new SandboxInputController();
-  input.attach(canvas, () => sandboxMode === "blade" && camera.mode !== "orbit");
+  input.attach(canvas, () => sandboxMode !== "form" && camera.mode !== "orbit");
   input.onReset = setupArenaPositions;
 
   let playbackSpeed = 1.0;
@@ -88,13 +99,31 @@ async function bootstrap(): Promise<void> {
     );
   };
 
+  const applyBalanceTuning = (t: BalanceTuning) => {
+    match.set_balance_params(
+      t.stabilityThreshold,
+      t.swingMomentumGain,
+      t.swingRecoveryRate,
+      t.maxPenalty,
+      t.corpsACorpsGraceSecs,
+    );
+  };
+
   const stepOnce = () => {
     const p1 = input.sample();
+    let p2Footwork: number = FOOTWORK.IDLE;
     let p2Arm: number = ARM.NEUTRAL;
+    let p2Line: number = targetLine;
     let p2Pitch = 0.0;
     let p2Yaw = 0.0;
 
-    if (sandboxMode === "blade" && targetMode !== "solo") {
+    if (sandboxMode === "posture") {
+      p2Line = GUARD_LINE.SIXTE;
+      if (postureDummyMode === "advancing") {
+        // Steady short-step advance toward P1 to test corps-à-corps & retreating under pressure
+        p2Footwork = match.tick() % 28 < 6 ? FOOTWORK.ADVANCE : FOOTWORK.IDLE;
+      }
+    } else if (sandboxMode === "blade" && targetMode !== "solo") {
       p2Arm = ARM.EXTEND;
       if (targetMode === "oscillating") {
         const t = match.tick() / 60.0;
@@ -109,14 +138,13 @@ async function bootstrap(): Promise<void> {
       p1.line,
       p1.wristPitch,
       p1.wristYaw,
-      0,
+      p2Footwork,
       p2Arm,
-      targetLine,
+      p2Line,
       p2Pitch,
       p2Yaw,
     );
 
-    // Spawn 3D visual marker if a blade contact/beat/guard-block occurred on this tick
     const snap = match.hud_snapshot() as HudSnapshot;
     if (snap.tickEvent) {
       activeMarkers.push({
@@ -141,9 +169,12 @@ async function bootstrap(): Promise<void> {
         }
         camera.setMode("side");
         ui.setActiveCamera("side");
-      } else {
+      } else if (mode === "blade") {
         camera.setMode("shoulder");
         ui.setActiveCamera("shoulder");
+      } else {
+        camera.setMode("side");
+        ui.setActiveCamera("side");
       }
       setupArenaPositions();
     },
@@ -176,6 +207,7 @@ async function bootstrap(): Promise<void> {
     onSetArm: (arm) => input.setForcedArm(arm),
     onCenterWrist: () => input.centerWrist(),
     onFlickDemo: () => input.triggerFlickDemo(),
+    onWildSwingDemo: () => input.triggerWildSwingDemo(),
     onTargetModeChange: (mode) => {
       targetMode = mode;
       setupArenaPositions();
@@ -190,11 +222,16 @@ async function bootstrap(): Promise<void> {
         match.place_fencer(1, snap.p1X + targetDistance);
       }
     },
+    onPostureDummyChange: (mode) => {
+      postureDummyMode = mode;
+      setupArenaPositions();
+    },
     onDepthPrepassToggle: (enabled) => {
       renderer.enableDepthPrepass = enabled;
     },
     onFormTuningChange: applyFormTuning,
     onBladeTuningChange: applyBladeTuning,
+    onBalanceTuningChange: applyBalanceTuning,
   });
 
   input.onLineChange = (line) => ui.setActiveLine(line);
@@ -226,7 +263,6 @@ async function bootstrap(): Promise<void> {
         stepOnce();
         accumulator -= FIXED_DT;
       }
-      // Fade active contact markers smoothly
       for (let i = activeMarkers.length - 1; i >= 0; i--) {
         activeMarkers[i].alpha -= dt * 2.2;
         if (activeMarkers[i].alpha <= 0) {
@@ -237,10 +273,11 @@ async function bootstrap(): Promise<void> {
 
     const snap = match.hud_snapshot() as HudSnapshot;
     ui.updateHud(snap);
-    const focusX =
-      sandboxMode === "blade" && targetMode !== "solo" && camera.mode !== "shoulder"
-        ? (snap.p1X + snap.p2X) * 0.5
-        : snap.p1X;
+    const showMidpoint =
+      camera.mode !== "shoulder" &&
+      ((sandboxMode === "blade" && targetMode !== "solo") ||
+        (sandboxMode === "posture" && postureDummyMode !== "solo"));
+    const focusX = showMidpoint ? (snap.p1X + snap.p2X) * 0.5 : snap.p1X;
     camera.track(focusX);
 
     // Zero-copy Float32Array views directly into WASM linear memory

@@ -2,7 +2,11 @@
 //! for blade-on-blade contact, forte-beats-foible impulses, and bell-guard blocks.
 
 use crate::blade::{BladeState, BLADE_SEGMENTS, BLADE_SEG_RADII, GUARD_RADIUS};
+use crate::fencer::FencerState;
 use crate::math::{clamp, Fnv1a64, Vec3};
+
+/// Torso vertical capsule radius (meters) used for corps-à-corps separation.
+pub const TORSO_CAPSULE_RADIUS: f64 = 0.20;
 
 /// Structured simulation event emitted for rulesets and Replay Theater / Sandbox markers.
 #[repr(u8)]
@@ -11,6 +15,7 @@ pub enum EventKind {
     BladeContact = 0,
     BladeBeat = 1,
     GuardBlock = 2,
+    CorpsACorpsHalt = 3,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -382,4 +387,26 @@ pub fn resolve_blade_collisions(
     }
 
     strongest_event
+}
+
+/// Checks vertical torso/hip capsules for corps-à-corps overlap and applies a soft
+/// separation impulse so fencers cannot clip through each other or bull-rush hitboxes.
+/// Returns `true` if the fencers are in corps-à-corps contact on this sub-step.
+pub fn resolve_body_collision(f0: &mut FencerState, f1: &mut FencerState) -> bool {
+    let (_, _, c0, c1, dist_sq) =
+        closest_points_segments(f0.pose.pelvis, f0.pose.chest, f1.pose.pelvis, f1.pose.chest);
+    let min_sep = TORSO_CAPSULE_RADIUS * 2.0;
+    let dist = dist_sq.sqrt();
+
+    if dist < min_sep {
+        let overlap = min_sep - dist;
+        // Soft separation pushes P1 toward -X and P2 toward +X (or along current X ordering)
+        let dir = if c1.x >= c0.x { 1.0 } else { -1.0 };
+        // Apply 65% of overlap per sub-step for smooth soft separation (converges tightly over 8 sub-steps)
+        let push = overlap * 0.35 * dir;
+        f0.apply_separation_shift(-push);
+        f1.apply_separation_shift(push);
+        return true;
+    }
+    false
 }

@@ -66,6 +66,43 @@ pub struct PrismVertex {
 
 const _: () = assert!(core::mem::size_of::<PrismVertex>() == 16);
 
+/// Tunable posture, CoM balance, and swing-penalty parameters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BalanceParams {
+    /// Normalized CoM offset threshold `[0.2..0.9]` before balance penalties engage.
+    pub stability_threshold: f64,
+    /// Reactive angular momentum injection gain from sweeping blade/arm swings.
+    pub swing_momentum_gain: f64,
+    /// Recovery rate (1/s) pulling swing-induced CoM shift back to zero.
+    pub swing_recovery_rate: f64,
+    /// Maximum capability penalty at full off-balance (`0.45` = down to 55% lunge/parry).
+    pub max_penalty: f64,
+    /// Corps-à-corps grace window (seconds, default 0.200 s = 200 ms).
+    pub corps_a_corps_grace_secs: f64,
+}
+
+impl Default for BalanceParams {
+    fn default() -> Self {
+        Self {
+            stability_threshold: 0.55,
+            swing_momentum_gain: 0.065,
+            swing_recovery_rate: 4.0,
+            max_penalty: 0.45,
+            corps_a_corps_grace_secs: 0.200,
+        }
+    }
+}
+
+impl BalanceParams {
+    pub fn hash_into(&self, h: &mut Fnv1a64) {
+        h.write_f64(self.stability_threshold);
+        h.write_f64(self.swing_momentum_gain);
+        h.write_f64(self.swing_recovery_rate);
+        h.write_f64(self.max_penalty);
+        h.write_f64(self.corps_a_corps_grace_secs);
+    }
+}
+
 /// Tunable footwork & form parameters (editable live in the Phase 1 Form Sandbox).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FormParams {
@@ -380,6 +417,20 @@ pub struct FencerState {
     /// 4-segment elastic blade physics and PD wrist controller.
     pub blade: BladeState,
 
+    /// Mass-weighted 3D Center of Mass in world space (including reactive swing shift).
+    pub com_world: Vec3,
+    /// Reactive CoM shift induced by rapid sweeping blade/arm angular accelerations.
+    pub swing_com_shift: Vec3,
+    /// Accumulated destabilizing angular momentum energy from sustained wild swinging.
+    pub swing_instability: f64,
+    /// Normalized CoM offset relative to base of support (`0.0` = centered, `>= 1.0` = edge/outside).
+    pub com_offset_ratio: f64,
+    /// Active balance multipliers (`1.0` = fully stable, reduced when off-balance).
+    pub lunge_mult: f64,
+    pub parry_mult: f64,
+    /// Deterministic tip precision jitter (radians) induced when swinging wildly off-balance.
+    pub precision_jitter: f64,
+
     /// Cached world-space skeleton pose updated every sub-step.
     pub pose: SkeletonPose,
 }
@@ -410,20 +461,30 @@ impl FencerState {
             wrist_pitch: 0.0,
             wrist_yaw: 0.0,
             blade: BladeState::new(facing, Vec3::ZERO, 0.04),
+            com_world: Vec3::new(start_x, 0.95, 0.0),
+            swing_com_shift: Vec3::ZERO,
+            swing_instability: 0.0,
+            com_offset_ratio: 0.0,
+            lunge_mult: 1.0,
+            parry_mult: 1.0,
+            precision_jitter: 0.0,
             pose: SkeletonPose::default(),
         };
         f.solve_skeleton();
         f.blade = BladeState::new(facing, f.pose.sword_wrist, 0.04);
         f.pose.blade_tip = f.blade.tip();
+        f.update_balance(&BalanceParams::default(), 0.0);
         f
     }
 
-    /// Steps fencer kinematics and elastic blade physics by `dt` (seconds, called at 480 Hz sub-step).
+    /// Steps fencer kinematics, CoM balance, and elastic blade physics by `dt` (480 Hz sub-step).
     pub fn step(
         &mut self,
         input: InputState,
         params: &FormParams,
         blade_params: &BladeParams,
+        balance_params: &BalanceParams,
+        rng_salt: u64,
         dt: f64,
     ) {
         self.action_cooldown = (self.action_cooldown - dt).max(0.0);
@@ -672,16 +733,17 @@ impl FencerState {
                 // Cubic ease-out gives snappy burst on tap and deeper forward-CoM commitment on hold
                 let depth = 1.0 - (1.0 - p) * (1.0 - p) * (1.0 - p);
 
-                // Foot spread caps at a realistic athletic stride (~72% of lunge_reach);
-                // deeper holds drive CoM/hips further forward over the front foot rather than over-spreading legs.
+                // Foot spread caps at a realistic athletic stride (~72% of lunge_reach * lunge_mult);
+                // off-balance CoM degrades lunge reach & drive acceleration.
+                let effective_lunge_reach = params.lunge_reach * self.lunge_mult;
                 let foot_progress = clamp(depth / 0.75, 0.0, 1.0);
-                let foot_spread = params.lunge_reach * 0.72 * smoothstep(foot_progress);
+                let foot_spread = effective_lunge_reach * 0.72 * smoothstep(foot_progress);
                 self.front_foot_x = clamp_piste_x(start_front_x + self.facing * foot_spread);
 
                 // Rear foot stays planted; CoM/hips surge progressively further forward over the front foot
                 self.rear_foot_x = anchor_rear_x;
                 self.rear_foot_lift = 0.0;
-                let desired_hip_travel = params.lunge_reach * 0.78 * depth;
+                let desired_hip_travel = effective_lunge_reach * 0.78 * depth;
                 let max_root_from_rear = 0.76;
                 let max_root_x = anchor_rear_x + self.facing * max_root_from_rear;
                 // Allow hips/CoM to drive close over the front foot on deep lunges for sharper front-knee bend
@@ -908,22 +970,198 @@ impl FencerState {
             GuardLine::Septime | GuardLine::Octave => -0.14,
             GuardLine::Quarte | GuardLine::Sixte => 0.04,
         };
-        let target_pitch = input.wrist_pitch_f64() * MAX_WRIST_PITCH + low_line_pitch;
-        let target_yaw = input.wrist_yaw_f64() * MAX_WRIST_YAW;
+        // Off-balance wild swinging introduces deterministic tip precision drift
+        let jitter_p = if self.precision_jitter > 1e-5 {
+            crate::math::deterministic_signed_unit(rng_salt, 0xA1B2_C3D4) * self.precision_jitter
+        } else {
+            0.0
+        };
+        let jitter_y = if self.precision_jitter > 1e-5 {
+            crate::math::deterministic_signed_unit(rng_salt, 0xE5F6_0718) * self.precision_jitter
+        } else {
+            0.0
+        };
+        let target_pitch = input.wrist_pitch_f64() * MAX_WRIST_PITCH + low_line_pitch + jitter_p;
+        let target_yaw = input.wrist_yaw_f64() * MAX_WRIST_YAW + jitter_y;
         self.wrist_pitch = clamp(target_pitch, -MAX_WRIST_PITCH, MAX_WRIST_PITCH);
         self.wrist_yaw = clamp(target_yaw, -MAX_WRIST_YAW, MAX_WRIST_YAW);
 
         // 3. Solve full 3D articulated skeleton
         self.solve_skeleton();
 
-        // 4. Step 4-segment elastic blade chain & PD wrist torque controller
+        // 4. Step 4-segment elastic blade chain & PD wrist torque controller (scaled by parry_mult)
+        let mut effective_blade_params = *blade_params;
+        effective_blade_params.wrist_kp *= self.parry_mult;
+        effective_blade_params.max_wrist_torque *= self.parry_mult;
+
         self.blade.step_substep(
             self.facing,
             self.pose.sword_wrist,
             self.wrist_pitch,
             self.wrist_yaw,
-            blade_params,
+            &effective_blade_params,
             dt,
+        );
+        self.pose.blade_tip = self.blade.tip();
+
+        // 5. Update mass-weighted CoM, reactive swing angular momentum, and balance degradation
+        self.update_balance(balance_params, dt);
+    }
+
+    /// Computes mass-weighted 3D CoM, injects reactive angular momentum from sweeping swings,
+    /// and evaluates the balance degradation curve relative to the base of support.
+    pub fn update_balance(&mut self, balance_params: &BalanceParams, dt: f64) {
+        let p = &self.pose;
+        // Mass-weighted anatomical CoM (weights sum to 1.0)
+        let front_leg_com = p.front_hip.lerp(p.front_ankle, 0.45);
+        let rear_leg_com = p.rear_hip.lerp(p.rear_ankle, 0.45);
+        let sword_arm_com = p.sword_shoulder.lerp(p.sword_wrist, 0.48);
+        let off_arm_com = p.off_shoulder.lerp(p.off_hand, 0.48);
+        let head_com = p.neck.lerp(p.head_top, 0.5);
+
+        let raw_com = p.pelvis.scale(0.30)
+            + p.chest.scale(0.28)
+            + head_com.scale(0.08)
+            + front_leg_com.scale(0.12)
+            + rear_leg_com.scale(0.12)
+            + sword_arm_com.scale(0.06)
+            + off_arm_com.scale(0.04);
+
+        if dt > 0.0 {
+            // Reactive angular momentum from sweeping blade/wrist angular accelerations.
+            // Compact parries stay below the quiet deadzone; wild sweeping swings shift CoM outward.
+            let omega_mag = (self.blade.root_omega_pitch * self.blade.root_omega_pitch
+                + self.blade.root_omega_yaw * self.blade.root_omega_yaw)
+                .sqrt();
+            let alpha_p = (self.blade.root_omega_pitch - self.blade.prev_omega_pitch) / dt;
+            let alpha_y = (self.blade.root_omega_yaw - self.blade.prev_omega_yaw) / dt;
+            let alpha_mag = (alpha_p * alpha_p + alpha_y * alpha_y).sqrt();
+
+            // Compact parries have brief pulses; wild sustained swinging exceeds deadzone
+            let excess_omega = (omega_mag - 4.5).max(0.0);
+            let excess_alpha = (alpha_mag - 55.0).max(0.0);
+            let gain = balance_params.swing_momentum_gain;
+
+            if excess_omega > 0.0 || excess_alpha > 0.0 {
+                let fwd = Vec3::new(self.facing, 0.0, 0.0);
+                let right = Vec3::new(0.0, 0.0, self.facing);
+                // Pitching violently shifts CoM fore/aft; sweeping yaw shifts CoM laterally
+                let dx = fwd.scale(
+                    (self.blade.root_omega_pitch.signum() * excess_omega * 0.45
+                        + alpha_p.signum() * excess_alpha * 0.03)
+                        * gain
+                        * dt,
+                );
+                let dz = right.scale(
+                    (self.blade.root_omega_yaw.signum() * excess_omega * 0.65
+                        + alpha_y.signum() * excess_alpha * 0.04)
+                        * gain
+                        * dt,
+                );
+                self.swing_com_shift = self.swing_com_shift + dx + dz;
+                // Accumulate non-cancelling destabilization from rapid wild flailing
+                let energy_in = (excess_omega * 0.35 + excess_alpha * 0.025) * gain * 6.0 * dt;
+                self.swing_instability = (self.swing_instability + energy_in).min(1.1);
+            }
+
+            // Smooth exponential recovery back to zero when blade work settles
+            let decay = clamp(1.0 - balance_params.swing_recovery_rate * dt, 0.0, 1.0);
+            self.swing_com_shift = self.swing_com_shift.scale(decay);
+            self.swing_instability *= decay;
+            let shift_len = self.swing_com_shift.length();
+            if shift_len > 0.35 {
+                self.swing_com_shift = self.swing_com_shift.scale(0.35 / shift_len);
+            }
+        }
+
+        self.com_world = raw_com + self.swing_com_shift;
+
+        // Base of support: floor segment between front and rear feet
+        let bos_min = self.front_foot_x.min(self.rear_foot_x);
+        let bos_max = self.front_foot_x.max(self.rear_foot_x);
+        let bos_center = (bos_min + bos_max) * 0.5;
+        let bos_half = ((bos_max - bos_min) * 0.5).max(0.14);
+
+        let dx_norm = (self.com_world.x - bos_center) / bos_half;
+        let dz_norm = (self.com_world.z - self.root_z) / 0.16;
+        self.com_offset_ratio =
+            (dx_norm * dx_norm + dz_norm * dz_norm).sqrt() + self.swing_instability;
+
+        // Balance degradation curve past stability_threshold
+        let thresh = clamp(balance_params.stability_threshold, 0.2, 0.95);
+        let excess = clamp((self.com_offset_ratio - thresh) / (1.35 - thresh), 0.0, 1.0);
+        let penalty = smoothstep(excess) * clamp(balance_params.max_penalty, 0.0, 0.7);
+        self.lunge_mult = 1.0 - penalty;
+        self.parry_mult = 1.0 - penalty;
+        self.precision_jitter = smoothstep(excess) * 0.12;
+    }
+
+    /// Applies a soft horizontal separation shift (for corps-à-corps collision resolution).
+    pub fn apply_separation_shift(&mut self, dx: f64) {
+        let new_root = clamp_piste_x(self.root_x + dx);
+        let actual_dx = new_root - self.root_x;
+        if actual_dx.abs() <= 1e-12 {
+            return;
+        }
+        self.root_x = new_root;
+        self.front_foot_x = clamp_piste_x(self.front_foot_x + actual_dx);
+        self.rear_foot_x = clamp_piste_x(self.rear_foot_x + actual_dx);
+        // Shift active footwork anchors so stepping/lunging doesn't pull back into torso overlap
+        match &mut self.footwork {
+            FootworkState::StepReach {
+                start_root_x,
+                start_front_x,
+                start_rear_x,
+                ..
+            } => {
+                *start_root_x = clamp_piste_x(*start_root_x + actual_dx);
+                *start_front_x = clamp_piste_x(*start_front_x + actual_dx);
+                *start_rear_x = clamp_piste_x(*start_rear_x + actual_dx);
+            }
+            FootworkState::StepClose {
+                start_root_x,
+                target_root_x,
+                start_front_x,
+                start_rear_x,
+                ..
+            }
+            | FootworkState::Recovering {
+                start_root_x,
+                target_root_x,
+                start_front_x,
+                start_rear_x,
+                ..
+            } => {
+                *start_root_x = clamp_piste_x(*start_root_x + actual_dx);
+                *target_root_x = clamp_piste_x(*target_root_x + actual_dx);
+                *start_front_x = clamp_piste_x(*start_front_x + actual_dx);
+                *start_rear_x = clamp_piste_x(*start_rear_x + actual_dx);
+            }
+            FootworkState::LungeDrive {
+                anchor_rear_x,
+                start_root_x,
+                start_front_x,
+                ..
+            } => {
+                *anchor_rear_x = clamp_piste_x(*anchor_rear_x + actual_dx);
+                *start_root_x = clamp_piste_x(*start_root_x + actual_dx);
+                *start_front_x = clamp_piste_x(*start_front_x + actual_dx);
+            }
+            FootworkState::LungeHold { anchor_rear_x, .. } => {
+                *anchor_rear_x = clamp_piste_x(*anchor_rear_x + actual_dx);
+            }
+            FootworkState::EnGarde
+            | FootworkState::Planting { .. }
+            | FootworkState::Fleche { .. } => {}
+        }
+        // Damp any velocity pushing further into the opponent
+        if self.root_vx * actual_dx < 0.0 {
+            self.root_vx = 0.0;
+        }
+        self.solve_skeleton();
+        self.blade.rebuild_nodes(
+            self.facing,
+            self.pose.sword_wrist + self.blade.arm_deflection,
         );
         self.pose.blade_tip = self.blade.tip();
     }
@@ -1203,6 +1441,14 @@ impl FencerState {
 
         // Bell guard + 4-segment elastic blade chain
         self.blade.write_bones(team_index, self.facing, out);
+
+        // CoM plumb line (vertical from CoM straight to piste floor) + base-of-support floor bracket
+        let com_style = base_style + 3.0;
+        let com_floor = Vec3::new(self.com_world.x, 0.006, self.com_world.z);
+        push(out, self.com_world, com_floor, 0.011, com_style);
+        let bos_a = Vec3::new(self.rear_foot_x, 0.008, self.root_z);
+        let bos_b = Vec3::new(self.front_foot_x, 0.008, self.root_z);
+        push(out, bos_a, bos_b, 0.007, com_style);
     }
 
     /// Emits 8 vertices forming an anatomically oriented upside-down trapezoidal torso prism
@@ -1277,6 +1523,13 @@ impl FencerState {
         h.write_f64(self.wrist_pitch);
         h.write_f64(self.wrist_yaw);
         self.blade.hash_into(h);
+        h.write_vec3(self.com_world);
+        h.write_vec3(self.swing_com_shift);
+        h.write_f64(self.swing_instability);
+        h.write_f64(self.com_offset_ratio);
+        h.write_f64(self.lunge_mult);
+        h.write_f64(self.parry_mult);
+        h.write_f64(self.precision_jitter);
         h.write_vec3(self.pose.sword_wrist);
         h.write_vec3(self.pose.blade_tip);
     }

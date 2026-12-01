@@ -1,15 +1,21 @@
 //! Fixed-timestep deterministic match state (`60 Hz` outer ticks, `8` sub-steps = `480 Hz`).
 
 use crate::blade::BladeParams;
-use crate::collision::{resolve_blade_collisions, SimEvent};
-use crate::fencer::{BoneInstance, FencerState, FormParams, PrismVertex, EN_GARDE_X};
+use crate::collision::{resolve_blade_collisions, resolve_body_collision, EventKind, SimEvent};
+use crate::fencer::{
+    BalanceParams, BoneInstance, FencerState, FormParams, PrismVertex, EN_GARDE_X,
+    PISTE_HALF_LENGTH,
+};
 use crate::input::InputState;
-use crate::math::{splitmix64, Fnv1a64};
+use crate::math::{clamp, splitmix64, Fnv1a64, Vec3};
 
 pub const TICK_RATE_HZ: u32 = 60;
 pub const PHYSICS_SUBSTEPS: u32 = 8;
 pub const TICK_DT: f64 = 1.0 / (TICK_RATE_HZ as f64);
 pub const SUBSTEP_DT: f64 = TICK_DT / (PHYSICS_SUBSTEPS as f64);
+
+/// Brief replay-clarity pause (45 ticks = 0.75 s) on `HALT_CORPS_A_CORPS` before resetting to en garde.
+pub const CORPS_A_CORPS_PAUSE_TICKS: u32 = 45;
 
 /// Weapon ruleset identifier (Épée MVP, Foil & Sabre in Phase 7).
 #[repr(u8)]
@@ -31,6 +37,46 @@ impl Weapon {
     }
 }
 
+/// Current match/bout phase.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum MatchPhase {
+    #[default]
+    Fence,
+    /// Brief halt pause after `200 ms` corps-à-corps grace window expires without a touch.
+    HaltCorpsACorps {
+        remaining_ticks: u32,
+        halt_mid_x: f64,
+    },
+}
+
+impl MatchPhase {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fence => "Fence",
+            Self::HaltCorpsACorps { .. } => "HALT (Corps-a-Corps)",
+        }
+    }
+
+    pub fn code(self) -> u8 {
+        match self {
+            Self::Fence => 0,
+            Self::HaltCorpsACorps { .. } => 1,
+        }
+    }
+
+    pub fn hash_into(self, h: &mut Fnv1a64) {
+        h.write_u8(self.code());
+        if let Self::HaltCorpsACorps {
+            remaining_ticks,
+            halt_mid_x,
+        } = self
+        {
+            h.write_u32(remaining_ticks);
+            h.write_f64(halt_mid_x);
+        }
+    }
+}
+
 /// Self-contained, zero-DOM deterministic simulation state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MatchState {
@@ -38,18 +84,30 @@ pub struct MatchState {
     pub rng_state: u64,
     pub weapon: Weapon,
     pub tick: u32,
+    pub phase: MatchPhase,
     pub params: FormParams,
     pub blade_params: BladeParams,
+    pub balance_params: BalanceParams,
     pub fencers: [FencerState; 2],
+    /// Elapsed time (seconds) inside the `200 ms` corps-à-corps grace window.
+    pub corps_a_corps_timer: f64,
+    /// True when body capsules overlapped during the current tick.
+    pub in_corps_a_corps: bool,
     /// Strongest collision event emitted during the most recent `60 Hz` tick.
     pub tick_event: Option<SimEvent>,
-    /// Most recent blade collision event across the match (for HUD inspection).
+    /// Most recent collision/halt event across the match (for HUD inspection).
     pub last_contact_event: Option<SimEvent>,
 }
 
 impl MatchState {
     pub fn new(weapon: Weapon, seed: u64) -> Self {
-        Self::with_params(weapon, seed, FormParams::default(), BladeParams::default())
+        Self::with_params(
+            weapon,
+            seed,
+            FormParams::default(),
+            BladeParams::default(),
+            BalanceParams::default(),
+        )
     }
 
     pub fn with_params(
@@ -57,6 +115,7 @@ impl MatchState {
         seed: u64,
         params: FormParams,
         blade_params: BladeParams,
+        balance_params: BalanceParams,
     ) -> Self {
         let rng_state = splitmix64(seed);
         Self {
@@ -64,12 +123,16 @@ impl MatchState {
             rng_state,
             weapon,
             tick: 0,
+            phase: MatchPhase::Fence,
             params,
             blade_params,
+            balance_params,
             fencers: [
                 FencerState::new(1.0, -EN_GARDE_X),
                 FencerState::new(-1.0, EN_GARDE_X),
             ],
+            corps_a_corps_timer: 0.0,
+            in_corps_a_corps: false,
             tick_event: None,
             last_contact_event: None,
         }
@@ -79,28 +142,91 @@ impl MatchState {
         let weapon = self.weapon;
         let params = self.params;
         let blade_params = self.blade_params;
-        *self = Self::with_params(weapon, seed, params, blade_params);
+        let balance_params = self.balance_params;
+        *self = Self::with_params(weapon, seed, params, blade_params, balance_params);
     }
 
-    /// Repositions a fencer cleanly at `x` in en-garde (used by Blade Sandbox target setup).
+    /// Repositions a fencer cleanly at `x` in en-garde (used by Sandbox target setup).
     pub fn place_fencer(&mut self, idx: usize, x: f64) {
         if idx < 2 {
             let facing = if idx == 0 { 1.0 } else { -1.0 };
             self.fencers[idx] = FencerState::new(facing, x);
+            self.corps_a_corps_timer = 0.0;
+            self.in_corps_a_corps = false;
+            self.phase = MatchPhase::Fence;
         }
+    }
+
+    /// Resets both fencers to en-garde centered around `mid_x`, clamped safely inside piste bounds.
+    pub fn reset_en_garde_at(&mut self, mid_x: f64) {
+        let half_sep = 1.15;
+        let safe_mid = clamp(
+            mid_x,
+            -PISTE_HALF_LENGTH + half_sep + 0.5,
+            PISTE_HALF_LENGTH - half_sep - 0.5,
+        );
+        self.fencers[0] = FencerState::new(1.0, safe_mid - half_sep);
+        self.fencers[1] = FencerState::new(-1.0, safe_mid + half_sep);
+        self.corps_a_corps_timer = 0.0;
+        self.in_corps_a_corps = false;
+        self.phase = MatchPhase::Fence;
     }
 
     /// Advances the match by exactly one `60 Hz` tick (`8` deterministic `480 Hz` sub-steps).
     pub fn step(&mut self, p1_input: InputState, p2_input: InputState) {
-        let mut best_event: Option<SimEvent> = None;
+        self.tick_event = None;
 
-        for _ in 0..PHYSICS_SUBSTEPS {
-            self.fencers[0].step(p1_input, &self.params, &self.blade_params, SUBSTEP_DT);
-            self.fencers[1].step(p2_input, &self.params, &self.blade_params, SUBSTEP_DT);
+        // Handle brief corps-à-corps halt pause before resetting to en garde
+        if let MatchPhase::HaltCorpsACorps {
+            remaining_ticks,
+            halt_mid_x,
+        } = self.phase
+        {
+            if remaining_ticks <= 1 {
+                self.reset_en_garde_at(halt_mid_x);
+            } else {
+                self.phase = MatchPhase::HaltCorpsACorps {
+                    remaining_ticks: remaining_ticks - 1,
+                    halt_mid_x,
+                };
+            }
+            self.tick = self.tick.wrapping_add(1);
+            return;
+        }
+
+        let mut best_event: Option<SimEvent> = None;
+        let mut body_contact_this_tick = false;
+
+        for sub in 0..PHYSICS_SUBSTEPS {
+            let salt0 = splitmix64(self.rng_state ^ ((self.tick as u64) << 8) ^ (sub as u64));
+            let salt1 = splitmix64(salt0 ^ 0x55AA_55AA_55AA_55AA);
+            self.fencers[0].step(
+                p1_input,
+                &self.params,
+                &self.blade_params,
+                &self.balance_params,
+                salt0,
+                SUBSTEP_DT,
+            );
+            self.fencers[1].step(
+                p2_input,
+                &self.params,
+                &self.blade_params,
+                &self.balance_params,
+                salt1,
+                SUBSTEP_DT,
+            );
 
             let (left, right) = self.fencers.split_at_mut(1);
             let f0 = &mut left[0];
             let f1 = &mut right[0];
+
+            // 1. Soft body capsule separation (corps-à-corps)
+            if resolve_body_collision(f0, f1) {
+                body_contact_this_tick = true;
+            }
+
+            // 2. Swept-capsule blade-on-blade & bell-guard CCD
             if let Some(ev) = resolve_blade_collisions(
                 self.tick,
                 SUBSTEP_DT,
@@ -120,6 +246,34 @@ impl MatchState {
                     best_event = Some(ev);
                 }
             }
+        }
+
+        // Update 200 ms corps-à-corps grace timer
+        let torso_dist = (self.fencers[1].root_x - self.fencers[0].root_x).abs();
+        let clinched =
+            body_contact_this_tick || (self.corps_a_corps_timer > 0.0 && torso_dist < 0.56);
+        self.in_corps_a_corps = clinched;
+
+        if clinched {
+            self.corps_a_corps_timer += TICK_DT;
+            let grace = self.balance_params.corps_a_corps_grace_secs.max(0.05);
+            if self.corps_a_corps_timer >= grace {
+                let mid_x = (self.fencers[0].root_x + self.fencers[1].root_x) * 0.5;
+                self.phase = MatchPhase::HaltCorpsACorps {
+                    remaining_ticks: CORPS_A_CORPS_PAUSE_TICKS,
+                    halt_mid_x: mid_x,
+                };
+                best_event = Some(SimEvent {
+                    tick: self.tick,
+                    kind: EventKind::CorpsACorpsHalt,
+                    pos: Vec3::new(mid_x, 1.05, 0.0),
+                    intensity: 5.0,
+                    p1_u: 0.0,
+                    p2_u: 0.0,
+                });
+            }
+        } else {
+            self.corps_a_corps_timer = 0.0;
         }
 
         self.tick_event = best_event;
@@ -150,10 +304,14 @@ impl MatchState {
         h.write_u64(self.rng_state);
         h.write_u8(self.weapon as u8);
         h.write_u32(self.tick);
+        self.phase.hash_into(&mut h);
         self.params.hash_into(&mut h);
         self.blade_params.hash_into(&mut h);
+        self.balance_params.hash_into(&mut h);
         self.fencers[0].hash_into(&mut h);
         self.fencers[1].hash_into(&mut h);
+        h.write_f64(self.corps_a_corps_timer);
+        h.write_u8(if self.in_corps_a_corps { 1 } else { 0 });
         if let Some(ev) = self.tick_event {
             h.write_u8(1);
             ev.hash_into(&mut h);

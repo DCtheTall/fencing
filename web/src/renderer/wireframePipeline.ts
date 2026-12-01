@@ -15,7 +15,7 @@ export interface ContactMarker {
   y: number;
   z: number;
   alpha: number;
-  kind: "Blade Beat" | "Blade Contact" | "Guard Block";
+  kind: "Blade Beat" | "Blade Contact" | "Guard Block" | "Corps-a-Corps Halt";
 }
 
 export type WireframeStyle = "cylinder12" | "octaTaper" | "hexPrism" | "doubleRing";
@@ -515,7 +515,7 @@ export class WireframeRenderer {
         r = 1.0 * fade;
         g = 0.88 * fade;
         b = 0.25 * fade;
-      } else if (m.kind === "Guard Block") {
+      } else if (m.kind === "Guard Block" || m.kind === "Corps-a-Corps Halt") {
         r = 1.0 * fade;
         g = 0.42 * fade;
         b = 0.32 * fade;

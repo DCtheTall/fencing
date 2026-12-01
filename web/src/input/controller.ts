@@ -42,8 +42,9 @@ export class SandboxInputController {
   private mouseExtend = false;
   private mouseRetract = false;
 
-  // Optional scripted flick demo counter (ticks remaining)
+  // Optional scripted flick / wild-swing demo counters (ticks remaining)
   private flickDemoTicks = 0;
+  private wildSwingTicks = 0;
 
   public onReset?: () => void;
   public onLineChange?: (line: number) => void;
@@ -155,6 +156,12 @@ export class SandboxInputController {
 
   public triggerFlickDemo(): void {
     this.flickDemoTicks = 28;
+    this.wildSwingTicks = 0;
+  }
+
+  public triggerWildSwingDemo(): void {
+    this.wildSwingTicks = 60;
+    this.flickDemoTicks = 0;
   }
 
   public triggerFootworkOnce(cmd: number): void {
@@ -197,13 +204,16 @@ export class SandboxInputController {
     // Scripted flick demo: raise tip sharply then snap downward to inspect whip curvature
     if (this.flickDemoTicks > 0) {
       arm = ARM.EXTEND;
-      if (this.flickDemoTicks > 16) {
-        pitch = 0.9;
-      } else {
-        pitch = -0.9;
-      }
+      pitch = this.flickDemoTicks > 16 ? 0.9 : -0.9;
       yaw = 0.0;
       this.flickDemoTicks -= 1;
+    } else if (this.wildSwingTicks > 0) {
+      // Wild flailing demo: rapid full-range swings to inspect CoM destabilization & recovery
+      arm = ARM.EXTEND;
+      const sign = Math.floor(this.wildSwingTicks / 6) % 2 === 0 ? 1 : -1;
+      pitch = sign * 0.95;
+      yaw = sign * 0.95;
+      this.wildSwingTicks -= 1;
     }
 
     return {
