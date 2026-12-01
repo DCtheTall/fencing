@@ -669,10 +669,10 @@ impl FencerState {
                 self.rear_foot_x = anchor_rear_x;
                 self.rear_foot_lift = 0.0;
                 let desired_hip_travel = params.lunge_reach * 0.78 * depth;
-                let max_root_from_rear = 0.72;
+                let max_root_from_rear = 0.76;
                 let max_root_x = anchor_rear_x + self.facing * max_root_from_rear;
-                // Keep hips slightly behind front ankle so the front shin stays strong under load
-                let front_cap_x = self.front_foot_x - self.facing * 0.14;
+                // Allow hips/CoM to drive close over the front foot on deep lunges for sharper front-knee bend
+                let front_cap_x = self.front_foot_x - self.facing * 0.06;
                 let unclamped_target_root = start_root_x + self.facing * desired_hip_travel;
                 let target_root = if self.facing > 0.0 {
                     clamp_piste_x(unclamped_target_root.min(max_root_x).min(front_cap_x))
@@ -687,10 +687,10 @@ impl FencerState {
                 let (sin_lift, _) = sin_cos_det(foot_progress * core::f64::consts::PI);
                 self.front_foot_lift = 0.08 * sin_lift.max(0.0);
 
-                // Deep lunges drop hips and lean CoM forward over the front leg
+                // Deep lunges sink pelvis into a deep front-loaded squat (0.84 m -> 0.46 m) with forward CoM lean
                 let d_smooth = smoothstep(depth);
-                self.hip_y = lerp(EN_GARDE_HIP_Y, 0.62, d_smooth);
-                self.torso_lean = lerp(0.08, 0.34, d_smooth);
+                self.hip_y = lerp(EN_GARDE_HIP_Y, 0.46, d_smooth);
+                self.torso_lean = lerp(0.08, 0.36, d_smooth);
                 self.torso_yaw = lerp(1.02, 1.10, d_smooth);
 
                 let still_holding = input.footwork == FootworkCmd::Lunge;
@@ -723,8 +723,8 @@ impl FencerState {
                 hold_time += dt;
                 self.root_vx = 0.0;
                 let d_smooth = smoothstep(depth);
-                self.hip_y = lerp(EN_GARDE_HIP_Y, 0.62, d_smooth);
-                self.torso_lean = lerp(0.08, 0.34, d_smooth);
+                self.hip_y = lerp(EN_GARDE_HIP_Y, 0.46, d_smooth);
+                self.torso_lean = lerp(0.08, 0.36, d_smooth);
                 self.front_foot_lift = 0.0;
                 self.rear_foot_lift = 0.0;
 
@@ -1190,14 +1190,14 @@ impl FencerState {
                 .cross(shoulder_dir)
                 .normalize_or(Vec3::new(0.0, 0.0, self.facing));
 
-        // Encloses & occludes the top half of the octagonal abdomen prism (widest radius ~0.119 m);
-        // chest max half-width (0.143 m) is ~20% wider than the widest point of the abdomen prism.
-        let waist_w = 0.122;
-        let waist_d = 0.122;
-        let chest_w = 0.143;
+        // Flush with the widest mid-ring (50% height, radius = 0.110 * 1.08 = 0.1188 m) of the
+        // octagonal abdomen prism so the bottom of the trapezoid looks continuous, flaring +20% to chest.
+        let waist_w = 0.1188;
+        let waist_d = 0.1188;
+        let chest_w = 0.1426;
         let chest_d = 0.105;
 
-        let abdomen_center = p.pelvis.lerp(p.chest, 0.46);
+        let abdomen_center = p.pelvis.lerp(p.chest, 0.50);
         let chest_center = p.chest;
 
         let ring = |center: Vec3, hw: f64, hd: f64| -> [Vec3; 4] {
