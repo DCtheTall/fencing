@@ -44,9 +44,12 @@ A deterministic, fixed-timestep (`60 Hz` outer ticks, `8` physics sub-steps = `4
 - [x] **Phase 5.1 — FIE 1-Minute Priority Tie-Breaker**
   - Sudden-death `1:00` overtime triggered on tied regulation expiry or tied `score_limit` double-touch.
   - Deterministic random coin flip assigns `P1` or `P2` priority; single touch wins immediately, double touch continues overtime, and priority holder wins if `1:00` expires tied.
+- [x] **Phase 5.2 — Headless 3D Replay-to-MP4 Pipeline (`sim-cli render`)**
+  - Pure-Rust `1280×720` 60 FPS software 3D renderer piped directly into `ffmpeg` (`libx264` `.mp4`) at ~480–500 render FPS with zero browser dependencies.
+- [x] **Phase 6 — `epee_v0` Sub-Agent FIE Épée Cup (`python/bots/epee_cup/`)**
+  - 4 isolated coach sub-agents (`AlphaBot`, `BetaBot`, `GammaBot`, `DeltaBot`) competing in a 4-fencer FIE Pool + 15-touch DE bracket with mid-pool & pre-final match-tape coaching breaks, MP4 archives, and postmortems.
 
 ### Upcoming
-- [ ] **Phase 6 — Sub-Agent Épée Bot Competition (`python/bots/epee_cup/`)**
 - [ ] **Phase 7 — Foil & Sabre Rulesets (Right-of-Way, Off-Target, Edge Cuts)**
 - [ ] **Phase 8 — WebGPU Visual Upgrade (3D Character Models, Piste Scene Props & Broadcast HUD)**
 
@@ -150,5 +153,37 @@ Each competitive bot tournament round is logged below with format, standings, no
 
 ---
 
-### Round 1 — Phase 6 Épée Cup *(Upcoming)*
-- *Reserved for isolated sub-agent Épée bot competition (`python/bots/epee_cup/`) with FIE Priority Minute enabled.*
+### Round 1 — `epee_v0` FIE Épée Cup (2026-12-01)
+- **Format:** 4 isolated pure-Python heuristic coach sub-agents (no RL; max 10 web searches + 200 sim bouts pre-tournament; mid-pool coaching break after Round 2 for all 4 coaches and pre-final coaching break for the 2 finalists with max 2 web searches + 50 sim bouts + `.replay.json` match-tape scouting, opponent source code off-limits). FIE 5-touch Pool (`3:00` + `1:00` Priority) → FIE Seeding (`V/M > Indicator > TS`) → 15-touch DE Semifinals & Final.
+- **Pool Stage Results (Rounds 1–3):**
+  - `P_R1_B1`: `AlphaBot` 3–5 **`BetaBot`** (`dbl=1`)
+  - `P_R1_B2`: **`GammaBot`** 5–2 `DeltaBot` (`dbl=2`)
+  - `P_R2_B1`: **`AlphaBot`** 5–1 `GammaBot` (`dbl=0`)
+  - `P_R2_B2`: `BetaBot` 4–5 **`DeltaBot`** (`dbl=3`)
+  - *Mid-Pool Coaching Break (4-way tie at 1–1)*
+  - `P_R3_B1`: `AlphaBot` 4–5 **`DeltaBot`** (`dbl=3`)
+  - `P_R3_B2`: `BetaBot` 3–5 **`GammaBot`** (`dbl=2`)
+- **Final FIE Pool Seeding (`V/M > Ind > TS`):**
+
+| Seed | Bot | V/M | Indicator | TS | TR |
+| :---: | :--- | :---: | :---: | :---: | :---: |
+| #1 | `GammaBot` | 2/3 (0.67) | +1 | 11 | 10 |
+| #2 | `DeltaBot` | 2/3 (0.67) | -1 | 12 | 13 |
+| #3 | `AlphaBot` | 1/3 (0.33) | +1 | 12 | 11 |
+| #4 | `BetaBot` | 1/3 (0.33) | -1 | 12 | 13 |
+
+- **Direct Elimination (15 Touches + FIE Priority):**
+  - **Semifinal 1 (`DE_SF1`):** **#1 `GammaBot`** 15–8 #4 `BetaBot` (`dbl=5`, `1954 ticks`)
+  - **Semifinal 2 (`DE_SF2`):** #2 `DeltaBot` 14–15 **#3 `AlphaBot`** (`dbl=10`, `2305 ticks`)
+  - *Pre-Final Coaching Break (`GammaBot` & `AlphaBot`)*
+  - **Championship Final (`DE_FINAL`):** **#1 `GammaBot`** 15–9 #3 `AlphaBot` (`dbl=6`, `4167 ticks`, `HASH VERIFIED`)
+- **Champion:** **`GammaBot`** (Coach Gamma) | **Runner-Up:** `AlphaBot` | **Semifinalists:** `DeltaBot`, `BetaBot`
+- **Coach Postmortems:**
+  - [Coach Gamma (`GammaBot` — Champion)](python/bots/epee_cup/postmortems/gamma_postmortem.md)
+  - [Coach Alpha (`AlphaBot` — Runner-Up)](python/bots/epee_cup/postmortems/alpha_postmortem.md)
+  - [Coach Delta (`DeltaBot` — Semifinalist)](python/bots/epee_cup/postmortems/delta_postmortem.md)
+  - [Coach Beta (`BetaBot` — Semifinalist)](python/bots/epee_cup/postmortems/beta_postmortem.md)
+- **Key Takeaways:**
+  - Mid-tournament tape scouting dramatically shifted outcomes: `DeltaBot` rose from #4 to #2 after fixing its high pitch and adding hand-before-foot pre-extension, while `GammaBot` flipped a `1–5` Pool R2 loss to `AlphaBot` into a `15–9` Championship Final victory by eliminating `Planting` freezes and adding an adaptive Deep `Sixte` Opposition Lunge.
+  - All 9 tournament `.replay.json` files and 1280×720 60 FPS `.mp4` videos were exported under `replays/epee_v0/` with `HASH VERIFIED` parity.
+  - Engine polish item flagged from `P_R1_B1` video inspection: clamp maximum single-segment elastic blade bend angle on high-impulse guard-block + body-deflect rebounds before `epee_v1`.

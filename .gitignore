@@ -15,6 +15,8 @@ __pycache__/
 .pytest_cache/
 
 # Replays & local artifacts
+replays/**/*.replay.json
+replays/**/*.mp4
 replays/*.replay.json
 replays/*.mp4
 .DS_Store
