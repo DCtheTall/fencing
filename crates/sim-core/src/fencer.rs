@@ -656,37 +656,42 @@ impl FencerState {
                 let max_dur = params.lunge_duration.max(MIN_LUNGE_HOLD_SECS + 0.06);
                 elapsed += dt;
                 let p = clamp(elapsed / max_dur, 0.0, 1.0);
-                // Cubic ease-out gives snappy burst on tap and full depth on long hold
+                // Cubic ease-out gives snappy burst on tap and deeper forward-CoM commitment on hold
                 let depth = 1.0 - (1.0 - p) * (1.0 - p) * (1.0 - p);
 
-                // Keep hip travel within anatomical rear-leg reach (~0.72 m horizontal at hip_y = 0.60 m)
-                let desired_hip_travel = params.lunge_reach * 0.55 * depth;
+                // Foot spread caps at a realistic athletic stride (~72% of lunge_reach);
+                // deeper holds drive CoM/hips further forward over the front foot rather than over-spreading legs.
+                let foot_progress = clamp(depth / 0.75, 0.0, 1.0);
+                let foot_spread = params.lunge_reach * 0.72 * smoothstep(foot_progress);
+                self.front_foot_x = clamp_piste_x(start_front_x + self.facing * foot_spread);
+
+                // Rear foot stays planted; CoM/hips surge progressively further forward over the front foot
+                self.rear_foot_x = anchor_rear_x;
+                self.rear_foot_lift = 0.0;
+                let desired_hip_travel = params.lunge_reach * 0.78 * depth;
                 let max_root_from_rear = 0.72;
                 let max_root_x = anchor_rear_x + self.facing * max_root_from_rear;
+                // Keep hips slightly behind front ankle so the front shin stays strong under load
+                let front_cap_x = self.front_foot_x - self.facing * 0.14;
                 let unclamped_target_root = start_root_x + self.facing * desired_hip_travel;
                 let target_root = if self.facing > 0.0 {
-                    clamp_piste_x(unclamped_target_root.min(max_root_x))
+                    clamp_piste_x(unclamped_target_root.min(max_root_x).min(front_cap_x))
                 } else {
-                    clamp_piste_x(unclamped_target_root.max(max_root_x))
+                    clamp_piste_x(unclamped_target_root.max(max_root_x).max(front_cap_x))
                 };
 
                 let prev_x = self.root_x;
                 self.root_x = target_root;
                 self.root_vx = (self.root_x - prev_x) / dt;
 
-                // Rear foot stays planted; front foot kicks out proportionally to lunge depth
-                self.rear_foot_x = anchor_rear_x;
-                self.rear_foot_lift = 0.0;
-                self.front_foot_x =
-                    clamp_piste_x(start_front_x + self.facing * params.lunge_reach * depth);
-                let (sin_lift, _) = sin_cos_det(p * core::f64::consts::PI);
-                self.front_foot_lift = 0.085 * sin_lift.max(0.0);
+                let (sin_lift, _) = sin_cos_det(foot_progress * core::f64::consts::PI);
+                self.front_foot_lift = 0.08 * sin_lift.max(0.0);
 
-                // Drop hips proportionally to lunge depth (shallow half-lunge vs deep full lunge)
+                // Deep lunges drop hips and lean CoM forward over the front leg
                 let d_smooth = smoothstep(depth);
-                self.hip_y = lerp(EN_GARDE_HIP_Y, 0.60, d_smooth);
-                self.torso_lean = lerp(0.08, 0.24, d_smooth);
-                self.torso_yaw = lerp(1.02, 1.12, d_smooth);
+                self.hip_y = lerp(EN_GARDE_HIP_Y, 0.62, d_smooth);
+                self.torso_lean = lerp(0.08, 0.34, d_smooth);
+                self.torso_yaw = lerp(1.02, 1.10, d_smooth);
 
                 let still_holding = input.footwork == FootworkCmd::Lunge;
                 let finished_drive =
@@ -718,12 +723,12 @@ impl FencerState {
                 hold_time += dt;
                 self.root_vx = 0.0;
                 let d_smooth = smoothstep(depth);
-                self.hip_y = lerp(EN_GARDE_HIP_Y, 0.60, d_smooth);
-                self.torso_lean = lerp(0.08, 0.24, d_smooth);
+                self.hip_y = lerp(EN_GARDE_HIP_Y, 0.62, d_smooth);
+                self.torso_lean = lerp(0.08, 0.34, d_smooth);
                 self.front_foot_lift = 0.0;
                 self.rear_foot_lift = 0.0;
 
-                // Shallow lunges bounce back faster; deep lunges commit longer before auto-recovery
+                // Shallow lunges bounce back faster; deep front-loaded lunges commit longer
                 let auto_hold = lerp(0.16, 0.42, depth);
                 let wants_recover =
                     matches!(input.footwork, FootworkCmd::Recover | FootworkCmd::Retreat)
@@ -735,8 +740,8 @@ impl FencerState {
                     } else {
                         clamp_piste_x(anchor_rear_x - self.facing * EN_GARDE_REAR_OFFSET)
                     };
-                    // Deeper lunges are slower to recover (0.55x for shallow tap -> 1.55x for max depth)
-                    let recover_dur = (params.recover_duration * lerp(0.55, 1.55, depth)).max(0.10);
+                    // Deeper forward-CoM lunges require heavier front-leg drive to recover (0.55x -> 1.65x)
+                    let recover_dur = (params.recover_duration * lerp(0.55, 1.65, depth)).max(0.10);
                     self.footwork = FootworkState::Recovering {
                         progress: 0.0,
                         duration: recover_dur,
@@ -771,18 +776,26 @@ impl FencerState {
             } => {
                 progress += dt / duration.max(0.10);
                 let p = clamp(progress, 0.0, 1.0);
-                let s = smoothstep(p);
+                // Deeper lunges have a heavier front-leg push-off (slower ease-in before front foot lifts)
+                let base_s = smoothstep(p);
+                let heavy_push_s = p * p * (2.0 - p);
+                let s = lerp(base_s, heavy_push_s, smoothstep(depth));
 
                 let prev_x = self.root_x;
                 self.root_x = lerp(start_root_x, target_root_x, s);
                 self.root_vx = (self.root_x - prev_x) / dt;
 
+                // Front foot stays planted longer pushing CoM backward on deep lunges before pulling back
+                let foot_pull_start = lerp(0.05, 0.32, depth);
+                let foot_p = clamp((p - foot_pull_start) / (1.0 - foot_pull_start), 0.0, 1.0);
+                let foot_s = smoothstep(foot_p);
+
                 let end_front = clamp_piste_x(target_root_x + self.facing * EN_GARDE_FRONT_OFFSET);
                 let end_rear = clamp_piste_x(target_root_x + self.facing * EN_GARDE_REAR_OFFSET);
-                self.front_foot_x = lerp(start_front_x, end_front, s);
+                self.front_foot_x = lerp(start_front_x, end_front, foot_s);
                 self.rear_foot_x = lerp(start_rear_x, end_rear, s);
 
-                let (sin_lift, _) = sin_cos_det(p * core::f64::consts::PI);
+                let (sin_lift, _) = sin_cos_det(foot_p * core::f64::consts::PI);
                 self.front_foot_lift = 0.05 * sin_lift.max(0.0);
                 self.rear_foot_lift = 0.0;
 
@@ -1120,10 +1133,9 @@ impl FencerState {
             });
         };
 
-        // Lower abdomen & pelvis (upper ribcage/chest above abdomen is the trapezoidal prism)
-        let abdomen = p.pelvis.lerp(p.chest, 0.38);
-        push(out, p.pelvis, abdomen, 0.095, body);
-        push(out, p.rear_hip, p.front_hip, 0.055, body);
+        // Full abdomen/pelvis octagonal prism (bottom half forms the pelvis/lower abdomen;
+        // top half is cleanly enclosed & occluded by the upper-chest trapezoidal prism).
+        push(out, p.pelvis, p.chest, 0.110, body);
         push(out, p.chest, p.neck, 0.048, body);
         push(out, p.neck, p.head_top, 0.095, body);
 
@@ -1178,13 +1190,14 @@ impl FencerState {
                 .cross(shoulder_dir)
                 .normalize_or(Vec3::new(0.0, 0.0, self.facing));
 
-        // Broad at shoulders/chest, tapering down to the abdomen/waist (upside-down trapezoid above abdomen)
-        let waist_w = 0.120;
-        let waist_d = 0.082;
-        let chest_w = 0.195;
-        let chest_d = 0.108;
+        // Encloses & occludes the top half of the octagonal abdomen prism (widest radius ~0.119 m);
+        // chest max half-width (0.143 m) is ~20% wider than the widest point of the abdomen prism.
+        let waist_w = 0.122;
+        let waist_d = 0.122;
+        let chest_w = 0.143;
+        let chest_d = 0.105;
 
-        let abdomen_center = p.pelvis.lerp(p.chest, 0.38);
+        let abdomen_center = p.pelvis.lerp(p.chest, 0.46);
         let chest_center = p.chest;
 
         let ring = |center: Vec3, hw: f64, hd: f64| -> [Vec3; 4] {

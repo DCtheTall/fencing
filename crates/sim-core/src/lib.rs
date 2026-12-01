@@ -313,11 +313,11 @@ mod tests {
         }
 
         assert!(
-            deep_max_reach > short_max_reach + 0.25,
+            deep_max_reach > short_max_reach + 0.08,
             "deep lunge reach ({deep_max_reach:.3} m) should exceed short tap ({short_max_reach:.3} m)"
         );
         assert!(
-            deep_min_hip < short_min_hip - 0.08,
+            deep_min_hip < short_min_hip - 0.05,
             "deep lunge hips ({deep_min_hip:.3} m) should drop lower than short tap ({short_min_hip:.3} m)"
         );
         assert!(
@@ -332,7 +332,7 @@ mod tests {
         let mut bones = Vec::new();
         m.write_bones(&mut bones);
         assert_eq!(core::mem::size_of::<BoneInstance>(), 32);
-        assert_eq!(bones.len(), 38); // 19 bones per fencer (includes lower abdomen & pelvis)
+        assert_eq!(bones.len(), 36); // 18 bones per fencer (bottom half of abdomen/pelvis + limbs)
         for b in &bones {
             assert!(b.radius > 0.0);
             for c in b.start.iter().chain(b.end.iter()) {
@@ -344,7 +344,7 @@ mod tests {
         m.write_torso_prisms(&mut torso);
         assert_eq!(core::mem::size_of::<PrismVertex>(), 16);
         assert_eq!(torso.len(), 16); // 8 vertices per fencer
-                                     // Verify upside-down trapezoid: shoulder ring (4..8) is wider than waist ring (0..4)
+                                     // Verify upside-down trapezoid: chest width is ~20% wider than abdomen prism
         let waist_span = (Vec3::new(
             torso[0].pos[0] as f64,
             torso[0].pos[1] as f64,
@@ -366,8 +366,8 @@ mod tests {
         ))
         .length();
         assert!(
-            chest_span > waist_span * 1.4,
-            "chest ({chest_span:.3} m) must be wider than waist ({waist_span:.3} m)"
+            chest_span > waist_span * 1.12 && chest_span < waist_span * 1.25,
+            "chest ({chest_span:.3} m) should be ~20% wider than waist ({waist_span:.3} m)"
         );
     }
 

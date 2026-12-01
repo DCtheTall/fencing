@@ -194,8 +194,8 @@ mod tests {
     #[test]
     fn wasm_match_zero_copy_buffer_is_populated() {
         let mut m = WasmMatch::new(42);
-        assert_eq!(m.bones_count(), 38);
-        assert_eq!(m.bones_f32_len(), 304);
+        assert_eq!(m.bones_count(), 36);
+        assert_eq!(m.bones_f32_len(), 288);
         assert!(!m.bones_ptr().is_null());
         assert_eq!(m.torso_count(), 2);
         assert_eq!(m.torso_verts_f32_len(), 64);
