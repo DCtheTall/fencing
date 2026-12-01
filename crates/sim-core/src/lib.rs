@@ -6,7 +6,7 @@ pub mod math;
 pub mod replay;
 pub mod sim;
 
-pub use fencer::{BoneInstance, FencerState, FootworkState, FormParams, SkeletonPose};
+pub use fencer::{BoneInstance, FencerState, FootworkState, FormParams, PrismVertex, SkeletonPose};
 pub use input::{ArmCmd, FootworkCmd, GuardLine, InputState};
 pub use math::{Fnv1a64, Quat, Vec3};
 pub use replay::{ReplayFrame, ReplayLog, SNAPSHOT_INTERVAL};
@@ -268,13 +268,43 @@ mod tests {
         let mut bones = Vec::new();
         m.write_bones(&mut bones);
         assert_eq!(core::mem::size_of::<BoneInstance>(), 32);
-        assert_eq!(bones.len(), 40); // 20 bones per fencer
+        assert_eq!(bones.len(), 34); // 17 cylindrical/octahedral bones per fencer
         for b in &bones {
             assert!(b.radius > 0.0);
             for c in b.start.iter().chain(b.end.iter()) {
                 assert!(c.is_finite());
             }
         }
+
+        let mut torso = Vec::new();
+        m.write_torso_prisms(&mut torso);
+        assert_eq!(core::mem::size_of::<PrismVertex>(), 16);
+        assert_eq!(torso.len(), 16); // 8 vertices per fencer
+                                     // Verify upside-down trapezoid: shoulder ring (4..8) is wider than waist ring (0..4)
+        let waist_span = (Vec3::new(
+            torso[0].pos[0] as f64,
+            torso[0].pos[1] as f64,
+            torso[0].pos[2] as f64,
+        ) - Vec3::new(
+            torso[1].pos[0] as f64,
+            torso[1].pos[1] as f64,
+            torso[1].pos[2] as f64,
+        ))
+        .length();
+        let chest_span = (Vec3::new(
+            torso[4].pos[0] as f64,
+            torso[4].pos[1] as f64,
+            torso[4].pos[2] as f64,
+        ) - Vec3::new(
+            torso[5].pos[0] as f64,
+            torso[5].pos[1] as f64,
+            torso[5].pos[2] as f64,
+        ))
+        .length();
+        assert!(
+            chest_span > waist_span * 1.4,
+            "chest ({chest_span:.3} m) must be wider than waist ({waist_span:.3} m)"
+        );
     }
 
     #[test]

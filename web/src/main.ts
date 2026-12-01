@@ -111,15 +111,20 @@ async function bootstrap(): Promise<void> {
     ui.updateHud(snap);
     camera.track(snap.p1X);
 
-    // Zero-copy Float32Array view directly into WASM linear memory
+    // Zero-copy Float32Array views directly into WASM linear memory
     const ptr = match.bones_ptr();
     const floatLen = match.bones_f32_len();
     const boneCount = match.bones_count();
     const boneView = new Float32Array(wasmExports.memory.buffer, ptr, floatLen);
 
+    const torsoPtr = match.torso_verts_ptr();
+    const torsoFloatLen = match.torso_verts_f32_len();
+    const torsoCount = match.torso_count();
+    const torsoView = new Float32Array(wasmExports.memory.buffer, torsoPtr, torsoFloatLen);
+
     const aspect = canvas.width / Math.max(1, canvas.height);
     const viewProj = camera.computeViewProj(aspect);
-    renderer.render(viewProj, boneView, boneCount);
+    renderer.render(viewProj, boneView, boneCount, torsoView, torsoCount);
 
     requestAnimationFrame(frame);
   };

@@ -2,7 +2,8 @@
 
 use serde::Serialize;
 use sim_core::{
-    ArmCmd, BoneInstance, FootworkCmd, FormParams, GuardLine, InputState, MatchState, Weapon,
+    ArmCmd, BoneInstance, FootworkCmd, FormParams, GuardLine, InputState, MatchState, PrismVertex,
+    Weapon,
 };
 use wasm_bindgen::prelude::*;
 
@@ -27,6 +28,7 @@ pub struct HudSnapshot {
 pub struct WasmMatch {
     state: MatchState,
     bones: Vec<BoneInstance>,
+    torso_verts: Vec<PrismVertex>,
 }
 
 #[wasm_bindgen]
@@ -35,13 +37,20 @@ impl WasmMatch {
     pub fn new(seed: u32) -> Self {
         let state = MatchState::new(Weapon::Epee, seed as u64);
         let mut bones = Vec::with_capacity(64);
+        let mut torso_verts = Vec::with_capacity(16);
         state.write_bones(&mut bones);
-        Self { state, bones }
+        state.write_torso_prisms(&mut torso_verts);
+        Self {
+            state,
+            bones,
+            torso_verts,
+        }
     }
 
     pub fn reset(&mut self, seed: u32) {
         self.state.reset(seed as u64);
         self.state.write_bones(&mut self.bones);
+        self.state.write_torso_prisms(&mut self.torso_verts);
     }
 
     /// Updates tunable footwork & form parameters live from the WebGPU Form Sandbox sliders.
@@ -117,6 +126,7 @@ impl WasmMatch {
         );
         self.state.step(i1, i2);
         self.state.write_bones(&mut self.bones);
+        self.state.write_torso_prisms(&mut self.torso_verts);
     }
 
     /// Raw pointer to the contiguous `BoneInstance` array in WASM linear memory (`8 * f32` per bone).
@@ -132,6 +142,21 @@ impl WasmMatch {
     /// Number of `f32` scalars in the `BoneInstance` buffer (`bones_count() * 8`).
     pub fn bones_f32_len(&self) -> usize {
         self.bones.len() * 8
+    }
+
+    /// Raw pointer to the contiguous `PrismVertex` torso array (`4 * f32` per vertex, 8 vertices per fencer).
+    pub fn torso_verts_ptr(&self) -> *const f32 {
+        self.torso_verts.as_ptr() as *const f32
+    }
+
+    /// Number of `f32` scalars in the torso prism buffer (`torso_verts.len() * 4`).
+    pub fn torso_verts_f32_len(&self) -> usize {
+        self.torso_verts.len() * 4
+    }
+
+    /// Number of torso prisms (`torso_verts.len() / 8`).
+    pub fn torso_count(&self) -> usize {
+        self.torso_verts.len() / 8
     }
 
     pub fn tick(&self) -> u32 {
@@ -169,9 +194,12 @@ mod tests {
     #[test]
     fn wasm_match_zero_copy_buffer_is_populated() {
         let mut m = WasmMatch::new(42);
-        assert_eq!(m.bones_count(), 40);
-        assert_eq!(m.bones_f32_len(), 320);
+        assert_eq!(m.bones_count(), 34);
+        assert_eq!(m.bones_f32_len(), 272);
         assert!(!m.bones_ptr().is_null());
+        assert_eq!(m.torso_count(), 2);
+        assert_eq!(m.torso_verts_f32_len(), 64);
+        assert!(!m.torso_verts_ptr().is_null());
 
         let h0 = m.state_hash_hex();
         m.step(1, 1, 0, 0.0, 0.0, 0, 0, 1, 0.0, 0.0);

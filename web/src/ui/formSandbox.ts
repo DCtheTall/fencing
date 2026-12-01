@@ -137,10 +137,10 @@ export class FormSandboxUI {
         <div class="section" style="margin-top:0;padding-top:0;border-top:none;margin-bottom:10px">
           <div class="section-title">Wireframe Geometry Proposal</div>
           <div class="btn-row" id="wire-btns">
-            <button data-wire="cylinder12" class="active">1. Cylinder 12</button>
-            <button data-wire="octaTaper">2. Octa Taper</button>
-            <button data-wire="hexPrism">3. Hex Prism</button>
-            <button data-wire="doubleRing">4. Double Ring</button>
+            <button data-wire="octaTaper" class="active">Octa Taper</button>
+            <button data-wire="cylinder12">Cylinder 12</button>
+            <button data-wire="hexPrism">Hex Prism</button>
+            <button data-wire="doubleRing">Double Ring</button>
           </div>
         </div>
         <div id="tuning-sliders" class="sliders"></div>

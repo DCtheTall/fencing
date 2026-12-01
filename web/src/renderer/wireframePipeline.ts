@@ -1,9 +1,13 @@
 import boneShaderCode from "./shaders/bone.wgsl?raw";
 import lineShaderCode from "./shaders/line.wgsl?raw";
+import prismShaderCode from "./shaders/prism.wgsl?raw";
 import { buildPisteLineVertices } from "./pisteGeometry";
 
 const MAX_BONES = 256;
 const BONE_BYTE_STRIDE = 32; // 8 * f32
+const MAX_PRISMS = 8;
+const PRISM_VERTS_PER_BODY = 8;
+const PRISM_VERT_STRIDE = 16; // 4 * f32 (pos: vec3, style: f32)
 
 export type WireframeStyle = "cylinder12" | "octaTaper" | "hexPrism" | "doubleRing";
 
@@ -121,16 +125,22 @@ export class WireframeRenderer {
   private boneStorageBuffer: GPUBuffer;
 
   private meshCache: Record<WireframeStyle, MeshGpuBuffers>;
-  private activeStyle: WireframeStyle = "cylinder12";
+  private activeStyle: WireframeStyle = "octaTaper";
 
   private pisteVertexBuffer: GPUBuffer;
   private pisteVertexCount: number;
+
+  private prismVertexBuffer: GPUBuffer;
+  private prismWireIndexBuffer: GPUBuffer;
+  private prismSolidIndexBuffer: GPUBuffer;
 
   private boneBindGroup: GPUBindGroup;
   private lineBindGroup: GPUBindGroup;
 
   private depthPrepassPipeline: GPURenderPipeline;
   private wireframePipeline: GPURenderPipeline;
+  private prismDepthPipeline: GPURenderPipeline;
+  private prismWirePipeline: GPURenderPipeline;
   private pistePipeline: GPURenderPipeline;
 
   public enableDepthPrepass = true;
@@ -226,8 +236,59 @@ export class WireframeRenderer {
       piste.data.byteLength,
     );
 
+    // Oriented trapezoidal torso prism buffers (up to MAX_PRISMS bodies, 8 vertices each)
+    this.prismVertexBuffer = device.createBuffer({
+      size: MAX_PRISMS * PRISM_VERTS_PER_BODY * PRISM_VERT_STRIDE,
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+    });
+    const prismWireIdx: number[] = [];
+    const prismSolidIdx: number[] = [];
+    for (let p = 0; p < MAX_PRISMS; p++) {
+      const b = p * 8;
+      // Waist ring, shoulder ring, and 4 angled corner struts (zero diagonals)
+      prismWireIdx.push(
+        b + 0, b + 1, b + 1, b + 2, b + 2, b + 3, b + 3, b + 0,
+        b + 4, b + 5, b + 5, b + 6, b + 6, b + 7, b + 7, b + 4,
+        b + 0, b + 4, b + 1, b + 5, b + 2, b + 6, b + 3, b + 7,
+      );
+      // 6 faces (12 triangles) for solid inner depth-prepass
+      prismSolidIdx.push(
+        b + 0, b + 2, b + 1, b + 0, b + 3, b + 2,
+        b + 4, b + 5, b + 6, b + 4, b + 6, b + 7,
+        b + 0, b + 1, b + 5, b + 0, b + 5, b + 4,
+        b + 1, b + 2, b + 6, b + 1, b + 6, b + 5,
+        b + 2, b + 3, b + 7, b + 2, b + 7, b + 6,
+        b + 3, b + 0, b + 4, b + 3, b + 4, b + 7,
+      );
+    }
+    const prismWireArr = new Uint16Array(prismWireIdx);
+    const prismSolidArr = new Uint16Array(prismSolidIdx);
+    this.prismWireIndexBuffer = device.createBuffer({
+      size: Math.ceil(prismWireArr.byteLength / 4) * 4,
+      usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(
+      this.prismWireIndexBuffer,
+      0,
+      prismWireArr.buffer as ArrayBuffer,
+      prismWireArr.byteOffset,
+      prismWireArr.byteLength,
+    );
+    this.prismSolidIndexBuffer = device.createBuffer({
+      size: Math.ceil(prismSolidArr.byteLength / 4) * 4,
+      usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(
+      this.prismSolidIndexBuffer,
+      0,
+      prismSolidArr.buffer as ArrayBuffer,
+      prismSolidArr.byteOffset,
+      prismSolidArr.byteLength,
+    );
+
     const boneModule = device.createShaderModule({ code: boneShaderCode });
     const lineModule = device.createShaderModule({ code: lineShaderCode });
+    const prismModule = device.createShaderModule({ code: prismShaderCode });
 
     const boneBindGroupLayout = device.createBindGroupLayout({
       entries: [
@@ -271,6 +332,36 @@ export class WireframeRenderer {
       layout: boneLayout,
       vertex: { module: boneModule, entryPoint: "vs_wire", buffers: [cylVertexLayout] },
       fragment: { module: boneModule, entryPoint: "fs_wire", targets: [{ format }] },
+      primitive: { topology: "line-list" },
+      depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "less-equal" },
+    });
+
+    const prismVertexLayout: GPUVertexBufferLayout = {
+      arrayStride: PRISM_VERT_STRIDE,
+      attributes: [
+        { shaderLocation: 0, offset: 0, format: "float32x3" },
+        { shaderLocation: 1, offset: 12, format: "float32" },
+      ],
+    };
+
+    this.prismDepthPipeline = device.createRenderPipeline({
+      layout: lineLayout,
+      vertex: { module: prismModule, entryPoint: "vs_depth", buffers: [prismVertexLayout] },
+      fragment: { module: prismModule, entryPoint: "fs_depth", targets: [{ format }] },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: {
+        format: "depth24plus",
+        depthWriteEnabled: true,
+        depthCompare: "less",
+        depthBias: 2,
+        depthBiasSlopeScale: 1.5,
+      },
+    });
+
+    this.prismWirePipeline = device.createRenderPipeline({
+      layout: lineLayout,
+      vertex: { module: prismModule, entryPoint: "vs_wire", buffers: [prismVertexLayout] },
+      fragment: { module: prismModule, entryPoint: "fs_wire", targets: [{ format }] },
       primitive: { topology: "line-list" },
       depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "less-equal" },
     });
@@ -336,8 +427,15 @@ export class WireframeRenderer {
     this.depthTexture = this.createDepthTexture(w, h);
   }
 
-  public render(viewProj: Float32Array, boneFloatView: Float32Array, boneCount: number): void {
+  public render(
+    viewProj: Float32Array,
+    boneFloatView: Float32Array,
+    boneCount: number,
+    torsoFloatView?: Float32Array,
+    torsoCount = 0,
+  ): void {
     const clampedBones = Math.min(boneCount, MAX_BONES);
+    const clampedPrisms = Math.min(torsoCount, MAX_PRISMS);
     this.device.queue.writeBuffer(this.cameraBuffer, 0, viewProj.buffer as ArrayBuffer, viewProj.byteOffset, 64);
     if (clampedBones > 0) {
       this.device.queue.writeBuffer(
@@ -346,6 +444,15 @@ export class WireframeRenderer {
         boneFloatView.buffer as ArrayBuffer,
         boneFloatView.byteOffset,
         clampedBones * BONE_BYTE_STRIDE,
+      );
+    }
+    if (clampedPrisms > 0 && torsoFloatView) {
+      this.device.queue.writeBuffer(
+        this.prismVertexBuffer,
+        0,
+        torsoFloatView.buffer as ArrayBuffer,
+        torsoFloatView.byteOffset,
+        clampedPrisms * PRISM_VERTS_PER_BODY * PRISM_VERT_STRIDE,
       );
     }
 
@@ -373,24 +480,42 @@ export class WireframeRenderer {
     pass.setVertexBuffer(0, this.pisteVertexBuffer);
     pass.draw(this.pisteVertexCount);
 
-    // 2. Active wireframe geometry
-    if (clampedBones > 0) {
-      const mesh = this.meshCache[this.activeStyle];
-
-      if (this.enableDepthPrepass) {
+    // 2. Depth prepass (both limbs & trapezoidal torso prisms first so all occlusions are exact)
+    if (this.enableDepthPrepass) {
+      if (clampedBones > 0) {
+        const mesh = this.meshCache[this.activeStyle];
         pass.setPipeline(this.depthPrepassPipeline);
         pass.setBindGroup(0, this.boneBindGroup);
         pass.setVertexBuffer(0, mesh.vertexBuffer);
         pass.setIndexBuffer(mesh.solidIndexBuffer, "uint16");
         pass.drawIndexed(mesh.solidIndexCount, clampedBones);
       }
+      if (clampedPrisms > 0) {
+        pass.setPipeline(this.prismDepthPipeline);
+        pass.setBindGroup(0, this.lineBindGroup);
+        pass.setVertexBuffer(0, this.prismVertexBuffer);
+        pass.setIndexBuffer(this.prismSolidIndexBuffer, "uint16");
+        pass.drawIndexed(clampedPrisms * 36);
+      }
+    }
 
-      // 3. Instanced wireframe bones (single drawIndexed call)
+    // 3. Instanced wireframe limbs & blade
+    if (clampedBones > 0) {
+      const mesh = this.meshCache[this.activeStyle];
       pass.setPipeline(this.wireframePipeline);
       pass.setBindGroup(0, this.boneBindGroup);
       pass.setVertexBuffer(0, mesh.vertexBuffer);
       pass.setIndexBuffer(mesh.wireIndexBuffer, "uint16");
       pass.drawIndexed(mesh.wireIndexCount, clampedBones);
+    }
+
+    // 4. Oriented upside-down trapezoidal torso prisms
+    if (clampedPrisms > 0) {
+      pass.setPipeline(this.prismWirePipeline);
+      pass.setBindGroup(0, this.lineBindGroup);
+      pass.setVertexBuffer(0, this.prismVertexBuffer);
+      pass.setIndexBuffer(this.prismWireIndexBuffer, "uint16");
+      pass.drawIndexed(clampedPrisms * 24);
     }
 
     pass.end();

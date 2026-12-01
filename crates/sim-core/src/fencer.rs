@@ -52,6 +52,17 @@ pub struct BoneInstance {
 
 const _: () = assert!(core::mem::size_of::<BoneInstance>() == 32);
 
+/// 16-byte aligned vertex for oriented wireframe prisms (e.g. upside-down trapezoidal torso).
+/// Each torso prism consists of 8 vertices: `0..4` = waist ring (CCW), `4..8` = shoulder ring (CCW).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct PrismVertex {
+    pub pos: [f32; 3],
+    pub style: f32,
+}
+
+const _: () = assert!(core::mem::size_of::<PrismVertex>() == 16);
+
 /// Tunable footwork & form parameters (editable live in the Phase 1 Form Sandbox).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FormParams {
@@ -1053,10 +1064,7 @@ impl FencerState {
             });
         };
 
-        // Torso, pelvis, shoulders, neck, mask
-        push(out, p.pelvis, p.chest, 0.115, body);
-        push(out, p.rear_hip, p.front_hip, 0.055, body);
-        push(out, p.off_shoulder, p.sword_shoulder, 0.055, body);
+        // Neck and mask (torso is rendered as an oriented upside-down trapezoidal prism via write_torso_prism)
         push(out, p.chest, p.neck, 0.048, body);
         push(out, p.neck, p.head_top, 0.095, body);
 
@@ -1092,6 +1100,54 @@ impl FencerState {
             let a = guard_end.lerp(p.blade_tip, t0);
             let b = guard_end.lerp(p.blade_tip, t1);
             push(out, a, b, r, blade);
+        }
+    }
+
+    /// Emits 8 vertices forming an anatomically oriented upside-down trapezoidal torso prism
+    /// (broad at the shoulders, tapering down to a narrower waist, flattened front-to-back).
+    /// Layout: `0..4` = waist ring (CCW), `4..8` = shoulder ring (CCW).
+    pub fn write_torso_prism(&self, team_index: u8, out: &mut Vec<PrismVertex>) {
+        let style = if team_index == 0 { 0.0_f32 } else { 10.0_f32 };
+        let p = &self.pose;
+
+        let spine_dir = (p.chest - p.pelvis).normalize_or(Vec3::Y);
+        let shoulder_dir =
+            (p.sword_shoulder - p.off_shoulder).normalize_or(Vec3::new(self.facing, 0.0, 0.0));
+        // Orthogonal chest front-back normal
+        let chest_normal =
+            spine_dir
+                .cross(shoulder_dir)
+                .normalize_or(Vec3::new(0.0, 0.0, self.facing));
+
+        // Broad at shoulders/chest, narrower at waist/pelvis (upside-down trapezoid)
+        let waist_w = 0.115;
+        let waist_d = 0.078;
+        let chest_w = 0.195;
+        let chest_d = 0.105;
+
+        let waist_center = p.pelvis;
+        let chest_center = p.chest;
+
+        let ring = |center: Vec3, hw: f64, hd: f64| -> [Vec3; 4] {
+            [
+                center + shoulder_dir.scale(hw) + chest_normal.scale(hd),
+                center - shoulder_dir.scale(hw) + chest_normal.scale(hd),
+                center - shoulder_dir.scale(hw) - chest_normal.scale(hd),
+                center + shoulder_dir.scale(hw) - chest_normal.scale(hd),
+            ]
+        };
+
+        for v in ring(waist_center, waist_w, waist_d) {
+            out.push(PrismVertex {
+                pos: v.to_f32_array(),
+                style,
+            });
+        }
+        for v in ring(chest_center, chest_w, chest_d) {
+            out.push(PrismVertex {
+                pos: v.to_f32_array(),
+                style,
+            });
         }
     }
 

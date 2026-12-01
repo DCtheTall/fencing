@@ -1,6 +1,6 @@
 //! Fixed-timestep deterministic match state (`60 Hz` outer ticks, `8` sub-steps = `480 Hz`).
 
-use crate::fencer::{BoneInstance, FencerState, FormParams, EN_GARDE_X};
+use crate::fencer::{BoneInstance, FencerState, FormParams, PrismVertex, EN_GARDE_X};
 use crate::input::InputState;
 use crate::math::{splitmix64, Fnv1a64};
 
@@ -80,6 +80,13 @@ impl MatchState {
         out.clear();
         self.fencers[0].write_bones(0, out);
         self.fencers[1].write_bones(1, out);
+    }
+
+    /// Writes oriented upside-down trapezoidal torso prism vertices for both fencers (`8` per fencer).
+    pub fn write_torso_prisms(&self, out: &mut Vec<PrismVertex>) {
+        out.clear();
+        self.fencers[0].write_torso_prism(0, out);
+        self.fencers[1].write_torso_prism(1, out);
     }
 
     /// Computes a canonical FNV-1a 64-bit hash over the complete simulation state.
