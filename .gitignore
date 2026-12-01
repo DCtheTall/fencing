@@ -16,4 +16,5 @@ __pycache__/
 
 # Replays & local artifacts
 replays/*.replay.json
+replays/*.mp4
 .DS_Store

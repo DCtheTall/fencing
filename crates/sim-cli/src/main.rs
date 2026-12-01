@@ -1,5 +1,7 @@
 //! Headless CLI for deterministic fencing matches, Rayon tournaments,
-//! bit-exact FNV-1a replay verification, and language-agnostic NDJSON stdio IPC matches.
+//! bit-exact FNV-1a replay verification, headless MP4 rendering, and NDJSON stdio IPC matches.
+
+mod video;
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -172,6 +174,55 @@ fn cmd_verify(replay_path: &str) -> Result<(), String> {
         computed
     );
     Ok(())
+}
+
+fn infer_names_from_path(replay_path: &str) -> (String, String) {
+    let stem = Path::new(replay_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .trim_end_matches(".replay.json")
+        .trim_end_matches(".json");
+    if let Some((left, rest)) = stem.split_once("_vs_") {
+        let right = rest.split("_s").next().unwrap_or(rest);
+        if !left.is_empty() && !right.is_empty() {
+            return (left.to_string(), right.to_string());
+        }
+    }
+    ("P1".to_string(), "P2".to_string())
+}
+
+fn cmd_render(
+    replay_path: &str,
+    out_path: &str,
+    p1_name: Option<&str>,
+    p2_name: Option<&str>,
+    fps: u32,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(replay_path).map_err(|e| format!("read error: {e}"))?;
+    let file: ReplayFileJson =
+        serde_json::from_str(&raw).map_err(|e| format!("invalid replay json: {e}"))?;
+    let (def_p1, def_p2) = infer_names_from_path(replay_path);
+    let opts = video::RenderOptions {
+        p1_name: p1_name.map(String::from).unwrap_or(def_p1),
+        p2_name: p2_name.map(String::from).unwrap_or(def_p2),
+        fps,
+    };
+    let frames: Vec<(InputState, InputState)> = file
+        .frames
+        .iter()
+        .map(|f| (unpack_input(f.p1), unpack_input(f.p2)))
+        .collect();
+    video::render_replay_to_mp4(
+        parse_weapon(&file.weapon),
+        file.seed,
+        file.score_limit,
+        file.bout_duration_secs,
+        &file.final_hash,
+        &frames,
+        out_path,
+        &opts,
+    )
 }
 
 #[derive(Serialize)]
@@ -595,7 +646,7 @@ fn get_arg(args: &[String], flag: &str) -> Option<String> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: sim-cli <match|verify|tournament|bot-stdio|ipc-match> [options]");
+        eprintln!("Usage: sim-cli <match|verify|render|tournament|bot-stdio|ipc-match> [options]");
         std::process::exit(1);
     }
 
@@ -636,6 +687,21 @@ fn main() {
             let path =
                 get_arg(&args, "--replay").ok_or_else(|| "--replay <path> is required".to_string());
             path.and_then(|p| cmd_verify(&p))
+        }
+        "render" => {
+            let replay =
+                get_arg(&args, "--replay").ok_or_else(|| "--replay <path> is required".to_string());
+            let out =
+                get_arg(&args, "--out").ok_or_else(|| "--out <path.mp4> is required".to_string());
+            let p1_name = get_arg(&args, "--p1-name");
+            let p2_name = get_arg(&args, "--p2-name");
+            let fps: u32 = get_arg(&args, "--fps")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(60)
+                .clamp(15, 120);
+            replay.and_then(|r| {
+                out.and_then(|o| cmd_render(&r, &o, p1_name.as_deref(), p2_name.as_deref(), fps))
+            })
         }
         "tournament" => {
             let bots_str =

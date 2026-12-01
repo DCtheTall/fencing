@@ -65,6 +65,11 @@ cargo build --release -p sim-cli
 # Bit-exact replay verification
 ./target/release/sim-cli verify --replay replays/aggressive_vs_reactive_s1000.replay.json
 
+# Headless 3D replay -> 1280x720 60fps H.264 MP4 (requires ffmpeg, no browser)
+./target/release/sim-cli render \
+  --replay replays/aggressive_vs_reactive_s1000.replay.json \
+  --out replays/aggressive_vs_reactive_s1000.mp4
+
 # NDJSON stdio IPC match
 ./target/release/sim-cli ipc-match \
   --p1-cmd "./target/release/sim-cli bot-stdio --bot reactive" \
