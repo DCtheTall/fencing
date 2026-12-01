@@ -34,10 +34,10 @@ async function bootstrap(): Promise<void> {
 
   const applyTuning = (t: FormTuning) => {
     match.set_form_params(
-      t.advanceSpeed,
-      t.retreatSpeed,
-      t.footworkAccel,
-      t.directionChangeAccel,
+      t.minStepSize,
+      t.maxStepSize,
+      t.maxStepHold,
+      t.directionChangeDelay,
       t.lungeReach,
       t.lungeDuration,
       t.recoverDuration,
@@ -53,6 +53,7 @@ async function bootstrap(): Promise<void> {
 
   const ui = new FormSandboxUI(hudRoot, {
     onCameraChange: (mode) => camera.setMode(mode),
+    onWireframeStyleChange: (style) => renderer.setWireframeStyle(style),
     onSpeedChange: (speed) => {
       playbackSpeed = speed;
     },

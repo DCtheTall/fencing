@@ -1,4 +1,5 @@
 import type { CameraMode } from "../renderer/camera";
+import type { WireframeStyle } from "../renderer/wireframePipeline";
 import { ARM, FOOTWORK, GUARD_LINE } from "../input/controller";
 
 export interface HudSnapshot {
@@ -16,10 +17,10 @@ export interface HudSnapshot {
 }
 
 export interface FormTuning {
-  advanceSpeed: number;
-  retreatSpeed: number;
-  footworkAccel: number;
-  directionChangeAccel: number;
+  minStepSize: number;
+  maxStepSize: number;
+  maxStepHold: number;
+  directionChangeDelay: number;
   lungeReach: number;
   lungeDuration: number;
   recoverDuration: number;
@@ -28,10 +29,10 @@ export interface FormTuning {
 }
 
 export const DEFAULT_FORM_TUNING: FormTuning = {
-  advanceSpeed: 2.35,
-  retreatSpeed: 2.15,
-  footworkAccel: 18.0,
-  directionChangeAccel: 30.0,
+  minStepSize: 0.18,
+  maxStepSize: 0.64,
+  maxStepHold: 0.26,
+  directionChangeDelay: 0.065,
   lungeReach: 0.78,
   lungeDuration: 0.28,
   recoverDuration: 0.26,
@@ -41,6 +42,7 @@ export const DEFAULT_FORM_TUNING: FormTuning = {
 
 export interface SandboxCallbacks {
   onCameraChange: (mode: CameraMode) => void;
+  onWireframeStyleChange: (style: WireframeStyle) => void;
   onSpeedChange: (speed: number) => void;
   onTogglePause: () => boolean;
   onStepOneTick: () => void;
@@ -126,11 +128,20 @@ export class FormSandboxUI {
 
       <div class="panel panel-right">
         <div class="panel-header">
-          <h2>Live Form Tuning</h2>
+          <h2>Wireframe &amp; Form Tuning</h2>
           <label class="toggle-inline">
             <input type="checkbox" id="chk-depth" checked />
             Occlusion
           </label>
+        </div>
+        <div class="section" style="margin-top:0;padding-top:0;border-top:none;margin-bottom:10px">
+          <div class="section-title">Wireframe Geometry Proposal</div>
+          <div class="btn-row" id="wire-btns">
+            <button data-wire="cylinder12" class="active">1. Cylinder 12</button>
+            <button data-wire="octaTaper">2. Octa Taper</button>
+            <button data-wire="hexPrism">3. Hex Prism</button>
+            <button data-wire="doubleRing">4. Double Ring</button>
+          </div>
         </div>
         <div id="tuning-sliders" class="sliders"></div>
       </div>
@@ -172,6 +183,7 @@ export class FormSandboxUI {
     };
 
     wireGroup("#cam-btns", (b) => cb.onCameraChange(b.dataset.cam as CameraMode));
+    wireGroup("#wire-btns", (b) => cb.onWireframeStyleChange(b.dataset.wire as WireframeStyle));
     wireGroup("#speed-btns", (b) => cb.onSpeedChange(Number(b.dataset.speed)));
     wireGroup("#line-btns", (b) => cb.onSetLine(Number(b.dataset.line)));
     wireGroup("#arm-btns", (b) => {
@@ -196,9 +208,10 @@ export class FormSandboxUI {
     chkDepth.addEventListener("change", () => cb.onDepthPrepassToggle(chkDepth.checked));
 
     const sliderDefs: Array<{ key: keyof FormTuning; label: string; min: number; max: number; step: number; unit: string }> = [
-      { key: "advanceSpeed", label: "Advance Speed", min: 1.0, max: 4.0, step: 0.05, unit: "m/s" },
-      { key: "retreatSpeed", label: "Retreat Speed", min: 1.0, max: 4.0, step: 0.05, unit: "m/s" },
-      { key: "directionChangeAccel", label: "Direction Reverse Accel", min: 10.0, max: 55.0, step: 1.0, unit: "m/s²" },
+      { key: "minStepSize", label: "Short Tap Step", min: 0.08, max: 0.35, step: 0.01, unit: "m" },
+      { key: "maxStepSize", label: "Long Hold Sweep", min: 0.30, max: 0.85, step: 0.02, unit: "m" },
+      { key: "maxStepHold", label: "Max Hold Time", min: 0.14, max: 0.50, step: 0.01, unit: "s" },
+      { key: "directionChangeDelay", label: "Dir Plant Delay", min: 0.0, max: 0.20, step: 0.005, unit: "s" },
       { key: "lungeReach", label: "Lunge Reach", min: 0.4, max: 1.2, step: 0.02, unit: "m" },
       { key: "lungeDuration", label: "Lunge Duration", min: 0.16, max: 0.50, step: 0.01, unit: "s" },
       { key: "recoverDuration", label: "Recover Duration", min: 0.16, max: 0.50, step: 0.01, unit: "s" },
@@ -209,9 +222,10 @@ export class FormSandboxUI {
     for (const def of sliderDefs) {
       const row = document.createElement("label");
       row.className = "slider-row";
+      const decimals = def.step < 0.01 ? 3 : 2;
       const valSpan = document.createElement("span");
       valSpan.className = "slider-val";
-      valSpan.textContent = `${this.tuning[def.key].toFixed(2)} ${def.unit}`;
+      valSpan.textContent = `${this.tuning[def.key].toFixed(decimals)} ${def.unit}`;
 
       const input = document.createElement("input");
       input.type = "range";
@@ -221,7 +235,7 @@ export class FormSandboxUI {
       input.value = String(this.tuning[def.key]);
       input.addEventListener("input", () => {
         this.tuning[def.key] = Number(input.value);
-        valSpan.textContent = `${this.tuning[def.key].toFixed(2)} ${def.unit}`;
+        valSpan.textContent = `${this.tuning[def.key].toFixed(decimals)} ${def.unit}`;
         cb.onTuningChange({ ...this.tuning });
       });
 

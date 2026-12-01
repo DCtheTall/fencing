@@ -1,4 +1,4 @@
-//! Articulated 3D fencer skeleton, fencing forms, footwork state machine,
+//! Articulated 3D fencer skeleton, fencing forms, variable-stride footwork state machine,
 //! analytic 2-bone IK, and zero-copy `BoneInstance` export.
 
 use crate::input::{ArmCmd, FootworkCmd, GuardLine, InputState};
@@ -29,6 +29,11 @@ pub const EN_GARDE_FRONT_OFFSET: f64 = 0.34;
 pub const EN_GARDE_REAR_OFFSET: f64 = -0.32;
 pub const EN_GARDE_STANCE_WIDTH: f64 = EN_GARDE_FRONT_OFFSET - EN_GARDE_REAR_OFFSET;
 
+/// Minimum tap duration (seconds) so quick taps produce a crisp, fast step.
+const MIN_STEP_HOLD_SECS: f64 = 0.055;
+/// Window (seconds) after completing a step where reversing direction triggers a plant delay.
+const REVERSAL_MEMORY_SECS: f64 = 0.22;
+
 /// 32-byte aligned instanced bone record shared zero-copy with WebGPU WGSL.
 ///
 /// `style` encodes `(team_offset + part_style)`:
@@ -50,10 +55,14 @@ const _: () = assert!(core::mem::size_of::<BoneInstance>() == 32);
 /// Tunable footwork & form parameters (editable live in the Phase 1 Form Sandbox).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FormParams {
-    pub advance_speed: f64,
-    pub retreat_speed: f64,
-    pub footwork_accel: f64,
-    pub direction_change_accel: f64,
+    /// Step distance (m) for a quick short tap.
+    pub min_step_size: f64,
+    /// Step distance (m) for a full long-press sweeping step.
+    pub max_step_size: f64,
+    /// Key-hold duration (s) required to sweep from `min_step_size` to `max_step_size`.
+    pub max_step_hold: f64,
+    /// Plant-and-push delay (s) when reversing Advance <-> Retreat direction.
+    pub direction_change_delay: f64,
     pub lunge_reach: f64,
     pub lunge_duration: f64,
     pub recover_duration: f64,
@@ -64,10 +73,10 @@ pub struct FormParams {
 impl Default for FormParams {
     fn default() -> Self {
         Self {
-            advance_speed: 2.35,
-            retreat_speed: 2.15,
-            footwork_accel: 18.0,
-            direction_change_accel: 30.0,
+            min_step_size: 0.18,
+            max_step_size: 0.64,
+            max_step_hold: 0.26,
+            direction_change_delay: 0.065,
             lunge_reach: 0.78,
             lunge_duration: 0.28,
             recover_duration: 0.26,
@@ -79,10 +88,10 @@ impl Default for FormParams {
 
 impl FormParams {
     pub fn hash_into(&self, h: &mut Fnv1a64) {
-        h.write_f64(self.advance_speed);
-        h.write_f64(self.retreat_speed);
-        h.write_f64(self.footwork_accel);
-        h.write_f64(self.direction_change_accel);
+        h.write_f64(self.min_step_size);
+        h.write_f64(self.max_step_size);
+        h.write_f64(self.max_step_hold);
+        h.write_f64(self.direction_change_delay);
         h.write_f64(self.lunge_reach);
         h.write_f64(self.lunge_duration);
         h.write_f64(self.recover_duration);
@@ -95,6 +104,29 @@ impl FormParams {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FootworkState {
     EnGarde,
+    /// Lead foot reaching outward; holding key longer extends into a larger sweeping step.
+    StepReach {
+        dir: f64,
+        elapsed: f64,
+        start_root_x: f64,
+        start_front_x: f64,
+        start_rear_x: f64,
+    },
+    /// Trailing foot snapping in to restore en-garde stance width.
+    StepClose {
+        dir: f64,
+        progress: f64,
+        duration: f64,
+        start_root_x: f64,
+        target_root_x: f64,
+        start_front_x: f64,
+        start_rear_x: f64,
+    },
+    /// Weight-transfer plant when reversing Advance <-> Retreat direction.
+    Planting {
+        remaining: f64,
+        next_dir: f64,
+    },
     LungeDrive {
         progress: f64,
         anchor_rear_x: f64,
@@ -122,6 +154,21 @@ impl FootworkState {
     pub fn label(self) -> &'static str {
         match self {
             Self::EnGarde => "En Garde",
+            Self::StepReach { dir, .. } => {
+                if dir > 0.0 {
+                    "Advance (Reach)"
+                } else {
+                    "Retreat (Reach)"
+                }
+            }
+            Self::StepClose { dir, .. } => {
+                if dir > 0.0 {
+                    "Advance (Close)"
+                } else {
+                    "Retreat (Close)"
+                }
+            }
+            Self::Planting { .. } => "Direction Plant",
             Self::LungeDrive { .. } => "Lunge",
             Self::LungeHold { .. } => "Lunge (Hold)",
             Self::Recovering { .. } => "Recover",
@@ -132,10 +179,13 @@ impl FootworkState {
     pub fn code(self) -> u8 {
         match self {
             Self::EnGarde => 0,
-            Self::LungeDrive { .. } => 1,
-            Self::LungeHold { .. } => 2,
-            Self::Recovering { .. } => 3,
-            Self::Fleche { .. } => 4,
+            Self::StepReach { .. } => 1,
+            Self::StepClose { .. } => 2,
+            Self::Planting { .. } => 3,
+            Self::LungeDrive { .. } => 4,
+            Self::LungeHold { .. } => 5,
+            Self::Recovering { .. } => 6,
+            Self::Fleche { .. } => 7,
         }
     }
 
@@ -143,6 +193,43 @@ impl FootworkState {
         h.write_u8(self.code());
         match self {
             Self::EnGarde => {}
+            Self::StepReach {
+                dir,
+                elapsed,
+                start_root_x,
+                start_front_x,
+                start_rear_x,
+            } => {
+                h.write_f64(dir);
+                h.write_f64(elapsed);
+                h.write_f64(start_root_x);
+                h.write_f64(start_front_x);
+                h.write_f64(start_rear_x);
+            }
+            Self::StepClose {
+                dir,
+                progress,
+                duration,
+                start_root_x,
+                target_root_x,
+                start_front_x,
+                start_rear_x,
+            } => {
+                h.write_f64(dir);
+                h.write_f64(progress);
+                h.write_f64(duration);
+                h.write_f64(start_root_x);
+                h.write_f64(target_root_x);
+                h.write_f64(start_front_x);
+                h.write_f64(start_rear_x);
+            }
+            Self::Planting {
+                remaining,
+                next_dir,
+            } => {
+                h.write_f64(remaining);
+                h.write_f64(next_dir);
+            }
             Self::LungeDrive {
                 progress,
                 anchor_rear_x,
@@ -224,7 +311,7 @@ pub struct FencerState {
     pub hip_y: f64,
     /// Torso forward pitch lean (radians, positive leans toward opponent).
     pub torso_lean: f64,
-    /// Torso yaw angle from facing direction (radians, ~1.05 rad = 60 deg sideways en garde).
+    /// Torso yaw angle from facing direction (radians, ~1.02 rad = 58 deg sideways en garde).
     pub torso_yaw: f64,
 
     /// World X positions of front and rear ankles.
@@ -233,17 +320,18 @@ pub struct FencerState {
     /// Vertical lift of each foot during stepping/lunging (meters).
     pub front_foot_lift: f64,
     pub rear_foot_lift: f64,
-    /// Continuous stepping cycle phase in `[0, 1)`.
-    pub step_phase: f64,
-    /// Direction of the current step cycle (`+1.0` advance, `-1.0` retreat, `0.0` settled).
-    pub step_dir: f64,
+
+    /// Last completed step direction (`+1.0` advance, `-1.0` retreat, `0.0` none).
+    pub last_step_dir: f64,
+    /// Remaining time window (s) where an opposite-direction step triggers a plant delay.
+    pub reversal_window: f64,
 
     /// Current footwork state machine.
     pub footwork: FootworkState,
     /// Cooldown before another lunge/fleche can start (seconds).
     pub action_cooldown: f64,
 
-    /// Sword-arm extension ratio in `[0.0, 1.0]`.
+    /// Sword-arm extension ratio in `[0.0, 1.0]` (`0.0` = full torso retraction, `1.0` = straight arm).
     pub arm_extension: f64,
     /// Active guard line.
     pub guard_line: GuardLine,
@@ -273,11 +361,11 @@ impl FencerState {
             rear_foot_x: start_x + facing * EN_GARDE_REAR_OFFSET,
             front_foot_lift: 0.0,
             rear_foot_lift: 0.0,
-            step_phase: 0.0,
-            step_dir: 0.0,
+            last_step_dir: 0.0,
+            reversal_window: 0.0,
             footwork: FootworkState::EnGarde,
             action_cooldown: 0.0,
-            arm_extension: 0.38,
+            arm_extension: 0.42,
             guard_line: GuardLine::Sixte,
             line_y,
             line_lat,
@@ -292,12 +380,237 @@ impl FencerState {
     /// Steps fencer kinematics by `dt` (seconds, called at 480 Hz sub-step).
     pub fn step(&mut self, input: InputState, params: &FormParams, dt: f64) {
         self.action_cooldown = (self.action_cooldown - dt).max(0.0);
+        self.reversal_window = (self.reversal_window - dt).max(0.0);
+        if self.reversal_window <= 0.0 {
+            self.last_step_dir = 0.0;
+        }
         self.guard_line = input.line;
 
         // 1. Update footwork state machine
         match self.footwork {
             FootworkState::EnGarde => {
                 self.step_en_garde(input.footwork, params, dt);
+            }
+            FootworkState::Planting {
+                mut remaining,
+                next_dir,
+            } => {
+                if self.try_start_explosive(input.footwork) {
+                    // Immediate lunge/flèche burst out of a plant
+                } else {
+                    remaining -= dt;
+                    self.root_vx *= clamp(1.0 - 24.0 * dt, 0.0, 1.0);
+                    let settle_alpha = clamp(24.0 * dt, 0.0, 1.0);
+                    self.front_foot_lift += (0.0 - self.front_foot_lift) * settle_alpha;
+                    self.rear_foot_lift += (0.0 - self.rear_foot_lift) * settle_alpha;
+                    // Athletic weight-load knee dip during the direction-change plant
+                    self.hip_y += ((EN_GARDE_HIP_Y - 0.03) - self.hip_y) * settle_alpha;
+                    self.torso_lean += (0.08 - self.torso_lean) * settle_alpha;
+
+                    if remaining <= 0.0 {
+                        self.last_step_dir = 0.0;
+                        self.reversal_window = 0.0;
+                        self.footwork = FootworkState::StepReach {
+                            dir: next_dir,
+                            elapsed: 0.0,
+                            start_root_x: self.root_x,
+                            start_front_x: self.front_foot_x,
+                            start_rear_x: self.rear_foot_x,
+                        };
+                    } else {
+                        self.footwork = FootworkState::Planting {
+                            remaining,
+                            next_dir,
+                        };
+                    }
+                }
+            }
+            FootworkState::StepReach {
+                dir,
+                mut elapsed,
+                start_root_x,
+                start_front_x,
+                start_rear_x,
+            } => {
+                if self.try_start_explosive(input.footwork) {
+                    // Cancel step cleanly into Lunge / Flèche
+                } else {
+                    let cmd_dir = step_cmd_dir(input.footwork);
+                    // Immediate check-step reversal if opposite direction is pressed
+                    if cmd_dir != 0.0 && (cmd_dir - dir).abs() > 0.5 {
+                        if params.direction_change_delay > 1e-4 {
+                            self.footwork = FootworkState::Planting {
+                                remaining: params.direction_change_delay,
+                                next_dir: cmd_dir,
+                            };
+                        } else {
+                            self.footwork = FootworkState::StepReach {
+                                dir: cmd_dir,
+                                elapsed: 0.0,
+                                start_root_x: self.root_x,
+                                start_front_x: self.front_foot_x,
+                                start_rear_x: self.rear_foot_x,
+                            };
+                        }
+                    } else {
+                        elapsed += dt;
+                        let dir_scale = if dir > 0.0 { 1.0 } else { 0.92 };
+                        let min_d = params.min_step_size * dir_scale;
+                        let max_d = params.max_step_size.max(params.min_step_size) * dir_scale;
+                        let max_hold = params.max_step_hold.max(MIN_STEP_HOLD_SECS + 0.04);
+
+                        let hold_t = clamp(
+                            (elapsed - MIN_STEP_HOLD_SECS) / (max_hold - MIN_STEP_HOLD_SECS),
+                            0.0,
+                            1.0,
+                        );
+                        let reach_dist = if elapsed <= MIN_STEP_HOLD_SECS {
+                            let tap_t = clamp(elapsed / MIN_STEP_HOLD_SECS, 0.0, 1.0);
+                            min_d * smoothstep(tap_t)
+                        } else {
+                            // Smoothly sweep outward while the key remains held
+                            lerp(min_d, max_d, smoothstep(hold_t))
+                        };
+
+                        let prev_x = self.root_x;
+                        let hip_shift = reach_dist * 0.50;
+                        self.root_x = clamp_piste_x(start_root_x + self.facing * dir * hip_shift);
+                        self.root_vx = (self.root_x - prev_x) / dt;
+
+                        let lift_p = clamp(elapsed / max_hold, 0.0, 1.0);
+                        let (sin_lift, _) = sin_cos_det(lift_p * core::f64::consts::PI);
+                        let lift_h = 0.052 * sin_lift.max(0.0);
+
+                        if dir > 0.0 {
+                            self.front_foot_x =
+                                clamp_piste_x(start_front_x + self.facing * reach_dist);
+                            self.rear_foot_x = start_rear_x;
+                            self.front_foot_lift = lift_h;
+                            self.rear_foot_lift = 0.0;
+                        } else {
+                            self.rear_foot_x =
+                                clamp_piste_x(start_rear_x - self.facing * reach_dist);
+                            self.front_foot_x = start_front_x;
+                            self.rear_foot_lift = lift_h;
+                            self.front_foot_lift = 0.0;
+                        }
+
+                        // Hips drop slightly deeper during long sweeping steps to keep leg reach authentic
+                        let target_hip_y = lerp(EN_GARDE_HIP_Y - 0.015, 0.72, hold_t);
+                        let target_lean = 0.08 + dir * lerp(0.03, 0.09, hold_t);
+                        let body_alpha = clamp(20.0 * dt, 0.0, 1.0);
+                        self.hip_y += (target_hip_y - self.hip_y) * body_alpha;
+                        self.torso_lean += (target_lean - self.torso_lean) * body_alpha;
+                        self.torso_yaw += (1.02 - self.torso_yaw) * body_alpha;
+
+                        let still_holding = (cmd_dir - dir).abs() < 0.5 && cmd_dir != 0.0;
+                        let finished_reach = (elapsed >= MIN_STEP_HOLD_SECS && !still_holding)
+                            || elapsed >= max_hold;
+
+                        if finished_reach {
+                            let target_root =
+                                clamp_piste_x(start_root_x + self.facing * dir * reach_dist);
+                            let close_dur = lerp(0.08, 0.16, hold_t);
+                            self.footwork = FootworkState::StepClose {
+                                dir,
+                                progress: 0.0,
+                                duration: close_dur,
+                                start_root_x: self.root_x,
+                                target_root_x: target_root,
+                                start_front_x: self.front_foot_x,
+                                start_rear_x: self.rear_foot_x,
+                            };
+                        } else {
+                            self.footwork = FootworkState::StepReach {
+                                dir,
+                                elapsed,
+                                start_root_x,
+                                start_front_x,
+                                start_rear_x,
+                            };
+                        }
+                    }
+                }
+            }
+            FootworkState::StepClose {
+                dir,
+                mut progress,
+                duration,
+                start_root_x,
+                target_root_x,
+                start_front_x,
+                start_rear_x,
+            } => {
+                if self.try_start_explosive(input.footwork) {
+                    // Cancel close cleanly into Lunge / Flèche
+                } else {
+                    let cmd_dir = step_cmd_dir(input.footwork);
+                    if cmd_dir != 0.0 && (cmd_dir - dir).abs() > 0.5 {
+                        if params.direction_change_delay > 1e-4 {
+                            self.footwork = FootworkState::Planting {
+                                remaining: params.direction_change_delay,
+                                next_dir: cmd_dir,
+                            };
+                        } else {
+                            self.footwork = FootworkState::StepReach {
+                                dir: cmd_dir,
+                                elapsed: 0.0,
+                                start_root_x: self.root_x,
+                                start_front_x: self.front_foot_x,
+                                start_rear_x: self.rear_foot_x,
+                            };
+                        }
+                    } else {
+                        progress += dt / duration.max(0.05);
+                        let p = clamp(progress, 0.0, 1.0);
+                        let s = smoothstep(p);
+
+                        let prev_x = self.root_x;
+                        self.root_x = lerp(start_root_x, target_root_x, s);
+                        self.root_vx = (self.root_x - prev_x) / dt;
+
+                        let end_front =
+                            clamp_piste_x(target_root_x + self.facing * EN_GARDE_FRONT_OFFSET);
+                        let end_rear =
+                            clamp_piste_x(target_root_x + self.facing * EN_GARDE_REAR_OFFSET);
+                        self.front_foot_x = lerp(start_front_x, end_front, s);
+                        self.rear_foot_x = lerp(start_rear_x, end_rear, s);
+
+                        let (sin_lift, _) = sin_cos_det(p * core::f64::consts::PI);
+                        let trail_lift = 0.038 * sin_lift.max(0.0);
+                        if dir > 0.0 {
+                            self.front_foot_lift = 0.0;
+                            self.rear_foot_lift = trail_lift;
+                        } else {
+                            self.front_foot_lift = trail_lift;
+                            self.rear_foot_lift = 0.0;
+                        }
+
+                        let body_alpha = clamp(18.0 * dt, 0.0, 1.0);
+                        self.hip_y += (EN_GARDE_HIP_Y - self.hip_y) * body_alpha;
+                        self.torso_lean += (0.08 - self.torso_lean) * body_alpha;
+                        self.torso_yaw += (1.02 - self.torso_yaw) * body_alpha;
+
+                        if progress >= 1.0 {
+                            self.front_foot_lift = 0.0;
+                            self.rear_foot_lift = 0.0;
+                            self.root_vx = 0.0;
+                            self.last_step_dir = dir;
+                            self.reversal_window = REVERSAL_MEMORY_SECS;
+                            self.footwork = FootworkState::EnGarde;
+                        } else {
+                            self.footwork = FootworkState::StepClose {
+                                dir,
+                                progress,
+                                duration,
+                                start_root_x,
+                                target_root_x,
+                                start_front_x,
+                                start_rear_x,
+                            };
+                        }
+                    }
+                }
             }
             FootworkState::LungeDrive {
                 mut progress,
@@ -370,7 +683,6 @@ impl FencerState {
                         || hold_time >= 0.42;
 
                 if wants_recover {
-                    // Recover back toward rear anchor (or advance-recover if Advance held)
                     let target_root = if input.footwork == FootworkCmd::Advance {
                         clamp_piste_x(self.root_x + self.facing * 0.16)
                     } else {
@@ -423,8 +735,6 @@ impl FencerState {
                     self.footwork = FootworkState::EnGarde;
                     self.root_vx = 0.0;
                     self.front_foot_lift = 0.0;
-                    self.step_phase = 0.0;
-                    self.step_dir = 0.0;
                     self.action_cooldown = 0.12;
                 } else {
                     self.footwork = FootworkState::Recovering {
@@ -444,7 +754,6 @@ impl FencerState {
                 let dur = params.fleche_duration.max(0.18);
                 let p = clamp(timer / dur, 0.0, 1.0);
 
-                // Explosive burst tapering down in final 25%
                 let speed_env = if p < 0.75 {
                     1.0
                 } else {
@@ -453,7 +762,6 @@ impl FencerState {
                 self.root_vx = self.facing * params.fleche_speed * speed_env;
                 self.root_x = clamp_piste_x(self.root_x + self.root_vx * dt);
 
-                // Rapid crossover footwork (rear foot crosses past lead foot)
                 stride_phase += dt * 4.8;
                 let (s_wave, c_wave) = sin_cos_det(stride_phase * core::f64::consts::TAU);
                 self.front_foot_x = clamp_piste_x(self.root_x + self.facing * (0.42 * s_wave));
@@ -482,10 +790,9 @@ impl FencerState {
         // 2. Update sword arm extension & guard line smoothly
         let mut target_ext = match input.arm {
             ArmCmd::Extend => 1.0,
-            ArmCmd::Retract => 0.08,
-            ArmCmd::Neutral => 0.38,
+            ArmCmd::Retract => 0.0,
+            ArmCmd::Neutral => 0.42,
         };
-        // Lunge and flèche authentically drive the sword arm out to full extension
         if matches!(
             self.footwork,
             FootworkState::LungeDrive { .. }
@@ -495,9 +802,9 @@ impl FencerState {
             target_ext = 1.0;
         }
         let ext_rate = if target_ext > self.arm_extension {
-            14.0
+            15.0
         } else {
-            10.0
+            12.0
         };
         self.arm_extension += (target_ext - self.arm_extension) * clamp(ext_rate * dt, 0.0, 1.0);
 
@@ -506,8 +813,12 @@ impl FencerState {
         self.line_y += (target_ly - self.line_y) * line_alpha;
         self.line_lat += (target_llat - self.line_lat) * line_alpha;
 
-        // Subtle reference blade tilt from wrist input (full elastic PD blade comes in Phase 2)
-        let target_pitch = input.wrist_pitch_f64() * 0.45;
+        // Subtle reference blade tilt from wrist input + slight downward bias on 7/8 low lines
+        let low_line_pitch = match self.guard_line {
+            GuardLine::Septime | GuardLine::Octave => -0.14,
+            GuardLine::Quarte | GuardLine::Sixte => 0.04,
+        };
+        let target_pitch = input.wrist_pitch_f64() * 0.45 + low_line_pitch;
         let target_yaw = input.wrist_yaw_f64() * 0.45;
         let wrist_alpha = clamp(18.0 * dt, 0.0, 1.0);
         self.wrist_pitch += (target_pitch - self.wrist_pitch) * wrist_alpha;
@@ -517,135 +828,68 @@ impl FencerState {
         self.solve_skeleton();
     }
 
+    fn try_start_explosive(&mut self, cmd: FootworkCmd) -> bool {
+        if self.action_cooldown > 0.0 {
+            return false;
+        }
+        if cmd == FootworkCmd::Lunge {
+            self.footwork = FootworkState::LungeDrive {
+                progress: 0.0,
+                anchor_rear_x: self.rear_foot_x,
+                start_root_x: self.root_x,
+                start_front_x: self.front_foot_x,
+            };
+            return true;
+        }
+        if cmd == FootworkCmd::Fleche {
+            self.footwork = FootworkState::Fleche {
+                timer: 0.0,
+                stride_phase: 0.0,
+            };
+            return true;
+        }
+        false
+    }
+
     fn step_en_garde(&mut self, cmd: FootworkCmd, params: &FormParams, dt: f64) {
-        // Trigger lunge or flèche immediately from en garde
-        if self.action_cooldown <= 0.0 {
-            if cmd == FootworkCmd::Lunge {
-                self.footwork = FootworkState::LungeDrive {
-                    progress: 0.0,
-                    anchor_rear_x: self.rear_foot_x,
+        if self.try_start_explosive(cmd) {
+            return;
+        }
+
+        let cmd_dir = step_cmd_dir(cmd);
+        if cmd_dir != 0.0 {
+            let is_reversal = self.last_step_dir != 0.0
+                && (cmd_dir - self.last_step_dir).abs() > 0.5
+                && self.reversal_window > 0.0;
+            if is_reversal && params.direction_change_delay > 1e-4 {
+                self.footwork = FootworkState::Planting {
+                    remaining: params.direction_change_delay,
+                    next_dir: cmd_dir,
+                };
+            } else {
+                self.footwork = FootworkState::StepReach {
+                    dir: cmd_dir,
+                    elapsed: 0.0,
                     start_root_x: self.root_x,
                     start_front_x: self.front_foot_x,
+                    start_rear_x: self.rear_foot_x,
                 };
-                return;
             }
-            if cmd == FootworkCmd::Fleche {
-                self.footwork = FootworkState::Fleche {
-                    timer: 0.0,
-                    stride_phase: 0.0,
-                };
-                return;
-            }
+            return;
         }
 
-        // Local-frame desired velocity (+ = advance toward opponent, - = retreat)
-        let desired_local_v = match cmd {
-            FootworkCmd::Advance => params.advance_speed,
-            FootworkCmd::Retreat => -params.retreat_speed,
-            _ => 0.0,
-        };
-        let desired_vx = desired_local_v * self.facing;
-
-        // Use sharper acceleration when braking or reversing direction for crisp direction changes
-        let reversing = (self.root_vx * desired_vx < -0.01)
-            || (desired_vx.abs() < 0.01 && self.root_vx.abs() > 0.01);
-        let accel = if reversing {
-            params.direction_change_accel
-        } else {
-            params.footwork_accel
-        };
-
-        let dv = desired_vx - self.root_vx;
-        let max_dv = accel * dt;
-        if dv.abs() <= max_dv {
-            self.root_vx = desired_vx;
-        } else {
-            self.root_vx += dv.signum() * max_dv;
-        }
-
-        let new_root = clamp_piste_x(self.root_x + self.root_vx * dt);
-        if (new_root - self.root_x).abs() < 1e-12 && self.root_vx.abs() > 0.0 {
-            self.root_vx = 0.0;
-        }
-        self.root_x = new_root;
-
-        // 2-phase authentic fencing step cycle (front leads on advance, rear leads on retreat)
-        let local_v = self.root_vx * self.facing;
-        let speed = local_v.abs();
-        let stride_len = 0.44;
-
-        let mut target_front_off = EN_GARDE_FRONT_OFFSET;
-        let mut target_rear_off = EN_GARDE_REAR_OFFSET;
-        let mut target_front_lift = 0.0;
-        let mut target_rear_lift = 0.0;
-
-        if speed > 0.08 {
-            let new_dir = if local_v > 0.0 { 1.0 } else { -1.0 };
-            if self.step_dir != 0.0 && (new_dir - self.step_dir).abs() > 0.5 {
-                // Immediately reset step phase on direction reversal so lead foot initiates cleanly
-                self.step_phase = 0.0;
-            }
-            self.step_dir = new_dir;
-            self.step_phase = (self.step_phase + (speed * dt) / stride_len) % 1.0;
-
-            let p = self.step_phase;
-            let amp = clamp(speed / params.advance_speed.max(0.5), 0.25, 1.0);
-            if new_dir > 0.0 {
-                // Advance: 0.0..0.55 front foot reaches forward; 0.55..1.0 rear foot closes up
-                if p < 0.55 {
-                    let t = p / 0.55;
-                    let (s, _) = sin_cos_det(t * core::f64::consts::PI);
-                    target_front_off += 0.14 * amp * smoothstep(t);
-                    target_rear_off -= 0.05 * amp * smoothstep(t);
-                    target_front_lift = 0.048 * amp * s.max(0.0);
-                } else {
-                    let t = (p - 0.55) / 0.45;
-                    let (s, _) = sin_cos_det(t * core::f64::consts::PI);
-                    target_front_off += 0.14 * amp * (1.0 - smoothstep(t));
-                    target_rear_off -= 0.05 * amp * (1.0 - smoothstep(t));
-                    target_rear_lift = 0.036 * amp * s.max(0.0);
-                }
-            } else {
-                // Retreat: 0.0..0.55 rear foot reaches back; 0.55..1.0 front foot pulls back
-                if p < 0.55 {
-                    let t = p / 0.55;
-                    let (s, _) = sin_cos_det(t * core::f64::consts::PI);
-                    target_rear_off -= 0.14 * amp * smoothstep(t);
-                    target_front_off += 0.05 * amp * smoothstep(t);
-                    target_rear_lift = 0.048 * amp * s.max(0.0);
-                } else {
-                    let t = (p - 0.55) / 0.45;
-                    let (s, _) = sin_cos_det(t * core::f64::consts::PI);
-                    target_rear_off -= 0.14 * amp * (1.0 - smoothstep(t));
-                    target_front_off += 0.05 * amp * (1.0 - smoothstep(t));
-                    target_front_lift = 0.036 * amp * s.max(0.0);
-                }
-            }
-        } else {
-            self.step_dir = 0.0;
-            self.step_phase = 0.0;
-        }
-
-        // Smoothly track foot targets so direction changes never pop
-        let foot_alpha = clamp(24.0 * dt, 0.0, 1.0);
-        let desired_front_x = clamp_piste_x(self.root_x + self.facing * target_front_off);
-        let desired_rear_x = clamp_piste_x(self.root_x + self.facing * target_rear_off);
-        self.front_foot_x += (desired_front_x - self.front_foot_x) * foot_alpha;
-        self.rear_foot_x += (desired_rear_x - self.rear_foot_x) * foot_alpha;
-        self.front_foot_lift += (target_front_lift - self.front_foot_lift) * foot_alpha;
-        self.rear_foot_lift += (target_rear_lift - self.rear_foot_lift) * foot_alpha;
-
-        // Subtle athletic bounce & lean while moving
-        let (bounce_sin, _) = sin_cos_det(self.step_phase * core::f64::consts::TAU);
-        let target_hip_y = EN_GARDE_HIP_Y
-            - 0.015 * (speed / params.advance_speed.max(0.5)).min(1.0)
-            + 0.012 * bounce_sin * (speed / params.advance_speed.max(0.5)).min(1.0);
-        let target_lean = 0.08 + clamp(local_v * 0.045, -0.08, 0.12);
-
-        let body_alpha = clamp(16.0 * dt, 0.0, 1.0);
-        self.hip_y += (target_hip_y - self.hip_y) * body_alpha;
-        self.torso_lean += (target_lean - self.torso_lean) * body_alpha;
-        self.torso_yaw += (1.02 - self.torso_yaw) * body_alpha;
+        // Idle settle back to crisp en-garde base
+        self.root_vx *= clamp(1.0 - 22.0 * dt, 0.0, 1.0);
+        let settle = clamp(18.0 * dt, 0.0, 1.0);
+        let desired_front_x = clamp_piste_x(self.root_x + self.facing * EN_GARDE_FRONT_OFFSET);
+        let desired_rear_x = clamp_piste_x(self.root_x + self.facing * EN_GARDE_REAR_OFFSET);
+        self.front_foot_x += (desired_front_x - self.front_foot_x) * settle;
+        self.rear_foot_x += (desired_rear_x - self.rear_foot_x) * settle;
+        self.front_foot_lift += (0.0 - self.front_foot_lift) * settle;
+        self.rear_foot_lift += (0.0 - self.rear_foot_lift) * settle;
+        self.hip_y += (EN_GARDE_HIP_Y - self.hip_y) * settle;
+        self.torso_lean += (0.08 - self.torso_lean) * settle;
+        self.torso_yaw += (1.02 - self.torso_yaw) * settle;
     }
 
     /// Computes exact 3D joint positions via analytic 2-bone IK.
@@ -664,14 +908,16 @@ impl FencerState {
         let neck = chest + up.scale(NECK_LEN);
         let head_top = neck + up.scale(MASK_HEIGHT);
 
-        // Sideways fencing profile: rotate shoulder/hip line by `torso_yaw`
-        // For a right-handed fencer, lead (right) shoulder is forward + slightly right
-        let (sin_yaw, cos_yaw) = sin_cos_det(self.torso_yaw);
+        // Deep arm retraction naturally opens the torso slightly so the upper arm clears the ribs
+        let retract_blend = clamp((0.35 - self.arm_extension) / 0.35, 0.0, 1.0);
+        let effective_yaw = self.torso_yaw - 0.16 * retract_blend;
+        let (sin_yaw, cos_yaw) = sin_cos_det(effective_yaw);
         let shoulder_axis = fwd.scale(sin_yaw) + right.scale(cos_yaw);
 
         let front_hip = pelvis + shoulder_axis.scale(PELVIS_HALF_WIDTH);
         let rear_hip = pelvis - shoulder_axis.scale(PELVIS_HALF_WIDTH);
-        let sword_shoulder = chest + shoulder_axis.scale(SHOULDER_HALF_WIDTH);
+        let sword_shoulder =
+            chest + shoulder_axis.scale(SHOULDER_HALF_WIDTH) + fwd.scale(-0.03 * retract_blend);
         let off_shoulder = chest - shoulder_axis.scale(SHOULDER_HALF_WIDTH);
 
         // Desired foot ankle positions
@@ -716,15 +962,21 @@ impl FencerState {
             + fwd.scale(FOOT_LEN * 0.18)
             + Vec3::new(0.0, -0.04, 0.0);
 
-        // Sword arm target from extension ratio + active guard line
+        // Sword arm: allows full anatomical retraction all the way back to the torso/ribcage
         let reach = lerp(
-            0.32,
+            0.06,
             UPPER_ARM_LEN + FOREARM_LEN - 0.015,
             self.arm_extension,
         );
-        let wrist_target =
-            sword_shoulder + fwd.scale(reach) + up.scale(self.line_y) + right.scale(self.line_lat);
-        let sword_elbow_pole = up.scale(-0.85) + right.scale(0.45) + fwd.scale(-0.20);
+        // When deeply retracted, tuck hand slightly toward ribs/chest while elbow rotates back & out
+        let retract_inward = -0.05 * retract_blend;
+        let wrist_target = sword_shoulder
+            + fwd.scale(reach)
+            + up.scale(self.line_y)
+            + right.scale(self.line_lat + retract_inward);
+        let normal_elbow_pole = up.scale(-0.85) + right.scale(0.45) + fwd.scale(-0.20);
+        let retract_elbow_pole = fwd.scale(-0.88) + up.scale(-0.42) + right.scale(0.55);
+        let sword_elbow_pole = normal_elbow_pole.lerp(retract_elbow_pole, retract_blend);
         let (sword_elbow, sword_wrist) = solve_two_bone_ik(
             sword_shoulder,
             wrist_target,
@@ -739,7 +991,7 @@ impl FencerState {
             FootworkState::LungeHold { .. } => 1.0,
             FootworkState::Recovering { progress, .. } => 1.0 - smoothstep(progress),
             FootworkState::Fleche { .. } => 0.85,
-            FootworkState::EnGarde => 0.0,
+            _ => 0.0,
         };
         let off_hand_en_garde =
             off_shoulder + fwd.scale(-0.28) + up.scale(0.24) + right.scale(-0.10);
@@ -755,7 +1007,7 @@ impl FencerState {
         );
 
         // Phase 1 reference blade rod extending along guard line + wrist aim
-        let (sp, cp) = sin_cos_det(self.wrist_pitch + 0.04);
+        let (sp, cp) = sin_cos_det(self.wrist_pitch);
         let (sy, cy) = sin_cos_det(self.wrist_yaw);
         let blade_dir =
             (fwd.scale(cp * cy) + up.scale(sp) + right.scale(cp * sy)).normalize_or(fwd);
@@ -855,8 +1107,8 @@ impl FencerState {
         h.write_f64(self.rear_foot_x);
         h.write_f64(self.front_foot_lift);
         h.write_f64(self.rear_foot_lift);
-        h.write_f64(self.step_phase);
-        h.write_f64(self.step_dir);
+        h.write_f64(self.last_step_dir);
+        h.write_f64(self.reversal_window);
         self.footwork.hash_into(h);
         h.write_f64(self.action_cooldown);
         h.write_f64(self.arm_extension);
@@ -874,10 +1126,19 @@ impl FencerState {
 #[inline]
 pub fn guard_line_offsets(line: GuardLine) -> (f64, f64) {
     match line {
-        GuardLine::Quarte => (0.02, -0.15),   // High inside
-        GuardLine::Sixte => (0.02, 0.16),     // High outside
-        GuardLine::Septime => (-0.17, -0.14), // Low inside
-        GuardLine::Octave => (-0.17, 0.16),   // Low outside
+        GuardLine::Quarte => (0.02, -0.15),   // High inside (4)
+        GuardLine::Sixte => (0.02, 0.16),     // High outside (6)
+        GuardLine::Septime => (-0.34, -0.16), // Low inside (7)
+        GuardLine::Octave => (-0.34, 0.18),   // Low outside (8)
+    }
+}
+
+#[inline]
+fn step_cmd_dir(cmd: FootworkCmd) -> f64 {
+    match cmd {
+        FootworkCmd::Advance => 1.0,
+        FootworkCmd::Retreat => -1.0,
+        _ => 0.0,
     }
 }
 

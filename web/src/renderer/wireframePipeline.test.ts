@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { createUnitCylinderMesh } from "./wireframePipeline";
+import {
+  createUnitCylinderMesh,
+  createWireframeMesh,
+  type WireframeStyle,
+} from "./wireframePipeline";
 import { buildPisteLineVertices } from "./pisteGeometry";
 
 describe("WebGPU geometry builders", () => {
@@ -10,6 +14,23 @@ describe("WebGPU geometry builders", () => {
     expect(mesh.wireIndices.length).toBe(60);
     // 12 quads * 2 triangles * 3 indices = 72 indices
     expect(mesh.solidIndices.length).toBe(72);
+  });
+
+  it("builds all 4 selectable wireframe geometry proposals with valid indices", () => {
+    const styles: WireframeStyle[] = ["cylinder12", "octaTaper", "hexPrism", "doubleRing"];
+    for (const style of styles) {
+      const mesh = createWireframeMesh(style);
+      const vCount = mesh.vertices.length / 3;
+      expect(vCount).toBeGreaterThanOrEqual(12);
+      expect(mesh.wireIndices.length % 2).toBe(0);
+      expect(mesh.solidIndices.length % 3).toBe(0);
+      for (const idx of mesh.wireIndices) {
+        expect(idx).toBeLessThan(vCount);
+      }
+      for (const idx of mesh.solidIndices) {
+        expect(idx).toBeLessThan(vCount);
+      }
+    }
   });
 
   it("builds regulation piste line geometry with finite coordinates", () => {

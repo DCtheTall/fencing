@@ -48,10 +48,10 @@ impl WasmMatch {
     #[allow(clippy::too_many_arguments)]
     pub fn set_form_params(
         &mut self,
-        advance_speed: f64,
-        retreat_speed: f64,
-        footwork_accel: f64,
-        direction_change_accel: f64,
+        min_step_size: f64,
+        max_step_size: f64,
+        max_step_hold: f64,
+        direction_change_delay: f64,
         lunge_reach: f64,
         lunge_duration: f64,
         recover_duration: f64,
@@ -66,15 +66,17 @@ impl WasmMatch {
                 fallback
             }
         };
+        let min_step = safe(min_step_size, 0.08, 0.45, d.min_step_size);
+        let max_step = safe(max_step_size, min_step, 0.90, d.max_step_size);
         self.state.params = FormParams {
-            advance_speed: safe(advance_speed, 0.5, 6.0, d.advance_speed),
-            retreat_speed: safe(retreat_speed, 0.5, 6.0, d.retreat_speed),
-            footwork_accel: safe(footwork_accel, 4.0, 50.0, d.footwork_accel),
-            direction_change_accel: safe(
-                direction_change_accel,
-                6.0,
-                60.0,
-                d.direction_change_accel,
+            min_step_size: min_step,
+            max_step_size: max_step,
+            max_step_hold: safe(max_step_hold, 0.12, 0.60, d.max_step_hold),
+            direction_change_delay: safe(
+                direction_change_delay,
+                0.0,
+                0.25,
+                d.direction_change_delay,
             ),
             lunge_reach: safe(lunge_reach, 0.3, 1.4, d.lunge_reach),
             lunge_duration: safe(lunge_duration, 0.12, 0.7, d.lunge_duration),

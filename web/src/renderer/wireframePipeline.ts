@@ -5,51 +5,94 @@ import { buildPisteLineVertices } from "./pisteGeometry";
 const MAX_BONES = 256;
 const BONE_BYTE_STRIDE = 32; // 8 * f32
 
-interface CylinderMesh {
+export type WireframeStyle = "cylinder12" | "octaTaper" | "hexPrism" | "doubleRing";
+
+export interface CylinderMesh {
   vertices: Float32Array;
   wireIndices: Uint16Array;
   solidIndices: Uint16Array;
 }
 
 /**
- * Generates a unit cylinder (y in [0, 1], radius = 1.0) with:
- * - `wireIndices`: top ring, bottom ring, and longitudinal struts (NO diagonal cross-hatching)
- * - `solidIndices`: triangle-list for the optional inner depth-prepass
+ * Generates selectable unit wireframe bone meshes (y in [0, 1], radius ~ 1.0)
+ * with zero diagonal cross-hatching so the user can compare visual styles live:
+ * - `cylinder12`: Classic 12-sided cylinder (top/bottom rings + 6 struts)
+ * - `octaTaper`: 8-sided tapered athletic limb (wider center ring, tapered joint ends)
+ * - `hexPrism`: Minimalist 6-sided hexagonal prism (ultra-clean broadcast readability)
+ * - `doubleRing`: 12-sided structural cage with mid-section ring + 4 cardinal struts
  */
-export function createUnitCylinderMesh(segments = 12): CylinderMesh {
-  const vertices: number[] = [];
-  for (let i = 0; i < segments; i++) {
-    const angle = (i / segments) * Math.PI * 2;
-    const x = Math.cos(angle);
-    const z = Math.sin(angle);
-    vertices.push(x, 0.0, z); // bottom ring: index i
+export function createWireframeMesh(style: WireframeStyle): CylinderMesh {
+  if (style === "octaTaper") {
+    return buildRingStackMesh(8, [
+      { y: 0.0, r: 0.72 },
+      { y: 0.5, r: 1.08 },
+      { y: 1.0, r: 0.72 },
+    ], 1);
   }
-  for (let i = 0; i < segments; i++) {
-    const angle = (i / segments) * Math.PI * 2;
-    const x = Math.cos(angle);
-    const z = Math.sin(angle);
-    vertices.push(x, 1.0, z); // top ring: index segments + i
+  if (style === "hexPrism") {
+    return buildRingStackMesh(6, [
+      { y: 0.0, r: 1.0 },
+      { y: 1.0, r: 1.0 },
+    ], 1);
+  }
+  if (style === "doubleRing") {
+    return buildRingStackMesh(12, [
+      { y: 0.0, r: 1.0 },
+      { y: 0.5, r: 1.0 },
+      { y: 1.0, r: 1.0 },
+    ], 3);
+  }
+  // Default: cylinder12
+  return buildRingStackMesh(12, [
+    { y: 0.0, r: 1.0 },
+    { y: 1.0, r: 1.0 },
+  ], 2);
+}
+
+/** Convenience wrapper preserving default 12-segment unit cylinder helper. */
+export function createUnitCylinderMesh(segments = 12): CylinderMesh {
+  return buildRingStackMesh(segments, [
+    { y: 0.0, r: 1.0 },
+    { y: 1.0, r: 1.0 },
+  ], 2);
+}
+
+function buildRingStackMesh(
+  segments: number,
+  rings: Array<{ y: number; r: number }>,
+  strutStep: number,
+): CylinderMesh {
+  const vertices: number[] = [];
+  for (const ring of rings) {
+    for (let i = 0; i < segments; i++) {
+      const angle = (i / segments) * Math.PI * 2;
+      vertices.push(Math.cos(angle) * ring.r, ring.y, Math.sin(angle) * ring.r);
+    }
   }
 
   const wireIndices: number[] = [];
   const solidIndices: number[] = [];
 
-  for (let i = 0; i < segments; i++) {
-    const next = (i + 1) % segments;
-    const b0 = i;
-    const b1 = next;
-    const t0 = segments + i;
-    const t1 = segments + next;
-
-    // Wireframe: bottom ring, top ring, and every 2nd longitudinal strut for crispness
-    wireIndices.push(b0, b1);
-    wireIndices.push(t0, t1);
-    if (i % 2 === 0) {
-      wireIndices.push(b0, t0);
+  // Ring loops
+  for (let rIdx = 0; rIdx < rings.length; rIdx++) {
+    const base = rIdx * segments;
+    for (let i = 0; i < segments; i++) {
+      const next = (i + 1) % segments;
+      wireIndices.push(base + i, base + next);
     }
+  }
 
-    // Solid side quad (two triangles) for depth-occlusion prepass
-    solidIndices.push(b0, b1, t1, b0, t1, t0);
+  // Longitudinal struts & solid quads between consecutive rings
+  for (let rIdx = 0; rIdx < rings.length - 1; rIdx++) {
+    const lo = rIdx * segments;
+    const hi = (rIdx + 1) * segments;
+    for (let i = 0; i < segments; i++) {
+      const next = (i + 1) % segments;
+      if (i % strutStep === 0) {
+        wireIndices.push(lo + i, hi + i);
+      }
+      solidIndices.push(lo + i, lo + next, hi + next, lo + i, hi + next, hi + i);
+    }
   }
 
   return {
@@ -57,6 +100,14 @@ export function createUnitCylinderMesh(segments = 12): CylinderMesh {
     wireIndices: new Uint16Array(wireIndices),
     solidIndices: new Uint16Array(solidIndices),
   };
+}
+
+interface MeshGpuBuffers {
+  vertexBuffer: GPUBuffer;
+  wireIndexBuffer: GPUBuffer;
+  wireIndexCount: number;
+  solidIndexBuffer: GPUBuffer;
+  solidIndexCount: number;
 }
 
 export class WireframeRenderer {
@@ -69,11 +120,8 @@ export class WireframeRenderer {
   private cameraBuffer: GPUBuffer;
   private boneStorageBuffer: GPUBuffer;
 
-  private cylVertexBuffer: GPUBuffer;
-  private cylWireIndexBuffer: GPUBuffer;
-  private cylWireIndexCount: number;
-  private cylSolidIndexBuffer: GPUBuffer;
-  private cylSolidIndexCount: number;
+  private meshCache: Record<WireframeStyle, MeshGpuBuffers>;
+  private activeStyle: WireframeStyle = "cylinder12";
 
   private pisteVertexBuffer: GPUBuffer;
   private pisteVertexCount: number;
@@ -111,44 +159,58 @@ export class WireframeRenderer {
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
 
-    const cyl = createUnitCylinderMesh(12);
-    this.cylVertexBuffer = device.createBuffer({
-      size: cyl.vertices.byteLength,
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-    });
-    device.queue.writeBuffer(
-      this.cylVertexBuffer,
-      0,
-      cyl.vertices.buffer as ArrayBuffer,
-      cyl.vertices.byteOffset,
-      cyl.vertices.byteLength,
-    );
+    const uploadMesh = (mesh: CylinderMesh): MeshGpuBuffers => {
+      const vertexBuffer = device.createBuffer({
+        size: mesh.vertices.byteLength,
+        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+      });
+      device.queue.writeBuffer(
+        vertexBuffer,
+        0,
+        mesh.vertices.buffer as ArrayBuffer,
+        mesh.vertices.byteOffset,
+        mesh.vertices.byteLength,
+      );
 
-    this.cylWireIndexCount = cyl.wireIndices.length;
-    this.cylWireIndexBuffer = device.createBuffer({
-      size: Math.ceil(cyl.wireIndices.byteLength / 4) * 4,
-      usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
-    });
-    device.queue.writeBuffer(
-      this.cylWireIndexBuffer,
-      0,
-      cyl.wireIndices.buffer as ArrayBuffer,
-      cyl.wireIndices.byteOffset,
-      cyl.wireIndices.byteLength,
-    );
+      const wireIndexBuffer = device.createBuffer({
+        size: Math.ceil(mesh.wireIndices.byteLength / 4) * 4,
+        usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
+      });
+      device.queue.writeBuffer(
+        wireIndexBuffer,
+        0,
+        mesh.wireIndices.buffer as ArrayBuffer,
+        mesh.wireIndices.byteOffset,
+        mesh.wireIndices.byteLength,
+      );
 
-    this.cylSolidIndexCount = cyl.solidIndices.length;
-    this.cylSolidIndexBuffer = device.createBuffer({
-      size: Math.ceil(cyl.solidIndices.byteLength / 4) * 4,
-      usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
-    });
-    device.queue.writeBuffer(
-      this.cylSolidIndexBuffer,
-      0,
-      cyl.solidIndices.buffer as ArrayBuffer,
-      cyl.solidIndices.byteOffset,
-      cyl.solidIndices.byteLength,
-    );
+      const solidIndexBuffer = device.createBuffer({
+        size: Math.ceil(mesh.solidIndices.byteLength / 4) * 4,
+        usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
+      });
+      device.queue.writeBuffer(
+        solidIndexBuffer,
+        0,
+        mesh.solidIndices.buffer as ArrayBuffer,
+        mesh.solidIndices.byteOffset,
+        mesh.solidIndices.byteLength,
+      );
+
+      return {
+        vertexBuffer,
+        wireIndexBuffer,
+        wireIndexCount: mesh.wireIndices.length,
+        solidIndexBuffer,
+        solidIndexCount: mesh.solidIndices.length,
+      };
+    };
+
+    this.meshCache = {
+      cylinder12: uploadMesh(createWireframeMesh("cylinder12")),
+      octaTaper: uploadMesh(createWireframeMesh("octaTaper")),
+      hexPrism: uploadMesh(createWireframeMesh("hexPrism")),
+      doubleRing: uploadMesh(createWireframeMesh("doubleRing")),
+    };
 
     const piste = buildPisteLineVertices();
     this.pisteVertexCount = piste.vertexCount;
@@ -252,6 +314,10 @@ export class WireframeRenderer {
     return new WireframeRenderer(device, context, format, canvas.width, canvas.height);
   }
 
+  public setWireframeStyle(style: WireframeStyle): void {
+    this.activeStyle = style;
+  }
+
   private createDepthTexture(w: number, h: number): GPUTexture {
     return this.device.createTexture({
       size: [w, h],
@@ -272,12 +338,12 @@ export class WireframeRenderer {
 
   public render(viewProj: Float32Array, boneFloatView: Float32Array, boneCount: number): void {
     const clampedBones = Math.min(boneCount, MAX_BONES);
-    this.device.queue.writeBuffer(this.cameraBuffer, 0, viewProj.buffer, viewProj.byteOffset, 64);
+    this.device.queue.writeBuffer(this.cameraBuffer, 0, viewProj.buffer as ArrayBuffer, viewProj.byteOffset, 64);
     if (clampedBones > 0) {
       this.device.queue.writeBuffer(
         this.boneStorageBuffer,
         0,
-        boneFloatView.buffer,
+        boneFloatView.buffer as ArrayBuffer,
         boneFloatView.byteOffset,
         clampedBones * BONE_BYTE_STRIDE,
       );
@@ -307,22 +373,24 @@ export class WireframeRenderer {
     pass.setVertexBuffer(0, this.pisteVertexBuffer);
     pass.draw(this.pisteVertexCount);
 
-    // 2. Optional inner solid depth-prepass so front limbs occlude rear wireframe lines
+    // 2. Active wireframe geometry
     if (clampedBones > 0) {
+      const mesh = this.meshCache[this.activeStyle];
+
       if (this.enableDepthPrepass) {
         pass.setPipeline(this.depthPrepassPipeline);
         pass.setBindGroup(0, this.boneBindGroup);
-        pass.setVertexBuffer(0, this.cylVertexBuffer);
-        pass.setIndexBuffer(this.cylSolidIndexBuffer, "uint16");
-        pass.drawIndexed(this.cylSolidIndexCount, clampedBones);
+        pass.setVertexBuffer(0, mesh.vertexBuffer);
+        pass.setIndexBuffer(mesh.solidIndexBuffer, "uint16");
+        pass.drawIndexed(mesh.solidIndexCount, clampedBones);
       }
 
-      // 3. Instanced wireframe cylinders (single drawIndexed call)
+      // 3. Instanced wireframe bones (single drawIndexed call)
       pass.setPipeline(this.wireframePipeline);
       pass.setBindGroup(0, this.boneBindGroup);
-      pass.setVertexBuffer(0, this.cylVertexBuffer);
-      pass.setIndexBuffer(this.cylWireIndexBuffer, "uint16");
-      pass.drawIndexed(this.cylWireIndexCount, clampedBones);
+      pass.setVertexBuffer(0, mesh.vertexBuffer);
+      pass.setIndexBuffer(mesh.wireIndexBuffer, "uint16");
+      pass.drawIndexed(mesh.wireIndexCount, clampedBones);
     }
 
     pass.end();

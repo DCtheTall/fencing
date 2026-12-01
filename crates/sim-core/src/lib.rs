@@ -89,12 +89,96 @@ mod tests {
     }
 
     #[test]
+    fn hold_duration_determines_step_size() {
+        // Short tap (2 ticks = 33 ms) -> compact fast step
+        let mut short_m = MatchState::new(Weapon::Epee, 11);
+        let start_x = short_m.fencers[0].root_x;
+        for t in 0..25 {
+            let cmd = if t < 2 {
+                FootworkCmd::Advance
+            } else {
+                FootworkCmd::Idle
+            };
+            short_m.step(
+                InputState::new(cmd, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0),
+                InputState::default(),
+            );
+        }
+        let short_dist = short_m.fencers[0].root_x - start_x;
+
+        // Long hold (16 ticks = 266 ms) -> large sweeping step
+        let mut long_m = MatchState::new(Weapon::Epee, 11);
+        for t in 0..35 {
+            let cmd = if t < 16 {
+                FootworkCmd::Advance
+            } else {
+                FootworkCmd::Idle
+            };
+            long_m.step(
+                InputState::new(cmd, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0),
+                InputState::default(),
+            );
+        }
+        let long_dist = long_m.fencers[0].root_x - start_x;
+
+        assert!(
+            short_dist > 0.12 && short_dist < 0.28,
+            "short tap should be a compact step, got {short_dist:.3} m"
+        );
+        assert!(
+            long_dist > short_dist * 2.2,
+            "long hold ({long_dist:.3} m) should be much larger than short tap ({short_dist:.3} m)"
+        );
+    }
+
+    #[test]
+    fn arm_retraction_and_low_lines_reach_anatomical_targets() {
+        let mut m = MatchState::new(Weapon::Epee, 22);
+        for _ in 0..40 {
+            m.step(
+                InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Retract,
+                    GuardLine::Sixte,
+                    0.0,
+                    0.0,
+                ),
+                InputState::default(),
+            );
+        }
+        let p = &m.fencers[0].pose;
+        let fwd_dist = p.sword_wrist.x - p.sword_shoulder.x;
+        assert!(
+            fwd_dist < 0.12,
+            "retracted wrist should pull close to torso, got fwd_dist={fwd_dist:.3} m"
+        );
+
+        for _ in 0..40 {
+            m.step(
+                InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Neutral,
+                    GuardLine::Septime,
+                    0.0,
+                    0.0,
+                ),
+                InputState::default(),
+            );
+        }
+        let p_low = &m.fencers[0].pose;
+        assert!(
+            p_low.sword_wrist.y < p_low.sword_shoulder.y - 0.28,
+            "Septime hand should drop low relative to shoulder"
+        );
+    }
+
+    #[test]
     fn direction_change_reverses_cleanly_within_piste_bounds() {
         let mut m = MatchState::new(Weapon::Epee, 7);
         let start_x = m.fencers[0].root_x;
 
-        // Advance for 30 ticks (0.5s)
-        for _ in 0..30 {
+        // Advance for 20 ticks
+        for _ in 0..20 {
             m.step(
                 InputState::new(
                     FootworkCmd::Advance,
@@ -107,11 +191,10 @@ mod tests {
             );
         }
         let after_adv = m.fencers[0].root_x;
-        assert!(after_adv > start_x + 0.5, "should advance forward");
-        assert!(m.fencers[0].root_vx > 1.0);
+        assert!(after_adv > start_x + 0.25, "should advance forward");
 
-        // Immediately reverse to Retreat for 30 ticks
-        for _ in 0..30 {
+        // Immediately reverse to Retreat for 35 ticks (passes through Plant -> Retreat)
+        for _ in 0..35 {
             m.step(
                 InputState::new(
                     FootworkCmd::Retreat,
@@ -124,10 +207,9 @@ mod tests {
             );
         }
         assert!(
-            m.fencers[0].root_vx < -1.0,
+            m.fencers[0].root_x < after_adv - 0.2,
             "should reverse cleanly to retreat"
         );
-        assert!(m.fencers[0].root_x < after_adv - 0.3);
         assert!(m.fencers[0].root_x.abs() <= fencer::PISTE_HALF_LENGTH);
     }
 
