@@ -263,12 +263,76 @@ mod tests {
     }
 
     #[test]
+    fn hold_duration_determines_lunge_depth_and_recovery_time() {
+        // Short Space tap (2 ticks) -> shallow half-lunge, fast recovery
+        let mut short_m = MatchState::new(Weapon::Epee, 33);
+        let init_front = short_m.fencers[0].front_foot_x;
+        let mut short_max_reach = 0.0_f64;
+        let mut short_min_hip = f64::INFINITY;
+        let mut short_recover_ticks = 0u32;
+        for t in 0..80 {
+            let cmd = if t < 2 {
+                FootworkCmd::Lunge
+            } else {
+                FootworkCmd::Recover
+            };
+            short_m.step(
+                InputState::new(cmd, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0),
+                InputState::default(),
+            );
+            short_max_reach = short_max_reach.max(short_m.fencers[0].front_foot_x - init_front);
+            short_min_hip = short_min_hip.min(short_m.fencers[0].hip_y);
+            if matches!(
+                short_m.fencers[0].footwork,
+                FootworkState::Recovering { .. }
+            ) {
+                short_recover_ticks += 1;
+            }
+        }
+
+        // Long Space hold (18 ticks) -> full deep lunge, slower recovery
+        let mut deep_m = MatchState::new(Weapon::Epee, 33);
+        let mut deep_max_reach = 0.0_f64;
+        let mut deep_min_hip = f64::INFINITY;
+        let mut deep_recover_ticks = 0u32;
+        for t in 0..90 {
+            let cmd = if t < 18 {
+                FootworkCmd::Lunge
+            } else {
+                FootworkCmd::Recover
+            };
+            deep_m.step(
+                InputState::new(cmd, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0),
+                InputState::default(),
+            );
+            deep_max_reach = deep_max_reach.max(deep_m.fencers[0].front_foot_x - init_front);
+            deep_min_hip = deep_min_hip.min(deep_m.fencers[0].hip_y);
+            if matches!(deep_m.fencers[0].footwork, FootworkState::Recovering { .. }) {
+                deep_recover_ticks += 1;
+            }
+        }
+
+        assert!(
+            deep_max_reach > short_max_reach + 0.25,
+            "deep lunge reach ({deep_max_reach:.3} m) should exceed short tap ({short_max_reach:.3} m)"
+        );
+        assert!(
+            deep_min_hip < short_min_hip - 0.08,
+            "deep lunge hips ({deep_min_hip:.3} m) should drop lower than short tap ({short_min_hip:.3} m)"
+        );
+        assert!(
+            deep_recover_ticks > short_recover_ticks + 5,
+            "deep lunge recovery ({deep_recover_ticks} ticks) must be slower than short tap ({short_recover_ticks} ticks)"
+        );
+    }
+
+    #[test]
     fn bone_buffer_layout_and_count() {
         let m = MatchState::new(Weapon::Epee, 1);
         let mut bones = Vec::new();
         m.write_bones(&mut bones);
         assert_eq!(core::mem::size_of::<BoneInstance>(), 32);
-        assert_eq!(bones.len(), 34); // 17 cylindrical/octahedral bones per fencer
+        assert_eq!(bones.len(), 38); // 19 bones per fencer (includes lower abdomen & pelvis)
         for b in &bones {
             assert!(b.radius > 0.0);
             for c in b.start.iter().chain(b.end.iter()) {

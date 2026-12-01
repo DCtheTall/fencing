@@ -31,6 +31,8 @@ pub const EN_GARDE_STANCE_WIDTH: f64 = EN_GARDE_FRONT_OFFSET - EN_GARDE_REAR_OFF
 
 /// Minimum tap duration (seconds) so quick taps produce a crisp, fast step.
 const MIN_STEP_HOLD_SECS: f64 = 0.055;
+/// Minimum lunge hold duration (seconds) so quick Space taps produce a crisp half-lunge.
+const MIN_LUNGE_HOLD_SECS: f64 = 0.060;
 /// Window (seconds) after completing a step where reversing direction triggers a plant delay.
 const REVERSAL_MEMORY_SECS: f64 = 0.22;
 
@@ -139,21 +141,28 @@ pub enum FootworkState {
         next_dir: f64,
     },
     LungeDrive {
-        progress: f64,
+        elapsed: f64,
+        depth: f64,
         anchor_rear_x: f64,
         start_root_x: f64,
         start_front_x: f64,
     },
     LungeHold {
         hold_time: f64,
+        depth: f64,
         anchor_rear_x: f64,
     },
     Recovering {
         progress: f64,
+        duration: f64,
+        depth: f64,
         start_root_x: f64,
         target_root_x: f64,
         start_front_x: f64,
         start_rear_x: f64,
+        start_hip_y: f64,
+        start_lean: f64,
+        start_yaw: f64,
     },
     Fleche {
         timer: f64,
@@ -242,35 +251,49 @@ impl FootworkState {
                 h.write_f64(next_dir);
             }
             Self::LungeDrive {
-                progress,
+                elapsed,
+                depth,
                 anchor_rear_x,
                 start_root_x,
                 start_front_x,
             } => {
-                h.write_f64(progress);
+                h.write_f64(elapsed);
+                h.write_f64(depth);
                 h.write_f64(anchor_rear_x);
                 h.write_f64(start_root_x);
                 h.write_f64(start_front_x);
             }
             Self::LungeHold {
                 hold_time,
+                depth,
                 anchor_rear_x,
             } => {
                 h.write_f64(hold_time);
+                h.write_f64(depth);
                 h.write_f64(anchor_rear_x);
             }
             Self::Recovering {
                 progress,
+                duration,
+                depth,
                 start_root_x,
                 target_root_x,
                 start_front_x,
                 start_rear_x,
+                start_hip_y,
+                start_lean,
+                start_yaw,
             } => {
                 h.write_f64(progress);
+                h.write_f64(duration);
+                h.write_f64(depth);
                 h.write_f64(start_root_x);
                 h.write_f64(target_root_x);
                 h.write_f64(start_front_x);
                 h.write_f64(start_rear_x);
+                h.write_f64(start_hip_y);
+                h.write_f64(start_lean);
+                h.write_f64(start_yaw);
             }
             Self::Fleche {
                 timer,
@@ -624,18 +647,20 @@ impl FencerState {
                 }
             }
             FootworkState::LungeDrive {
-                mut progress,
+                mut elapsed,
+                depth: _,
                 anchor_rear_x,
                 start_root_x,
                 start_front_x,
             } => {
-                let dur = params.lunge_duration.max(0.10);
-                progress += dt / dur;
-                let p = clamp(progress, 0.0, 1.0);
-                let ease = 1.0 - (1.0 - p) * (1.0 - p) * (1.0 - p);
+                let max_dur = params.lunge_duration.max(MIN_LUNGE_HOLD_SECS + 0.06);
+                elapsed += dt;
+                let p = clamp(elapsed / max_dur, 0.0, 1.0);
+                // Cubic ease-out gives snappy burst on tap and full depth on long hold
+                let depth = 1.0 - (1.0 - p) * (1.0 - p) * (1.0 - p);
 
-                // Keep hip travel within anatomical rear-leg reach (~0.72 m horizontal at hip_y = 0.62 m)
-                let desired_hip_travel = params.lunge_reach * 0.55;
+                // Keep hip travel within anatomical rear-leg reach (~0.72 m horizontal at hip_y = 0.60 m)
+                let desired_hip_travel = params.lunge_reach * 0.55 * depth;
                 let max_root_from_rear = 0.72;
                 let max_root_x = anchor_rear_x + self.facing * max_root_from_rear;
                 let unclamped_target_root = start_root_x + self.facing * desired_hip_travel;
@@ -646,32 +671,39 @@ impl FencerState {
                 };
 
                 let prev_x = self.root_x;
-                self.root_x = lerp(start_root_x, target_root, ease);
+                self.root_x = target_root;
                 self.root_vx = (self.root_x - prev_x) / dt;
 
-                // Rear foot stays planted; front foot kicks out cleanly from actual entry position
+                // Rear foot stays planted; front foot kicks out proportionally to lunge depth
                 self.rear_foot_x = anchor_rear_x;
                 self.rear_foot_lift = 0.0;
-                let front_target = clamp_piste_x(start_front_x + self.facing * params.lunge_reach);
-                self.front_foot_x = lerp(start_front_x, front_target, ease);
+                self.front_foot_x =
+                    clamp_piste_x(start_front_x + self.facing * params.lunge_reach * depth);
                 let (sin_lift, _) = sin_cos_det(p * core::f64::consts::PI);
                 self.front_foot_lift = 0.085 * sin_lift.max(0.0);
 
-                // Drop hips low into athletic lunge & slight upright lean
-                self.hip_y = lerp(EN_GARDE_HIP_Y, 0.62, smoothstep(p));
-                self.torso_lean = lerp(0.08, 0.22, smoothstep(p));
-                self.torso_yaw = lerp(1.02, 1.12, smoothstep(p));
+                // Drop hips proportionally to lunge depth (shallow half-lunge vs deep full lunge)
+                let d_smooth = smoothstep(depth);
+                self.hip_y = lerp(EN_GARDE_HIP_Y, 0.60, d_smooth);
+                self.torso_lean = lerp(0.08, 0.24, d_smooth);
+                self.torso_yaw = lerp(1.02, 1.12, d_smooth);
 
-                if progress >= 1.0 {
+                let still_holding = input.footwork == FootworkCmd::Lunge;
+                let finished_drive =
+                    (elapsed >= MIN_LUNGE_HOLD_SECS && !still_holding) || elapsed >= max_dur;
+
+                if finished_drive {
                     self.footwork = FootworkState::LungeHold {
                         hold_time: 0.0,
+                        depth,
                         anchor_rear_x,
                     };
                     self.root_vx = 0.0;
                     self.front_foot_lift = 0.0;
                 } else {
                     self.footwork = FootworkState::LungeDrive {
-                        progress,
+                        elapsed,
+                        depth,
                         anchor_rear_x,
                         start_root_x,
                         start_front_x,
@@ -680,18 +712,22 @@ impl FencerState {
             }
             FootworkState::LungeHold {
                 mut hold_time,
+                depth,
                 anchor_rear_x,
             } => {
                 hold_time += dt;
                 self.root_vx = 0.0;
-                self.hip_y = 0.62;
-                self.torso_lean = 0.22;
+                let d_smooth = smoothstep(depth);
+                self.hip_y = lerp(EN_GARDE_HIP_Y, 0.60, d_smooth);
+                self.torso_lean = lerp(0.08, 0.24, d_smooth);
                 self.front_foot_lift = 0.0;
                 self.rear_foot_lift = 0.0;
 
+                // Shallow lunges bounce back faster; deep lunges commit longer before auto-recovery
+                let auto_hold = lerp(0.16, 0.42, depth);
                 let wants_recover =
                     matches!(input.footwork, FootworkCmd::Recover | FootworkCmd::Retreat)
-                        || hold_time >= 0.42;
+                        || hold_time >= auto_hold;
 
                 if wants_recover {
                     let target_root = if input.footwork == FootworkCmd::Advance {
@@ -699,29 +735,41 @@ impl FencerState {
                     } else {
                         clamp_piste_x(anchor_rear_x - self.facing * EN_GARDE_REAR_OFFSET)
                     };
+                    // Deeper lunges are slower to recover (0.55x for shallow tap -> 1.55x for max depth)
+                    let recover_dur = (params.recover_duration * lerp(0.55, 1.55, depth)).max(0.10);
                     self.footwork = FootworkState::Recovering {
                         progress: 0.0,
+                        duration: recover_dur,
+                        depth,
                         start_root_x: self.root_x,
                         target_root_x: target_root,
                         start_front_x: self.front_foot_x,
                         start_rear_x: self.rear_foot_x,
+                        start_hip_y: self.hip_y,
+                        start_lean: self.torso_lean,
+                        start_yaw: self.torso_yaw,
                     };
                 } else {
                     self.footwork = FootworkState::LungeHold {
                         hold_time,
+                        depth,
                         anchor_rear_x,
                     };
                 }
             }
             FootworkState::Recovering {
                 mut progress,
+                duration,
+                depth,
                 start_root_x,
                 target_root_x,
                 start_front_x,
                 start_rear_x,
+                start_hip_y,
+                start_lean,
+                start_yaw,
             } => {
-                let dur = params.recover_duration.max(0.10);
-                progress += dt / dur;
+                progress += dt / duration.max(0.10);
                 let p = clamp(progress, 0.0, 1.0);
                 let s = smoothstep(p);
 
@@ -738,22 +786,27 @@ impl FencerState {
                 self.front_foot_lift = 0.05 * sin_lift.max(0.0);
                 self.rear_foot_lift = 0.0;
 
-                self.hip_y = lerp(0.62, EN_GARDE_HIP_Y, s);
-                self.torso_lean = lerp(0.22, 0.08, s);
-                self.torso_yaw = lerp(1.12, 1.02, s);
+                self.hip_y = lerp(start_hip_y, EN_GARDE_HIP_Y, s);
+                self.torso_lean = lerp(start_lean, 0.08, s);
+                self.torso_yaw = lerp(start_yaw, 1.02, s);
 
                 if progress >= 1.0 {
                     self.footwork = FootworkState::EnGarde;
                     self.root_vx = 0.0;
                     self.front_foot_lift = 0.0;
-                    self.action_cooldown = 0.12;
+                    self.action_cooldown = lerp(0.06, 0.16, depth);
                 } else {
                     self.footwork = FootworkState::Recovering {
                         progress,
+                        duration,
+                        depth,
                         start_root_x,
                         target_root_x,
                         start_front_x,
                         start_rear_x,
+                        start_hip_y,
+                        start_lean,
+                        start_yaw,
                     };
                 }
             }
@@ -845,7 +898,8 @@ impl FencerState {
         }
         if cmd == FootworkCmd::Lunge {
             self.footwork = FootworkState::LungeDrive {
-                progress: 0.0,
+                elapsed: 0.0,
+                depth: 0.0,
                 anchor_rear_x: self.rear_foot_x,
                 start_root_x: self.root_x,
                 start_front_x: self.front_foot_x,
@@ -998,9 +1052,11 @@ impl FencerState {
 
         // Off-arm (rear balance arm): raised scorpion pose in en garde, whips back & down in lunge
         let lunge_blend = match self.footwork {
-            FootworkState::LungeDrive { progress, .. } => smoothstep(progress),
-            FootworkState::LungeHold { .. } => 1.0,
-            FootworkState::Recovering { progress, .. } => 1.0 - smoothstep(progress),
+            FootworkState::LungeDrive { depth, .. } => smoothstep(depth),
+            FootworkState::LungeHold { depth, .. } => smoothstep(depth),
+            FootworkState::Recovering {
+                progress, depth, ..
+            } => smoothstep(depth) * (1.0 - smoothstep(progress)),
             FootworkState::Fleche { .. } => 0.85,
             _ => 0.0,
         };
@@ -1064,7 +1120,10 @@ impl FencerState {
             });
         };
 
-        // Neck and mask (torso is rendered as an oriented upside-down trapezoidal prism via write_torso_prism)
+        // Lower abdomen & pelvis (upper ribcage/chest above abdomen is the trapezoidal prism)
+        let abdomen = p.pelvis.lerp(p.chest, 0.38);
+        push(out, p.pelvis, abdomen, 0.095, body);
+        push(out, p.rear_hip, p.front_hip, 0.055, body);
         push(out, p.chest, p.neck, 0.048, body);
         push(out, p.neck, p.head_top, 0.095, body);
 
@@ -1119,13 +1178,13 @@ impl FencerState {
                 .cross(shoulder_dir)
                 .normalize_or(Vec3::new(0.0, 0.0, self.facing));
 
-        // Broad at shoulders/chest, narrower at waist/pelvis (upside-down trapezoid)
-        let waist_w = 0.115;
-        let waist_d = 0.078;
+        // Broad at shoulders/chest, tapering down to the abdomen/waist (upside-down trapezoid above abdomen)
+        let waist_w = 0.120;
+        let waist_d = 0.082;
         let chest_w = 0.195;
-        let chest_d = 0.105;
+        let chest_d = 0.108;
 
-        let waist_center = p.pelvis;
+        let abdomen_center = p.pelvis.lerp(p.chest, 0.38);
         let chest_center = p.chest;
 
         let ring = |center: Vec3, hw: f64, hd: f64| -> [Vec3; 4] {
@@ -1137,7 +1196,7 @@ impl FencerState {
             ]
         };
 
-        for v in ring(waist_center, waist_w, waist_d) {
+        for v in ring(abdomen_center, waist_w, waist_d) {
             out.push(PrismVertex {
                 pos: v.to_f32_array(),
                 style,
