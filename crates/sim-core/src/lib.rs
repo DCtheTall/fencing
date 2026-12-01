@@ -9,7 +9,9 @@ pub mod replay;
 pub mod sim;
 
 pub use blade::{BladeParams, BladeState, BLADE_NODES, BLADE_SEGMENTS, SEG_LEN};
-pub use collision::{EventKind, SimEvent, TORSO_CAPSULE_RADIUS};
+pub use collision::{
+    fencer_body_capsules, BodyCapsule, EventKind, SimEvent, TargetZone, TORSO_CAPSULE_RADIUS,
+};
 pub use fencer::{
     BalanceParams, BoneInstance, FencerState, FootworkState, FormParams, PrismVertex, SkeletonPose,
 };
@@ -787,5 +789,50 @@ mod tests {
         );
         assert!(m.fencers[0].root_x.abs() < fencer::PISTE_HALF_LENGTH);
         assert!(m.fencers[1].root_x.abs() < fencer::PISTE_HALF_LENGTH);
+    }
+
+    #[test]
+    fn blade_deflects_off_opponent_body_instead_of_phasing_through() {
+        // Place P1 close enough to P2 that sweeping the blade across P2's torso/arms triggers BodyDeflect
+        let mut m = MatchState::new(Weapon::Epee, 303);
+        m.place_fencer(0, -0.58);
+        m.place_fencer(1, 0.58);
+
+        let mut saw_body_deflect = false;
+        let mut max_deflect_bend = 0.0_f64;
+        for t in 0..30 {
+            let yaw = if t < 10 { 0.7 } else { -0.7 };
+            m.step(
+                InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Extend,
+                    GuardLine::Sixte,
+                    0.0,
+                    yaw,
+                ),
+                InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Retract,
+                    GuardLine::Octave,
+                    -0.5,
+                    0.5,
+                ),
+            );
+            if let Some(ev) = m.tick_event {
+                if ev.kind == EventKind::BodyDeflect {
+                    saw_body_deflect = true;
+                }
+            }
+            max_deflect_bend = max_deflect_bend.max(m.fencers[0].blade.max_bend_angle);
+        }
+
+        assert!(
+            saw_body_deflect,
+            "blade sweeping across opponent's torso/arm must trigger BodyDeflect collision"
+        );
+        assert!(
+            max_deflect_bend > 0.05,
+            "blade should deflect elastically off opponent's body, got max_bend={max_deflect_bend:.4} rad"
+        );
     }
 }

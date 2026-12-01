@@ -15,7 +15,7 @@ export interface ContactMarker {
   y: number;
   z: number;
   alpha: number;
-  kind: "Blade Beat" | "Blade Contact" | "Guard Block" | "Corps-a-Corps Halt";
+  kind: "Blade Beat" | "Blade Contact" | "Guard Block" | "Corps-a-Corps Halt" | "Body Deflect";
 }
 
 export type WireframeStyle = "cylinder12" | "octaTaper" | "hexPrism" | "doubleRing";
@@ -519,6 +519,10 @@ export class WireframeRenderer {
         r = 1.0 * fade;
         g = 0.42 * fade;
         b = 0.32 * fade;
+      } else if (m.kind === "Body Deflect") {
+        r = 0.82 * fade;
+        g = 0.62 * fade;
+        b = 1.0 * fade;
       }
       // 3-axis spark + equatorial diamond
       pushMarkerLine(m.x - s, m.y, m.z, m.x + s, m.y, m.z, r, g, b);

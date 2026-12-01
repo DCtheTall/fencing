@@ -431,7 +431,8 @@ pub struct FencerState {
     /// Deterministic tip precision jitter (radians) induced when swinging wildly off-balance.
     pub precision_jitter: f64,
 
-    /// Cached world-space skeleton pose updated every sub-step.
+    /// Cached world-space skeleton pose at start & end of current sub-step (for swept body CCD).
+    pub prev_pose: SkeletonPose,
     pub pose: SkeletonPose,
 }
 
@@ -468,9 +469,11 @@ impl FencerState {
             lunge_mult: 1.0,
             parry_mult: 1.0,
             precision_jitter: 0.0,
+            prev_pose: SkeletonPose::default(),
             pose: SkeletonPose::default(),
         };
         f.solve_skeleton();
+        f.prev_pose = f.pose;
         f.blade = BladeState::new(facing, f.pose.sword_wrist, 0.04);
         f.pose.blade_tip = f.blade.tip();
         f.update_balance(&BalanceParams::default(), 0.0);
@@ -493,6 +496,7 @@ impl FencerState {
             self.last_step_dir = 0.0;
         }
         self.guard_line = input.line;
+        self.prev_pose = self.pose;
 
         // 1. Update footwork state machine
         match self.footwork {

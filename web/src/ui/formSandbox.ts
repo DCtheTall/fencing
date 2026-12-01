@@ -8,7 +8,7 @@ export type PostureDummyMode = "stationary" | "advancing" | "solo";
 
 export interface ContactEventJs {
   tick: number;
-  kind: "Blade Beat" | "Blade Contact" | "Guard Block" | "Corps-a-Corps Halt";
+  kind: "Blade Beat" | "Blade Contact" | "Guard Block" | "Corps-a-Corps Halt" | "Body Deflect";
   x: number;
   y: number;
   z: number;

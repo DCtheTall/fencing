@@ -27,6 +27,7 @@ fn event_kind_label(k: EventKind) -> &'static str {
         EventKind::BladeBeat => "Blade Beat",
         EventKind::GuardBlock => "Guard Block",
         EventKind::CorpsACorpsHalt => "Corps-a-Corps Halt",
+        EventKind::BodyDeflect => "Body Deflect",
     }
 }
 

@@ -1,7 +1,10 @@
 //! Fixed-timestep deterministic match state (`60 Hz` outer ticks, `8` sub-steps = `480 Hz`).
 
 use crate::blade::BladeParams;
-use crate::collision::{resolve_blade_collisions, resolve_body_collision, EventKind, SimEvent};
+use crate::collision::{
+    resolve_blade_body_collisions, resolve_blade_collisions, resolve_body_collision, EventKind,
+    SimEvent,
+};
 use crate::fencer::{
     BalanceParams, BoneInstance, FencerState, FormParams, PrismVertex, EN_GARDE_X,
     PISTE_HALF_LENGTH,
@@ -238,6 +241,44 @@ impl MatchState {
                 &mut f1.blade,
             ) {
                 f0.pose.blade_tip = f0.blade.tip();
+                f1.pose.blade_tip = f1.blade.tip();
+                if best_event
+                    .map(|prev| ev.intensity > prev.intensity)
+                    .unwrap_or(true)
+                {
+                    best_event = Some(ev);
+                }
+            }
+
+            // 3. Swept blade-side vs. opponent body capsules (prevents blades phasing through arms/torso)
+            if let Some(ev) = resolve_blade_body_collisions(
+                self.tick,
+                SUBSTEP_DT,
+                f0.facing,
+                f0.pose.sword_wrist,
+                &mut f0.blade,
+                &f1.prev_pose,
+                &f1.pose,
+                true,
+            ) {
+                f0.pose.blade_tip = f0.blade.tip();
+                if best_event
+                    .map(|prev| ev.intensity > prev.intensity)
+                    .unwrap_or(true)
+                {
+                    best_event = Some(ev);
+                }
+            }
+            if let Some(ev) = resolve_blade_body_collisions(
+                self.tick,
+                SUBSTEP_DT,
+                f1.facing,
+                f1.pose.sword_wrist,
+                &mut f1.blade,
+                &f0.prev_pose,
+                &f0.pose,
+                false,
+            ) {
                 f1.pose.blade_tip = f1.blade.tip();
                 if best_event
                     .map(|prev| ev.intensity > prev.intensity)

@@ -2,11 +2,118 @@
 //! for blade-on-blade contact, forte-beats-foible impulses, and bell-guard blocks.
 
 use crate::blade::{BladeState, BLADE_SEGMENTS, BLADE_SEG_RADII, GUARD_RADIUS};
-use crate::fencer::FencerState;
+use crate::fencer::{FencerState, SkeletonPose};
 use crate::math::{clamp, Fnv1a64, Vec3};
 
 /// Torso vertical capsule radius (meters) used for corps-à-corps separation.
 pub const TORSO_CAPSULE_RADIUS: f64 = 0.20;
+
+/// Anatomical target zone for blade-body deflection and weapon target masks (Phase 4 & 7).
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetZone {
+    Torso = 0,
+    Mask = 1,
+    Arm = 2,
+    Leg = 3,
+}
+
+/// A single anatomical collision capsule on a fencer's body.
+#[derive(Clone, Copy, Debug)]
+pub struct BodyCapsule {
+    pub prev_a: Vec3,
+    pub prev_b: Vec3,
+    pub curr_a: Vec3,
+    pub curr_b: Vec3,
+    pub radius: f64,
+    pub zone: TargetZone,
+}
+
+/// Builds the 10 swept anatomical capsules (torso, mask, 4 arm segments, 4 leg segments) for a fencer.
+pub fn fencer_body_capsules(prev: &SkeletonPose, curr: &SkeletonPose) -> [BodyCapsule; 10] {
+    [
+        BodyCapsule {
+            prev_a: prev.pelvis,
+            prev_b: prev.chest,
+            curr_a: curr.pelvis,
+            curr_b: curr.chest,
+            radius: 0.145,
+            zone: TargetZone::Torso,
+        },
+        BodyCapsule {
+            prev_a: prev.neck,
+            prev_b: prev.head_top,
+            curr_a: curr.neck,
+            curr_b: curr.head_top,
+            radius: 0.105,
+            zone: TargetZone::Mask,
+        },
+        BodyCapsule {
+            prev_a: prev.sword_shoulder,
+            prev_b: prev.sword_elbow,
+            curr_a: curr.sword_shoulder,
+            curr_b: curr.sword_elbow,
+            radius: 0.055,
+            zone: TargetZone::Arm,
+        },
+        BodyCapsule {
+            prev_a: prev.sword_elbow,
+            prev_b: prev.sword_wrist,
+            curr_a: curr.sword_elbow,
+            curr_b: curr.sword_wrist,
+            radius: 0.045,
+            zone: TargetZone::Arm,
+        },
+        BodyCapsule {
+            prev_a: prev.off_shoulder,
+            prev_b: prev.off_elbow,
+            curr_a: curr.off_shoulder,
+            curr_b: curr.off_elbow,
+            radius: 0.052,
+            zone: TargetZone::Arm,
+        },
+        BodyCapsule {
+            prev_a: prev.off_elbow,
+            prev_b: prev.off_hand,
+            curr_a: curr.off_elbow,
+            curr_b: curr.off_hand,
+            radius: 0.042,
+            zone: TargetZone::Arm,
+        },
+        BodyCapsule {
+            prev_a: prev.front_hip,
+            prev_b: prev.front_knee,
+            curr_a: curr.front_hip,
+            curr_b: curr.front_knee,
+            radius: 0.075,
+            zone: TargetZone::Leg,
+        },
+        BodyCapsule {
+            prev_a: prev.front_knee,
+            prev_b: prev.front_ankle,
+            curr_a: curr.front_knee,
+            curr_b: curr.front_ankle,
+            radius: 0.058,
+            zone: TargetZone::Leg,
+        },
+        BodyCapsule {
+            prev_a: prev.rear_hip,
+            prev_b: prev.rear_knee,
+            curr_a: curr.rear_hip,
+            curr_b: curr.rear_knee,
+            radius: 0.075,
+            zone: TargetZone::Leg,
+        },
+        BodyCapsule {
+            prev_a: prev.rear_knee,
+            prev_b: prev.rear_ankle,
+            curr_a: curr.rear_knee,
+            curr_b: curr.rear_ankle,
+            radius: 0.058,
+            zone: TargetZone::Leg,
+        },
+    ]
+}
 
 /// Structured simulation event emitted for rulesets and Replay Theater / Sandbox markers.
 #[repr(u8)]
@@ -16,6 +123,7 @@ pub enum EventKind {
     BladeBeat = 1,
     GuardBlock = 2,
     CorpsACorpsHalt = 3,
+    BodyDeflect = 4,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -409,4 +517,89 @@ pub fn resolve_body_collision(f0: &mut FencerState, f1: &mut FencerState) -> boo
         return true;
     }
     false
+}
+
+/// Resolves swept collision between a fencer's blade segments and the opponent's 10 body capsules
+/// (torso, mask, arms, legs) so the side of the blade deflects cleanly around limbs and torso
+/// instead of phasing through them.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_blade_body_collisions(
+    tick: u32,
+    dt: f64,
+    attacker_facing: f64,
+    attacker_wrist: Vec3,
+    attacker_blade: &mut BladeState,
+    defender_prev_pose: &SkeletonPose,
+    defender_curr_pose: &SkeletonPose,
+    is_p1_attacker: bool,
+) -> Option<SimEvent> {
+    let capsules = fencer_body_capsules(defender_prev_pose, defender_curr_pose);
+    let mut strongest: Option<SimEvent> = None;
+    let mut collided = false;
+
+    for (s, &blade_r) in BLADE_SEG_RADII.iter().enumerate() {
+        for cap in &capsules {
+            let r_sum = blade_r + cap.radius;
+            if let Some(hit) = swept_segment_capsule_ccd(
+                attacker_blade.prev_nodes[s],
+                attacker_blade.prev_nodes[s + 1],
+                attacker_blade.nodes[s],
+                attacker_blade.nodes[s + 1],
+                cap.prev_a,
+                cap.prev_b,
+                cap.curr_a,
+                cap.curr_b,
+                r_sum,
+            ) {
+                let blade_vel = (attacker_blade.nodes[s]
+                    .lerp(attacker_blade.nodes[s + 1], hit.u_a)
+                    - attacker_blade.prev_nodes[s].lerp(attacker_blade.prev_nodes[s + 1], hit.u_a))
+                .scale(1.0 / dt);
+                let body_vel = (cap.curr_a.lerp(cap.curr_b, hit.u_b)
+                    - cap.prev_a.lerp(cap.prev_b, hit.u_b))
+                .scale(1.0 / dt);
+
+                // `hit.normal` points from blade (A) toward body (B); positive closing means blade moving into body
+                let closing = (blade_vel - body_vel).dot(hit.normal).max(0.0);
+                let inv_m = attacker_blade.effective_inv_mass(s, hit.u_a);
+                // Low restitution (0.14) + firm Baumgarte bias so steel deflects cleanly off padded jacket/arms
+                let bias = (hit.penetration / dt) * 0.48;
+                let j_mag = clamp((1.14 * closing + bias) / inv_m, 0.0, 4.8);
+
+                if j_mag > 1e-5 {
+                    let push_out = -hit.normal.scale(j_mag);
+                    attacker_blade.apply_contact_impulse(attacker_facing, s, hit.u_a, push_out);
+                    // When the stiffer forte/mid-blade presses against an arm or torso, also push the hand/arm out
+                    if s <= 1 {
+                        attacker_blade.apply_arm_linear_impulse(push_out.scale(0.28));
+                    }
+                    collided = true;
+
+                    let u_norm = ((s as f64) + hit.u_a) / (BLADE_SEGMENTS as f64);
+                    let ev = SimEvent {
+                        tick,
+                        kind: EventKind::BodyDeflect,
+                        pos: hit.point_a,
+                        intensity: closing + j_mag * 1.5,
+                        p1_u: if is_p1_attacker { u_norm } else { 0.0 },
+                        p2_u: if is_p1_attacker { 0.0 } else { u_norm },
+                    };
+                    if strongest
+                        .map(|prev| ev.intensity > prev.intensity)
+                        .unwrap_or(true)
+                    {
+                        strongest = Some(ev);
+                    }
+                }
+            }
+        }
+    }
+
+    if collided {
+        attacker_blade.rebuild_nodes(
+            attacker_facing,
+            attacker_wrist + attacker_blade.arm_deflection,
+        );
+    }
+    strongest
 }
