@@ -1040,20 +1040,39 @@ impl FencerState {
             + fwd.scale(FOOT_LEN * 0.18)
             + Vec3::new(0.0, -0.04, 0.0);
 
-        // Sword arm: allows full anatomical retraction all the way back to the torso/ribcage
+        // Sword arm: allows full anatomical retraction without penetrating the torso.
+        // In inside lines (Quarte 4 / Septime 7), drop the elbow down to the fencer's side and
+        // cross the forearm cleanly across the front of the chest; in outside lines (Sixte 6 / Octave 8),
+        // draw the elbow back & outward clear of the ribs.
+        let inside_blend = clamp(-self.line_lat / 0.14, 0.0, 1.0);
+        let inside_retract = retract_blend * inside_blend;
+        let outside_retract = retract_blend * (1.0 - inside_blend);
+
+        let chest_front = spine_dir
+            .cross(shoulder_axis)
+            .normalize_or(fwd.scale(0.5) + right.scale(-0.86));
+
+        let min_reach = lerp(0.06, 0.14, inside_blend);
         let reach = lerp(
-            0.06,
+            min_reach,
             UPPER_ARM_LEN + FOREARM_LEN - 0.015,
             self.arm_extension,
         );
-        // When deeply retracted, tuck hand slightly toward ribs/chest while elbow rotates back & out
-        let retract_inward = -0.05 * retract_blend;
+        // Push retracted inside-line wrist cleanly in front of the chest plane so forearm crosses over torso
+        let chest_clearance = chest_front.scale(0.14 * inside_retract);
+        let retract_outside_offset = right.scale(-0.04 * outside_retract);
         let wrist_target = sword_shoulder
             + fwd.scale(reach)
-            + up.scale(self.line_y)
-            + right.scale(self.line_lat + retract_inward);
+            + up.scale(self.line_y - 0.04 * inside_retract)
+            + right.scale(self.line_lat)
+            + chest_clearance
+            + retract_outside_offset;
+
         let normal_elbow_pole = up.scale(-0.85) + right.scale(0.45) + fwd.scale(-0.20);
-        let retract_elbow_pole = fwd.scale(-0.88) + up.scale(-0.42) + right.scale(0.55);
+        let outside_retract_pole = fwd.scale(-0.75) + up.scale(-0.55) + right.scale(0.65);
+        // Inside-line retraction drops elbow straight down to the side, clear of the torso
+        let inside_retract_pole = up.scale(-0.96) + right.scale(0.62) + fwd.scale(0.12);
+        let retract_elbow_pole = outside_retract_pole.lerp(inside_retract_pole, inside_blend);
         let sword_elbow_pole = normal_elbow_pole.lerp(retract_elbow_pole, retract_blend);
         let (sword_elbow, sword_wrist) = solve_two_bone_ik(
             sword_shoulder,

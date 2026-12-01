@@ -170,6 +170,39 @@ mod tests {
             p_low.sword_wrist.y < p_low.sword_shoulder.y - 0.28,
             "Septime hand should drop low relative to shoulder"
         );
+
+        // Verify retracted sword arm (elbow, forearm midpoint, wrist) stays clear of the torso core in all 4 lines
+        for line in [
+            GuardLine::Quarte,
+            GuardLine::Sixte,
+            GuardLine::Septime,
+            GuardLine::Octave,
+        ] {
+            let mut m_line = MatchState::new(Weapon::Epee, 22);
+            for _ in 0..45 {
+                m_line.step(
+                    InputState::new(FootworkCmd::Idle, ArmCmd::Retract, line, 0.0, 0.0),
+                    InputState::default(),
+                );
+            }
+            let pose = &m_line.fencers[0].pose;
+            let spine_dir = (pose.chest - pose.pelvis).normalize_or(Vec3::Y);
+            let forearm_mid = pose.sword_elbow.lerp(pose.sword_wrist, 0.5);
+            for (part, pt) in [
+                ("elbow", pose.sword_elbow),
+                ("forearm_mid", forearm_mid),
+                ("wrist", pose.sword_wrist),
+            ] {
+                let rel = pt - pose.pelvis;
+                let proj = rel.dot(spine_dir);
+                let perp = rel - spine_dir.scale(proj);
+                let radial_dist = perp.length();
+                assert!(
+                    radial_dist > 0.135,
+                    "line {line:?}: retracted {part} penetrated torso (radial_dist={radial_dist:.3} m)"
+                );
+            }
+        }
     }
 
     #[test]
