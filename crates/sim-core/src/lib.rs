@@ -646,4 +646,42 @@ mod tests {
             "strong linear arm drive should measurably push opponent's blade/arm, got {max_p2_arm_deflection:.5} m"
         );
     }
+
+    #[test]
+    fn anisotropic_blade_bending_resistance() {
+        // Apply identical transverse impulses at the foible in 3 directions:
+        // downward (-Y), upward (+Y), and sideways (+Z).
+        // Real fencing blades flex most easily downward, less upward, and least sideways.
+        let params = BladeParams::default();
+        let wrist = Vec3::new(0.0, 1.2, 0.0);
+
+        let measure_peak_bend = |impulse: Vec3, is_yaw: bool| -> f64 {
+            let mut b = BladeState::new(1.0, wrist, 0.0);
+            b.apply_contact_impulse(1.0, 3, 0.8, impulse);
+            let mut peak = 0.0_f64;
+            for _ in 0..40 {
+                b.step_substep(1.0, wrist, 0.0, 0.0, &params, SUBSTEP_DT);
+                let sum: f64 = if is_yaw {
+                    b.bend_yaw.iter().map(|v| v.abs()).sum()
+                } else {
+                    b.bend_pitch.iter().map(|v| v.abs()).sum()
+                };
+                peak = peak.max(sum);
+            }
+            peak
+        };
+
+        let down_bend = measure_peak_bend(Vec3::new(0.0, -0.35, 0.0), false);
+        let up_bend = measure_peak_bend(Vec3::new(0.0, 0.35, 0.0), false);
+        let side_bend = measure_peak_bend(Vec3::new(0.0, 0.0, 0.35), true);
+
+        assert!(
+            down_bend > up_bend * 1.15,
+            "downward bend ({down_bend:.4}) should exceed upward bend ({up_bend:.4})"
+        );
+        assert!(
+            up_bend > side_bend * 1.05,
+            "upward bend ({up_bend:.4}) should exceed sideways bend ({side_bend:.4})"
+        );
+    }
 }

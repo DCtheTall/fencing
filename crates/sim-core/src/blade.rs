@@ -237,14 +237,36 @@ impl BladeState {
 
         let mut max_bend = 0.0_f64;
         for i in 0..BLADE_SEGMENTS {
-            let k = params.segment_stiffness(i);
+            let k_base = params.segment_stiffness(i);
             let inertia = SEG_INERTIA[i];
-            // Critical damping = 2 * sqrt(k * I); scale by tunable blade_damping
-            let c = 2.0 * (k * inertia).sqrt() * params.blade_damping;
 
-            // Spring restoring torque + damping
-            let spring_p = -k * self.bend_pitch[i] - c * self.bend_vel_pitch[i];
-            let spring_y = -k * self.bend_yaw[i] - c * self.bend_vel_yaw[i];
+            // Anisotropic V-channel blade cross-section:
+            // - Bending DOWN (negative pitch) offers the least resistance (authentic downward flicks)
+            // - Bending UP (positive pitch) offers noticeably more resistance
+            // - Bending SIDEWAYS (yaw) offers the highest resistance & damping
+            let k_pitch = if self.bend_pitch[i] < 0.0 {
+                k_base * 0.78
+            } else {
+                k_base * 1.22
+            };
+            let k_yaw = k_base * 1.65;
+
+            let zeta_pitch = (params.blade_damping
+                * if self.bend_vel_pitch[i] < 0.0 {
+                    0.72
+                } else {
+                    1.28
+                })
+            .min(1.15);
+            let zeta_yaw = (params.blade_damping * 1.55).min(1.15);
+
+            // Critical damping = 2 * sqrt(k * I); scale by directional damping ratio
+            let c_pitch = 2.0 * (k_pitch * inertia).sqrt() * zeta_pitch;
+            let c_yaw = 2.0 * (k_yaw * inertia).sqrt() * zeta_yaw;
+
+            // Spring restoring torque + directional damping
+            let spring_p = -k_pitch * self.bend_pitch[i] - c_pitch * self.bend_vel_pitch[i];
+            let spring_y = -k_yaw * self.bend_yaw[i] - c_yaw * self.bend_vel_yaw[i];
 
             // Inertial whip reaction from wrist angular & linear acceleration (creates flicks!)
             let whip_p = -(root_alpha_p + linear_pitch_acc)
