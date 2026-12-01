@@ -33,6 +33,8 @@ export interface HudSnapshot {
   p2Score: number;
   scoreLimit: number;
   boutClockSecs: number;
+  priorityFencer: number | null;
+  winner: number | null;
   p1Light: boolean;
   p2Light: boolean;
   p1X: number;
@@ -659,7 +661,14 @@ export class FormSandboxUI {
     const mins = Math.floor(totalSec / 60);
     const secs = totalSec % 60;
     this.sbEls.clock.textContent = `${mins}:${String(secs).padStart(2, "0")}`;
-    this.sbEls.phase.textContent = `ÉPÉE (${snap.scoreLimit}T) • ${snap.matchPhase}`;
+    const prioTag =
+      snap.priorityFencer === 0
+        ? " • ★ P1 PRIORITY"
+        : snap.priorityFencer === 1
+          ? " • ★ P2 PRIORITY"
+          : "";
+    this.sbEls.phase.textContent = `ÉPÉE (${snap.scoreLimit}T) • ${snap.matchPhase}${prioTag}`;
+    this.sbEls.phase.style.color = snap.priorityFencer !== null ? "#ffcf5c" : "";
 
     // Side telemetry
     this.statEls.phase.textContent = snap.matchPhase;

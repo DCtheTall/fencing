@@ -45,6 +45,8 @@ pub struct HudSnapshot {
     pub p2_score: u8,
     pub score_limit: u8,
     pub bout_clock_secs: f32,
+    pub priority_fencer: Option<u8>,
+    pub winner: Option<u8>,
     pub p1_light: bool,
     pub p2_light: bool,
     pub p1_x: f32,
@@ -164,7 +166,7 @@ impl WasmMatch {
         self.state.bout_config = BoutConfig {
             score_limit,
             bout_duration_secs: dur,
-            epee_lockout_secs: 0.040,
+            ..BoutConfig::default()
         };
         self.reset(seed);
     }
@@ -398,7 +400,7 @@ impl WasmMatch {
             } else {
                 180.0
             },
-            epee_lockout_secs: 0.040,
+            ..BoutConfig::default()
         };
         sim_state.bout_clock_secs = sim_state.bout_config.bout_duration_secs;
 
@@ -492,14 +494,21 @@ impl WasmMatch {
             p1_u: ev.p1_u as f32,
             p2_u: ev.p2_u as f32,
         };
+        let match_phase = match (self.state.phase, self.state.priority_fencer) {
+            (sim_core::MatchPhase::Fence, Some(0)) => "PRIORITY (P1)",
+            (sim_core::MatchPhase::Fence, Some(1)) => "PRIORITY (P2)",
+            _ => self.state.phase.label(),
+        };
         let snap = HudSnapshot {
             tick: self.state.tick,
             state_hash: self.state_hash_hex(),
-            match_phase: self.state.phase.label(),
+            match_phase,
             p1_score: self.state.scores[0],
             p2_score: self.state.scores[1],
             score_limit: self.state.bout_config.score_limit,
             bout_clock_secs: self.state.bout_clock_secs as f32,
+            priority_fencer: self.state.priority_fencer,
+            winner: self.state.winner(),
             p1_light: self.state.scoring_lights[0],
             p2_light: self.state.scoring_lights[1],
             p1_x: p1.root_x as f32,

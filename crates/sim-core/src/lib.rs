@@ -976,4 +976,125 @@ mod tests {
         }
         assert_eq!(m1.state_hash(), m2.state_hash());
     }
+
+    #[test]
+    fn priority_minute_tiebreaker_handles_expiration_sudden_death_and_double_touch() {
+        // 1. Tied regulation expiration enters 60s priority with deterministic random holder (both sides reachable across seeds)
+        let mut saw_p1_prio = false;
+        let mut saw_p2_prio = false;
+        for seed in 1u64..=32 {
+            let mut m = MatchState::new(Weapon::Epee, seed);
+            m.bout_config.bout_duration_secs = 0.5;
+            m.bout_clock_secs = 0.5;
+            for _ in 0..35 {
+                m.step(InputState::default(), InputState::default());
+            }
+            assert!(
+                matches!(m.phase, MatchPhase::Fence),
+                "tied regulation expiry must enter Priority Minute, not MatchOver"
+            );
+            assert!(
+                m.bout_clock_secs > 59.0 && m.bout_clock_secs <= 60.0,
+                "priority clock must reset to 60 s, got {:.2}",
+                m.bout_clock_secs
+            );
+            match m.priority_fencer {
+                Some(0) => saw_p1_prio = true,
+                Some(1) => saw_p2_prio = true,
+                other => panic!("expected Some(0) or Some(1) priority, got {other:?}"),
+            }
+        }
+        assert!(
+            saw_p1_prio && saw_p2_prio,
+            "priority coin flip should cover both P1 and P2 across seeds"
+        );
+
+        // 2. Priority clock expiration while still tied awards win to priority holder
+        let mut m_exp = MatchState::new(Weapon::Epee, 77);
+        m_exp.bout_config.bout_duration_secs = 0.2;
+        m_exp.bout_config.priority_duration_secs = 1.0;
+        m_exp.bout_clock_secs = 0.2;
+        for _ in 0..20 {
+            m_exp.step(InputState::default(), InputState::default());
+        }
+        let holder = m_exp.priority_fencer.expect("must be in priority");
+        for _ in 0..70 {
+            m_exp.step(InputState::default(), InputState::default());
+        }
+        assert_eq!(
+            m_exp.phase,
+            MatchPhase::MatchOver {
+                winner: Some(holder)
+            },
+            "priority holder must win when priority minute expires tied"
+        );
+
+        // 3. Single touch during Priority Minute wins immediately (sudden death)
+        let mut m_sd = MatchState::new(Weapon::Epee, 88);
+        m_sd.bout_config.bout_duration_secs = 0.1;
+        m_sd.bout_clock_secs = 0.1;
+        for _ in 0..10 {
+            m_sd.step(InputState::default(), InputState::default());
+        }
+        assert!(m_sd.priority_fencer.is_some());
+        m_sd.place_fencer(0, -1.05);
+        m_sd.place_fencer(1, 1.05);
+        for _ in 0..45 {
+            m_sd.step(
+                InputState::new(
+                    FootworkCmd::Lunge,
+                    ArmCmd::Extend,
+                    GuardLine::Sixte,
+                    0.0,
+                    -0.35,
+                ),
+                InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Retract,
+                    GuardLine::Octave,
+                    -0.4,
+                    0.5,
+                ),
+            );
+        }
+        assert_eq!(
+            m_sd.phase,
+            MatchPhase::MatchOver { winner: Some(0) },
+            "single touch in priority minute must win immediately"
+        );
+
+        // 4. Double touch during Priority Minute keeps the bout alive (score stays tied)
+        let mut m_dbl = MatchState::new(Weapon::Epee, 99);
+        m_dbl.bout_config.bout_duration_secs = 0.1;
+        m_dbl.bout_clock_secs = 0.1;
+        for _ in 0..10 {
+            m_dbl.step(InputState::default(), InputState::default());
+        }
+        assert!(m_dbl.priority_fencer.is_some());
+        m_dbl.place_fencer(0, -1.10);
+        m_dbl.place_fencer(1, 1.10);
+        for _ in 0..45 {
+            m_dbl.step(
+                InputState::new(
+                    FootworkCmd::Lunge,
+                    ArmCmd::Extend,
+                    GuardLine::Quarte,
+                    0.0,
+                    0.0,
+                ),
+                InputState::new(
+                    FootworkCmd::Lunge,
+                    ArmCmd::Extend,
+                    GuardLine::Quarte,
+                    0.0,
+                    0.0,
+                ),
+            );
+        }
+        assert_eq!(m_dbl.scores, [1, 1]);
+        assert!(
+            !matches!(m_dbl.phase, MatchPhase::MatchOver { .. }),
+            "double touch in priority minute must NOT end the match"
+        );
+    }
 }

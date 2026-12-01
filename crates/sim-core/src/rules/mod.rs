@@ -13,6 +13,8 @@ pub struct BoutConfig {
     pub bout_duration_secs: f64,
     /// Épée simultaneous double-touch lockout window (seconds, regulation 0.040 s = 40 ms).
     pub epee_lockout_secs: f64,
+    /// FIE sudden-death priority tie-breaker duration in seconds (default 60.0 s = 1:00; 0.0 disables).
+    pub priority_duration_secs: f64,
 }
 
 impl Default for BoutConfig {
@@ -21,6 +23,7 @@ impl Default for BoutConfig {
             score_limit: 15,
             bout_duration_secs: 180.0,
             epee_lockout_secs: 0.040,
+            priority_duration_secs: 60.0,
         }
     }
 }
@@ -30,5 +33,6 @@ impl BoutConfig {
         h.write_u8(self.score_limit);
         h.write_f64(self.bout_duration_secs);
         h.write_f64(self.epee_lockout_secs);
+        h.write_f64(self.priority_duration_secs);
     }
 }

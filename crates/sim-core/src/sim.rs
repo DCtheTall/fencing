@@ -155,6 +155,8 @@ pub struct MatchState {
     pub bout_config: BoutConfig,
     pub scores: [u8; 2],
     pub bout_clock_secs: f64,
+    /// Active FIE sudden-death priority holder (`None` during regulation, `Some(0)` for P1, `Some(1)` for P2).
+    pub priority_fencer: Option<u8>,
     pub params: FormParams,
     pub blade_params: BladeParams,
     pub balance_params: BalanceParams,
@@ -201,6 +203,7 @@ impl MatchState {
             bout_config,
             scores: [0, 0],
             bout_clock_secs: bout_config.bout_duration_secs,
+            priority_fencer: None,
             params,
             blade_params,
             balance_params,
@@ -270,6 +273,23 @@ impl MatchState {
         self.phase = MatchPhase::Fence;
     }
 
+    /// Returns the winning fencer index (`Some(0)` for P1, `Some(1)` for P2) once `MatchOver`.
+    pub fn winner(&self) -> Option<u8> {
+        match self.phase {
+            MatchPhase::MatchOver { winner } => winner,
+            _ => None,
+        }
+    }
+
+    /// Assigns random deterministic FIE priority to P1 or P2 and resets the clock to the 1-minute overtime.
+    fn assign_priority_holder(&mut self) -> u8 {
+        let coin = splitmix64(self.rng_state ^ 0x5052_494F_5249_5459 ^ (self.tick as u64));
+        let holder = (coin & 1) as u8;
+        self.priority_fencer = Some(holder);
+        self.bout_clock_secs = self.bout_config.priority_duration_secs;
+        holder
+    }
+
     fn award_touch(&mut self, p1_scored: bool, p2_scored: bool) {
         if p1_scored {
             self.scores[0] = self.scores[0].saturating_add(1);
@@ -281,16 +301,39 @@ impl MatchState {
         self.corps_a_corps_timer = 0.0;
         self.in_corps_a_corps = false;
 
+        // Sudden-death Priority Minute: a single touch wins immediately; double touch continues overtime.
+        if self.priority_fencer.is_some() {
+            if p1_scored && !p2_scored {
+                self.phase = MatchPhase::MatchOver { winner: Some(0) };
+            } else if p2_scored && !p1_scored {
+                self.phase = MatchPhase::MatchOver { winner: Some(1) };
+            } else {
+                self.phase = MatchPhase::TouchScored {
+                    remaining_ticks: TOUCH_SCORED_PAUSE_TICKS,
+                    p1_scored,
+                    p2_scored,
+                };
+            }
+            return;
+        }
+
         let limit = self.bout_config.score_limit;
         if limit > 0 && (self.scores[0] >= limit || self.scores[1] >= limit) {
-            let winner = if self.scores[0] > self.scores[1] {
-                Some(0)
+            if self.scores[0] > self.scores[1] {
+                self.phase = MatchPhase::MatchOver { winner: Some(0) };
             } else if self.scores[1] > self.scores[0] {
-                Some(1)
+                self.phase = MatchPhase::MatchOver { winner: Some(1) };
+            } else if self.bout_config.priority_duration_secs > 0.0 {
+                // Tied at score limit via double touch -> enter 1-minute sudden-death priority after touch pause.
+                self.assign_priority_holder();
+                self.phase = MatchPhase::TouchScored {
+                    remaining_ticks: TOUCH_SCORED_PAUSE_TICKS,
+                    p1_scored,
+                    p2_scored,
+                };
             } else {
-                None
-            };
-            self.phase = MatchPhase::MatchOver { winner };
+                self.phase = MatchPhase::MatchOver { winner: None };
+            }
         } else {
             self.phase = MatchPhase::TouchScored {
                 remaining_ticks: TOUCH_SCORED_PAUSE_TICKS,
@@ -346,17 +389,27 @@ impl MatchState {
         }
 
         // Tick bout clock down during active fencing
-        if matches!(self.phase, MatchPhase::Fence) && self.bout_config.bout_duration_secs > 0.0 {
+        if matches!(self.phase, MatchPhase::Fence)
+            && (self.bout_config.bout_duration_secs > 0.0 || self.priority_fencer.is_some())
+        {
             self.bout_clock_secs = (self.bout_clock_secs - TICK_DT).max(0.0);
             if self.bout_clock_secs <= 0.0 {
-                let winner = if self.scores[0] > self.scores[1] {
-                    Some(0)
+                if self.scores[0] > self.scores[1] {
+                    self.phase = MatchPhase::MatchOver { winner: Some(0) };
                 } else if self.scores[1] > self.scores[0] {
-                    Some(1)
+                    self.phase = MatchPhase::MatchOver { winner: Some(1) };
+                } else if self.priority_fencer.is_none()
+                    && self.bout_config.priority_duration_secs > 0.0
+                {
+                    // Regulation ended in a tie -> enter 1-minute sudden-death priority with random holder.
+                    self.assign_priority_holder();
+                    self.reset_en_garde_center();
                 } else {
-                    None
-                };
-                self.phase = MatchPhase::MatchOver { winner };
+                    // Priority minute expired while still tied -> priority holder wins.
+                    self.phase = MatchPhase::MatchOver {
+                        winner: self.priority_fencer,
+                    };
+                }
                 self.tick = self.tick.wrapping_add(1);
                 return;
             }
@@ -599,6 +652,7 @@ impl MatchState {
         h.write_u8(self.scores[0]);
         h.write_u8(self.scores[1]);
         h.write_f64(self.bout_clock_secs);
+        h.write_u8(self.priority_fencer.map(|p| p + 1).unwrap_or(0));
         self.params.hash_into(&mut h);
         self.blade_params.hash_into(&mut h);
         self.balance_params.hash_into(&mut h);

@@ -121,12 +121,14 @@ fn run_single_rust_match(
     state.bout_config = BoutConfig {
         score_limit,
         bout_duration_secs: (max_ticks as f64) / 60.0,
-        epee_lockout_secs: 0.040,
+        ..BoutConfig::default()
     };
     state.bout_clock_secs = state.bout_config.bout_duration_secs;
     let mut log = ReplayLog::new(&state);
 
-    for _ in 0..max_ticks {
+    let total_budget = max_ticks
+        .saturating_add((state.bout_config.priority_duration_secs * 60.0).ceil() as u32 + 120);
+    for _ in 0..total_budget {
         if matches!(state.phase, MatchPhase::MatchOver { .. }) {
             break;
         }
@@ -146,7 +148,7 @@ fn cmd_verify(replay_path: &str) -> Result<(), String> {
     state.bout_config = BoutConfig {
         score_limit: file.score_limit,
         bout_duration_secs: file.bout_duration_secs,
-        epee_lockout_secs: 0.040,
+        ..BoutConfig::default()
     };
     state.bout_clock_secs = file.bout_duration_secs;
 
@@ -265,26 +267,31 @@ fn cmd_tournament(
             let path = format!("{dir}/{}_vs_{}_s{seed}.replay.json", bots[i], bots[j]);
             let _ = save_replay(&path, &st, &log);
         }
+        let winner = st.winner().or_else(|| {
+            if scores[0] > scores[1] {
+                Some(0)
+            } else if scores[1] > scores[0] {
+                Some(1)
+            } else {
+                None
+            }
+        });
         let s1 = table.get_mut(&bots[i]).unwrap();
         s1.touches_for += scores[0] as u32;
         s1.touches_against += scores[1] as u32;
-        if scores[0] > scores[1] {
-            s1.wins += 1;
-        } else if scores[0] < scores[1] {
-            s1.losses += 1;
-        } else {
-            s1.draws += 1;
+        match winner {
+            Some(0) => s1.wins += 1,
+            Some(1) => s1.losses += 1,
+            _ => s1.draws += 1,
         }
 
         let s2 = table.get_mut(&bots[j]).unwrap();
         s2.touches_for += scores[1] as u32;
         s2.touches_against += scores[0] as u32;
-        if scores[1] > scores[0] {
-            s2.wins += 1;
-        } else if scores[1] < scores[0] {
-            s2.losses += 1;
-        } else {
-            s2.draws += 1;
+        match winner {
+            Some(1) => s2.wins += 1,
+            Some(0) => s2.losses += 1,
+            _ => s2.draws += 1,
         }
     }
 
@@ -521,12 +528,14 @@ fn cmd_ipc_match(
         state.bout_config = BoutConfig {
             score_limit,
             bout_duration_secs: (max_ticks as f64) / 60.0,
-            epee_lockout_secs: 0.040,
+            ..BoutConfig::default()
         };
         state.bout_clock_secs = state.bout_config.bout_duration_secs;
         let mut log = ReplayLog::new(&state);
 
-        for _ in 0..max_ticks {
+        let total_budget = max_ticks
+            .saturating_add((state.bout_config.priority_duration_secs * 60.0).ceil() as u32 + 120);
+        for _ in 0..total_budget {
             if matches!(state.phase, MatchPhase::MatchOver { .. }) {
                 break;
             }
@@ -551,12 +560,19 @@ fn cmd_ipc_match(
             log.record_step(&mut state, i1, i2);
         }
 
-        if state.scores[0] > state.scores[1] {
-            p1_wins += 1;
-        } else if state.scores[1] > state.scores[0] {
-            p2_wins += 1;
-        } else {
-            draws += 1;
+        let winner = state.winner().or_else(|| {
+            if state.scores[0] > state.scores[1] {
+                Some(0)
+            } else if state.scores[1] > state.scores[0] {
+                Some(1)
+            } else {
+                None
+            }
+        });
+        match winner {
+            Some(0) => p1_wins += 1,
+            Some(1) => p2_wins += 1,
+            _ => draws += 1,
         }
 
         if let Some(dir) = out_dir {

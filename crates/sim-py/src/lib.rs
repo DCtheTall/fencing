@@ -135,7 +135,7 @@ impl ParallelFencingEnv {
             } else {
                 180.0
             },
-            epee_lockout_secs: 0.040,
+            ..BoutConfig::default()
         };
         let mut slots = Vec::with_capacity(num_envs);
         for i in 0..num_envs {

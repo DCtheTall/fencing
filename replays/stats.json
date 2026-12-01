@@ -1,0 +1,23 @@
+{
+  "aggressive": {
+    "wins": 8,
+    "draws": 0,
+    "losses": 0,
+    "touches_for": 40,
+    "touches_against": 8
+  },
+  "idle": {
+    "wins": 0,
+    "draws": 4,
+    "losses": 4,
+    "touches_for": 0,
+    "touches_against": 20
+  },
+  "reactive": {
+    "wins": 0,
+    "draws": 4,
+    "losses": 4,
+    "touches_for": 8,
+    "touches_against": 20
+  }
+}
