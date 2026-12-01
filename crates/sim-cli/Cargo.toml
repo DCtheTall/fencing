@@ -1,0 +1,12 @@
+[package]
+name = "sim-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Headless match runner, Rayon tournament runner, NDJSON IPC runner, and replay verifier"
+
+[dependencies]
+rayon = "1.10"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sim-core = { path = "../sim-core" }

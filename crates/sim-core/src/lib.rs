@@ -5,6 +5,7 @@ pub mod collision;
 pub mod fencer;
 pub mod input;
 pub mod math;
+pub mod obs;
 pub mod replay;
 pub mod rules;
 pub mod sim;
@@ -20,6 +21,7 @@ pub use fencer::{
 };
 pub use input::{ArmCmd, FootworkCmd, GuardLine, InputState};
 pub use math::{Fnv1a64, Quat, Vec3};
+pub use obs::{write_ego_observation, OBS_DIM};
 pub use replay::{ReplayFrame, ReplayLog, SNAPSHOT_INTERVAL};
 pub use rules::BoutConfig;
 pub use sim::{
@@ -869,6 +871,46 @@ mod tests {
 
         assert_eq!(m.scores[0], 1, "P1 lunge should score a single Épée touch");
         assert_eq!(m.scores[1], 0, "P2 should not score");
+    }
+
+    #[test]
+    fn side_swipe_without_forward_force_does_not_score_touch() {
+        // Place P1 at stationary blade-tip distance and whip the wrist purely sideways across P2's torso
+        // with no forward extension/footwork driving the tip down.
+        let mut m = MatchState::new(Weapon::Epee, 405);
+        m.place_fencer(0, -0.78);
+        m.place_fencer(1, 0.78);
+
+        for t in 0..45 {
+            let yaw = if t < 15 {
+                0.85
+            } else if t < 30 {
+                -0.85
+            } else {
+                0.85
+            };
+            m.step(
+                InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Neutral,
+                    GuardLine::Sixte,
+                    0.0,
+                    yaw,
+                ),
+                InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Retract,
+                    GuardLine::Octave,
+                    -0.4,
+                    0.5,
+                ),
+            );
+        }
+
+        assert_eq!(
+            m.scores[0], 0,
+            "pure lateral side-swipe without forward axial force must not register a tip touch"
+        );
     }
 
     #[test]

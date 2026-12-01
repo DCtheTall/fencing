@@ -1,8 +1,9 @@
 import type { CameraMode } from "../renderer/camera";
 import type { WireframeStyle } from "../renderer/wireframePipeline";
+import type { ReplayLoadSummary } from "../replay/theater";
 import { ARM, FOOTWORK, GUARD_LINE } from "../input/controller";
 
-export type SandboxMode = "playground" | "posture" | "blade" | "form";
+export type SandboxMode = "playground" | "replay" | "posture" | "blade" | "form";
 export type TargetBladeMode = "solo" | "static" | "oscillating";
 export type PostureDummyMode = "stationary" | "advancing" | "solo";
 export type SparringOpponent = 0 | 1 | 2; // 0=IdleDummy, 1=ReactiveGuard, 2=AggressiveLunger
@@ -130,6 +131,12 @@ export interface SandboxCallbacks {
   onStartBout: (scoreLimit: number) => void;
   onSparringChange: (mode: SparringOpponent) => void;
   onExportReplay: () => void;
+  onReplayLoadCurrentBout: () => void;
+  onReplayFileText: (json: string, name: string) => void;
+  onReplaySeek: (tick: number) => void;
+  onReplayTogglePlay: () => boolean;
+  onReplayStepDelta: (delta: number) => void;
+  onReplaySpeedChange: (speed: number) => void;
   onTriggerFootwork: (cmd: number) => void;
   onSetLine: (line: number) => void;
   onSetArm: (arm: number | null) => void;
@@ -153,8 +160,13 @@ export class FormSandboxUI {
   private lockBadge: HTMLElement;
   private scoreboardBar: HTMLElement;
   private playgroundControlsSec: HTMLElement;
+  private replayControlsSec: HTMLElement;
   private postureControlsSec: HTMLElement;
   private bladeControlsSec: HTMLElement;
+  private replayPlayBtn: HTMLButtonElement;
+  private replayScrub: HTMLInputElement;
+  private replayTickLabel: HTMLElement;
+  private replayHashBadge: HTMLElement;
   private formSlidersHost: HTMLElement;
   private bladeSlidersHost: HTMLElement;
   private balanceSlidersHost: HTMLElement;
@@ -199,11 +211,12 @@ export class FormSandboxUI {
 
       <div class="panel panel-left">
         <div class="panel-header">
-          <span class="badge">PHASE 4</span>
-          <h1>Épée Playground</h1>
+          <span class="badge">PHASE 5</span>
+          <h1>Playground &amp; Replay</h1>
         </div>
         <div class="btn-row" id="mode-btns" style="margin-bottom:8px">
           <button data-mode="playground" class="active">Épée</button>
+          <button data-mode="replay">Replay</button>
           <button data-mode="posture">Posture</button>
           <button data-mode="blade">Blade</button>
           <button data-mode="form">Form</button>
@@ -246,6 +259,32 @@ export class FormSandboxUI {
           </div>
           <div class="btn-row" style="margin-top:6px">
             <button id="btn-export-replay">Export .replay.json</button>
+          </div>
+        </div>
+
+        <div class="section" id="replay-controls-sec" style="display:none">
+          <div class="section-title">Replay Theater <span id="replay-hash-badge" class="badge" style="float:right">NO FILE</span></div>
+          <div class="btn-row">
+            <button id="btn-replay-current">Watch Current Bout</button>
+            <button id="btn-replay-open">Open .replay.json</button>
+            <input type="file" id="replay-file-input" accept=".json,.replay.json" style="display:none" />
+          </div>
+          <div class="hint">Or drag-and-drop any .replay.json onto the canvas.</div>
+          <label class="slider-row" style="margin-top:8px">
+            <div class="slider-head"><span>Timeline Scrubber</span><span id="replay-tick-val" class="slider-val">0 / 0</span></div>
+            <input type="range" id="replay-scrubber" min="0" max="0" step="1" value="0" />
+          </label>
+          <div class="btn-row" style="margin-top:6px">
+            <button id="btn-replay-prev">-1 Tick</button>
+            <button id="btn-replay-play">Play</button>
+            <button id="btn-replay-next">+1 Tick</button>
+          </div>
+          <div class="btn-row" style="margin-top:6px" id="replay-speed-btns">
+            <button data-rspeed="0.1">0.1x</button>
+            <button data-rspeed="0.25">0.25x</button>
+            <button data-rspeed="0.5">0.5x</button>
+            <button data-rspeed="1" class="active">1.0x</button>
+            <button data-rspeed="2">2.0x</button>
           </div>
         </div>
 
@@ -373,8 +412,13 @@ export class FormSandboxUI {
     this.camButtons = Array.from(container.querySelectorAll<HTMLButtonElement>("#cam-btns button"));
     this.lockBadge = container.querySelector("#lock-badge") as HTMLElement;
     this.playgroundControlsSec = container.querySelector("#playground-controls-sec") as HTMLElement;
+    this.replayControlsSec = container.querySelector("#replay-controls-sec") as HTMLElement;
     this.postureControlsSec = container.querySelector("#posture-controls-sec") as HTMLElement;
     this.bladeControlsSec = container.querySelector("#blade-controls-sec") as HTMLElement;
+    this.replayPlayBtn = container.querySelector("#btn-replay-play") as HTMLButtonElement;
+    this.replayScrub = container.querySelector("#replay-scrubber") as HTMLInputElement;
+    this.replayTickLabel = container.querySelector("#replay-tick-val") as HTMLElement;
+    this.replayHashBadge = container.querySelector("#replay-hash-badge") as HTMLElement;
     this.balanceSlidersHost = container.querySelector("#balance-sliders") as HTMLElement;
     this.bladeSlidersHost = container.querySelector("#blade-sliders") as HTMLElement;
     this.formSlidersHost = container.querySelector("#form-sliders") as HTMLElement;
@@ -393,12 +437,14 @@ export class FormSandboxUI {
 
     wireGroup("#mode-btns", (b) => {
       const mode = b.dataset.mode as SandboxMode;
-      this.scoreboardBar.style.display = mode === "playground" ? "flex" : "none";
+      this.scoreboardBar.style.display = mode === "playground" || mode === "replay" ? "flex" : "none";
       this.playgroundControlsSec.style.display = mode === "playground" ? "" : "none";
+      this.replayControlsSec.style.display = mode === "replay" ? "" : "none";
       this.postureControlsSec.style.display = mode === "posture" ? "" : "none";
       this.bladeControlsSec.style.display = mode === "blade" ? "" : "none";
       this.balanceSlidersHost.style.display = mode === "posture" ? "" : "none";
-      this.bladeSlidersHost.style.display = mode === "blade" || mode === "playground" ? "" : "none";
+      this.bladeSlidersHost.style.display =
+        mode === "blade" || mode === "playground" || mode === "replay" ? "" : "none";
       this.formSlidersHost.style.display = mode === "form" ? "" : "none";
       tuningTitle.textContent =
         mode === "posture"
@@ -408,6 +454,25 @@ export class FormSandboxUI {
             : "Blade Physics Tuning";
       cb.onModeChange(mode);
     });
+
+    wireGroup("#replay-speed-btns", (b) => cb.onReplaySpeedChange(Number(b.dataset.rspeed)));
+    container.querySelector("#btn-replay-current")?.addEventListener("click", () => cb.onReplayLoadCurrentBout());
+    const fileInput = container.querySelector("#replay-file-input") as HTMLInputElement;
+    container.querySelector("#btn-replay-open")?.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", () => {
+      const f = fileInput.files?.[0];
+      if (f) {
+        void f.text().then((text) => cb.onReplayFileText(text, f.name));
+      }
+      fileInput.value = "";
+    });
+    this.replayScrub.addEventListener("input", () => cb.onReplaySeek(Number(this.replayScrub.value)));
+    this.replayPlayBtn.addEventListener("click", () => {
+      const playing = cb.onReplayTogglePlay();
+      this.setReplayPlaying(playing);
+    });
+    container.querySelector("#btn-replay-prev")?.addEventListener("click", () => cb.onReplayStepDelta(-1));
+    container.querySelector("#btn-replay-next")?.addEventListener("click", () => cb.onReplayStepDelta(1));
 
     wireGroup("#cam-btns", (b) => cb.onCameraChange(b.dataset.cam as CameraMode));
     wireGroup("#wire-btns", (b) => cb.onWireframeStyleChange(b.dataset.wire as WireframeStyle));
@@ -559,6 +624,29 @@ export class FormSandboxUI {
     for (const btn of this.camButtons) {
       btn.classList.toggle("active", btn.dataset.cam === mode);
     }
+  }
+
+  public setReplayLoaded(summary: ReplayLoadSummary): void {
+    this.replayScrub.max = String(summary.totalTicks);
+    this.replayScrub.value = "0";
+    this.replayTickLabel.textContent = `0 / ${summary.totalTicks}`;
+    this.replayHashBadge.textContent = summary.hashVerified ? "HASH VERIFIED" : "HASH MISMATCH";
+    this.replayHashBadge.style.color = summary.hashVerified ? "#4dffb8" : "#ff6e66";
+    this.setReplayPlaying(true);
+  }
+
+  public setReplayTick(tick: number, total: number): void {
+    this.replayScrub.value = String(tick);
+    this.replayTickLabel.textContent = `${tick} / ${total}`;
+  }
+
+  public setReplayPlaying(playing: boolean): void {
+    this.replayPlayBtn.textContent = playing ? "Pause" : "Play";
+  }
+
+  public activateModeTab(mode: SandboxMode): void {
+    const btn = document.querySelector<HTMLButtonElement>(`#mode-btns button[data-mode="${mode}"]`);
+    btn?.click();
   }
 
   public updateHud(snap: HudSnapshot): void {

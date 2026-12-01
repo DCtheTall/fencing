@@ -4,6 +4,11 @@ import { ArenaCamera } from "./renderer/camera";
 import { WireframeRenderer, type ContactMarker } from "./renderer/wireframePipeline";
 import { ARM, FOOTWORK, GUARD_LINE, SandboxInputController } from "./input/controller";
 import {
+  attachReplayDropZone,
+  ReplayTheaterController,
+  type ReplayLoadSummary,
+} from "./replay/theater";
+import {
   FormSandboxUI,
   type BalanceTuning,
   type BladeTuning,
@@ -71,13 +76,38 @@ async function bootstrap(): Promise<void> {
   setupArenaPositions();
 
   const input = new SandboxInputController();
-  input.attach(canvas, () => sandboxMode !== "form" && camera.mode !== "orbit");
-  input.onReset = setupArenaPositions;
-
+  input.attach(canvas, () => sandboxMode !== "form" && sandboxMode !== "replay" && camera.mode !== "orbit");
+  const theater = new ReplayTheaterController();
+  input.onReset = () => {
+    if (sandboxMode === "replay") {
+      if (theater.loaded) {
+        const t = theater.seek(0);
+        match.seek_replay(t);
+        ui.setReplayTick(t, theater.totalTicks);
+      }
+    } else {
+      setupArenaPositions();
+    }
+  };
   let playbackSpeed = 1.0;
   let paused = false;
   let accumulator = 0;
   const activeMarkers: ContactMarker[] = [];
+
+  const pushTickMarker = (snap: HudSnapshot) => {
+    if (snap.tickEvent) {
+      activeMarkers.push({
+        x: snap.tickEvent.x,
+        y: snap.tickEvent.y,
+        z: snap.tickEvent.z,
+        alpha: 1.0,
+        kind: snap.tickEvent.kind,
+      });
+      if (activeMarkers.length > 24) {
+        activeMarkers.shift();
+      }
+    }
+  };
 
   const applyFormTuning = (t: FormTuning) => {
     match.set_form_params(
@@ -189,10 +219,21 @@ async function bootstrap(): Promise<void> {
     URL.revokeObjectURL(url);
   };
 
+  const loadReplayJson = (json: string) => {
+    try {
+      const summary = match.load_replay_json(json) as ReplayLoadSummary;
+      theater.loadSummary(summary);
+      ui.setReplayLoaded(summary);
+      activeMarkers.length = 0;
+    } catch (err) {
+      console.error("Failed to load replay:", err);
+    }
+  };
+
   const ui = new FormSandboxUI(hudRoot, {
     onModeChange: (mode) => {
       sandboxMode = mode;
-      if (mode === "form") {
+      if (mode === "form" || mode === "replay") {
         if (document.pointerLockElement === canvas) {
           document.exitPointerLock?.();
         }
@@ -205,7 +246,9 @@ async function bootstrap(): Promise<void> {
         camera.setMode("side");
         ui.setActiveCamera("side");
       }
-      setupArenaPositions();
+      if (mode !== "replay") {
+        setupArenaPositions();
+      }
     },
     onCameraChange: (mode) => {
       if (mode === "orbit" && document.pointerLockElement === canvas) {
@@ -238,6 +281,38 @@ async function bootstrap(): Promise<void> {
       sparringMode = mode;
     },
     onExportReplay: exportReplay,
+    onReplayLoadCurrentBout: () => {
+      const json = match.export_replay_json();
+      loadReplayJson(json);
+    },
+    onReplayFileText: (json) => {
+      loadReplayJson(json);
+    },
+    onReplaySeek: (tick) => {
+      const t = theater.seek(tick);
+      match.seek_replay(t);
+      ui.setReplayTick(t, theater.totalTicks);
+      pushTickMarker(match.hud_snapshot() as HudSnapshot);
+    },
+    onReplayTogglePlay: () => {
+      if (!theater.playing && theater.totalTicks > 0 && theater.currentTick >= theater.totalTicks) {
+        const t = theater.seek(0);
+        match.seek_replay(t);
+        ui.setReplayTick(t, theater.totalTicks);
+      }
+      theater.playing = !theater.playing;
+      return theater.playing;
+    },
+    onReplayStepDelta: (delta) => {
+      const t = theater.stepDelta(delta);
+      match.seek_replay(t);
+      ui.setReplayTick(t, theater.totalTicks);
+      ui.setReplayPlaying(false);
+      pushTickMarker(match.hud_snapshot() as HudSnapshot);
+    },
+    onReplaySpeedChange: (speed) => {
+      theater.speed = speed;
+    },
     onTriggerFootwork: (cmd) => input.triggerFootworkOnce(cmd),
     onSetLine: (line) => {
       input.activeLine = line;
@@ -274,6 +349,12 @@ async function bootstrap(): Promise<void> {
 
   input.onLineChange = (line) => ui.setActiveLine(line);
   input.onPointerLockChange = (locked) => ui.setPointerLocked(locked);
+  attachReplayDropZone(canvas, (json) => {
+    if (sandboxMode !== "replay") {
+      ui.activateModeTab("replay");
+    }
+    loadReplayJson(json);
+  });
 
   const resizeCanvas = () => {
     const dpr = window.devicePixelRatio || 1;
@@ -295,7 +376,21 @@ async function bootstrap(): Promise<void> {
     const dt = Math.min((now - lastTime) / 1000, 0.1);
     lastTime = now;
 
-    if (!paused) {
+    if (sandboxMode === "replay") {
+      const nextTick = theater.advance(dt);
+      if (nextTick !== null) {
+        match.seek_replay(nextTick);
+        ui.setReplayTick(nextTick, theater.totalTicks);
+        ui.setReplayPlaying(theater.playing);
+        pushTickMarker(match.hud_snapshot() as HudSnapshot);
+      }
+      for (let i = activeMarkers.length - 1; i >= 0; i--) {
+        activeMarkers[i].alpha -= dt * 2.2;
+        if (activeMarkers[i].alpha <= 0) {
+          activeMarkers.splice(i, 1);
+        }
+      }
+    } else if (!paused) {
       accumulator += dt * playbackSpeed;
       while (accumulator >= FIXED_DT) {
         stepOnce();
@@ -314,6 +409,7 @@ async function bootstrap(): Promise<void> {
     const showMidpoint =
       camera.mode !== "shoulder" &&
       (sandboxMode === "playground" ||
+        sandboxMode === "replay" ||
         (sandboxMode === "blade" && targetMode !== "solo") ||
         (sandboxMode === "posture" && postureDummyMode !== "solo"));
     const focusX = showMidpoint ? (snap.p1X + snap.p2X) * 0.5 : snap.p1X;

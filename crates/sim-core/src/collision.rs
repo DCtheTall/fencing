@@ -622,9 +622,9 @@ pub fn resolve_blade_body_collisions(
 
 /// Swept axial tip-switch detection against all 10 opponent body capsules.
 ///
-/// Registers a valid tip depression when the tip end of the foible (`u_a >= 0.72`) intersects
-/// an opponent capsule along the forward axial direction (`axial_dot >= 0.42`) with sufficient
-/// depression closing speed (`>= 0.50 m/s`) or firm axial press.
+/// Registers a valid tip depression ONLY when the actual tip button (`u_a >= 0.86`) contacts
+/// an opponent capsule point-on (`axial_dot >= 0.52`) with genuine forward axial force pushing
+/// the spring tip down (`v_axial` + `v_normal` into the target, not a lateral side-swipe).
 pub fn detect_tip_hit(
     dt: f64,
     attacker_blade: &BladeState,
@@ -655,22 +655,36 @@ pub fn detect_tip_hit(
             cap.curr_b,
             r_sum,
         ) {
-            if hit.u_a < 0.72 {
+            // Must strike with the actual tip button, not the side of the foible.
+            if hit.u_a < 0.86 {
                 continue;
             }
             let axial_dot = tip_axis.dot(hit.normal);
-            if axial_dot < 0.42 {
+            if axial_dot < 0.52 {
                 continue;
             }
 
             let body_vel = (cap.curr_a.lerp(cap.curr_b, hit.u_b)
                 - cap.prev_a.lerp(cap.prev_b, hit.u_b))
             .scale(1.0 / dt);
-            let axial_speed = (tip_vel - body_vel).dot(tip_axis);
-            let pressed_firmly = hit.penetration >= 0.008 && axial_dot >= 0.55;
+            let rel_vel = tip_vel - body_vel;
+            let v_axial = rel_vel.dot(tip_axis);
+            let v_normal = rel_vel.dot(hit.normal);
+            let v_lateral = (rel_vel - tip_axis.scale(v_axial)).length();
+            let wrist_axial = (attacker_blade.prev_wrist_vel - body_vel).dot(tip_axis);
 
-            if axial_speed >= 0.50 || pressed_firmly {
-                let intensity = axial_speed.max(0.5) + hit.penetration * 40.0;
+            // Side-swipes with no forward axial drive behind the tip must never depress the switch.
+            let dynamic_axial_thrust = v_axial >= 0.60
+                && v_normal >= 0.45
+                && (v_axial >= 0.40 * v_lateral || wrist_axial >= 0.45);
+            let firm_axial_press = hit.penetration >= 0.010
+                && axial_dot >= 0.70
+                && (v_axial >= 0.25 || wrist_axial >= 0.25)
+                && v_normal >= 0.15
+                && v_lateral <= 0.65;
+
+            if dynamic_axial_thrust || firm_axial_press {
+                let intensity = v_axial.max(0.5) + hit.penetration * 40.0;
                 let candidate = TipHit {
                     zone: cap.zone,
                     pos: hit.point_a,

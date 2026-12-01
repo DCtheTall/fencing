@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/sim-core",
     "crates/sim-wasm",
+    "crates/sim-cli",
 ]
 exclude = [
     "crates/sim-py",

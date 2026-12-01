@@ -1,0 +1,82 @@
+"""Automated tests for `sim_py`, `fencer_env`, `bots`, `train_selfplay`, and cross-target determinism."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+import numpy as np
+import sim_py
+
+from fencer_env import FencingGymEnv, benchmark_throughput
+from bots.tournament import run_match, run_tournament
+from bots.examples import AggressiveLungerBot, ParryRiposteBot
+from train_selfplay import train
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_parallel_env_shapes_and_throughput() -> None:
+    env = sim_py.ParallelFencingEnv(num_envs=64, weapon="epee", seed=42)
+    obs = env.reset()
+    assert obs.shape == (64, 2, sim_py.OBS_DIM)
+    assert np.all(np.isfinite(obs))
+
+    actions = np.zeros((64, 2, 5), dtype=np.float32)
+    actions[:, :, 2] = 1.0  # Sixte
+    obs2, rew, dones, info = env.step(actions)
+    assert obs2.shape == (64, 2, sim_py.OBS_DIM)
+    assert rew.shape == (64, 2)
+    assert dones.shape == (64,)
+    assert info["scores"].shape == (64, 2)
+
+    sps = benchmark_throughput(num_envs=64, steps=100)
+    assert sps > 1000.0, f"expected high Rayon throughput, got {sps:.1f} env-steps/sec"
+
+
+def test_cross_target_determinism_sim_py_to_sim_cli(tmp_path: Path) -> None:
+    """A match stepped in Python (`sim-py`) exported to `.replay.json` must verify bit-exact in `sim-cli`."""
+    _scores, rbytes, py_hash = run_match(
+        AggressiveLungerBot(),
+        ParryRiposteBot(),
+        weapon="epee",
+        seed=777,
+        score_limit=5,
+        max_ticks=240,
+        record_replay=True,
+    )
+    assert rbytes is not None
+    replay_file = tmp_path / "cross_target.replay.json"
+    replay_file.write_bytes(rbytes)
+
+    cli_bin = REPO_ROOT / "target" / "release" / "sim-cli"
+    assert cli_bin.exists(), f"sim-cli release binary missing at {cli_bin}"
+    proc = subprocess.run(
+        [str(cli_bin), "verify", "--replay", str(replay_file)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "VERIFIED OK" in proc.stdout
+    assert py_hash in proc.stdout
+
+
+def test_gymnasium_wrapper_and_tournament(tmp_path: Path) -> None:
+    gym_env = FencingGymEnv(weapon="epee", seed=12, score_limit=3, record_replays=True)
+    obs, info = gym_env.reset()
+    assert obs.shape == (sim_py.OBS_DIM,)
+    assert len(info["state_hash"]) == 16
+    obs2, rew, term, trunc, _info2 = gym_env.step(np.array([1.0, 1.0, 1.0, 0.0, 0.0], dtype=np.float32))
+    assert obs2.shape == (sim_py.OBS_DIM,)
+    assert isinstance(rew, float)
+    assert not trunc
+
+    stats = run_tournament(seeds=1, score_limit=3, max_ticks=300, export_dir=str(tmp_path))
+    assert len(stats) == 4
+    assert any(tmp_path.glob("*.replay.json"))
+
+
+def test_selfplay_ppo_smoke() -> None:
+    metrics = train(num_envs=8, rollout_steps=32, updates=2, seed=99)
+    assert metrics["total_steps"] == 512.0
+    assert np.isfinite(metrics["vloss"])

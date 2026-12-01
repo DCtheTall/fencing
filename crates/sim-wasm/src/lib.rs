@@ -1,7 +1,7 @@
 //! WebAssembly bindings exposing `sim-core` with zero-copy `BoneInstance` & `PrismVertex` access,
 //! Épée bout scoring/lockout, built-in sparring bots, and `.replay.json` export.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sim_core::{
     compute_sparring_input, ArmCmd, BalanceParams, BladeParams, BoneInstance, BoutConfig,
     EventKind, FootworkCmd, FormParams, GuardLine, InputState, MatchState, PrismVertex, ReplayLog,
@@ -70,7 +70,7 @@ pub struct HudSnapshot {
     pub last_contact: Option<ContactEventJs>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ReplayFrameJson {
     tick: u32,
@@ -78,17 +78,47 @@ struct ReplayFrameJson {
     p2: [i32; 5],
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ReplayFileJson {
-    version: &'static str,
+    version: String,
     seed: u64,
-    weapon: &'static str,
+    weapon: String,
     score_limit: u8,
     bout_duration_secs: f64,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayLoadSummary {
+    pub total_ticks: u32,
+    pub weapon: String,
+    pub p1_final_score: u8,
+    pub p2_final_score: u8,
+    pub expected_hash: String,
+    pub computed_hash: String,
+    pub hash_verified: bool,
+}
+
+fn unpack_input(a: [i32; 5]) -> InputState {
+    InputState {
+        footwork: FootworkCmd::from_u8(a[0].clamp(0, 5) as u8),
+        arm: ArmCmd::from_u8(a[1].clamp(0, 2) as u8),
+        line: GuardLine::from_u8(a[2].clamp(0, 3) as u8),
+        wrist_pitch: a[3].clamp(-32767, 32767) as i16,
+        wrist_yaw: a[4].clamp(-32767, 32767) as i16,
+    }
+}
+
+fn parse_weapon_str(w: &str) -> Weapon {
+    match w.to_lowercase().as_str() {
+        "foil" => Weapon::Foil,
+        "sabre" => Weapon::Sabre,
+        _ => Weapon::Epee,
+    }
 }
 
 #[wasm_bindgen]
@@ -342,9 +372,9 @@ impl WasmMatch {
             })
             .collect();
         let file = ReplayFileJson {
-            version: "FNC1",
+            version: "FNC1".to_string(),
             seed: self.state.seed,
-            weapon: weapon_str,
+            weapon: weapon_str.to_string(),
             score_limit: self.state.bout_config.score_limit,
             bout_duration_secs: self.state.bout_config.bout_duration_secs,
             final_hash: format!("{:016x}", self.replay.final_hash),
@@ -352,6 +382,62 @@ impl WasmMatch {
             frames,
         };
         serde_json::to_string(&file).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    /// Loads a `.replay.json` (`FNC1`), builds 60-tick snapshots, verifies its FNV-1a hash,
+    /// and positions the viewer at tick 0 ready for instant scrubbing.
+    pub fn load_replay_json(&mut self, json: &str) -> Result<JsValue, JsValue> {
+        let file: ReplayFileJson = serde_json::from_str(json)
+            .map_err(|e| JsValue::from_str(&format!("Invalid replay JSON: {e}")))?;
+
+        let mut sim_state = MatchState::new(parse_weapon_str(&file.weapon), file.seed);
+        sim_state.bout_config = BoutConfig {
+            score_limit: file.score_limit,
+            bout_duration_secs: if file.bout_duration_secs.is_finite() {
+                file.bout_duration_secs.clamp(0.0, 600.0)
+            } else {
+                180.0
+            },
+            epee_lockout_secs: 0.040,
+        };
+        sim_state.bout_clock_secs = sim_state.bout_config.bout_duration_secs;
+
+        let mut log = ReplayLog::new(&sim_state);
+        for f in &file.frames {
+            log.record_step(&mut sim_state, unpack_input(f.p1), unpack_input(f.p2));
+        }
+
+        let computed_hash = format!("{:016x}", log.final_hash);
+        let hash_verified = computed_hash == file.final_hash;
+        let summary = ReplayLoadSummary {
+            total_ticks: log.frames.len() as u32,
+            weapon: file.weapon,
+            p1_final_score: sim_state.scores[0],
+            p2_final_score: sim_state.scores[1],
+            expected_hash: file.final_hash,
+            computed_hash,
+            hash_verified,
+        };
+
+        self.replay = log;
+        self.state = self.replay.seek(0);
+        self.state.write_bones(&mut self.bones);
+        self.state.write_torso_prisms(&mut self.torso_verts);
+
+        serde_wasm_bindgen::to_value(&summary)
+            .map_err(|e| JsValue::from_str(&format!("Summary encode error: {e}")))
+    }
+
+    /// Seeks deterministically to `target_tick` in the loaded replay using nearest 60-tick snapshot.
+    pub fn seek_replay(&mut self, target_tick: u32) {
+        self.state = self.replay.seek(target_tick);
+        self.state.write_bones(&mut self.bones);
+        self.state.write_torso_prisms(&mut self.torso_verts);
+    }
+
+    /// Total ticks available in the current replay log.
+    pub fn replay_total_ticks(&self) -> u32 {
+        self.replay.frames.len() as u32
     }
 
     /// Raw pointer to the contiguous `BoneInstance` array in WASM linear memory (`8 * f32` per bone).

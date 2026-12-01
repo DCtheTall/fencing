@@ -1,0 +1,18 @@
+[package]
+name = "sim-py"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "High-throughput PyO3 + Rayon parallel fencing environment for sim-core"
+
+[lib]
+name = "sim_py"
+crate-type = ["cdylib"]
+
+[dependencies]
+numpy = "0.27"
+pyo3 = { version = "0.27", features = ["extension-module"] }
+rayon = "1.10"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sim-core = { path = "../sim-core" }
