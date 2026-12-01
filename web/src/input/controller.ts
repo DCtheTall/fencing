@@ -33,10 +33,23 @@ export class SandboxInputController {
   public activeLine: number = GUARD_LINE.SIXTE;
   private queuedFootwork: number | null = null;
   private forcedArm: number | null = null;
+
+  // Mouse-torque wrist state (normalized [-1, 1])
+  public wristPitch = 0.0;
+  public wristYaw = 0.0;
+  public mouseSensitivity = 0.0045;
+  public pointerLocked = false;
+  private mouseExtend = false;
+  private mouseRetract = false;
+
+  // Optional scripted flick demo counter (ticks remaining)
+  private flickDemoTicks = 0;
+
   public onReset?: () => void;
   public onLineChange?: (line: number) => void;
+  public onPointerLockChange?: (locked: boolean) => void;
 
-  public attach(): () => void {
+  public attach(canvas: HTMLCanvasElement, shouldAllowPointerLock: () => boolean): () => void {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) {
         return;
@@ -54,7 +67,10 @@ export class SandboxInputController {
       else if (e.code === "Tab") {
         e.preventDefault();
         this.activeLine = (this.activeLine + 1) % 4;
+      } else if (e.code === "KeyC" && !e.repeat) {
+        this.centerWrist();
       } else if (e.code === "KeyR" && !e.repeat) {
+        this.centerWrist();
         this.onReset?.();
       }
 
@@ -69,17 +85,76 @@ export class SandboxInputController {
 
     const onBlur = () => {
       this.keys.clear();
+      this.mouseExtend = false;
+      this.mouseRetract = false;
+    };
+
+    const onCanvasClick = () => {
+      if (shouldAllowPointerLock() && document.pointerLockElement !== canvas) {
+        canvas.requestPointerLock?.();
+      }
+    };
+
+    const onPointerLock = () => {
+      this.pointerLocked = document.pointerLockElement === canvas;
+      if (!this.pointerLocked) {
+        this.mouseExtend = false;
+        this.mouseRetract = false;
+      }
+      this.onPointerLockChange?.(this.pointerLocked);
+    };
+
+    const onMouseMove = (e: MouseEvent) => {
+      if (!this.pointerLocked) return;
+      this.wristYaw = clamp(this.wristYaw + e.movementX * this.mouseSensitivity, -1.0, 1.0);
+      this.wristPitch = clamp(this.wristPitch - e.movementY * this.mouseSensitivity, -1.0, 1.0);
+    };
+
+    const onMouseDown = (e: MouseEvent) => {
+      if (!this.pointerLocked) return;
+      if (e.button === 0) this.mouseExtend = true;
+      else if (e.button === 2) this.mouseRetract = true;
+    };
+
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 0) this.mouseExtend = false;
+      else if (e.button === 2) this.mouseRetract = false;
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      if (this.pointerLocked) e.preventDefault();
     };
 
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
+    canvas.addEventListener("click", onCanvasClick);
+    document.addEventListener("pointerlockchange", onPointerLock);
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("mouseup", onMouseUp);
+    canvas.addEventListener("contextmenu", onContextMenu);
 
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
+      canvas.removeEventListener("click", onCanvasClick);
+      document.removeEventListener("pointerlockchange", onPointerLock);
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("mouseup", onMouseUp);
+      canvas.removeEventListener("contextmenu", onContextMenu);
     };
+  }
+
+  public centerWrist(): void {
+    this.wristPitch = 0.0;
+    this.wristYaw = 0.0;
+  }
+
+  public triggerFlickDemo(): void {
+    this.flickDemoTicks = 28;
   }
 
   public triggerFootworkOnce(cmd: number): void {
@@ -110,18 +185,37 @@ export class SandboxInputController {
     }
 
     let arm: number = this.forcedArm ?? ARM.NEUTRAL;
-    if (this.keys.has("KeyE") || this.keys.has("KeyW") || this.keys.has("ArrowUp")) {
+    if (this.mouseExtend || this.keys.has("KeyE") || this.keys.has("KeyW") || this.keys.has("ArrowUp")) {
       arm = ARM.EXTEND;
-    } else if (this.keys.has("KeyQ")) {
+    } else if (this.mouseRetract || this.keys.has("KeyQ")) {
       arm = ARM.RETRACT;
+    }
+
+    let pitch = this.wristPitch;
+    let yaw = this.wristYaw;
+
+    // Scripted flick demo: raise tip sharply then snap downward to inspect whip curvature
+    if (this.flickDemoTicks > 0) {
+      arm = ARM.EXTEND;
+      if (this.flickDemoTicks > 16) {
+        pitch = 0.9;
+      } else {
+        pitch = -0.9;
+      }
+      yaw = 0.0;
+      this.flickDemoTicks -= 1;
     }
 
     return {
       footwork,
       arm,
       line: this.activeLine,
-      wristPitch: 0,
-      wristYaw: 0,
+      wristPitch: pitch,
+      wristYaw: yaw,
     };
   }
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
 }

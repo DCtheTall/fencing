@@ -1,6 +1,7 @@
 //! Articulated 3D fencer skeleton, fencing forms, variable-stride footwork state machine,
 //! analytic 2-bone IK, and zero-copy `BoneInstance` export.
 
+use crate::blade::{BladeParams, BladeState, MAX_WRIST_PITCH, MAX_WRIST_YAW};
 use crate::input::{ArmCmd, FootworkCmd, GuardLine, InputState};
 use crate::math::{clamp, lerp, sin_cos_det, smoothstep, solve_two_bone_ik, Fnv1a64, Vec3};
 
@@ -376,6 +377,9 @@ pub struct FencerState {
     pub wrist_pitch: f64,
     pub wrist_yaw: f64,
 
+    /// 4-segment elastic blade physics and PD wrist controller.
+    pub blade: BladeState,
+
     /// Cached world-space skeleton pose updated every sub-step.
     pub pose: SkeletonPose,
 }
@@ -405,14 +409,23 @@ impl FencerState {
             line_lat,
             wrist_pitch: 0.0,
             wrist_yaw: 0.0,
+            blade: BladeState::new(facing, Vec3::ZERO, 0.04),
             pose: SkeletonPose::default(),
         };
         f.solve_skeleton();
+        f.blade = BladeState::new(facing, f.pose.sword_wrist, 0.04);
+        f.pose.blade_tip = f.blade.tip();
         f
     }
 
-    /// Steps fencer kinematics by `dt` (seconds, called at 480 Hz sub-step).
-    pub fn step(&mut self, input: InputState, params: &FormParams, dt: f64) {
+    /// Steps fencer kinematics and elastic blade physics by `dt` (seconds, called at 480 Hz sub-step).
+    pub fn step(
+        &mut self,
+        input: InputState,
+        params: &FormParams,
+        blade_params: &BladeParams,
+        dt: f64,
+    ) {
         self.action_cooldown = (self.action_cooldown - dt).max(0.0);
         self.reversal_window = (self.reversal_window - dt).max(0.0);
         if self.reversal_window <= 0.0 {
@@ -890,19 +903,29 @@ impl FencerState {
         self.line_y += (target_ly - self.line_y) * line_alpha;
         self.line_lat += (target_llat - self.line_lat) * line_alpha;
 
-        // Subtle reference blade tilt from wrist input + slight downward bias on 7/8 low lines
+        // Target wrist aim from mouse-torque / bot input + subtle low-line pitch bias
         let low_line_pitch = match self.guard_line {
             GuardLine::Septime | GuardLine::Octave => -0.14,
             GuardLine::Quarte | GuardLine::Sixte => 0.04,
         };
-        let target_pitch = input.wrist_pitch_f64() * 0.45 + low_line_pitch;
-        let target_yaw = input.wrist_yaw_f64() * 0.45;
-        let wrist_alpha = clamp(18.0 * dt, 0.0, 1.0);
-        self.wrist_pitch += (target_pitch - self.wrist_pitch) * wrist_alpha;
-        self.wrist_yaw += (target_yaw - self.wrist_yaw) * wrist_alpha;
+        let target_pitch = input.wrist_pitch_f64() * MAX_WRIST_PITCH + low_line_pitch;
+        let target_yaw = input.wrist_yaw_f64() * MAX_WRIST_YAW;
+        self.wrist_pitch = clamp(target_pitch, -MAX_WRIST_PITCH, MAX_WRIST_PITCH);
+        self.wrist_yaw = clamp(target_yaw, -MAX_WRIST_YAW, MAX_WRIST_YAW);
 
         // 3. Solve full 3D articulated skeleton
         self.solve_skeleton();
+
+        // 4. Step 4-segment elastic blade chain & PD wrist torque controller
+        self.blade.step_substep(
+            self.facing,
+            self.pose.sword_wrist,
+            self.wrist_pitch,
+            self.wrist_yaw,
+            blade_params,
+            dt,
+        );
+        self.pose.blade_tip = self.blade.tip();
     }
 
     fn try_start_explosive(&mut self, cmd: FootworkCmd) -> bool {
@@ -1142,7 +1165,6 @@ impl FencerState {
         let base_style = if team_index == 0 { 0.0_f32 } else { 10.0_f32 };
         let body = base_style;
         let sword_arm = base_style + 1.0;
-        let blade = base_style + 2.0;
 
         let p = &self.pose;
         let push = |out: &mut Vec<BoneInstance>, a: Vec3, b: Vec3, radius: f32, style: f32| {
@@ -1174,25 +1196,13 @@ impl FencerState {
         push(out, p.off_shoulder, p.off_elbow, 0.044, body);
         push(out, p.off_elbow, p.off_hand, 0.036, body);
 
-        // Sword arm (highlighted)
+        // Sword arm (highlighted — connects to deflected wrist/guard position during heavy binds)
+        let active_wrist = self.blade.nodes[0];
         push(out, p.sword_shoulder, p.sword_elbow, 0.046, sword_arm);
-        push(out, p.sword_elbow, p.sword_wrist, 0.038, sword_arm);
+        push(out, p.sword_elbow, active_wrist, 0.038, sword_arm);
 
-        // Bell guard (short wide cylinder at wrist) + reference blade rod (4 visual segments)
-        let blade_vec = p.blade_tip - p.sword_wrist;
-        let blade_dir = blade_vec.normalize_or(Vec3::new(self.facing, 0.0, 0.0));
-        let guard_end = p.sword_wrist + blade_dir.scale(0.045);
-        push(out, p.sword_wrist, guard_end, 0.068, blade);
-
-        // Tapered 4-segment visual blade (prepares exact bone count for Phase 2 elastic chain)
-        let radii = [0.011_f32, 0.0085, 0.0065, 0.0045];
-        for (i, &r) in radii.iter().enumerate() {
-            let t0 = (i as f64) * 0.25;
-            let t1 = ((i + 1) as f64) * 0.25;
-            let a = guard_end.lerp(p.blade_tip, t0);
-            let b = guard_end.lerp(p.blade_tip, t1);
-            push(out, a, b, r, blade);
-        }
+        // Bell guard + 4-segment elastic blade chain
+        self.blade.write_bones(team_index, self.facing, out);
     }
 
     /// Emits 8 vertices forming an anatomically oriented upside-down trapezoidal torso prism
@@ -1266,6 +1276,7 @@ impl FencerState {
         h.write_f64(self.line_lat);
         h.write_f64(self.wrist_pitch);
         h.write_f64(self.wrist_yaw);
+        self.blade.hash_into(h);
         h.write_vec3(self.pose.sword_wrist);
         h.write_vec3(self.pose.blade_tip);
     }

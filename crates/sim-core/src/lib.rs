@@ -1,11 +1,15 @@
 //! Zero-dependency deterministic 3D sport fencing simulation engine.
 
+pub mod blade;
+pub mod collision;
 pub mod fencer;
 pub mod input;
 pub mod math;
 pub mod replay;
 pub mod sim;
 
+pub use blade::{BladeParams, BladeState, BLADE_NODES, BLADE_SEGMENTS, SEG_LEN};
+pub use collision::{EventKind, SimEvent};
 pub use fencer::{BoneInstance, FencerState, FootworkState, FormParams, PrismVertex, SkeletonPose};
 pub use input::{ArmCmd, FootworkCmd, GuardLine, InputState};
 pub use math::{Fnv1a64, Quat, Vec3};
@@ -452,5 +456,194 @@ mod tests {
             );
             check("off_forearm", p.off_elbow, p.off_hand, fencer::FOREARM_LEN);
         }
+    }
+
+    #[test]
+    fn flick_whips_tip_downward_past_wrist_line() {
+        let mut m = MatchState::new(Weapon::Epee, 55);
+        // Raise blade upward first (15 ticks), then snap wrist rapidly downward (15 ticks)
+        for _ in 0..15 {
+            m.step(
+                InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Extend,
+                    GuardLine::Sixte,
+                    0.85,
+                    0.0,
+                ),
+                InputState::default(),
+            );
+        }
+        let mut max_downward_whip_bend = 0.0_f64;
+        for _ in 0..18 {
+            m.step(
+                InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Extend,
+                    GuardLine::Sixte,
+                    -0.85,
+                    0.0,
+                ),
+                InputState::default(),
+            );
+            // Tip bend relative to root pitch when decelerating/snapping downward
+            let total_bend: f64 = m.fencers[0].blade.bend_pitch.iter().sum();
+            max_downward_whip_bend = max_downward_whip_bend.max(total_bend.abs());
+        }
+        assert!(
+            max_downward_whip_bend > 0.12,
+            "flick should produce measurable elastic tip whip bend, got {max_downward_whip_bend:.4} rad"
+        );
+    }
+
+    #[test]
+    fn forte_beats_foible_deflects_opponent_significantly_more() {
+        // Place P1 forte in direct contact range of P2 foible
+        let mut m = MatchState::new(Weapon::Epee, 77);
+        // Position fencers so P1's forte (near guard) crosses P2's foible (near tip)
+        m.place_fencer(0, -0.78);
+        m.place_fencer(1, 0.78);
+
+        // Both extend in Sixte; P1 swings sharply inward (yaw -0.9) with forte against P2's foible
+        for _ in 0..8 {
+            m.step(
+                InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Extend,
+                    GuardLine::Sixte,
+                    0.0,
+                    0.4,
+                ),
+                InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Extend,
+                    GuardLine::Sixte,
+                    0.0,
+                    0.0,
+                ),
+            );
+        }
+
+        // Direct leverage test on BladeState: equal & opposite impulse at P1 forte (seg 0) vs P2 foible (seg 3)
+        let mut forte_blade = BladeState::new(1.0, Vec3::new(0.0, 1.2, 0.0), 0.0);
+        let mut foible_blade = BladeState::new(-1.0, Vec3::new(1.0, 1.2, 0.0), 0.0);
+        let impulse = Vec3::new(0.0, 0.0, 1.5);
+        forte_blade.apply_contact_impulse(1.0, 0, 0.25, -impulse);
+        foible_blade.apply_contact_impulse(-1.0, 3, 0.75, impulse);
+
+        let params = BladeParams::default();
+        for _ in 0..12 {
+            forte_blade.step_substep(1.0, Vec3::new(0.0, 1.2, 0.0), 0.0, 0.0, &params, SUBSTEP_DT);
+            foible_blade.step_substep(
+                -1.0,
+                Vec3::new(1.0, 1.2, 0.0),
+                0.0,
+                0.0,
+                &params,
+                SUBSTEP_DT,
+            );
+        }
+
+        let forte_deflection =
+            forte_blade.root_yaw.abs() + forte_blade.bend_yaw.iter().map(|v| v.abs()).sum::<f64>();
+        let foible_deflection = foible_blade.root_yaw.abs()
+            + foible_blade.bend_yaw.iter().map(|v| v.abs()).sum::<f64>();
+
+        assert!(
+            foible_deflection > forte_deflection * 3.0,
+            "foible deflection ({foible_deflection:.3} rad) must vastly exceed forte deflection ({forte_deflection:.3} rad)"
+        );
+    }
+
+    #[test]
+    fn swept_ccd_prevents_high_velocity_blade_tunneling() {
+        // Two crossing segments sweeping past each other at high speed in a single sub-step
+        // Segment A sweeps along +Z from z = -0.35 to z = +0.35 at x = 0.0..0.22, y = 1.2
+        // Segment B stays at x = 0.11, y = 1.0..1.4, z = 0.0
+        let hit = collision::swept_segment_capsule_ccd(
+            Vec3::new(0.0, 1.2, -0.35),
+            Vec3::new(0.22, 1.2, -0.35),
+            Vec3::new(0.0, 1.2, 0.35),
+            Vec3::new(0.22, 1.2, 0.35),
+            Vec3::new(0.11, 1.0, 0.0),
+            Vec3::new(0.11, 1.4, 0.0),
+            Vec3::new(0.11, 1.0, 0.0),
+            Vec3::new(0.11, 1.4, 0.0),
+            0.02,
+        );
+        assert!(
+            hit.is_some(),
+            "high-velocity swept crossing blades must not tunnel"
+        );
+        let h = hit.unwrap();
+        assert!(
+            (h.toi - 0.5).abs() < 0.05,
+            "expected toi ~0.5, got {}",
+            h.toi
+        );
+    }
+
+    #[test]
+    fn arm_linear_drive_overpowers_wrist_only_defense() {
+        // Place two blades in close crossing range; P1 drives its arm linearly across from Sixte -> Quarte
+        // while P2 holds its arm still and only resists via wrist PD torque.
+        let mut m = MatchState::new(Weapon::Epee, 88);
+        m.place_fencer(0, -1.05);
+        m.place_fencer(1, 1.05);
+
+        // Settle both extended in Sixte/Quarte crossing range
+        for _ in 0..20 {
+            m.step(
+                InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Extend,
+                    GuardLine::Sixte,
+                    0.0,
+                    0.0,
+                ),
+                InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Extend,
+                    GuardLine::Quarte,
+                    0.0,
+                    0.0,
+                ),
+            );
+        }
+
+        // Now P1 drives arm linearly across into Quarte while P2 holds arm still
+        let mut contact_seen = false;
+        let mut max_p2_arm_deflection = 0.0_f64;
+        for _ in 0..25 {
+            m.step(
+                InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Extend,
+                    GuardLine::Quarte,
+                    0.0,
+                    0.0,
+                ),
+                InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Extend,
+                    GuardLine::Quarte,
+                    0.0,
+                    0.0,
+                ),
+            );
+            if m.tick_event.is_some() {
+                contact_seen = true;
+            }
+            max_p2_arm_deflection =
+                max_p2_arm_deflection.max(m.fencers[1].blade.arm_deflection.length());
+        }
+        assert!(
+            contact_seen,
+            "arm sweep across crossing line should register blade contact"
+        );
+        assert!(
+            max_p2_arm_deflection > 0.002,
+            "strong linear arm drive should measurably push opponent's blade/arm, got {max_p2_arm_deflection:.5} m"
+        );
     }
 }

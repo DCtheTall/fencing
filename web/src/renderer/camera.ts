@@ -1,4 +1,4 @@
-export type CameraMode = "side" | "orbit" | "front34";
+export type CameraMode = "side" | "orbit" | "front34" | "shoulder";
 
 export class ArenaCamera {
   public mode: CameraMode = "side";
@@ -67,14 +67,22 @@ export class ArenaCamera {
       this.orbitYaw = 0.0;
       this.orbitPitch = 0.18;
       this.orbitDistance = 4.6;
+      this.targetY = 1.05;
     } else if (mode === "front34") {
       this.orbitYaw = 0.72;
       this.orbitPitch = 0.24;
       this.orbitDistance = 3.6;
+      this.targetY = 1.05;
+    } else if (mode === "shoulder") {
+      this.orbitYaw = -1.35;
+      this.orbitPitch = 0.14;
+      this.orbitDistance = 2.05;
+      this.targetY = 1.28;
     } else {
       this.orbitYaw = 0.42;
       this.orbitPitch = 0.28;
       this.orbitDistance = 3.8;
+      this.targetY = 1.05;
     }
   }
 

@@ -1,9 +1,16 @@
 import "./style.css";
 import initWasm, { WasmMatch } from "./wasm-pkg/sim_wasm";
 import { ArenaCamera } from "./renderer/camera";
-import { WireframeRenderer } from "./renderer/wireframePipeline";
-import { SandboxInputController } from "./input/controller";
-import { FormSandboxUI, type FormTuning, type HudSnapshot } from "./ui/formSandbox";
+import { WireframeRenderer, type ContactMarker } from "./renderer/wireframePipeline";
+import { ARM, GUARD_LINE, SandboxInputController } from "./input/controller";
+import {
+  FormSandboxUI,
+  type BladeTuning,
+  type FormTuning,
+  type HudSnapshot,
+  type SandboxMode,
+  type TargetBladeMode,
+} from "./ui/formSandbox";
 
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById("gpu-canvas") as HTMLCanvasElement;
@@ -22,17 +29,39 @@ async function bootstrap(): Promise<void> {
 
   const match = new WasmMatch(42);
   const camera = new ArenaCamera();
+  camera.setMode("shoulder");
   camera.attachPointerControls(canvas);
 
+  let sandboxMode: SandboxMode = "blade";
+  let targetMode: TargetBladeMode = "static";
+  let targetLine: number = GUARD_LINE.SIXTE;
+  let targetDistance = 2.1;
+
+  const setupArenaPositions = () => {
+    match.reset(42);
+    if (sandboxMode === "blade") {
+      if (targetMode === "solo") {
+        match.place_fencer(0, -2.0);
+        match.place_fencer(1, 3.5);
+      } else {
+        const half = targetDistance * 0.5;
+        match.place_fencer(0, -half);
+        match.place_fencer(1, half);
+      }
+    }
+  };
+  setupArenaPositions();
+
   const input = new SandboxInputController();
-  input.attach();
-  input.onReset = () => match.reset(42);
+  input.attach(canvas, () => sandboxMode === "blade" && camera.mode !== "orbit");
+  input.onReset = setupArenaPositions;
 
   let playbackSpeed = 1.0;
   let paused = false;
   let accumulator = 0;
+  const activeMarkers: ContactMarker[] = [];
 
-  const applyTuning = (t: FormTuning) => {
+  const applyFormTuning = (t: FormTuning) => {
     match.set_form_params(
       t.minStepSize,
       t.maxStepSize,
@@ -46,13 +75,84 @@ async function bootstrap(): Promise<void> {
     );
   };
 
+  const applyBladeTuning = (t: BladeTuning) => {
+    input.mouseSensitivity = t.mouseSensitivity;
+    match.set_blade_params(
+      t.wristKp,
+      t.wristKd,
+      t.maxWristTorque,
+      t.forteStiffness,
+      t.foibleStiffnessRatio,
+      t.bladeDamping,
+      t.whipCoupling,
+    );
+  };
+
   const stepOnce = () => {
     const p1 = input.sample();
-    match.step(p1.footwork, p1.arm, p1.line, p1.wristPitch, p1.wristYaw, 0, 0, 1, 0, 0);
+    let p2Arm: number = ARM.NEUTRAL;
+    let p2Pitch = 0.0;
+    let p2Yaw = 0.0;
+
+    if (sandboxMode === "blade" && targetMode !== "solo") {
+      p2Arm = ARM.EXTEND;
+      if (targetMode === "oscillating") {
+        const t = match.tick() / 60.0;
+        p2Yaw = Math.sin(t * 2.4) * 0.45;
+        p2Pitch = Math.cos(t * 1.7) * 0.25;
+      }
+    }
+
+    match.step(
+      p1.footwork,
+      p1.arm,
+      p1.line,
+      p1.wristPitch,
+      p1.wristYaw,
+      0,
+      p2Arm,
+      targetLine,
+      p2Pitch,
+      p2Yaw,
+    );
+
+    // Spawn 3D visual marker if a blade contact/beat/guard-block occurred on this tick
+    const snap = match.hud_snapshot() as HudSnapshot;
+    if (snap.tickEvent) {
+      activeMarkers.push({
+        x: snap.tickEvent.x,
+        y: snap.tickEvent.y,
+        z: snap.tickEvent.z,
+        alpha: 1.0,
+        kind: snap.tickEvent.kind,
+      });
+      if (activeMarkers.length > 24) {
+        activeMarkers.shift();
+      }
+    }
   };
 
   const ui = new FormSandboxUI(hudRoot, {
-    onCameraChange: (mode) => camera.setMode(mode),
+    onModeChange: (mode) => {
+      sandboxMode = mode;
+      if (mode === "form") {
+        if (document.pointerLockElement === canvas) {
+          document.exitPointerLock?.();
+        }
+        camera.setMode("side");
+        ui.setActiveCamera("side");
+      } else {
+        camera.setMode("shoulder");
+        ui.setActiveCamera("shoulder");
+      }
+      setupArenaPositions();
+    },
+    onCameraChange: (mode) => {
+      if (mode === "orbit" && document.pointerLockElement === canvas) {
+        document.exitPointerLock?.();
+      }
+      camera.setMode(mode);
+    },
     onWireframeStyleChange: (style) => renderer.setWireframeStyle(style),
     onSpeedChange: (speed) => {
       playbackSpeed = speed;
@@ -65,19 +165,40 @@ async function bootstrap(): Promise<void> {
       paused = true;
       stepOnce();
     },
-    onReset: () => match.reset(42),
+    onReset: () => {
+      input.centerWrist();
+      setupArenaPositions();
+    },
     onTriggerFootwork: (cmd) => input.triggerFootworkOnce(cmd),
     onSetLine: (line) => {
       input.activeLine = line;
     },
     onSetArm: (arm) => input.setForcedArm(arm),
+    onCenterWrist: () => input.centerWrist(),
+    onFlickDemo: () => input.triggerFlickDemo(),
+    onTargetModeChange: (mode) => {
+      targetMode = mode;
+      setupArenaPositions();
+    },
+    onTargetLineChange: (line) => {
+      targetLine = line;
+    },
+    onTargetDistanceChange: (dist) => {
+      targetDistance = dist;
+      if (sandboxMode === "blade" && targetMode !== "solo") {
+        const snap = match.hud_snapshot() as HudSnapshot;
+        match.place_fencer(1, snap.p1X + targetDistance);
+      }
+    },
     onDepthPrepassToggle: (enabled) => {
       renderer.enableDepthPrepass = enabled;
     },
-    onTuningChange: applyTuning,
+    onFormTuningChange: applyFormTuning,
+    onBladeTuningChange: applyBladeTuning,
   });
 
   input.onLineChange = (line) => ui.setActiveLine(line);
+  input.onPointerLockChange = (locked) => ui.setPointerLocked(locked);
 
   const resizeCanvas = () => {
     const dpr = window.devicePixelRatio || 1;
@@ -105,11 +226,22 @@ async function bootstrap(): Promise<void> {
         stepOnce();
         accumulator -= FIXED_DT;
       }
+      // Fade active contact markers smoothly
+      for (let i = activeMarkers.length - 1; i >= 0; i--) {
+        activeMarkers[i].alpha -= dt * 2.2;
+        if (activeMarkers[i].alpha <= 0) {
+          activeMarkers.splice(i, 1);
+        }
+      }
     }
 
     const snap = match.hud_snapshot() as HudSnapshot;
     ui.updateHud(snap);
-    camera.track(snap.p1X);
+    const focusX =
+      sandboxMode === "blade" && targetMode !== "solo" && camera.mode !== "shoulder"
+        ? (snap.p1X + snap.p2X) * 0.5
+        : snap.p1X;
+    camera.track(focusX);
 
     // Zero-copy Float32Array views directly into WASM linear memory
     const ptr = match.bones_ptr();
@@ -124,7 +256,7 @@ async function bootstrap(): Promise<void> {
 
     const aspect = canvas.width / Math.max(1, canvas.height);
     const viewProj = camera.computeViewProj(aspect);
-    renderer.render(viewProj, boneView, boneCount, torsoView, torsoCount);
+    renderer.render(viewProj, boneView, boneCount, torsoView, torsoCount, activeMarkers);
 
     requestAnimationFrame(frame);
   };

@@ -8,6 +8,15 @@ const BONE_BYTE_STRIDE = 32; // 8 * f32
 const MAX_PRISMS = 8;
 const PRISM_VERTS_PER_BODY = 8;
 const PRISM_VERT_STRIDE = 16; // 4 * f32 (pos: vec3, style: f32)
+const MAX_MARKER_LINES = 256; // 256 line segments (512 vertices * 7 floats)
+
+export interface ContactMarker {
+  x: number;
+  y: number;
+  z: number;
+  alpha: number;
+  kind: "Blade Beat" | "Blade Contact" | "Guard Block";
+}
 
 export type WireframeStyle = "cylinder12" | "octaTaper" | "hexPrism" | "doubleRing";
 
@@ -129,6 +138,8 @@ export class WireframeRenderer {
 
   private pisteVertexBuffer: GPUBuffer;
   private pisteVertexCount: number;
+  private markerVertexBuffer: GPUBuffer;
+  private markerScratch = new Float32Array(MAX_MARKER_LINES * 2 * 7);
 
   private prismVertexBuffer: GPUBuffer;
   private prismWireIndexBuffer: GPUBuffer;
@@ -235,6 +246,11 @@ export class WireframeRenderer {
       piste.data.byteOffset,
       piste.data.byteLength,
     );
+
+    this.markerVertexBuffer = device.createBuffer({
+      size: this.markerScratch.byteLength,
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+    });
 
     // Oriented trapezoidal torso prism buffers (up to MAX_PRISMS bodies, 8 vertices each)
     this.prismVertexBuffer = device.createBuffer({
@@ -433,6 +449,7 @@ export class WireframeRenderer {
     boneCount: number,
     torsoFloatView?: Float32Array,
     torsoCount = 0,
+    markers: ContactMarker[] = [],
   ): void {
     const clampedBones = Math.min(boneCount, MAX_BONES);
     const clampedPrisms = Math.min(torsoCount, MAX_PRISMS);
@@ -453,6 +470,72 @@ export class WireframeRenderer {
         torsoFloatView.buffer as ArrayBuffer,
         torsoFloatView.byteOffset,
         clampedPrisms * PRISM_VERTS_PER_BODY * PRISM_VERT_STRIDE,
+      );
+    }
+
+    // Build 3D wireframe octahedron/burst lines for active blade contact markers
+    let markerVerts = 0;
+    const pushMarkerLine = (
+      x0: number,
+      y0: number,
+      z0: number,
+      x1: number,
+      y1: number,
+      z1: number,
+      r: number,
+      g: number,
+      b: number,
+    ) => {
+      if (markerVerts + 2 > MAX_MARKER_LINES * 2) return;
+      const off = markerVerts * 7;
+      this.markerScratch[off] = x0;
+      this.markerScratch[off + 1] = y0;
+      this.markerScratch[off + 2] = z0;
+      this.markerScratch[off + 3] = r;
+      this.markerScratch[off + 4] = g;
+      this.markerScratch[off + 5] = b;
+      this.markerScratch[off + 6] = 1.0;
+      this.markerScratch[off + 7] = x1;
+      this.markerScratch[off + 8] = y1;
+      this.markerScratch[off + 9] = z1;
+      this.markerScratch[off + 10] = r;
+      this.markerScratch[off + 11] = g;
+      this.markerScratch[off + 12] = b;
+      this.markerScratch[off + 13] = 1.0;
+      markerVerts += 2;
+    };
+
+    for (const m of markers) {
+      const s = 0.035 + (1.0 - m.alpha) * 0.055;
+      const fade = Math.max(0.15, m.alpha);
+      let r = 0.35 * fade;
+      let g = 0.95 * fade;
+      let b = 1.0 * fade;
+      if (m.kind === "Blade Beat") {
+        r = 1.0 * fade;
+        g = 0.88 * fade;
+        b = 0.25 * fade;
+      } else if (m.kind === "Guard Block") {
+        r = 1.0 * fade;
+        g = 0.42 * fade;
+        b = 0.32 * fade;
+      }
+      // 3-axis spark + equatorial diamond
+      pushMarkerLine(m.x - s, m.y, m.z, m.x + s, m.y, m.z, r, g, b);
+      pushMarkerLine(m.x, m.y - s, m.z, m.x, m.y + s, m.z, r, g, b);
+      pushMarkerLine(m.x, m.y, m.z - s, m.x, m.y, m.z + s, r, g, b);
+      pushMarkerLine(m.x + s, m.y, m.z, m.x, m.y + s, m.z, r, g, b);
+      pushMarkerLine(m.x, m.y + s, m.z, m.x - s, m.y, m.z, r, g, b);
+      pushMarkerLine(m.x - s, m.y, m.z, m.x, m.y - s, m.z, r, g, b);
+      pushMarkerLine(m.x, m.y - s, m.z, m.x + s, m.y, m.z, r, g, b);
+    }
+    if (markerVerts > 0) {
+      this.device.queue.writeBuffer(
+        this.markerVertexBuffer,
+        0,
+        this.markerScratch.buffer as ArrayBuffer,
+        0,
+        markerVerts * 7 * 4,
       );
     }
 
@@ -516,6 +599,14 @@ export class WireframeRenderer {
       pass.setVertexBuffer(0, this.prismVertexBuffer);
       pass.setIndexBuffer(this.prismWireIndexBuffer, "uint16");
       pass.drawIndexed(clampedPrisms * 24);
+    }
+
+    // 5. 3D Blade contact / beat / guard-block markers
+    if (markerVerts > 0) {
+      pass.setPipeline(this.pistePipeline);
+      pass.setBindGroup(0, this.lineBindGroup);
+      pass.setVertexBuffer(0, this.markerVertexBuffer);
+      pass.draw(markerVerts);
     }
 
     pass.end();

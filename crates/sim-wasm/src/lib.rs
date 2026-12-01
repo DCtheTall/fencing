@@ -1,11 +1,33 @@
-//! WebAssembly bindings exposing `sim-core` with zero-copy `BoneInstance` linear memory access.
+//! WebAssembly bindings exposing `sim-core` with zero-copy `BoneInstance` & `PrismVertex` access.
 
 use serde::Serialize;
 use sim_core::{
-    ArmCmd, BoneInstance, FootworkCmd, FormParams, GuardLine, InputState, MatchState, PrismVertex,
-    Weapon,
+    ArmCmd, BladeParams, BoneInstance, EventKind, FootworkCmd, FormParams, GuardLine, InputState,
+    MatchState, PrismVertex, Weapon,
 };
 use wasm_bindgen::prelude::*;
+
+/// Compact contact event serialized for WebGPU 3D contact markers & HUD.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactEventJs {
+    pub tick: u32,
+    pub kind: &'static str,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub intensity: f32,
+    pub p1_u: f32,
+    pub p2_u: f32,
+}
+
+fn event_kind_label(k: EventKind) -> &'static str {
+    match k {
+        EventKind::BladeContact => "Blade Contact",
+        EventKind::BladeBeat => "Blade Beat",
+        EventKind::GuardBlock => "Guard Block",
+    }
+}
 
 /// Compact HUD readout serialized to JS once per frame.
 #[derive(Serialize)]
@@ -19,9 +41,16 @@ pub struct HudSnapshot {
     pub p1_footwork: &'static str,
     pub p1_line: &'static str,
     pub p1_arm_ext: f32,
+    pub p1_wrist_pitch_deg: f32,
+    pub p1_wrist_yaw_deg: f32,
+    pub p1_torque_sat: f32,
+    pub p1_tip_speed: f32,
+    pub p1_max_bend_deg: f32,
     pub p2_x: f32,
     pub distance: f32,
     pub bone_count: usize,
+    pub tick_event: Option<ContactEventJs>,
+    pub last_contact: Option<ContactEventJs>,
 }
 
 #[wasm_bindgen]
@@ -51,6 +80,16 @@ impl WasmMatch {
         self.state.reset(seed as u64);
         self.state.write_bones(&mut self.bones);
         self.state.write_torso_prisms(&mut self.torso_verts);
+    }
+
+    /// Repositions P2 (or P1) at `x` in en-garde (used by Blade Sandbox target distance control).
+    pub fn place_fencer(&mut self, idx: usize, x: f64) {
+        if x.is_finite() {
+            let clamped = x.clamp(-6.5, 6.5);
+            self.state.place_fencer(idx, clamped);
+            self.state.write_bones(&mut self.bones);
+            self.state.write_torso_prisms(&mut self.torso_verts);
+        }
     }
 
     /// Updates tunable footwork & form parameters live from the WebGPU Form Sandbox sliders.
@@ -92,6 +131,42 @@ impl WasmMatch {
             recover_duration: safe(recover_duration, 0.12, 0.7, d.recover_duration),
             fleche_speed: safe(fleche_speed, 2.0, 8.0, d.fleche_speed),
             fleche_duration: safe(fleche_duration, 0.2, 0.9, d.fleche_duration),
+        };
+    }
+
+    /// Updates tunable elastic blade & PD wrist torque parameters live from the Blade Sandbox sliders.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_blade_params(
+        &mut self,
+        wrist_kp: f64,
+        wrist_kd: f64,
+        max_wrist_torque: f64,
+        forte_stiffness: f64,
+        foible_stiffness_ratio: f64,
+        blade_damping: f64,
+        whip_coupling: f64,
+    ) {
+        let d = BladeParams::default();
+        let safe = |v: f64, lo: f64, hi: f64, fallback: f64| -> f64 {
+            if v.is_finite() {
+                v.clamp(lo, hi)
+            } else {
+                fallback
+            }
+        };
+        self.state.blade_params = BladeParams {
+            wrist_kp: safe(wrist_kp, 6.0, 80.0, d.wrist_kp),
+            wrist_kd: safe(wrist_kd, 0.3, 8.0, d.wrist_kd),
+            max_wrist_torque: safe(max_wrist_torque, 3.0, 35.0, d.max_wrist_torque),
+            forte_stiffness: safe(forte_stiffness, 60.0, 450.0, d.forte_stiffness),
+            foible_stiffness_ratio: safe(
+                foible_stiffness_ratio,
+                0.05,
+                0.50,
+                d.foible_stiffness_ratio,
+            ),
+            blade_damping: safe(blade_damping, 0.08, 0.95, d.blade_damping),
+            whip_coupling: safe(whip_coupling, 0.2, 3.5, d.whip_coupling),
         };
     }
 
@@ -170,6 +245,17 @@ impl WasmMatch {
     pub fn hud_snapshot(&self) -> JsValue {
         let p1 = &self.state.fencers[0];
         let p2 = &self.state.fencers[1];
+        let rad_to_deg = 180.0 / core::f64::consts::PI;
+        let map_ev = |ev: sim_core::SimEvent| ContactEventJs {
+            tick: ev.tick,
+            kind: event_kind_label(ev.kind),
+            x: ev.pos.x as f32,
+            y: ev.pos.y as f32,
+            z: ev.pos.z as f32,
+            intensity: ev.intensity as f32,
+            p1_u: ev.p1_u as f32,
+            p2_u: ev.p2_u as f32,
+        };
         let snap = HudSnapshot {
             tick: self.state.tick,
             state_hash: self.state_hash_hex(),
@@ -179,9 +265,16 @@ impl WasmMatch {
             p1_footwork: p1.footwork.label(),
             p1_line: p1.guard_line.label(),
             p1_arm_ext: p1.arm_extension as f32,
+            p1_wrist_pitch_deg: (p1.blade.root_pitch * rad_to_deg) as f32,
+            p1_wrist_yaw_deg: (p1.blade.root_yaw * rad_to_deg) as f32,
+            p1_torque_sat: p1.blade.torque_saturation as f32,
+            p1_tip_speed: p1.blade.tip_speed as f32,
+            p1_max_bend_deg: (p1.blade.max_bend_angle * rad_to_deg) as f32,
             p2_x: p2.root_x as f32,
             distance: (p2.root_x - p1.root_x).abs() as f32,
             bone_count: self.bones.len(),
+            tick_event: self.state.tick_event.map(map_ev),
+            last_contact: self.state.last_contact_event.map(map_ev),
         };
         serde_wasm_bindgen::to_value(&snap).unwrap_or(JsValue::NULL)
     }
@@ -202,7 +295,7 @@ mod tests {
         assert!(!m.torso_verts_ptr().is_null());
 
         let h0 = m.state_hash_hex();
-        m.step(1, 1, 0, 0.0, 0.0, 0, 0, 1, 0.0, 0.0);
+        m.step(1, 1, 0, 0.5, -0.3, 0, 0, 1, 0.0, 0.0);
         assert_eq!(m.tick(), 1);
         assert_ne!(m.state_hash_hex(), h0);
     }
