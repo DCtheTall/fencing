@@ -1,0 +1,179 @@
+//! WebAssembly bindings exposing `sim-core` with zero-copy `BoneInstance` linear memory access.
+
+use serde::Serialize;
+use sim_core::{
+    ArmCmd, BoneInstance, FootworkCmd, FormParams, GuardLine, InputState, MatchState, Weapon,
+};
+use wasm_bindgen::prelude::*;
+
+/// Compact HUD readout serialized to JS once per frame.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HudSnapshot {
+    pub tick: u32,
+    pub state_hash: String,
+    pub p1_x: f32,
+    pub p1_vx: f32,
+    pub p1_hip_y: f32,
+    pub p1_footwork: &'static str,
+    pub p1_line: &'static str,
+    pub p1_arm_ext: f32,
+    pub p2_x: f32,
+    pub distance: f32,
+    pub bone_count: usize,
+}
+
+#[wasm_bindgen]
+pub struct WasmMatch {
+    state: MatchState,
+    bones: Vec<BoneInstance>,
+}
+
+#[wasm_bindgen]
+impl WasmMatch {
+    #[wasm_bindgen(constructor)]
+    pub fn new(seed: u32) -> Self {
+        let state = MatchState::new(Weapon::Epee, seed as u64);
+        let mut bones = Vec::with_capacity(64);
+        state.write_bones(&mut bones);
+        Self { state, bones }
+    }
+
+    pub fn reset(&mut self, seed: u32) {
+        self.state.reset(seed as u64);
+        self.state.write_bones(&mut self.bones);
+    }
+
+    /// Updates tunable footwork & form parameters live from the WebGPU Form Sandbox sliders.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_form_params(
+        &mut self,
+        advance_speed: f64,
+        retreat_speed: f64,
+        footwork_accel: f64,
+        direction_change_accel: f64,
+        lunge_reach: f64,
+        lunge_duration: f64,
+        recover_duration: f64,
+        fleche_speed: f64,
+        fleche_duration: f64,
+    ) {
+        let d = FormParams::default();
+        let safe = |v: f64, lo: f64, hi: f64, fallback: f64| -> f64 {
+            if v.is_finite() {
+                v.clamp(lo, hi)
+            } else {
+                fallback
+            }
+        };
+        self.state.params = FormParams {
+            advance_speed: safe(advance_speed, 0.5, 6.0, d.advance_speed),
+            retreat_speed: safe(retreat_speed, 0.5, 6.0, d.retreat_speed),
+            footwork_accel: safe(footwork_accel, 4.0, 50.0, d.footwork_accel),
+            direction_change_accel: safe(
+                direction_change_accel,
+                6.0,
+                60.0,
+                d.direction_change_accel,
+            ),
+            lunge_reach: safe(lunge_reach, 0.3, 1.4, d.lunge_reach),
+            lunge_duration: safe(lunge_duration, 0.12, 0.7, d.lunge_duration),
+            recover_duration: safe(recover_duration, 0.12, 0.7, d.recover_duration),
+            fleche_speed: safe(fleche_speed, 2.0, 8.0, d.fleche_speed),
+            fleche_duration: safe(fleche_duration, 0.2, 0.9, d.fleche_duration),
+        };
+    }
+
+    /// Steps the simulation by one `60 Hz` tick and refreshes the contiguous `BoneInstance` buffer.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step(
+        &mut self,
+        p1_footwork: u8,
+        p1_arm: u8,
+        p1_line: u8,
+        p1_wrist_pitch: f64,
+        p1_wrist_yaw: f64,
+        p2_footwork: u8,
+        p2_arm: u8,
+        p2_line: u8,
+        p2_wrist_pitch: f64,
+        p2_wrist_yaw: f64,
+    ) {
+        let i1 = InputState::new(
+            FootworkCmd::from_u8(p1_footwork),
+            ArmCmd::from_u8(p1_arm),
+            GuardLine::from_u8(p1_line),
+            p1_wrist_pitch,
+            p1_wrist_yaw,
+        );
+        let i2 = InputState::new(
+            FootworkCmd::from_u8(p2_footwork),
+            ArmCmd::from_u8(p2_arm),
+            GuardLine::from_u8(p2_line),
+            p2_wrist_pitch,
+            p2_wrist_yaw,
+        );
+        self.state.step(i1, i2);
+        self.state.write_bones(&mut self.bones);
+    }
+
+    /// Raw pointer to the contiguous `BoneInstance` array in WASM linear memory (`8 * f32` per bone).
+    pub fn bones_ptr(&self) -> *const f32 {
+        self.bones.as_ptr() as *const f32
+    }
+
+    /// Number of `BoneInstance` records currently populated.
+    pub fn bones_count(&self) -> usize {
+        self.bones.len()
+    }
+
+    /// Number of `f32` scalars in the `BoneInstance` buffer (`bones_count() * 8`).
+    pub fn bones_f32_len(&self) -> usize {
+        self.bones.len() * 8
+    }
+
+    pub fn tick(&self) -> u32 {
+        self.state.tick
+    }
+
+    pub fn state_hash_hex(&self) -> String {
+        format!("{:016x}", self.state.state_hash())
+    }
+
+    pub fn hud_snapshot(&self) -> JsValue {
+        let p1 = &self.state.fencers[0];
+        let p2 = &self.state.fencers[1];
+        let snap = HudSnapshot {
+            tick: self.state.tick,
+            state_hash: self.state_hash_hex(),
+            p1_x: p1.root_x as f32,
+            p1_vx: p1.root_vx as f32,
+            p1_hip_y: p1.hip_y as f32,
+            p1_footwork: p1.footwork.label(),
+            p1_line: p1.guard_line.label(),
+            p1_arm_ext: p1.arm_extension as f32,
+            p2_x: p2.root_x as f32,
+            distance: (p2.root_x - p1.root_x).abs() as f32,
+            bone_count: self.bones.len(),
+        };
+        serde_wasm_bindgen::to_value(&snap).unwrap_or(JsValue::NULL)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wasm_match_zero_copy_buffer_is_populated() {
+        let mut m = WasmMatch::new(42);
+        assert_eq!(m.bones_count(), 40);
+        assert_eq!(m.bones_f32_len(), 320);
+        assert!(!m.bones_ptr().is_null());
+
+        let h0 = m.state_hash_hex();
+        m.step(1, 1, 0, 0.0, 0.0, 0, 0, 1, 0.0, 0.0);
+        assert_eq!(m.tick(), 1);
+        assert_ne!(m.state_hash_hex(), h0);
+    }
+}

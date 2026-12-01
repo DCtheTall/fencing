@@ -1,0 +1,167 @@
+export type CameraMode = "side" | "orbit" | "front34";
+
+export class ArenaCamera {
+  public mode: CameraMode = "side";
+  public orbitYaw = 0.0; // radians around Y (0 = looking from +Z toward -Z)
+  public orbitPitch = 0.24;
+  public orbitDistance = 4.6;
+  public targetX = -2.0;
+  public targetY = 1.05;
+  public targetZ = 0.0;
+
+  private dragging = false;
+  private lastX = 0;
+  private lastY = 0;
+
+  public attachPointerControls(canvas: HTMLCanvasElement): () => void {
+    const onDown = (e: PointerEvent) => {
+      if (this.mode !== "orbit" || e.button !== 0) return;
+      this.dragging = true;
+      this.lastX = e.clientX;
+      this.lastY = e.clientY;
+      canvas.setPointerCapture(e.pointerId);
+    };
+
+    const onMove = (e: PointerEvent) => {
+      if (!this.dragging) return;
+      const dx = e.clientX - this.lastX;
+      const dy = e.clientY - this.lastY;
+      this.lastX = e.clientX;
+      this.lastY = e.clientY;
+      this.orbitYaw -= dx * 0.008;
+      this.orbitPitch = Math.max(-0.15, Math.min(1.25, this.orbitPitch + dy * 0.006));
+    };
+
+    const onUp = (e: PointerEvent) => {
+      if (!this.dragging) return;
+      this.dragging = false;
+      if (canvas.hasPointerCapture(e.pointerId)) {
+        canvas.releasePointerCapture(e.pointerId);
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (this.mode !== "orbit") return;
+      e.preventDefault();
+      this.orbitDistance = Math.max(1.8, Math.min(12.0, this.orbitDistance + e.deltaY * 0.004));
+    };
+
+    canvas.addEventListener("pointerdown", onDown);
+    canvas.addEventListener("pointermove", onMove);
+    canvas.addEventListener("pointerup", onUp);
+    canvas.addEventListener("pointercancel", onUp);
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+
+    return () => {
+      canvas.removeEventListener("pointerdown", onDown);
+      canvas.removeEventListener("pointermove", onMove);
+      canvas.removeEventListener("pointerup", onUp);
+      canvas.removeEventListener("pointercancel", onUp);
+      canvas.removeEventListener("wheel", onWheel);
+    };
+  }
+
+  public setMode(mode: CameraMode): void {
+    this.mode = mode;
+    if (mode === "side") {
+      this.orbitYaw = 0.0;
+      this.orbitPitch = 0.18;
+      this.orbitDistance = 4.6;
+    } else if (mode === "front34") {
+      this.orbitYaw = 0.72;
+      this.orbitPitch = 0.24;
+      this.orbitDistance = 3.6;
+    } else {
+      this.orbitYaw = 0.42;
+      this.orbitPitch = 0.28;
+      this.orbitDistance = 3.8;
+    }
+  }
+
+  public track(focusX: number): void {
+    this.targetX += (focusX - this.targetX) * 0.12;
+  }
+
+  public computeViewProj(aspect: number): Float32Array {
+    const yaw = this.orbitYaw;
+    const pitch = this.orbitPitch;
+    const dist = this.orbitDistance;
+
+    const cp = Math.cos(pitch);
+    const eyeX = this.targetX + Math.sin(yaw) * cp * dist;
+    const eyeY = this.targetY + Math.sin(pitch) * dist;
+    const eyeZ = this.targetZ + Math.cos(yaw) * cp * dist;
+
+    const view = lookAt([eyeX, eyeY, eyeZ], [this.targetX, this.targetY, this.targetZ], [0, 1, 0]);
+    const proj = perspectiveWebGPU((42 * Math.PI) / 180, aspect, 0.1, 60.0);
+    return mulMat4(proj, view);
+  }
+}
+
+function lookAt(eye: [number, number, number], target: [number, number, number], up: [number, number, number]): Float32Array {
+  let zx = eye[0] - target[0];
+  let zy = eye[1] - target[1];
+  let zz = eye[2] - target[2];
+  const zLen = Math.hypot(zx, zy, zz) || 1;
+  zx /= zLen;
+  zy /= zLen;
+  zz /= zLen;
+
+  let xx = up[1] * zz - up[2] * zy;
+  let xy = up[2] * zx - up[0] * zz;
+  let xz = up[0] * zy - up[1] * zx;
+  const xLen = Math.hypot(xx, xy, xz) || 1;
+  xx /= xLen;
+  xy /= xLen;
+  xz /= xLen;
+
+  const yx = zy * xz - zz * xy;
+  const yy = zz * xx - zx * xz;
+  const yz = zx * xy - zy * xx;
+
+  const out = new Float32Array(16);
+  out[0] = xx;
+  out[1] = yx;
+  out[2] = zx;
+  out[3] = 0;
+  out[4] = xy;
+  out[5] = yy;
+  out[6] = zy;
+  out[7] = 0;
+  out[8] = xz;
+  out[9] = yz;
+  out[10] = zz;
+  out[11] = 0;
+  out[12] = -(xx * eye[0] + xy * eye[1] + xz * eye[2]);
+  out[13] = -(yx * eye[0] + yy * eye[1] + yz * eye[2]);
+  out[14] = -(zx * eye[0] + zy * eye[1] + zz * eye[2]);
+  out[15] = 1;
+  return out;
+}
+
+/** Right-handed perspective matrix mapping NDC z to WebGPU's [0, 1] range. */
+function perspectiveWebGPU(fovy: number, aspect: number, near: number, far: number): Float32Array {
+  const f = 1.0 / Math.tan(fovy * 0.5);
+  const nf = 1.0 / (near - far);
+  const out = new Float32Array(16);
+  out[0] = f / Math.max(aspect, 0.01);
+  out[5] = f;
+  out[10] = far * nf;
+  out[11] = -1;
+  out[14] = far * near * nf;
+  return out;
+}
+
+function mulMat4(a: Float32Array, b: Float32Array): Float32Array {
+  const out = new Float32Array(16);
+  for (let col = 0; col < 4; col++) {
+    for (let row = 0; row < 4; row++) {
+      out[col * 4 + row] =
+        a[0 * 4 + row] * b[col * 4 + 0] +
+        a[1 * 4 + row] * b[col * 4 + 1] +
+        a[2 * 4 + row] * b[col * 4 + 2] +
+        a[3 * 4 + row] * b[col * 4 + 3];
+    }
+  }
+  return out;
+}

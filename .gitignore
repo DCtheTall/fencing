@@ -1,0 +1,19 @@
+# Rust
+/target
+Cargo.lock
+
+# Web / Node / WASM
+web/node_modules
+web/dist
+web/src/wasm-pkg
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Replays & local artifacts
+replays/*.replay.json
+.DS_Store

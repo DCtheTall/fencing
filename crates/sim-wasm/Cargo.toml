@@ -1,0 +1,15 @@
+[package]
+name = "sim-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "WebAssembly bindings and zero-copy BoneInstance exports for sim-core"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde-wasm-bindgen = "0.6"
+sim-core = { path = "../sim-core" }
+wasm-bindgen = "0.2"
