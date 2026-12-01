@@ -11,6 +11,7 @@ import {
   type HudSnapshot,
   type PostureDummyMode,
   type SandboxMode,
+  type SparringOpponent,
   type TargetBladeMode,
 } from "./ui/formSandbox";
 
@@ -34,30 +35,36 @@ async function bootstrap(): Promise<void> {
   camera.setMode("side");
   camera.attachPointerControls(canvas);
 
-  let sandboxMode: SandboxMode = "posture";
+  let sandboxMode: SandboxMode = "playground";
+  let sparringMode: SparringOpponent = 1; // ReactiveGuard default
+  let boutScoreLimit = 5;
   let postureDummyMode: PostureDummyMode = "stationary";
   let targetMode: TargetBladeMode = "static";
   let targetLine: number = GUARD_LINE.SIXTE;
   let targetDistance = 2.1;
 
   const setupArenaPositions = () => {
-    match.reset(42);
-    if (sandboxMode === "posture") {
-      if (postureDummyMode === "solo") {
-        match.place_fencer(0, -2.0);
-        match.place_fencer(1, 3.5);
-      } else {
-        match.place_fencer(0, -0.95);
-        match.place_fencer(1, 0.95);
-      }
-    } else if (sandboxMode === "blade") {
-      if (targetMode === "solo") {
-        match.place_fencer(0, -2.0);
-        match.place_fencer(1, 3.5);
-      } else {
-        const half = targetDistance * 0.5;
-        match.place_fencer(0, -half);
-        match.place_fencer(1, half);
+    if (sandboxMode === "playground") {
+      match.start_bout(42, boutScoreLimit, 180.0);
+    } else {
+      match.start_bout(42, 0, 0.0); // Unlimited clock/score in isolated sandboxes
+      if (sandboxMode === "posture") {
+        if (postureDummyMode === "solo") {
+          match.place_fencer(0, -2.0);
+          match.place_fencer(1, 3.5);
+        } else {
+          match.place_fencer(0, -0.95);
+          match.place_fencer(1, 0.95);
+        }
+      } else if (sandboxMode === "blade") {
+        if (targetMode === "solo") {
+          match.place_fencer(0, -2.0);
+          match.place_fencer(1, 3.5);
+        } else {
+          const half = targetDistance * 0.5;
+          match.place_fencer(0, -half);
+          match.place_fencer(1, half);
+        }
       }
     }
   };
@@ -111,39 +118,50 @@ async function bootstrap(): Promise<void> {
 
   const stepOnce = () => {
     const p1 = input.sample();
-    let p2Footwork: number = FOOTWORK.IDLE;
-    let p2Arm: number = ARM.NEUTRAL;
-    let p2Line: number = targetLine;
-    let p2Pitch = 0.0;
-    let p2Yaw = 0.0;
 
-    if (sandboxMode === "posture") {
-      p2Line = GUARD_LINE.SIXTE;
-      if (postureDummyMode === "advancing") {
-        // Steady short-step advance toward P1 to test corps-à-corps & retreating under pressure
-        p2Footwork = match.tick() % 28 < 6 ? FOOTWORK.ADVANCE : FOOTWORK.IDLE;
+    if (sandboxMode === "playground") {
+      match.step_with_sparring(
+        p1.footwork,
+        p1.arm,
+        p1.line,
+        p1.wristPitch,
+        p1.wristYaw,
+        sparringMode,
+      );
+    } else {
+      let p2Footwork: number = FOOTWORK.IDLE;
+      let p2Arm: number = ARM.NEUTRAL;
+      let p2Line: number = targetLine;
+      let p2Pitch = 0.0;
+      let p2Yaw = 0.0;
+
+      if (sandboxMode === "posture") {
+        p2Line = GUARD_LINE.SIXTE;
+        if (postureDummyMode === "advancing") {
+          p2Footwork = match.tick() % 28 < 6 ? FOOTWORK.ADVANCE : FOOTWORK.IDLE;
+        }
+      } else if (sandboxMode === "blade" && targetMode !== "solo") {
+        p2Arm = ARM.EXTEND;
+        if (targetMode === "oscillating") {
+          const t = match.tick() / 60.0;
+          p2Yaw = Math.sin(t * 2.4) * 0.45;
+          p2Pitch = Math.cos(t * 1.7) * 0.25;
+        }
       }
-    } else if (sandboxMode === "blade" && targetMode !== "solo") {
-      p2Arm = ARM.EXTEND;
-      if (targetMode === "oscillating") {
-        const t = match.tick() / 60.0;
-        p2Yaw = Math.sin(t * 2.4) * 0.45;
-        p2Pitch = Math.cos(t * 1.7) * 0.25;
-      }
+
+      match.step(
+        p1.footwork,
+        p1.arm,
+        p1.line,
+        p1.wristPitch,
+        p1.wristYaw,
+        p2Footwork,
+        p2Arm,
+        p2Line,
+        p2Pitch,
+        p2Yaw,
+      );
     }
-
-    match.step(
-      p1.footwork,
-      p1.arm,
-      p1.line,
-      p1.wristPitch,
-      p1.wristYaw,
-      p2Footwork,
-      p2Arm,
-      p2Line,
-      p2Pitch,
-      p2Yaw,
-    );
 
     const snap = match.hud_snapshot() as HudSnapshot;
     if (snap.tickEvent) {
@@ -158,6 +176,17 @@ async function bootstrap(): Promise<void> {
         activeMarkers.shift();
       }
     }
+  };
+
+  const exportReplay = () => {
+    const json = match.export_replay_json();
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `epee_bout_${match.state_hash_hex().slice(0, 8)}.replay.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const ui = new FormSandboxUI(hudRoot, {
@@ -200,6 +229,15 @@ async function bootstrap(): Promise<void> {
       input.centerWrist();
       setupArenaPositions();
     },
+    onStartBout: (limit) => {
+      boutScoreLimit = limit;
+      input.centerWrist();
+      setupArenaPositions();
+    },
+    onSparringChange: (mode) => {
+      sparringMode = mode;
+    },
+    onExportReplay: exportReplay,
     onTriggerFootwork: (cmd) => input.triggerFootworkOnce(cmd),
     onSetLine: (line) => {
       input.activeLine = line;
@@ -275,7 +313,8 @@ async function bootstrap(): Promise<void> {
     ui.updateHud(snap);
     const showMidpoint =
       camera.mode !== "shoulder" &&
-      ((sandboxMode === "blade" && targetMode !== "solo") ||
+      (sandboxMode === "playground" ||
+        (sandboxMode === "blade" && targetMode !== "solo") ||
         (sandboxMode === "posture" && postureDummyMode !== "solo"));
     const focusX = showMidpoint ? (snap.p1X + snap.p2X) * 0.5 : snap.p1X;
     camera.track(focusX);

@@ -2,13 +2,20 @@ import type { CameraMode } from "../renderer/camera";
 import type { WireframeStyle } from "../renderer/wireframePipeline";
 import { ARM, FOOTWORK, GUARD_LINE } from "../input/controller";
 
-export type SandboxMode = "posture" | "blade" | "form";
+export type SandboxMode = "playground" | "posture" | "blade" | "form";
 export type TargetBladeMode = "solo" | "static" | "oscillating";
 export type PostureDummyMode = "stationary" | "advancing" | "solo";
+export type SparringOpponent = 0 | 1 | 2; // 0=IdleDummy, 1=ReactiveGuard, 2=AggressiveLunger
 
 export interface ContactEventJs {
   tick: number;
-  kind: "Blade Beat" | "Blade Contact" | "Guard Block" | "Corps-a-Corps Halt" | "Body Deflect";
+  kind:
+    | "Blade Beat"
+    | "Blade Contact"
+    | "Guard Block"
+    | "Corps-a-Corps Halt"
+    | "Body Deflect"
+    | "Tip Hit";
   x: number;
   y: number;
   z: number;
@@ -21,6 +28,12 @@ export interface HudSnapshot {
   tick: number;
   stateHash: string;
   matchPhase: string;
+  p1Score: number;
+  p2Score: number;
+  scoreLimit: number;
+  boutClockSecs: number;
+  p1Light: boolean;
+  p2Light: boolean;
   p1X: number;
   p1Vx: number;
   p1HipY: number;
@@ -114,6 +127,9 @@ export interface SandboxCallbacks {
   onTogglePause: () => boolean;
   onStepOneTick: () => void;
   onReset: () => void;
+  onStartBout: (scoreLimit: number) => void;
+  onSparringChange: (mode: SparringOpponent) => void;
+  onExportReplay: () => void;
   onTriggerFootwork: (cmd: number) => void;
   onSetLine: (line: number) => void;
   onSetArm: (arm: number | null) => void;
@@ -135,11 +151,21 @@ export class FormSandboxUI {
   private lineButtons: HTMLButtonElement[];
   private camButtons: HTMLButtonElement[];
   private lockBadge: HTMLElement;
+  private scoreboardBar: HTMLElement;
+  private playgroundControlsSec: HTMLElement;
+  private postureControlsSec: HTMLElement;
+  private bladeControlsSec: HTMLElement;
   private formSlidersHost: HTMLElement;
   private bladeSlidersHost: HTMLElement;
   private balanceSlidersHost: HTMLElement;
-  private bladeControlsSec: HTMLElement;
-  private postureControlsSec: HTMLElement;
+  private sbEls: {
+    p1Lamp: HTMLElement;
+    p2Lamp: HTMLElement;
+    p1Score: HTMLElement;
+    p2Score: HTMLElement;
+    clock: HTMLElement;
+    phase: HTMLElement;
+  };
   private statEls: {
     phase: HTMLElement;
     footwork: HTMLElement;
@@ -156,13 +182,29 @@ export class FormSandboxUI {
 
   constructor(container: HTMLElement, cb: SandboxCallbacks) {
     container.innerHTML = `
+      <div id="scoreboard-bar" class="scoreboard-bar">
+        <div class="sb-side">
+          <div id="sb-lamp-p1" class="sb-lamp"></div>
+          <div id="sb-score-p1" class="sb-score p1">0</div>
+        </div>
+        <div class="sb-center">
+          <div id="sb-clock" class="sb-clock">3:00</div>
+          <div id="sb-phase" class="sb-phase">ÉPÉE • FENCE</div>
+        </div>
+        <div class="sb-side">
+          <div id="sb-score-p2" class="sb-score p2">0</div>
+          <div id="sb-lamp-p2" class="sb-lamp"></div>
+        </div>
+      </div>
+
       <div class="panel panel-left">
         <div class="panel-header">
-          <span class="badge">PHASE 3</span>
-          <h1>Fencing Engine Sandbox</h1>
+          <span class="badge">PHASE 4</span>
+          <h1>Épée Playground</h1>
         </div>
         <div class="btn-row" id="mode-btns" style="margin-bottom:8px">
-          <button data-mode="posture" class="active">Posture</button>
+          <button data-mode="playground" class="active">Épée</button>
+          <button data-mode="posture">Posture</button>
           <button data-mode="blade">Blade</button>
           <button data-mode="form">Form</button>
         </div>
@@ -175,7 +217,7 @@ export class FormSandboxUI {
             <button data-cam="front34">Front 3/4</button>
             <button data-cam="orbit">Free Orbit</button>
           </div>
-          <div class="hint" id="lock-hint">Click canvas to lock mouse for blade control (ESC to unlock).</div>
+          <div class="hint">Click canvas to lock mouse for blade control (ESC to unlock).</div>
         </div>
         <div class="section">
           <div class="section-title">Time &amp; Stepping</div>
@@ -191,8 +233,24 @@ export class FormSandboxUI {
           </div>
         </div>
 
-        <div class="section" id="posture-controls-sec">
-          <div class="section-title">Posture &amp; Corps-à-Corps <span id="lock-badge" class="badge" style="float:right">UNLOCKED</span></div>
+        <div class="section" id="playground-controls-sec">
+          <div class="section-title">Épée Bout &amp; Opponent <span id="lock-badge" class="badge" style="float:right">UNLOCKED</span></div>
+          <div class="btn-row" id="sparring-btns">
+            <button data-spar="0">Idle Dummy</button>
+            <button data-spar="1" class="active">Reactive Guard</button>
+            <button data-spar="2">Aggressive</button>
+          </div>
+          <div class="btn-row" style="margin-top:6px">
+            <button id="btn-bout-5">New 5-Touch</button>
+            <button id="btn-bout-15">New 15-Touch</button>
+          </div>
+          <div class="btn-row" style="margin-top:6px">
+            <button id="btn-export-replay">Export .replay.json</button>
+          </div>
+        </div>
+
+        <div class="section" id="posture-controls-sec" style="display:none">
+          <div class="section-title">Posture &amp; Corps-à-Corps</div>
           <div class="btn-row" id="posture-dummy-btns">
             <button data-pdummy="stationary" class="active">Stationary Dummy</button>
             <button data-pdummy="advancing">Advancing Dummy</button>
@@ -257,7 +315,7 @@ export class FormSandboxUI {
 
       <div class="panel panel-right">
         <div class="panel-header">
-          <h2 id="tuning-title">Balance &amp; Posture Tuning</h2>
+          <h2 id="tuning-title">Blade Physics Tuning</h2>
           <label class="toggle-inline">
             <input type="checkbox" id="chk-depth" checked />
             Occlusion
@@ -272,11 +330,21 @@ export class FormSandboxUI {
             <button data-wire="doubleRing">Double Ring</button>
           </div>
         </div>
-        <div id="balance-sliders" class="sliders"></div>
-        <div id="blade-sliders" class="sliders" style="display:none"></div>
+        <div id="blade-sliders" class="sliders"></div>
+        <div id="balance-sliders" class="sliders" style="display:none"></div>
         <div id="form-sliders" class="sliders" style="display:none"></div>
       </div>
     `;
+
+    this.scoreboardBar = container.querySelector("#scoreboard-bar") as HTMLElement;
+    this.sbEls = {
+      p1Lamp: container.querySelector("#sb-lamp-p1") as HTMLElement,
+      p2Lamp: container.querySelector("#sb-lamp-p2") as HTMLElement,
+      p1Score: container.querySelector("#sb-score-p1") as HTMLElement,
+      p2Score: container.querySelector("#sb-score-p2") as HTMLElement,
+      clock: container.querySelector("#sb-clock") as HTMLElement,
+      phase: container.querySelector("#sb-phase") as HTMLElement,
+    };
 
     const statsEl = container.querySelector("#hud-stats") as HTMLElement;
     statsEl.innerHTML = `
@@ -304,11 +372,12 @@ export class FormSandboxUI {
     this.lineButtons = Array.from(container.querySelectorAll<HTMLButtonElement>("#line-btns button"));
     this.camButtons = Array.from(container.querySelectorAll<HTMLButtonElement>("#cam-btns button"));
     this.lockBadge = container.querySelector("#lock-badge") as HTMLElement;
+    this.playgroundControlsSec = container.querySelector("#playground-controls-sec") as HTMLElement;
+    this.postureControlsSec = container.querySelector("#posture-controls-sec") as HTMLElement;
+    this.bladeControlsSec = container.querySelector("#blade-controls-sec") as HTMLElement;
     this.balanceSlidersHost = container.querySelector("#balance-sliders") as HTMLElement;
     this.bladeSlidersHost = container.querySelector("#blade-sliders") as HTMLElement;
     this.formSlidersHost = container.querySelector("#form-sliders") as HTMLElement;
-    this.bladeControlsSec = container.querySelector("#blade-controls-sec") as HTMLElement;
-    this.postureControlsSec = container.querySelector("#posture-controls-sec") as HTMLElement;
     const tuningTitle = container.querySelector("#tuning-title") as HTMLElement;
 
     const wireGroup = (selector: string, handler: (btn: HTMLButtonElement) => void) => {
@@ -324,23 +393,26 @@ export class FormSandboxUI {
 
     wireGroup("#mode-btns", (b) => {
       const mode = b.dataset.mode as SandboxMode;
+      this.scoreboardBar.style.display = mode === "playground" ? "flex" : "none";
+      this.playgroundControlsSec.style.display = mode === "playground" ? "" : "none";
       this.postureControlsSec.style.display = mode === "posture" ? "" : "none";
       this.bladeControlsSec.style.display = mode === "blade" ? "" : "none";
       this.balanceSlidersHost.style.display = mode === "posture" ? "" : "none";
-      this.bladeSlidersHost.style.display = mode === "blade" ? "" : "none";
+      this.bladeSlidersHost.style.display = mode === "blade" || mode === "playground" ? "" : "none";
       this.formSlidersHost.style.display = mode === "form" ? "" : "none";
       tuningTitle.textContent =
         mode === "posture"
           ? "Balance & Posture Tuning"
-          : mode === "blade"
-            ? "Blade Physics Tuning"
-            : "Form & Footwork Tuning";
+          : mode === "form"
+            ? "Form & Footwork Tuning"
+            : "Blade Physics Tuning";
       cb.onModeChange(mode);
     });
 
     wireGroup("#cam-btns", (b) => cb.onCameraChange(b.dataset.cam as CameraMode));
     wireGroup("#wire-btns", (b) => cb.onWireframeStyleChange(b.dataset.wire as WireframeStyle));
     wireGroup("#speed-btns", (b) => cb.onSpeedChange(Number(b.dataset.speed)));
+    wireGroup("#sparring-btns", (b) => cb.onSparringChange(Number(b.dataset.spar) as SparringOpponent));
     wireGroup("#posture-dummy-btns", (b) => cb.onPostureDummyChange(b.dataset.pdummy as PostureDummyMode));
     wireGroup("#target-mode-btns", (b) => cb.onTargetModeChange(b.dataset.tmode as TargetBladeMode));
     wireGroup("#target-line-btns", (b) => cb.onTargetLineChange(Number(b.dataset.tline)));
@@ -367,6 +439,9 @@ export class FormSandboxUI {
       this.setPausedState(true);
     });
     container.querySelector("#btn-reset")?.addEventListener("click", () => cb.onReset());
+    container.querySelector("#btn-bout-5")?.addEventListener("click", () => cb.onStartBout(5));
+    container.querySelector("#btn-bout-15")?.addEventListener("click", () => cb.onStartBout(15));
+    container.querySelector("#btn-export-replay")?.addEventListener("click", () => cb.onExportReplay());
     container.querySelector("#btn-center-wrist")?.addEventListener("click", () => cb.onCenterWrist());
     container.querySelector("#btn-center-posture")?.addEventListener("click", () => cb.onCenterWrist());
     container.querySelector("#btn-flick-demo")?.addEventListener("click", () => cb.onFlickDemo());
@@ -487,8 +562,23 @@ export class FormSandboxUI {
   }
 
   public updateHud(snap: HudSnapshot): void {
+    // Scoreboard top bar
+    this.sbEls.p1Score.textContent = String(snap.p1Score);
+    this.sbEls.p2Score.textContent = String(snap.p2Score);
+    this.sbEls.p1Lamp.classList.toggle("lit-p1", snap.p1Light);
+    this.sbEls.p2Lamp.classList.toggle("lit-p2", snap.p2Light);
+    const totalSec = Math.max(0, Math.ceil(snap.boutClockSecs));
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    this.sbEls.clock.textContent = `${mins}:${String(secs).padStart(2, "0")}`;
+    this.sbEls.phase.textContent = `ÉPÉE (${snap.scoreLimit}T) • ${snap.matchPhase}`;
+
+    // Side telemetry
     this.statEls.phase.textContent = snap.matchPhase;
-    this.statEls.phase.style.color = snap.matchPhase.startsWith("HALT") ? "#ff7666" : "#5ee7f6";
+    this.statEls.phase.style.color =
+      snap.matchPhase.startsWith("HALT") || snap.matchPhase.includes("TOUCH")
+        ? "#ffcf5c"
+        : "#5ee7f6";
     this.statEls.footwork.textContent = snap.p1Footwork;
     this.statEls.comOffset.textContent = `${(snap.p1ComOffset * 100).toFixed(0)}%`;
     this.statEls.comOffset.style.color =
@@ -503,6 +593,9 @@ export class FormSandboxUI {
       const c = snap.lastContact;
       if (c.kind === "Corps-a-Corps Halt") {
         this.statEls.contact.textContent = `HALT Corps-à-Corps (tick ${c.tick})`;
+      } else if (c.kind === "Tip Hit") {
+        const who = c.p1U > 0.5 ? "P1 Tip Hit" : "P2 Tip Hit";
+        this.statEls.contact.textContent = `${who} (tick ${c.tick})`;
       } else {
         const p1Zone = c.p1U < 0.35 ? "Forte" : c.p1U > 0.65 ? "Foible" : "Mid";
         const p2Zone = c.p2U < 0.35 ? "Forte" : c.p2U > 0.65 ? "Foible" : "Mid";

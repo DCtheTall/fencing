@@ -124,6 +124,15 @@ pub enum EventKind {
     GuardBlock = 2,
     CorpsACorpsHalt = 3,
     BodyDeflect = 4,
+    TipHit = 5,
+}
+
+/// Detected valid axial tip switch impact against an opponent body capsule.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TipHit {
+    pub zone: TargetZone,
+    pub pos: Vec3,
+    pub intensity: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -609,4 +618,73 @@ pub fn resolve_blade_body_collisions(
         );
     }
     strongest
+}
+
+/// Swept axial tip-switch detection against all 10 opponent body capsules.
+///
+/// Registers a valid tip depression when the tip end of the foible (`u_a >= 0.72`) intersects
+/// an opponent capsule along the forward axial direction (`axial_dot >= 0.42`) with sufficient
+/// depression closing speed (`>= 0.50 m/s`) or firm axial press.
+pub fn detect_tip_hit(
+    dt: f64,
+    attacker_blade: &BladeState,
+    defender_prev_pose: &SkeletonPose,
+    defender_curr_pose: &SkeletonPose,
+) -> Option<TipHit> {
+    let capsules = fencer_body_capsules(defender_prev_pose, defender_curr_pose);
+    let tip_seg = BLADE_SEGMENTS - 1;
+    let tip_axis = (attacker_blade.nodes[BLADE_SEGMENTS] - attacker_blade.nodes[tip_seg])
+        .normalize_or(Vec3::X);
+    let tip_vel = (attacker_blade.nodes[BLADE_SEGMENTS]
+        - attacker_blade.prev_nodes[BLADE_SEGMENTS])
+        .scale(1.0 / dt);
+
+    let tip_r = 0.014;
+    let mut best_hit: Option<TipHit> = None;
+
+    for cap in &capsules {
+        let r_sum = tip_r + cap.radius;
+        if let Some(hit) = swept_segment_capsule_ccd(
+            attacker_blade.prev_nodes[tip_seg],
+            attacker_blade.prev_nodes[BLADE_SEGMENTS],
+            attacker_blade.nodes[tip_seg],
+            attacker_blade.nodes[BLADE_SEGMENTS],
+            cap.prev_a,
+            cap.prev_b,
+            cap.curr_a,
+            cap.curr_b,
+            r_sum,
+        ) {
+            if hit.u_a < 0.72 {
+                continue;
+            }
+            let axial_dot = tip_axis.dot(hit.normal);
+            if axial_dot < 0.42 {
+                continue;
+            }
+
+            let body_vel = (cap.curr_a.lerp(cap.curr_b, hit.u_b)
+                - cap.prev_a.lerp(cap.prev_b, hit.u_b))
+            .scale(1.0 / dt);
+            let axial_speed = (tip_vel - body_vel).dot(tip_axis);
+            let pressed_firmly = hit.penetration >= 0.008 && axial_dot >= 0.55;
+
+            if axial_speed >= 0.50 || pressed_firmly {
+                let intensity = axial_speed.max(0.5) + hit.penetration * 40.0;
+                let candidate = TipHit {
+                    zone: cap.zone,
+                    pos: hit.point_a,
+                    intensity,
+                };
+                if best_hit
+                    .map(|prev| candidate.intensity > prev.intensity)
+                    .unwrap_or(true)
+                {
+                    best_hit = Some(candidate);
+                }
+            }
+        }
+    }
+
+    best_hit
 }

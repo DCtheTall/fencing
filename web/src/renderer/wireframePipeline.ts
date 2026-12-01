@@ -15,7 +15,13 @@ export interface ContactMarker {
   y: number;
   z: number;
   alpha: number;
-  kind: "Blade Beat" | "Blade Contact" | "Guard Block" | "Corps-a-Corps Halt" | "Body Deflect";
+  kind:
+    | "Blade Beat"
+    | "Blade Contact"
+    | "Guard Block"
+    | "Corps-a-Corps Halt"
+    | "Body Deflect"
+    | "Tip Hit";
 }
 
 export type WireframeStyle = "cylinder12" | "octaTaper" | "hexPrism" | "doubleRing";
@@ -511,7 +517,11 @@ export class WireframeRenderer {
       let r = 0.35 * fade;
       let g = 0.95 * fade;
       let b = 1.0 * fade;
-      if (m.kind === "Blade Beat") {
+      if (m.kind === "Tip Hit") {
+        r = 0.22 * fade;
+        g = 1.0 * fade;
+        b = 0.56 * fade;
+      } else if (m.kind === "Blade Beat") {
         r = 1.0 * fade;
         g = 0.88 * fade;
         b = 0.25 * fade;

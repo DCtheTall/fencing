@@ -1322,13 +1322,26 @@ impl FencerState {
             UPPER_ARM_LEN + FOREARM_LEN - 0.015,
             self.arm_extension,
         );
-        // Base wrist target for normal/extended & outside-line poses
+        // Base wrist target for normal/extended & outside-line poses.
+        // Small mouse swings stay within the wrist deadzone (<= 0.28 rad) keeping the arm stationary;
+        // wider mouse swings gently carry the hand/forearm vertically and laterally with the swing.
+        let wide_deadzone = 0.28;
+        let wide_span = (MAX_WRIST_PITCH - wide_deadzone).max(0.1);
+        let wide_p = self.wrist_pitch.signum()
+            * ((self.wrist_pitch.abs() - wide_deadzone).max(0.0) / wide_span);
+        let wide_y =
+            self.wrist_yaw.signum() * ((self.wrist_yaw.abs() - wide_deadzone).max(0.0) / wide_span);
+        let follow_scale = 1.0 - inside_retract;
+        let wide_arm_follow =
+            up.scale(wide_p * 0.10 * follow_scale) + right.scale(wide_y * 0.12 * follow_scale);
+
         let retract_outside_offset = right.scale(-0.04 * outside_retract);
         let base_wrist_target = sword_shoulder
             + fwd.scale(reach)
             + up.scale(self.line_y)
             + right.scale(self.line_lat)
-            + retract_outside_offset;
+            + retract_outside_offset
+            + wide_arm_follow;
         // Full inside-line retraction (Quarte 4 / Septime 7) brings the hand directly in front of the
         // chest/abdomen plane so the upper arm tucks straight down alongside the torso.
         let inside_retract_wrist =

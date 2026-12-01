@@ -6,11 +6,14 @@ pub mod fencer;
 pub mod input;
 pub mod math;
 pub mod replay;
+pub mod rules;
 pub mod sim;
+pub mod sparring;
 
 pub use blade::{BladeParams, BladeState, BLADE_NODES, BLADE_SEGMENTS, SEG_LEN};
 pub use collision::{
-    fencer_body_capsules, BodyCapsule, EventKind, SimEvent, TargetZone, TORSO_CAPSULE_RADIUS,
+    fencer_body_capsules, BodyCapsule, EventKind, SimEvent, TargetZone, TipHit,
+    TORSO_CAPSULE_RADIUS,
 };
 pub use fencer::{
     BalanceParams, BoneInstance, FencerState, FootworkState, FormParams, PrismVertex, SkeletonPose,
@@ -18,10 +21,12 @@ pub use fencer::{
 pub use input::{ArmCmd, FootworkCmd, GuardLine, InputState};
 pub use math::{Fnv1a64, Quat, Vec3};
 pub use replay::{ReplayFrame, ReplayLog, SNAPSHOT_INTERVAL};
+pub use rules::BoutConfig;
 pub use sim::{
     MatchPhase, MatchState, Weapon, CORPS_A_CORPS_PAUSE_TICKS, PHYSICS_SUBSTEPS, SUBSTEP_DT,
-    TICK_DT, TICK_RATE_HZ,
+    TICK_DT, TICK_RATE_HZ, TOUCH_SCORED_PAUSE_TICKS,
 };
+pub use sparring::{compute_sparring_input, SparringMode};
 
 #[cfg(test)]
 mod tests {
@@ -834,5 +839,99 @@ mod tests {
             max_deflect_bend > 0.05,
             "blade should deflect elastically off opponent's body, got max_bend={max_deflect_bend:.4} rad"
         );
+    }
+
+    #[test]
+    fn epee_single_touch_awards_point_and_resets() {
+        let mut m = MatchState::new(Weapon::Epee, 404);
+        m.place_fencer(0, -1.05);
+        m.place_fencer(1, 1.05);
+
+        // P1 extends & lunges in Sixte angled toward P2's chest while P2 stays retracted
+        for _ in 0..45 {
+            m.step(
+                InputState::new(
+                    FootworkCmd::Lunge,
+                    ArmCmd::Extend,
+                    GuardLine::Sixte,
+                    0.0,
+                    -0.35,
+                ),
+                InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Retract,
+                    GuardLine::Octave,
+                    -0.4,
+                    0.5,
+                ),
+            );
+        }
+
+        assert_eq!(m.scores[0], 1, "P1 lunge should score a single Épée touch");
+        assert_eq!(m.scores[1], 0, "P2 should not score");
+    }
+
+    #[test]
+    fn epee_40ms_double_touch_and_late_lockout() {
+        // 1. Simultaneous double touch (both lunge symmetrically -> hits arrive within 40 ms)
+        let mut dbl = MatchState::new(Weapon::Epee, 505);
+        dbl.place_fencer(0, -1.10);
+        dbl.place_fencer(1, 1.10);
+        for _ in 0..45 {
+            dbl.step(
+                InputState::new(
+                    FootworkCmd::Lunge,
+                    ArmCmd::Extend,
+                    GuardLine::Quarte,
+                    0.0,
+                    0.0,
+                ),
+                InputState::new(
+                    FootworkCmd::Lunge,
+                    ArmCmd::Extend,
+                    GuardLine::Quarte,
+                    0.0,
+                    0.0,
+                ),
+            );
+        }
+        assert_eq!(
+            dbl.scores,
+            [1, 1],
+            "symmetric simultaneous lunges must award a double touch"
+        );
+
+        // 2. Late touch (> 40 ms after first hit) must be locked out
+        let cfg = BoutConfig::default();
+        let locked_out =
+            rules::epee::evaluate_epee_lockout(0.041, Some(TargetZone::Torso), None, &cfg);
+        assert_eq!(
+            locked_out,
+            Some(rules::epee::EpeeLockoutOutcome {
+                p1_scored: true,
+                p2_scored: false
+            })
+        );
+        // Within 40 ms window, single hit should still be waiting for possible double touch
+        assert_eq!(
+            rules::epee::evaluate_epee_lockout(0.025, Some(TargetZone::Torso), None, &cfg),
+            None
+        );
+    }
+
+    #[test]
+    fn epee_sparring_bots_run_deterministically() {
+        let mut m1 = MatchState::new(Weapon::Epee, 606);
+        let mut m2 = MatchState::new(Weapon::Epee, 606);
+        for _ in 0..180 {
+            let i1_a = compute_sparring_input(&m1, 0, SparringMode::AggressiveLunger);
+            let i2_a = compute_sparring_input(&m1, 1, SparringMode::ReactiveGuard);
+            m1.step(i1_a, i2_a);
+
+            let i1_b = compute_sparring_input(&m2, 0, SparringMode::AggressiveLunger);
+            let i2_b = compute_sparring_input(&m2, 1, SparringMode::ReactiveGuard);
+            m2.step(i1_b, i2_b);
+        }
+        assert_eq!(m1.state_hash(), m2.state_hash());
     }
 }

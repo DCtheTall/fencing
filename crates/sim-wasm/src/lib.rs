@@ -1,9 +1,11 @@
-//! WebAssembly bindings exposing `sim-core` with zero-copy `BoneInstance` & `PrismVertex` access.
+//! WebAssembly bindings exposing `sim-core` with zero-copy `BoneInstance` & `PrismVertex` access,
+//! Épée bout scoring/lockout, built-in sparring bots, and `.replay.json` export.
 
 use serde::Serialize;
 use sim_core::{
-    ArmCmd, BalanceParams, BladeParams, BoneInstance, EventKind, FootworkCmd, FormParams,
-    GuardLine, InputState, MatchState, PrismVertex, Weapon,
+    compute_sparring_input, ArmCmd, BalanceParams, BladeParams, BoneInstance, BoutConfig,
+    EventKind, FootworkCmd, FormParams, GuardLine, InputState, MatchState, PrismVertex, ReplayLog,
+    SparringMode, Weapon,
 };
 use wasm_bindgen::prelude::*;
 
@@ -28,6 +30,7 @@ fn event_kind_label(k: EventKind) -> &'static str {
         EventKind::GuardBlock => "Guard Block",
         EventKind::CorpsACorpsHalt => "Corps-a-Corps Halt",
         EventKind::BodyDeflect => "Body Deflect",
+        EventKind::TipHit => "Tip Hit",
     }
 }
 
@@ -38,6 +41,12 @@ pub struct HudSnapshot {
     pub tick: u32,
     pub state_hash: String,
     pub match_phase: &'static str,
+    pub p1_score: u8,
+    pub p2_score: u8,
+    pub score_limit: u8,
+    pub bout_clock_secs: f32,
+    pub p1_light: bool,
+    pub p2_light: bool,
     pub p1_x: f32,
     pub p1_vx: f32,
     pub p1_hip_y: f32,
@@ -61,9 +70,31 @@ pub struct HudSnapshot {
     pub last_contact: Option<ContactEventJs>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplayFrameJson {
+    tick: u32,
+    p1: [i32; 5],
+    p2: [i32; 5],
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplayFileJson {
+    version: &'static str,
+    seed: u64,
+    weapon: &'static str,
+    score_limit: u8,
+    bout_duration_secs: f64,
+    final_hash: String,
+    scores: [u8; 2],
+    frames: Vec<ReplayFrameJson>,
+}
+
 #[wasm_bindgen]
 pub struct WasmMatch {
     state: MatchState,
+    replay: ReplayLog,
     bones: Vec<BoneInstance>,
     torso_verts: Vec<PrismVertex>,
 }
@@ -73,12 +104,14 @@ impl WasmMatch {
     #[wasm_bindgen(constructor)]
     pub fn new(seed: u32) -> Self {
         let state = MatchState::new(Weapon::Epee, seed as u64);
+        let replay = ReplayLog::new(&state);
         let mut bones = Vec::with_capacity(64);
         let mut torso_verts = Vec::with_capacity(16);
         state.write_bones(&mut bones);
         state.write_torso_prisms(&mut torso_verts);
         Self {
             state,
+            replay,
             bones,
             torso_verts,
         }
@@ -86,11 +119,27 @@ impl WasmMatch {
 
     pub fn reset(&mut self, seed: u32) {
         self.state.reset(seed as u64);
+        self.replay = ReplayLog::new(&self.state);
         self.state.write_bones(&mut self.bones);
         self.state.write_torso_prisms(&mut self.torso_verts);
     }
 
-    /// Repositions P2 (or P1) at `x` in en-garde (used by Blade Sandbox target distance control).
+    /// Starts a fresh Épée bout with the requested score limit (e.g. 5 or 15) and clock duration.
+    pub fn start_bout(&mut self, seed: u32, score_limit: u8, bout_duration_secs: f64) {
+        let dur = if bout_duration_secs.is_finite() {
+            bout_duration_secs.clamp(0.0, 600.0)
+        } else {
+            180.0
+        };
+        self.state.bout_config = BoutConfig {
+            score_limit,
+            bout_duration_secs: dur,
+            epee_lockout_secs: 0.040,
+        };
+        self.reset(seed);
+    }
+
+    /// Repositions P2 (or P1) at `x` in en-garde (used by Sandbox target setup).
     pub fn place_fencer(&mut self, idx: usize, x: f64) {
         if x.is_finite() {
             let clamped = x.clamp(-6.5, 6.5);
@@ -209,7 +258,7 @@ impl WasmMatch {
         };
     }
 
-    /// Steps the simulation by one `60 Hz` tick and refreshes the contiguous `BoneInstance` buffer.
+    /// Steps the simulation by one `60 Hz` tick with explicit P1 & P2 inputs.
     #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,
@@ -238,9 +287,71 @@ impl WasmMatch {
             p2_wrist_pitch,
             p2_wrist_yaw,
         );
-        self.state.step(i1, i2);
+        self.replay.record_step(&mut self.state, i1, i2);
         self.state.write_bones(&mut self.bones);
         self.state.write_torso_prisms(&mut self.torso_verts);
+    }
+
+    /// Steps the simulation by one `60 Hz` tick with P2 driven by a built-in deterministic sparring bot.
+    pub fn step_with_sparring(
+        &mut self,
+        p1_footwork: u8,
+        p1_arm: u8,
+        p1_line: u8,
+        p1_wrist_pitch: f64,
+        p1_wrist_yaw: f64,
+        sparring_mode: u8,
+    ) {
+        let i1 = InputState::new(
+            FootworkCmd::from_u8(p1_footwork),
+            ArmCmd::from_u8(p1_arm),
+            GuardLine::from_u8(p1_line),
+            p1_wrist_pitch,
+            p1_wrist_yaw,
+        );
+        let i2 = compute_sparring_input(&self.state, 1, SparringMode::from_u8(sparring_mode));
+        self.replay.record_step(&mut self.state, i1, i2);
+        self.state.write_bones(&mut self.bones);
+        self.state.write_torso_prisms(&mut self.torso_verts);
+    }
+
+    /// Exports the recorded live bout as a compact deterministic `.replay.json` string.
+    pub fn export_replay_json(&self) -> String {
+        let weapon_str = match self.state.weapon {
+            Weapon::Epee => "epee",
+            Weapon::Foil => "foil",
+            Weapon::Sabre => "sabre",
+        };
+        let pack = |i: InputState| -> [i32; 5] {
+            [
+                i.footwork as i32,
+                i.arm as i32,
+                i.line as i32,
+                i.wrist_pitch as i32,
+                i.wrist_yaw as i32,
+            ]
+        };
+        let frames: Vec<ReplayFrameJson> = self
+            .replay
+            .frames
+            .iter()
+            .map(|f| ReplayFrameJson {
+                tick: f.tick,
+                p1: pack(f.p1_input),
+                p2: pack(f.p2_input),
+            })
+            .collect();
+        let file = ReplayFileJson {
+            version: "FNC1",
+            seed: self.state.seed,
+            weapon: weapon_str,
+            score_limit: self.state.bout_config.score_limit,
+            bout_duration_secs: self.state.bout_config.bout_duration_secs,
+            final_hash: format!("{:016x}", self.replay.final_hash),
+            scores: self.state.scores,
+            frames,
+        };
+        serde_json::to_string(&file).unwrap_or_else(|_| "{}".to_string())
     }
 
     /// Raw pointer to the contiguous `BoneInstance` array in WASM linear memory (`8 * f32` per bone).
@@ -299,6 +410,12 @@ impl WasmMatch {
             tick: self.state.tick,
             state_hash: self.state_hash_hex(),
             match_phase: self.state.phase.label(),
+            p1_score: self.state.scores[0],
+            p2_score: self.state.scores[1],
+            score_limit: self.state.bout_config.score_limit,
+            bout_clock_secs: self.state.bout_clock_secs as f32,
+            p1_light: self.state.scoring_lights[0],
+            p2_light: self.state.scoring_lights[1],
             p1_x: p1.root_x as f32,
             p1_vx: p1.root_vx as f32,
             p1_hip_y: p1.hip_y as f32,
@@ -330,7 +447,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wasm_match_zero_copy_buffer_is_populated() {
+    fn wasm_match_zero_copy_buffer_and_replay_export() {
         let mut m = WasmMatch::new(42);
         assert_eq!(m.bones_count(), 40);
         assert_eq!(m.bones_f32_len(), 320);
@@ -340,8 +457,12 @@ mod tests {
         assert!(!m.torso_verts_ptr().is_null());
 
         let h0 = m.state_hash_hex();
-        m.step(1, 1, 0, 0.5, -0.3, 0, 0, 1, 0.0, 0.0);
+        m.step_with_sparring(1, 1, 0, 0.2, -0.1, 1);
         assert_eq!(m.tick(), 1);
         assert_ne!(m.state_hash_hex(), h0);
+
+        let json = m.export_replay_json();
+        assert!(json.contains("\"version\":\"FNC1\""));
+        assert!(json.contains("\"weapon\":\"epee\""));
     }
 }

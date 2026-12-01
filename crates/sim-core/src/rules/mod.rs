@@ -1,0 +1,34 @@
+//! Weapon rulesets and bout scoring configuration.
+
+pub mod epee;
+
+use crate::math::Fnv1a64;
+
+/// Configurable bout ruleset parameters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoutConfig {
+    /// Touch limit to win the bout (e.g. 5 for pools, 15 for DE).
+    pub score_limit: u8,
+    /// Bout clock duration in seconds (default 180.0 s = 3:00).
+    pub bout_duration_secs: f64,
+    /// Épée simultaneous double-touch lockout window (seconds, regulation 0.040 s = 40 ms).
+    pub epee_lockout_secs: f64,
+}
+
+impl Default for BoutConfig {
+    fn default() -> Self {
+        Self {
+            score_limit: 15,
+            bout_duration_secs: 180.0,
+            epee_lockout_secs: 0.040,
+        }
+    }
+}
+
+impl BoutConfig {
+    pub fn hash_into(&self, h: &mut Fnv1a64) {
+        h.write_u8(self.score_limit);
+        h.write_f64(self.bout_duration_secs);
+        h.write_f64(self.epee_lockout_secs);
+    }
+}

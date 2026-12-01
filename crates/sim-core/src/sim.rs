@@ -2,8 +2,8 @@
 
 use crate::blade::BladeParams;
 use crate::collision::{
-    resolve_blade_body_collisions, resolve_blade_collisions, resolve_body_collision, EventKind,
-    SimEvent,
+    detect_tip_hit, resolve_blade_body_collisions, resolve_blade_collisions,
+    resolve_body_collision, EventKind, SimEvent, TargetZone,
 };
 use crate::fencer::{
     BalanceParams, BoneInstance, FencerState, FormParams, PrismVertex, EN_GARDE_X,
@@ -11,14 +11,18 @@ use crate::fencer::{
 };
 use crate::input::InputState;
 use crate::math::{clamp, splitmix64, Fnv1a64, Vec3};
+use crate::rules::epee::{evaluate_epee_lockout, is_valid_epee_target};
+use crate::rules::BoutConfig;
 
 pub const TICK_RATE_HZ: u32 = 60;
 pub const PHYSICS_SUBSTEPS: u32 = 8;
 pub const TICK_DT: f64 = 1.0 / (TICK_RATE_HZ as f64);
 pub const SUBSTEP_DT: f64 = TICK_DT / (PHYSICS_SUBSTEPS as f64);
 
-/// Brief replay-clarity pause (45 ticks = 0.75 s) on `HALT_CORPS_A_CORPS` before resetting to en garde.
+/// Brief replay-clarity pause (45 ticks = 0.75 s) on `HALT_CORPS_A_CORPS`.
 pub const CORPS_A_CORPS_PAUSE_TICKS: u32 = 45;
+/// Scoring-light pause (60 ticks = 1.0 s) on `TouchScored` before resetting to en garde.
+pub const TOUCH_SCORED_PAUSE_TICKS: u32 = 60;
 
 /// Weapon ruleset identifier (Épée MVP, Foil & Sabre in Phase 7).
 #[repr(u8)]
@@ -45,37 +49,97 @@ impl Weapon {
 pub enum MatchPhase {
     #[default]
     Fence,
+    /// Active Épée `40 ms` simultaneous double-touch lockout window.
+    Lockout {
+        timer: f64,
+        p1_hit: Option<TargetZone>,
+        p2_hit: Option<TargetZone>,
+    },
+    /// Touch awarded pause with scoring lights illuminated before resetting to en garde.
+    TouchScored {
+        remaining_ticks: u32,
+        p1_scored: bool,
+        p2_scored: bool,
+    },
     /// Brief halt pause after `200 ms` corps-à-corps grace window expires without a touch.
     HaltCorpsACorps {
         remaining_ticks: u32,
         halt_mid_x: f64,
     },
+    /// Bout finished by score limit or bout clock expiration.
+    MatchOver { winner: Option<u8> },
 }
 
 impl MatchPhase {
     pub fn label(self) -> &'static str {
         match self {
             Self::Fence => "Fence",
+            Self::Lockout { .. } => "LOCKOUT (40ms)",
+            Self::TouchScored {
+                p1_scored: true,
+                p2_scored: true,
+                ..
+            } => "DOUBLE TOUCH!",
+            Self::TouchScored {
+                p1_scored: true,
+                p2_scored: false,
+                ..
+            } => "TOUCH LEFT (P1)",
+            Self::TouchScored {
+                p1_scored: false,
+                p2_scored: true,
+                ..
+            } => "TOUCH RIGHT (P2)",
+            Self::TouchScored { .. } => "HALT",
             Self::HaltCorpsACorps { .. } => "HALT (Corps-a-Corps)",
+            Self::MatchOver { winner: Some(0) } => "MATCH OVER — P1 WINS",
+            Self::MatchOver { winner: Some(1) } => "MATCH OVER — P2 WINS",
+            Self::MatchOver { .. } => "MATCH OVER — DRAW",
         }
     }
 
     pub fn code(self) -> u8 {
         match self {
             Self::Fence => 0,
-            Self::HaltCorpsACorps { .. } => 1,
+            Self::Lockout { .. } => 1,
+            Self::TouchScored { .. } => 2,
+            Self::HaltCorpsACorps { .. } => 3,
+            Self::MatchOver { .. } => 4,
         }
     }
 
     pub fn hash_into(self, h: &mut Fnv1a64) {
         h.write_u8(self.code());
-        if let Self::HaltCorpsACorps {
-            remaining_ticks,
-            halt_mid_x,
-        } = self
-        {
-            h.write_u32(remaining_ticks);
-            h.write_f64(halt_mid_x);
+        match self {
+            Self::Fence => {}
+            Self::Lockout {
+                timer,
+                p1_hit,
+                p2_hit,
+            } => {
+                h.write_f64(timer);
+                h.write_u8(p1_hit.map(|z| z as u8 + 1).unwrap_or(0));
+                h.write_u8(p2_hit.map(|z| z as u8 + 1).unwrap_or(0));
+            }
+            Self::TouchScored {
+                remaining_ticks,
+                p1_scored,
+                p2_scored,
+            } => {
+                h.write_u32(remaining_ticks);
+                h.write_u8(u8::from(p1_scored));
+                h.write_u8(u8::from(p2_scored));
+            }
+            Self::HaltCorpsACorps {
+                remaining_ticks,
+                halt_mid_x,
+            } => {
+                h.write_u32(remaining_ticks);
+                h.write_f64(halt_mid_x);
+            }
+            Self::MatchOver { winner } => {
+                h.write_u8(winner.map(|w| w + 1).unwrap_or(0));
+            }
         }
     }
 }
@@ -88,6 +152,9 @@ pub struct MatchState {
     pub weapon: Weapon,
     pub tick: u32,
     pub phase: MatchPhase,
+    pub bout_config: BoutConfig,
+    pub scores: [u8; 2],
+    pub bout_clock_secs: f64,
     pub params: FormParams,
     pub blade_params: BladeParams,
     pub balance_params: BalanceParams,
@@ -96,9 +163,11 @@ pub struct MatchState {
     pub corps_a_corps_timer: f64,
     /// True when body capsules overlapped during the current tick.
     pub in_corps_a_corps: bool,
-    /// Strongest collision event emitted during the most recent `60 Hz` tick.
+    /// Scoring lamp state for UI (`[p1_lamp, p2_lamp]`).
+    pub scoring_lights: [bool; 2],
+    /// Strongest collision/hit event emitted during the most recent `60 Hz` tick.
     pub tick_event: Option<SimEvent>,
-    /// Most recent collision/halt event across the match (for HUD inspection).
+    /// Most recent collision/hit/halt event across the match (for HUD inspection).
     pub last_contact_event: Option<SimEvent>,
 }
 
@@ -110,6 +179,7 @@ impl MatchState {
             FormParams::default(),
             BladeParams::default(),
             BalanceParams::default(),
+            BoutConfig::default(),
         )
     }
 
@@ -119,6 +189,7 @@ impl MatchState {
         params: FormParams,
         blade_params: BladeParams,
         balance_params: BalanceParams,
+        bout_config: BoutConfig,
     ) -> Self {
         let rng_state = splitmix64(seed);
         Self {
@@ -127,6 +198,9 @@ impl MatchState {
             weapon,
             tick: 0,
             phase: MatchPhase::Fence,
+            bout_config,
+            scores: [0, 0],
+            bout_clock_secs: bout_config.bout_duration_secs,
             params,
             blade_params,
             balance_params,
@@ -136,6 +210,7 @@ impl MatchState {
             ],
             corps_a_corps_timer: 0.0,
             in_corps_a_corps: false,
+            scoring_lights: [false, false],
             tick_event: None,
             last_contact_event: None,
         }
@@ -146,7 +221,15 @@ impl MatchState {
         let params = self.params;
         let blade_params = self.blade_params;
         let balance_params = self.balance_params;
-        *self = Self::with_params(weapon, seed, params, blade_params, balance_params);
+        let bout_config = self.bout_config;
+        *self = Self::with_params(
+            weapon,
+            seed,
+            params,
+            blade_params,
+            balance_params,
+            bout_config,
+        );
     }
 
     /// Repositions a fencer cleanly at `x` in en-garde (used by Sandbox target setup).
@@ -156,6 +239,7 @@ impl MatchState {
             self.fencers[idx] = FencerState::new(facing, x);
             self.corps_a_corps_timer = 0.0;
             self.in_corps_a_corps = false;
+            self.scoring_lights = [false, false];
             self.phase = MatchPhase::Fence;
         }
     }
@@ -172,29 +256,110 @@ impl MatchState {
         self.fencers[1] = FencerState::new(-1.0, safe_mid + half_sep);
         self.corps_a_corps_timer = 0.0;
         self.in_corps_a_corps = false;
+        self.scoring_lights = [false, false];
         self.phase = MatchPhase::Fence;
+    }
+
+    /// Resets both fencers to regulation center en-garde lines (`±2.0 m`).
+    pub fn reset_en_garde_center(&mut self) {
+        self.fencers[0] = FencerState::new(1.0, -EN_GARDE_X);
+        self.fencers[1] = FencerState::new(-1.0, EN_GARDE_X);
+        self.corps_a_corps_timer = 0.0;
+        self.in_corps_a_corps = false;
+        self.scoring_lights = [false, false];
+        self.phase = MatchPhase::Fence;
+    }
+
+    fn award_touch(&mut self, p1_scored: bool, p2_scored: bool) {
+        if p1_scored {
+            self.scores[0] = self.scores[0].saturating_add(1);
+        }
+        if p2_scored {
+            self.scores[1] = self.scores[1].saturating_add(1);
+        }
+        self.scoring_lights = [p1_scored, p2_scored];
+        self.corps_a_corps_timer = 0.0;
+        self.in_corps_a_corps = false;
+
+        let limit = self.bout_config.score_limit;
+        if limit > 0 && (self.scores[0] >= limit || self.scores[1] >= limit) {
+            let winner = if self.scores[0] > self.scores[1] {
+                Some(0)
+            } else if self.scores[1] > self.scores[0] {
+                Some(1)
+            } else {
+                None
+            };
+            self.phase = MatchPhase::MatchOver { winner };
+        } else {
+            self.phase = MatchPhase::TouchScored {
+                remaining_ticks: TOUCH_SCORED_PAUSE_TICKS,
+                p1_scored,
+                p2_scored,
+            };
+        }
     }
 
     /// Advances the match by exactly one `60 Hz` tick (`8` deterministic `480 Hz` sub-steps).
     pub fn step(&mut self, p1_input: InputState, p2_input: InputState) {
         self.tick_event = None;
 
-        // Handle brief corps-à-corps halt pause before resetting to en garde
-        if let MatchPhase::HaltCorpsACorps {
-            remaining_ticks,
-            halt_mid_x,
-        } = self.phase
-        {
-            if remaining_ticks <= 1 {
-                self.reset_en_garde_at(halt_mid_x);
-            } else {
-                self.phase = MatchPhase::HaltCorpsACorps {
-                    remaining_ticks: remaining_ticks - 1,
-                    halt_mid_x,
-                };
+        // Handle non-active phases (pauses / match over)
+        match self.phase {
+            MatchPhase::MatchOver { .. } => {
+                self.tick = self.tick.wrapping_add(1);
+                return;
             }
-            self.tick = self.tick.wrapping_add(1);
-            return;
+            MatchPhase::TouchScored {
+                remaining_ticks,
+                p1_scored,
+                p2_scored,
+            } => {
+                if remaining_ticks <= 1 {
+                    self.reset_en_garde_center();
+                } else {
+                    self.phase = MatchPhase::TouchScored {
+                        remaining_ticks: remaining_ticks - 1,
+                        p1_scored,
+                        p2_scored,
+                    };
+                }
+                self.tick = self.tick.wrapping_add(1);
+                return;
+            }
+            MatchPhase::HaltCorpsACorps {
+                remaining_ticks,
+                halt_mid_x,
+            } => {
+                if remaining_ticks <= 1 {
+                    self.reset_en_garde_at(halt_mid_x);
+                } else {
+                    self.phase = MatchPhase::HaltCorpsACorps {
+                        remaining_ticks: remaining_ticks - 1,
+                        halt_mid_x,
+                    };
+                }
+                self.tick = self.tick.wrapping_add(1);
+                return;
+            }
+            MatchPhase::Fence | MatchPhase::Lockout { .. } => {}
+        }
+
+        // Tick bout clock down during active fencing
+        if matches!(self.phase, MatchPhase::Fence) && self.bout_config.bout_duration_secs > 0.0 {
+            self.bout_clock_secs = (self.bout_clock_secs - TICK_DT).max(0.0);
+            if self.bout_clock_secs <= 0.0 {
+                let winner = if self.scores[0] > self.scores[1] {
+                    Some(0)
+                } else if self.scores[1] > self.scores[0] {
+                    Some(1)
+                } else {
+                    None
+                };
+                self.phase = MatchPhase::MatchOver { winner };
+                self.tick = self.tick.wrapping_add(1);
+                return;
+            }
         }
 
         let mut best_event: Option<SimEvent> = None;
@@ -250,7 +415,89 @@ impl MatchState {
                 }
             }
 
-            // 3. Swept blade-side vs. opponent body capsules (prevents blades phasing through arms/torso)
+            // 3. Axial Tip Hit Switch detection (BEFORE padded jacket pushes tip back out)
+            let p1_tip_hit = detect_tip_hit(SUBSTEP_DT, &f0.blade, &f1.prev_pose, &f1.pose)
+                .filter(|h| is_valid_epee_target(h.zone));
+            let p2_tip_hit = detect_tip_hit(SUBSTEP_DT, &f1.blade, &f0.prev_pose, &f0.pose)
+                .filter(|h| is_valid_epee_target(h.zone));
+
+            if let Some(hit) = p1_tip_hit {
+                best_event = Some(SimEvent {
+                    tick: self.tick,
+                    kind: EventKind::TipHit,
+                    pos: hit.pos,
+                    intensity: hit.intensity + 10.0,
+                    p1_u: 1.0,
+                    p2_u: 0.0,
+                });
+            }
+            if let Some(hit) = p2_tip_hit {
+                best_event = Some(SimEvent {
+                    tick: self.tick,
+                    kind: EventKind::TipHit,
+                    pos: hit.pos,
+                    intensity: hit.intensity + 10.0,
+                    p1_u: 0.0,
+                    p2_u: 1.0,
+                });
+            }
+
+            // Update Épée 40 ms lockout state machine at 480 Hz precision
+            match self.phase {
+                MatchPhase::Fence => {
+                    if p1_tip_hit.is_some() || p2_tip_hit.is_some() {
+                        let p1_z = p1_tip_hit.map(|h| h.zone);
+                        let p2_z = p2_tip_hit.map(|h| h.zone);
+                        self.scoring_lights = [p1_z.is_some(), p2_z.is_some()];
+                        if let Some(outcome) =
+                            evaluate_epee_lockout(0.0, p1_z, p2_z, &self.bout_config)
+                        {
+                            self.award_touch(outcome.p1_scored, outcome.p2_scored);
+                            break;
+                        }
+                        self.phase = MatchPhase::Lockout {
+                            timer: 0.0,
+                            p1_hit: p1_z,
+                            p2_hit: p2_z,
+                        };
+                    }
+                }
+                MatchPhase::Lockout {
+                    mut timer,
+                    mut p1_hit,
+                    mut p2_hit,
+                } => {
+                    timer += SUBSTEP_DT;
+                    if p1_hit.is_none() {
+                        if let Some(h) = p1_tip_hit {
+                            p1_hit = Some(h.zone);
+                        }
+                    }
+                    if p2_hit.is_none() {
+                        if let Some(h) = p2_tip_hit {
+                            p2_hit = Some(h.zone);
+                        }
+                    }
+                    self.scoring_lights = [p1_hit.is_some(), p2_hit.is_some()];
+                    if let Some(outcome) =
+                        evaluate_epee_lockout(timer, p1_hit, p2_hit, &self.bout_config)
+                    {
+                        self.award_touch(outcome.p1_scored, outcome.p2_scored);
+                        break;
+                    }
+                    self.phase = MatchPhase::Lockout {
+                        timer,
+                        p1_hit,
+                        p2_hit,
+                    };
+                }
+                _ => {}
+            }
+
+            // 4. Swept blade-side vs. opponent padded body capsules
+            let (left, right) = self.fencers.split_at_mut(1);
+            let f0 = &mut left[0];
+            let f1 = &mut right[0];
             if let Some(ev) = resolve_blade_body_collisions(
                 self.tick,
                 SUBSTEP_DT,
@@ -289,32 +536,34 @@ impl MatchState {
             }
         }
 
-        // Update 200 ms corps-à-corps grace timer
-        let torso_dist = (self.fencers[1].root_x - self.fencers[0].root_x).abs();
-        let clinched =
-            body_contact_this_tick || (self.corps_a_corps_timer > 0.0 && torso_dist < 0.56);
-        self.in_corps_a_corps = clinched;
+        // Update 200 ms corps-à-corps grace timer (only while still in active Fence, not during Lockout/TouchScored)
+        if matches!(self.phase, MatchPhase::Fence) {
+            let torso_dist = (self.fencers[1].root_x - self.fencers[0].root_x).abs();
+            let clinched =
+                body_contact_this_tick || (self.corps_a_corps_timer > 0.0 && torso_dist < 0.56);
+            self.in_corps_a_corps = clinched;
 
-        if clinched {
-            self.corps_a_corps_timer += TICK_DT;
-            let grace = self.balance_params.corps_a_corps_grace_secs.max(0.05);
-            if self.corps_a_corps_timer >= grace {
-                let mid_x = (self.fencers[0].root_x + self.fencers[1].root_x) * 0.5;
-                self.phase = MatchPhase::HaltCorpsACorps {
-                    remaining_ticks: CORPS_A_CORPS_PAUSE_TICKS,
-                    halt_mid_x: mid_x,
-                };
-                best_event = Some(SimEvent {
-                    tick: self.tick,
-                    kind: EventKind::CorpsACorpsHalt,
-                    pos: Vec3::new(mid_x, 1.05, 0.0),
-                    intensity: 5.0,
-                    p1_u: 0.0,
-                    p2_u: 0.0,
-                });
+            if clinched {
+                self.corps_a_corps_timer += TICK_DT;
+                let grace = self.balance_params.corps_a_corps_grace_secs.max(0.05);
+                if self.corps_a_corps_timer >= grace {
+                    let mid_x = (self.fencers[0].root_x + self.fencers[1].root_x) * 0.5;
+                    self.phase = MatchPhase::HaltCorpsACorps {
+                        remaining_ticks: CORPS_A_CORPS_PAUSE_TICKS,
+                        halt_mid_x: mid_x,
+                    };
+                    best_event = Some(SimEvent {
+                        tick: self.tick,
+                        kind: EventKind::CorpsACorpsHalt,
+                        pos: Vec3::new(mid_x, 1.05, 0.0),
+                        intensity: 5.0,
+                        p1_u: 0.0,
+                        p2_u: 0.0,
+                    });
+                }
+            } else {
+                self.corps_a_corps_timer = 0.0;
             }
-        } else {
-            self.corps_a_corps_timer = 0.0;
         }
 
         self.tick_event = best_event;
@@ -346,13 +595,19 @@ impl MatchState {
         h.write_u8(self.weapon as u8);
         h.write_u32(self.tick);
         self.phase.hash_into(&mut h);
+        self.bout_config.hash_into(&mut h);
+        h.write_u8(self.scores[0]);
+        h.write_u8(self.scores[1]);
+        h.write_f64(self.bout_clock_secs);
         self.params.hash_into(&mut h);
         self.blade_params.hash_into(&mut h);
         self.balance_params.hash_into(&mut h);
         self.fencers[0].hash_into(&mut h);
         self.fencers[1].hash_into(&mut h);
         h.write_f64(self.corps_a_corps_timer);
-        h.write_u8(if self.in_corps_a_corps { 1 } else { 0 });
+        h.write_u8(u8::from(self.in_corps_a_corps));
+        h.write_u8(u8::from(self.scoring_lights[0]));
+        h.write_u8(u8::from(self.scoring_lights[1]));
         if let Some(ev) = self.tick_event {
             h.write_u8(1);
             ev.hash_into(&mut h);
