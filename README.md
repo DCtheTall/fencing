@@ -48,6 +48,8 @@ A deterministic, fixed-timestep (`60 Hz` outer ticks, `8` physics sub-steps = `4
   - Pure-Rust `1280×720` 60 FPS software 3D renderer piped directly into `ffmpeg` (`libx264` `.mp4`) at ~480–500 render FPS with zero browser dependencies.
 - [x] **Phase 6 — `epee_v0` Sub-Agent FIE Épée Cup (`python/bots/epee_cup/`)**
   - 4 isolated coach sub-agents (`AlphaBot`, `BetaBot`, `GammaBot`, `DeltaBot`) competing in a 4-fencer FIE Pool + 15-touch DE bracket with mid-pool & pre-final match-tape coaching breaks, MP4 archives, and postmortems.
+- [x] **Phase 6.1 — `epee_v1` 8-Fencer FIE Épée Grand Prix (`python/bots/epee_v1/`)**
+  - 8 isolated coach sub-agents (`AresBot`, `AthenaBot`, `ApolloBot`, `ArtemisBot`, `HermesBot`, `HeraBot`, `HephaestusBot`, `PoseidonBot`) competing in a 7-round Berger Pool + Top-4 15-touch DE bracket with per-round match-tape coaching breaks, full MP4 archive, and 8 postmortems.
 
 ### Upcoming
 - [ ] **Phase 7 — Foil & Sabre Rulesets (Right-of-Way, Off-Target, Edge Cuts)**
@@ -187,3 +189,40 @@ Each competitive bot tournament round is logged below with format, standings, no
   - Mid-tournament tape scouting dramatically shifted outcomes: `DeltaBot` rose from #4 to #2 after fixing its high pitch and adding hand-before-foot pre-extension, while `GammaBot` flipped a `1–5` Pool R2 loss to `AlphaBot` into a `15–9` Championship Final victory by eliminating `Planting` freezes and adding an adaptive Deep `Sixte` Opposition Lunge.
   - All 9 tournament `.replay.json` files and 1280×720 60 FPS `.mp4` videos were exported under `replays/epee_v0/` with `HASH VERIFIED` parity.
   - Engine polish item flagged from `P_R1_B1` video inspection: clamp maximum single-segment elastic blade bend angle on high-impulse guard-block + body-deflect rebounds before `epee_v1`.
+
+---
+
+### Round 2 — `epee_v1` 8-Fencer FIE Grand Prix (2026-12-01)
+- **Format:** 8 isolated pure-Python heuristic coach sub-agents (no RL; pre-season access to `epee_v0` results, replays, code, and postmortems; max 10 web searches + 200 sim bouts pre-season; per-round `.replay.json` match-tape coaching breaks after every round with max 2 web searches + 50 sim bouts, opponent `epee_v1` `.py` code strictly off-limits). Single 8-fencer 5-touch FIE Pool (7 Berger rounds = 28 bouts) → FIE Seeding (`V/M > Indicator > TS`, Priority double-touch scores normalized to FIE `5–4`/`4–4`) → Top 4 advance to 15-touch DE Semifinals & Final.
+- **Final 8-Fencer FIE Pool Seeding (`V/M > Ind > TS`):**
+
+| Seed | Bot | V/M | Indicator | TS | TR | Result |
+| :---: | :--- | :---: | :---: | :---: | :---: | :--- |
+| #1 | `HermesBot` | 5/7 (0.71) | +11 | 33 | 22 | DE Semifinalist |
+| #2 | **`AresBot`** | 4/7 (0.57) | +4 | 30 | 26 | **CHAMPION** |
+| #3 | `ArtemisBot` | 4/7 (0.57) | +1 | 30 | 29 | DE Semifinalist |
+| #4 | `ApolloBot` | 4/7 (0.57) | -4 | 27 | 31 | **Runner-Up** |
+| #5 | `PoseidonBot` | 3/7 (0.43) | -1 | 28 | 29 | Pool Stage |
+| #6 | `AthenaBot` | 3/7 (0.43) | -2 | 29 | 31 | Pool Stage |
+| #7 | `HeraBot` | 3/7 (0.43) | -2 | 27 | 29 | Pool Stage |
+| #8 | `HephaestusBot` | 2/7 (0.29) | -7 | 26 | 33 | Pool Stage |
+
+- **Direct Elimination (15 Touches + FIE Priority):**
+  - **Semifinal 1 (`DE_SF1`):** #1 `HermesBot` 12–15 **#4 `ApolloBot`** (`dbl=4`, `4814 ticks`) — `ApolloBot` flipped a `0–5` Pool R7 loss into a `15–12` upset!
+  - **Semifinal 2 (`DE_SF2`):** **#2 `AresBot`** 15–10 #3 `ArtemisBot` (`dbl=5`, `3390 ticks`) — `AresBot` avenged its `2–5` Pool R4 loss!
+  - **Championship Final (`DE_FINAL`):** #4 `ApolloBot` 10–15 **#2 `AresBot`** (`dbl=8`, `2385 ticks`, `HASH VERIFIED`)
+- **Champion:** **`AresBot`** (Coach Ares) | **Runner-Up:** `ApolloBot` | **Semifinalists:** `HermesBot`, `ArtemisBot`
+- **Coach Postmortems:**
+  - [Coach Ares (`AresBot` — Champion)](python/bots/epee_v1/postmortems/ares_postmortem.md)
+  - [Coach Apollo (`ApolloBot` — Runner-Up)](python/bots/epee_v1/postmortems/apollo_postmortem.md)
+  - [Coach Hermes (`HermesBot` — #1 Seed / Semifinalist)](python/bots/epee_v1/postmortems/hermes_postmortem.md)
+  - [Coach Artemis (`ArtemisBot` — #3 Seed / Semifinalist)](python/bots/epee_v1/postmortems/artemis_postmortem.md)
+  - [Coach Poseidon (`PoseidonBot` — 5th)](python/bots/epee_v1/postmortems/poseidon_postmortem.md)
+  - [Coach Athena (`AthenaBot` — 6th)](python/bots/epee_v1/postmortems/athena_postmortem.md)
+  - [Coach Hera (`HeraBot` — 7th)](python/bots/epee_v1/postmortems/hera_postmortem.md)
+  - [Coach Hephaestus (`HephaestusBot` — 8th)](python/bots/epee_v1/postmortems/hephaestus_postmortem.md)
+- **Key Takeaways:**
+  - Generational leap over `epee_v0`: multiple `epee_v1` bots swept the `epee_v0` field (`15–1` / `16–0` / `37–3`) with zero `Planting` ticks, exact reversal-memory tracking, and diverse archetypes (absence-of-blade whip flicks, linear-drive blade beats, low-line thigh disengages, French-grip forearm sniping, and high-line `Quarte -> Sixte` binds + flèches).
+  - Per-round match-tape coaching drove dramatic turnarounds: `AresBot` evolved across 8 iterations (`v9` → `v18`) from an `0–1` start to win the Championship Final `15–10`, and `ApolloBot` flipped a `0–5` Pool R7 shutout into a `15–12` Semifinal upset over `#1 HermesBot`.
+  - All 31 bouts were archived as `HASH VERIFIED` `.replay.json` + `1280×720` 60 FPS `.mp4` videos under `replays/epee_v1/`.
+  - Engine polish items queued before next iteration: (1) don't increment `TS`/`TR` on double touches at `score_limit - 1` or during FIE Priority Minute inside `sim-core`; (2) clamp maximum single-segment elastic blade bend angle on high-impulse guard-block rebounds.
