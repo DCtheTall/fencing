@@ -23,6 +23,7 @@ def run_match(
     score_limit: int = 5,
     max_ticks: int = 1800,
     record_replay: bool = False,
+    blade_segments: int = 4,
 ) -> tuple[tuple[int, int], bytes | None, str]:
     env = sim_py.ParallelFencingEnv(
         num_envs=1,
@@ -32,6 +33,7 @@ def run_match(
         bout_duration_secs=max_ticks / 60.0,
         auto_reset=False,
         record_replays=record_replay,
+        blade_segments=blade_segments,
     )
     obs = env.reset()
     bot1.reset(0, weapon)
@@ -56,6 +58,7 @@ def run_tournament(
     score_limit: int = 5,
     max_ticks: int = 1200,
     export_dir: str | None = None,
+    blade_segments: int = 4,
 ) -> dict[str, dict[str, int]]:
     bot_factories = [IdleBot, AggressiveLungerBot, ParryRiposteBot, FlickBot]
     stats: dict[str, dict[str, int]] = {
@@ -76,7 +79,14 @@ def run_tournament(
                 b1, b2 = c1(), c2()
                 save = out_path is not None and s == 0
                 (sc1, sc2), rbytes, _h = run_match(
-                    b1, b2, weapon=weapon, seed=seed, score_limit=score_limit, max_ticks=max_ticks, record_replay=save
+                    b1,
+                    b2,
+                    weapon=weapon,
+                    seed=seed,
+                    score_limit=score_limit,
+                    max_ticks=max_ticks,
+                    record_replay=save,
+                    blade_segments=blade_segments,
                 )
                 stats[c1.name]["tf"] += sc1
                 stats[c1.name]["ta"] += sc2
@@ -106,6 +116,12 @@ def main() -> None:
     parser.add_argument("--score-limit", type=int, default=5)
     parser.add_argument("--max-ticks", type=int, default=1200)
     parser.add_argument("--export-replays", default=None)
+    parser.add_argument(
+        "--blade-segments",
+        type=int,
+        default=4,
+        help="Elastic blade segments per fencer (1..32, default 4 = reference physics).",
+    )
     args = parser.parse_args()
 
     stats = run_tournament(
@@ -114,8 +130,9 @@ def main() -> None:
         score_limit=args.score_limit,
         max_ticks=args.max_ticks,
         export_dir=args.export_replays,
+        blade_segments=args.blade_segments,
     )
-    print(f"=== Python Bot Tournament ({args.weapon}) ===")
+    print(f"=== Python Bot Tournament ({args.weapon}, blade_segments={args.blade_segments}) ===")
     for name, s in sorted(stats.items(), key=lambda kv: (-kv[1]["wins"], -(kv[1]["tf"] - kv[1]["ta"]))):
         print(f"  {name:20s} | W:{s['wins']} D:{s['draws']} L:{s['losses']} | TF:{s['tf']} TA:{s['ta']}")
 

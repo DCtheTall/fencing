@@ -1,6 +1,6 @@
 //! Fixed-timestep deterministic match state (`60 Hz` outer ticks, `8` sub-steps = `480 Hz`).
 
-use crate::blade::BladeParams;
+use crate::blade::{clamp_blade_segments, BladeParams};
 use crate::collision::{
     detect_tip_hit, resolve_blade_body_collisions, resolve_blade_collisions,
     resolve_body_collision, EventKind, SimEvent, TargetZone,
@@ -194,6 +194,8 @@ impl MatchState {
         bout_config: BoutConfig,
     ) -> Self {
         let rng_state = splitmix64(seed);
+        let mut blade_params = blade_params;
+        blade_params.segments = clamp_blade_segments(blade_params.segments);
         Self {
             seed,
             rng_state,
@@ -208,8 +210,8 @@ impl MatchState {
             blade_params,
             balance_params,
             fencers: [
-                FencerState::new(1.0, -EN_GARDE_X),
-                FencerState::new(-1.0, EN_GARDE_X),
+                FencerState::with_blade_segments(1.0, -EN_GARDE_X, blade_params.segments),
+                FencerState::with_blade_segments(-1.0, EN_GARDE_X, blade_params.segments),
             ],
             corps_a_corps_timer: 0.0,
             in_corps_a_corps: false,
@@ -235,11 +237,41 @@ impl MatchState {
         );
     }
 
+    /// Creates a default-parameter match whose fencers hold `blade_segments`-segment blades.
+    pub fn with_blade_segments(weapon: Weapon, seed: u64, blade_segments: usize) -> Self {
+        let blade_params = BladeParams {
+            segments: blade_segments,
+            ..BladeParams::default()
+        };
+        Self::with_params(
+            weapon,
+            seed,
+            FormParams::default(),
+            blade_params,
+            BalanceParams::default(),
+            BoutConfig::default(),
+        )
+    }
+
+    /// Configured number of elastic blade segments for both fencers.
+    #[inline]
+    pub fn blade_segments(&self) -> usize {
+        self.blade_params.segments
+    }
+
+    /// Changes the blade segment count (clamped to `1..=MAX_BLADE_SEGMENTS`) and restarts the
+    /// match from tick 0 with the same seed, since the blade state layout changes.
+    pub fn set_blade_segments(&mut self, segments: usize) {
+        self.blade_params.segments = clamp_blade_segments(segments);
+        let seed = self.seed;
+        self.reset(seed);
+    }
+
     /// Repositions a fencer cleanly at `x` in en-garde (used by Sandbox target setup).
     pub fn place_fencer(&mut self, idx: usize, x: f64) {
         if idx < 2 {
             let facing = if idx == 0 { 1.0 } else { -1.0 };
-            self.fencers[idx] = FencerState::new(facing, x);
+            self.fencers[idx] = FencerState::with_blade_segments(facing, x, self.blade_segments());
             self.corps_a_corps_timer = 0.0;
             self.in_corps_a_corps = false;
             self.scoring_lights = [false, false];
@@ -255,8 +287,9 @@ impl MatchState {
             -PISTE_HALF_LENGTH + half_sep + 0.5,
             PISTE_HALF_LENGTH - half_sep - 0.5,
         );
-        self.fencers[0] = FencerState::new(1.0, safe_mid - half_sep);
-        self.fencers[1] = FencerState::new(-1.0, safe_mid + half_sep);
+        let n = self.blade_segments();
+        self.fencers[0] = FencerState::with_blade_segments(1.0, safe_mid - half_sep, n);
+        self.fencers[1] = FencerState::with_blade_segments(-1.0, safe_mid + half_sep, n);
         self.corps_a_corps_timer = 0.0;
         self.in_corps_a_corps = false;
         self.scoring_lights = [false, false];
@@ -265,8 +298,9 @@ impl MatchState {
 
     /// Resets both fencers to regulation center en-garde lines (`±2.0 m`).
     pub fn reset_en_garde_center(&mut self) {
-        self.fencers[0] = FencerState::new(1.0, -EN_GARDE_X);
-        self.fencers[1] = FencerState::new(-1.0, EN_GARDE_X);
+        let n = self.blade_segments();
+        self.fencers[0] = FencerState::with_blade_segments(1.0, -EN_GARDE_X, n);
+        self.fencers[1] = FencerState::with_blade_segments(-1.0, EN_GARDE_X, n);
         self.corps_a_corps_timer = 0.0;
         self.in_corps_a_corps = false;
         self.scoring_lights = [false, false];

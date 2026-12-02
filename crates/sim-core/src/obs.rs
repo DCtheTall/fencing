@@ -1,11 +1,13 @@
 //! Shared 48-float ego-centric observation vector for `sim-py`, `sim-cli` IPC, and RL policies.
 
-use crate::blade::BLADE_SEGMENTS;
 use crate::fencer::PISTE_HALF_LENGTH;
 use crate::sim::MatchState;
 
 /// Ego-centric observation vector length per fencer.
 pub const OBS_DIM: usize = 48;
+
+/// Number of blade points sampled per fencer (independent of the configured segment count).
+pub const OBS_BLADE_SAMPLES: usize = 4;
 
 /// Writes a 48-float perspective-normalized observation for fencer `idx` (`0` or `1`) into `out`.
 ///
@@ -53,18 +55,20 @@ pub fn write_ego_observation(state: &MatchState, idx: usize, out: &mut [f32]) {
     push(me.blade.root_omega_pitch / 20.0);
     push(me.blade.root_omega_yaw / 20.0);
 
-    // [18..30]: self 4 blade nodes relative to self guard (ego frame)
+    // [18..30]: self blade points at 1/4, 2/4, 3/4 and tip relative to self guard (ego frame).
+    // These are exactly nodes 1..=4 on the 4-segment reference blade and are interpolated along the
+    // node polyline for any other segment count, so `OBS_DIM` stays fixed at 48.
     let my_guard = me.blade.nodes[0];
-    for i in 1..=BLADE_SEGMENTS {
-        let rel = me.blade.nodes[i] - my_guard;
+    for i in 1..=OBS_BLADE_SAMPLES {
+        let rel = me.blade.sample_point(i as f64 / OBS_BLADE_SAMPLES as f64) - my_guard;
         push(rel.x * f);
         push(rel.y);
         push(rel.z * f);
     }
 
-    // [30..42]: opponent 4 blade nodes relative to self guard (ego frame)
-    for i in 1..=BLADE_SEGMENTS {
-        let rel = opp.blade.nodes[i] - my_guard;
+    // [30..42]: opponent blade points at 1/4, 2/4, 3/4 and tip relative to self guard (ego frame)
+    for i in 1..=OBS_BLADE_SAMPLES {
+        let rel = opp.blade.sample_point(i as f64 / OBS_BLADE_SAMPLES as f64) - my_guard;
         push(rel.x * f);
         push(rel.y);
         push(rel.z * f);

@@ -11,7 +11,10 @@ pub mod rules;
 pub mod sim;
 pub mod sparring;
 
-pub use blade::{BladeParams, BladeState, BLADE_NODES, BLADE_SEGMENTS, SEG_LEN};
+pub use blade::{
+    clamp_blade_segments, BladeParams, BladeState, BLADE_NODES, BLADE_SEGMENTS,
+    DEFAULT_BLADE_SEGMENTS, MAX_BLADE_NODES, MAX_BLADE_SEGMENTS, MIN_BLADE_SEGMENTS, SEG_LEN,
+};
 pub use collision::{
     fencer_body_capsules, BodyCapsule, EventKind, SimEvent, TargetZone, TipHit,
     TORSO_CAPSULE_RADIUS,
@@ -21,7 +24,7 @@ pub use fencer::{
 };
 pub use input::{ArmCmd, FootworkCmd, GuardLine, InputState};
 pub use math::{Fnv1a64, Quat, Vec3};
-pub use obs::{write_ego_observation, OBS_DIM};
+pub use obs::{write_ego_observation, OBS_BLADE_SAMPLES, OBS_DIM};
 pub use replay::{ReplayFrame, ReplayLog, SNAPSHOT_INTERVAL};
 pub use rules::BoutConfig;
 pub use sim::{
@@ -1134,5 +1137,68 @@ mod tests {
             !matches!(m_44.phase, MatchPhase::MatchOver { .. }),
             "regulation double touch at 4-4 must NOT end the bout"
         );
+    }
+
+    #[test]
+    fn blade_bind_slides_smoothly_without_violent_bouncing() {
+        for segs in [4usize, 10usize] {
+            let bp = BladeParams {
+                segments: segs,
+                ..Default::default()
+            };
+            let mut m = MatchState::with_params(
+                Weapon::Epee,
+                707,
+                FormParams::default(),
+                bp,
+                BalanceParams::default(),
+                BoutConfig::default(),
+            );
+            m.place_fencer(0, -1.05);
+            m.place_fencer(1, 1.05);
+
+            // Engage in Quarte then bind smoothly across into Sixte while P2 holds extended Quarte
+            let mut max_tip_speed = 0.0_f64;
+            let mut yaw_reversals = 0u32;
+            let mut prev_yaw_vel = 0.0_f64;
+            for t in 0..75 {
+                let p1_line = if t < 20 {
+                    GuardLine::Quarte
+                } else {
+                    GuardLine::Sixte
+                };
+                m.step(
+                    InputState::new(FootworkCmd::Idle, ArmCmd::Extend, p1_line, 0.0, 0.0),
+                    InputState::new(
+                        FootworkCmd::Idle,
+                        ArmCmd::Extend,
+                        GuardLine::Quarte,
+                        0.0,
+                        0.0,
+                    ),
+                );
+                if t >= 25 {
+                    max_tip_speed = max_tip_speed
+                        .max(m.fencers[0].blade.tip_speed)
+                        .max(m.fencers[1].blade.tip_speed);
+                    let yv = m.fencers[1].blade.root_omega_yaw;
+                    if prev_yaw_vel.abs() > 1.5
+                        && yv.abs() > 1.5
+                        && prev_yaw_vel.signum() != yv.signum()
+                    {
+                        yaw_reversals += 1;
+                    }
+                    prev_yaw_vel = yv;
+                }
+            }
+            assert!(
+                max_tip_speed < 10.0,
+                "N={segs}: blade bind should slide smoothly without violent bounce spikes, got max_tip_speed={max_tip_speed:.2} m/s"
+            );
+            assert!(
+                yaw_reversals <= 6,
+                "N={segs}: blade bind should not chatter rapidly back and forth, got yaw_reversals={yaw_reversals}"
+            );
+        }
     }
 }

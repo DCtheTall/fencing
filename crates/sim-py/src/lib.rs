@@ -14,7 +14,8 @@ use serde::Serialize;
 use sim_core::math::splitmix64;
 use sim_core::{
     write_ego_observation, ArmCmd, BoutConfig, FootworkCmd, GuardLine, InputState, MatchPhase,
-    MatchState, ReplayLog, Weapon, OBS_DIM,
+    MatchState, ReplayLog, Weapon, DEFAULT_BLADE_SEGMENTS, MAX_BLADE_SEGMENTS, MIN_BLADE_SEGMENTS,
+    OBS_DIM,
 };
 
 #[inline]
@@ -64,6 +65,10 @@ fn decode_action(row: &[f32]) -> InputState {
     )
 }
 
+fn is_default_blade_segments(n: &usize) -> bool {
+    *n == DEFAULT_BLADE_SEGMENTS
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ReplayFrameJson {
@@ -80,6 +85,9 @@ struct ReplayFileJson {
     weapon: &'static str,
     score_limit: u8,
     bout_duration_secs: f64,
+    /// Elastic blade segment count (omitted for the default 4-segment blade).
+    #[serde(skip_serializing_if = "is_default_blade_segments")]
+    blade_segments: usize,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -101,6 +109,7 @@ pub struct ParallelFencingEnv {
     bout_config: BoutConfig,
     auto_reset: bool,
     record_replays: bool,
+    blade_segments: usize,
 }
 
 #[pymethods]
@@ -113,7 +122,8 @@ impl ParallelFencingEnv {
         score_limit = 5,
         bout_duration_secs = 180.0,
         auto_reset = true,
-        record_replays = false
+        record_replays = false,
+        blade_segments = DEFAULT_BLADE_SEGMENTS
     ))]
     fn new(
         num_envs: usize,
@@ -123,9 +133,15 @@ impl ParallelFencingEnv {
         bout_duration_secs: f64,
         auto_reset: bool,
         record_replays: bool,
+        blade_segments: usize,
     ) -> PyResult<Self> {
         if num_envs == 0 {
             return Err(PyValueError::new_err("num_envs must be >= 1"));
+        }
+        if !(MIN_BLADE_SEGMENTS..=MAX_BLADE_SEGMENTS).contains(&blade_segments) {
+            return Err(PyValueError::new_err(format!(
+                "blade_segments must be in {MIN_BLADE_SEGMENTS}..={MAX_BLADE_SEGMENTS}, got {blade_segments}"
+            )));
         }
         let w = parse_weapon(weapon)?;
         let bout_config = BoutConfig {
@@ -140,7 +156,7 @@ impl ParallelFencingEnv {
         let mut slots = Vec::with_capacity(num_envs);
         for i in 0..num_envs {
             let s = env_episode_seed(seed, i, 0);
-            let mut st = MatchState::new(w, s);
+            let mut st = MatchState::with_blade_segments(w, s, blade_segments);
             st.bout_config = bout_config;
             st.bout_clock_secs = bout_config.bout_duration_secs;
             let replay = ReplayLog::new(&st);
@@ -158,7 +174,14 @@ impl ParallelFencingEnv {
             bout_config,
             auto_reset,
             record_replays,
+            blade_segments,
         })
+    }
+
+    /// Number of elastic blade segments per fencer (default `4`).
+    #[getter]
+    fn blade_segments(&self) -> usize {
+        self.blade_segments
     }
 
     #[getter]
@@ -177,6 +200,7 @@ impl ParallelFencingEnv {
         let base_seed = self.base_seed;
         let weapon = self.weapon;
         let cfg = self.bout_config;
+        let blade_segments = self.blade_segments;
 
         py.detach(|| {
             self.slots
@@ -186,7 +210,7 @@ impl ParallelFencingEnv {
                 .for_each(|(idx, (slot, out_env))| {
                     slot.episode = slot.episode.wrapping_add(1);
                     let s = env_episode_seed(base_seed, idx, slot.episode);
-                    let mut st = MatchState::new(weapon, s);
+                    let mut st = MatchState::with_blade_segments(weapon, s, blade_segments);
                     st.bout_config = cfg;
                     st.bout_clock_secs = cfg.bout_duration_secs;
                     slot.replay = ReplayLog::new(&st);
@@ -236,6 +260,7 @@ impl ParallelFencingEnv {
         let cfg = self.bout_config;
         let auto_reset = self.auto_reset;
         let record_replays = self.record_replays;
+        let blade_segments = self.blade_segments;
 
         py.detach(|| {
             self.slots
@@ -270,7 +295,7 @@ impl ParallelFencingEnv {
                     if done && auto_reset {
                         slot.episode = slot.episode.wrapping_add(1);
                         let s = env_episode_seed(base_seed, idx, slot.episode);
-                        let mut st = MatchState::new(weapon, s);
+                        let mut st = MatchState::with_blade_segments(weapon, s, blade_segments);
                         st.bout_config = cfg;
                         st.bout_clock_secs = cfg.bout_duration_secs;
                         if record_replays {
@@ -321,6 +346,7 @@ impl ParallelFencingEnv {
             weapon: weapon_name(slot.state.weapon),
             score_limit: slot.state.bout_config.score_limit,
             bout_duration_secs: slot.state.bout_config.bout_duration_secs,
+            blade_segments: slot.state.blade_segments(),
             final_hash: format!("{:016x}", slot.replay.final_hash),
             scores: slot.state.scores,
             frames: slot
@@ -374,5 +400,7 @@ impl ParallelFencingEnv {
 fn sim_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ParallelFencingEnv>()?;
     m.add("OBS_DIM", OBS_DIM)?;
+    m.add("DEFAULT_BLADE_SEGMENTS", DEFAULT_BLADE_SEGMENTS)?;
+    m.add("MAX_BLADE_SEGMENTS", MAX_BLADE_SEGMENTS)?;
     Ok(())
 }

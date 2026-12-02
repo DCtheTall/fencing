@@ -7,7 +7,8 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sim_core::{
     compute_sparring_input, write_ego_observation, ArmCmd, BoutConfig, FootworkCmd, GuardLine,
-    InputState, MatchPhase, MatchState, ReplayLog, SparringMode, Weapon, OBS_DIM,
+    InputState, MatchPhase, MatchState, ReplayLog, SparringMode, Weapon, DEFAULT_BLADE_SEGMENTS,
+    MAX_BLADE_SEGMENTS, MIN_BLADE_SEGMENTS, OBS_DIM,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,6 +16,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc;
+use std::sync::OnceLock;
 use std::thread;
 use std::time::Duration;
 
@@ -34,9 +36,37 @@ struct ReplayFileJson {
     weapon: String,
     score_limit: u8,
     bout_duration_secs: f64,
+    /// Elastic blade segment count (omitted for the default 4-segment blade, so older
+    /// `FNC1` files without the key load as 4-segment replays).
+    #[serde(
+        default = "default_blade_segments",
+        skip_serializing_if = "is_default_blade_segments"
+    )]
+    blade_segments: usize,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
+}
+
+fn default_blade_segments() -> usize {
+    DEFAULT_BLADE_SEGMENTS
+}
+
+fn is_default_blade_segments(n: &usize) -> bool {
+    *n == DEFAULT_BLADE_SEGMENTS
+}
+
+/// Global `--blade-segments N` flag (applies to `match`, `tournament`, and `ipc-match`;
+/// `verify` / `render` always use the segment count recorded in the replay file).
+static BLADE_SEGMENTS_FLAG: OnceLock<usize> = OnceLock::new();
+
+fn blade_segments_flag() -> usize {
+    *BLADE_SEGMENTS_FLAG.get().unwrap_or(&DEFAULT_BLADE_SEGMENTS)
+}
+
+/// Creates a new match honoring the global `--blade-segments` flag.
+fn new_match_state(weapon: Weapon, seed: u64) -> MatchState {
+    MatchState::with_blade_segments(weapon, seed, blade_segments_flag())
 }
 
 fn pack_input(i: InputState) -> [i32; 5] {
@@ -95,6 +125,7 @@ fn save_replay(path: &str, state: &MatchState, log: &ReplayLog) -> io::Result<()
         weapon: weapon_name(state.weapon).to_string(),
         score_limit: state.bout_config.score_limit,
         bout_duration_secs: state.bout_config.bout_duration_secs,
+        blade_segments: state.blade_segments(),
         final_hash: format!("{:016x}", log.final_hash),
         scores: state.scores,
         frames: log
@@ -119,7 +150,7 @@ fn run_single_rust_match(
     score_limit: u8,
     max_ticks: u32,
 ) -> (MatchState, ReplayLog) {
-    let mut state = MatchState::new(weapon, seed);
+    let mut state = new_match_state(weapon, seed);
     state.bout_config = BoutConfig {
         score_limit,
         bout_duration_secs: (max_ticks as f64) / 60.0,
@@ -146,7 +177,8 @@ fn cmd_verify(replay_path: &str) -> Result<(), String> {
     let file: ReplayFileJson =
         serde_json::from_str(&raw).map_err(|e| format!("invalid replay json: {e}"))?;
 
-    let mut state = MatchState::new(parse_weapon(&file.weapon), file.seed);
+    let mut state =
+        MatchState::with_blade_segments(parse_weapon(&file.weapon), file.seed, file.blade_segments);
     state.bout_config = BoutConfig {
         score_limit: file.score_limit,
         bout_duration_secs: file.bout_duration_secs,
@@ -166,8 +198,9 @@ fn cmd_verify(replay_path: &str) -> Result<(), String> {
         ));
     }
     println!(
-        "VERIFIED OK: {} | ticks={} | scores={}-{} | hash={}",
+        "VERIFIED OK: {} | blade_segments={} | ticks={} | scores={}-{} | hash={}",
         replay_path,
+        state.blade_segments(),
         file.frames.len(),
         state.scores[0],
         state.scores[1],
@@ -218,6 +251,7 @@ fn cmd_render(
         file.seed,
         file.score_limit,
         file.bout_duration_secs,
+        file.blade_segments,
         &file.final_hash,
         &frames,
         out_path,
@@ -575,7 +609,7 @@ fn cmd_ipc_match(
 
     for m in 0..matches {
         let match_seed = seed + (m as u64);
-        let mut state = MatchState::new(Weapon::Epee, match_seed);
+        let mut state = new_match_state(Weapon::Epee, match_seed);
         state.bout_config = BoutConfig {
             score_limit,
             bout_duration_secs: (max_ticks as f64) / 60.0,
@@ -647,7 +681,24 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
         eprintln!("Usage: sim-cli <match|verify|render|tournament|bot-stdio|ipc-match> [options]");
+        eprintln!(
+            "  --blade-segments N   elastic blade segments ({MIN_BLADE_SEGMENTS}..={MAX_BLADE_SEGMENTS}, default {DEFAULT_BLADE_SEGMENTS}) for match/tournament/ipc-match"
+        );
         std::process::exit(1);
+    }
+
+    if let Some(raw) = get_arg(&args, "--blade-segments") {
+        match raw.parse::<usize>() {
+            Ok(n) if (MIN_BLADE_SEGMENTS..=MAX_BLADE_SEGMENTS).contains(&n) => {
+                let _ = BLADE_SEGMENTS_FLAG.set(n);
+            }
+            _ => {
+                eprintln!(
+                    "Error: --blade-segments must be an integer in {MIN_BLADE_SEGMENTS}..={MAX_BLADE_SEGMENTS} (got {raw:?})"
+                );
+                std::process::exit(1);
+            }
+        }
     }
 
     let res = match args[1].as_str() {
@@ -674,8 +725,15 @@ fn main() {
                 max_ticks,
             );
             println!(
-                "Match {} vs {} (seed {}): {}-{} | ticks={} | hash={:016x}",
-                p1, p2, seed, st.scores[0], st.scores[1], st.tick, log.final_hash
+                "Match {} vs {} (seed {}, blade_segments {}): {}-{} | ticks={} | hash={:016x}",
+                p1,
+                p2,
+                seed,
+                st.blade_segments(),
+                st.scores[0],
+                st.scores[1],
+                st.tick,
+                log.final_hash
             );
             if let Some(p) = out {
                 save_replay(&p, &st, &log).map_err(|e| e.to_string())

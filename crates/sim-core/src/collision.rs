@@ -1,7 +1,7 @@
 //! 480 Hz Continuous Collision Detection (CCD) via swept-segment capsule intersection
 //! for blade-on-blade contact, forte-beats-foible impulses, and bell-guard blocks.
 
-use crate::blade::{BladeState, BLADE_SEGMENTS, BLADE_SEG_RADII, GUARD_RADIUS};
+use crate::blade::{BladeState, GUARD_RADIUS};
 use crate::fencer::{FencerState, SkeletonPose};
 use crate::math::{clamp, Fnv1a64, Vec3};
 
@@ -345,9 +345,16 @@ pub fn resolve_blade_collisions(
 ) -> Option<SimEvent> {
     let mut strongest_event: Option<SimEvent> = None;
 
-    // 1. Blade-on-Blade swept-capsule CCD across all 4x4 segment pairs
-    for (sa, &rad_a) in BLADE_SEG_RADII.iter().enumerate() {
-        for (sb, &rad_b) in BLADE_SEG_RADII.iter().enumerate() {
+    // 1. Blade-on-Blade swept-capsule CCD across all N_a x N_b segment pairs.
+    // Pick the single primary (deepest) contact point per substep so multi-segment blades
+    // (N > 4) don't accumulate 2x-6x redundant impulses across adjacent segments and chatter.
+    let n_a = blade_a.segments;
+    let n_b = blade_b.segments;
+    let mut primary_blade_hit: Option<(usize, usize, SweptSegmentHit)> = None;
+    for sa in 0..n_a {
+        let rad_a = blade_a.seg_radius(sa);
+        for sb in 0..n_b {
+            let rad_b = blade_b.seg_radius(sb);
             // Slight visual+physics radius margin so thin steel blades never slip past each other
             let radius_sum = rad_a + rad_b + 0.008;
             if let Some(hit) = swept_segment_capsule_ccd(
@@ -361,75 +368,108 @@ pub fn resolve_blade_collisions(
                 blade_b.nodes[sb + 1],
                 radius_sum,
             ) {
-                let vel_a = (blade_a.nodes[sa].lerp(blade_a.nodes[sa + 1], hit.u_a)
-                    - blade_a.prev_nodes[sa].lerp(blade_a.prev_nodes[sa + 1], hit.u_a))
-                .scale(1.0 / dt);
-                let vel_b = (blade_b.nodes[sb].lerp(blade_b.nodes[sb + 1], hit.u_b)
-                    - blade_b.prev_nodes[sb].lerp(blade_b.prev_nodes[sb + 1], hit.u_b))
-                .scale(1.0 / dt);
-
-                // Relative velocity of B relative to A along normal (A -> B); negative means closing
-                let v_rel_n = (vel_b - vel_a).dot(hit.normal);
-
-                // Linear arm-drive contribution: arm motion is slower & purely linear, but backed by
-                // shoulder/arm mass so driving the arm into a bind/parry carries superior mechanical force.
-                let arm_drive_a = blade_a.prev_wrist_vel.dot(hit.normal).max(0.0);
-                let arm_drive_b = (-blade_b.prev_wrist_vel.dot(hit.normal)).max(0.0);
-
-                // Driving with the arm braces the forte/mid-blade (reducing effective inv_mass)
-                let brace_a = 1.0 / (1.0 + arm_drive_a * 1.4);
-                let brace_b = 1.0 / (1.0 + arm_drive_b * 1.4);
-                let inv_m_a = blade_a.effective_inv_mass(sa, hit.u_a) * brace_a;
-                let inv_m_b = blade_b.effective_inv_mass(sb, hit.u_b) * brace_b;
-
-                // Baumgarte penetration bias + steel-on-steel restitution (0.28)
-                let restitution = 0.28;
-                let bias = (hit.penetration / dt) * 0.35;
-                let closing = (-v_rel_n).max(0.0);
-                let j_mag = ((1.0 + restitution) * closing + bias) / (inv_m_a + inv_m_b);
-                let j_clamped = clamp(j_mag, 0.0, 5.5);
-
-                // Pure linear mechanical force from arm movement (stronger than wrist torque, no angular precision)
-                let arm_push_a = clamp(arm_drive_a * 0.85, 0.0, 2.2);
-                let arm_push_b = clamp(arm_drive_b * 0.85, 0.0, 2.2);
-
-                if j_clamped > 1e-5 || arm_push_a > 1e-5 || arm_push_b > 1e-5 {
-                    let net_impulse_on_b = hit.normal.scale(j_clamped + arm_push_a - arm_push_b);
-                    let net_impulse_on_a = hit.normal.scale(-j_clamped - arm_push_a + arm_push_b);
-
-                    blade_a.apply_contact_impulse(facing_a, sa, hit.u_a, net_impulse_on_a);
-                    blade_b.apply_contact_impulse(facing_b, sb, hit.u_b, net_impulse_on_b);
-
-                    // Strong arm-drive forces also transfer linear push into the opposing arm/wrist spring
-                    if arm_push_a > 0.05 {
-                        blade_b.apply_arm_linear_impulse(hit.normal.scale(arm_push_a * 0.45));
-                    }
-                    if arm_push_b > 0.05 {
-                        blade_a.apply_arm_linear_impulse(-hit.normal.scale(arm_push_b * 0.45));
-                    }
-
-                    let p1_u = ((sa as f64) + hit.u_a) / (BLADE_SEGMENTS as f64);
-                    let p2_u = ((sb as f64) + hit.u_b) / (BLADE_SEGMENTS as f64);
-                    let kind = if closing > 1.8 {
-                        EventKind::BladeBeat
-                    } else {
-                        EventKind::BladeContact
-                    };
-                    let ev = SimEvent {
-                        tick,
-                        kind,
-                        pos: hit.point_a.lerp(hit.point_b, 0.5),
-                        intensity: closing + (j_clamped + arm_push_a + arm_push_b) * 2.0,
-                        p1_u,
-                        p2_u,
-                    };
-                    if strongest_event
-                        .map(|prev| ev.intensity > prev.intensity)
-                        .unwrap_or(true)
-                    {
-                        strongest_event = Some(ev);
-                    }
+                let is_better = primary_blade_hit
+                    .map(|(_, _, prev)| {
+                        hit.penetration > prev.penetration + 1e-6
+                            || ((hit.penetration - prev.penetration).abs() <= 1e-6
+                                && hit.toi < prev.toi)
+                    })
+                    .unwrap_or(true);
+                if is_better {
+                    primary_blade_hit = Some((sa, sb, hit));
                 }
+            }
+        }
+    }
+
+    if let Some((sa, sb, hit)) = primary_blade_hit {
+        let vel_a = (blade_a.nodes[sa].lerp(blade_a.nodes[sa + 1], hit.u_a)
+            - blade_a.prev_nodes[sa].lerp(blade_a.prev_nodes[sa + 1], hit.u_a))
+        .scale(1.0 / dt);
+        let vel_b = (blade_b.nodes[sb].lerp(blade_b.nodes[sb + 1], hit.u_b)
+            - blade_b.prev_nodes[sb].lerp(blade_b.prev_nodes[sb + 1], hit.u_b))
+        .scale(1.0 / dt);
+
+        // Relative velocity of B relative to A along normal (A -> B); negative means closing
+        let v_rel_n = (vel_b - vel_a).dot(hit.normal);
+
+        // Linear arm-drive contribution: arm motion is slower & purely linear, but backed by
+        // shoulder/arm mass so driving the arm into a bind/parry carries superior mechanical force.
+        let arm_drive_a = blade_a.prev_wrist_vel.dot(hit.normal).max(0.0);
+        let arm_drive_b = (-blade_b.prev_wrist_vel.dot(hit.normal)).max(0.0);
+
+        // Driving with the arm braces the forte/mid-blade (reducing effective inv_mass)
+        let brace_a = 1.0 / (1.0 + arm_drive_a * 2.5);
+        let brace_b = 1.0 / (1.0 + arm_drive_b * 2.5);
+        let inv_m_a = blade_a.effective_inv_mass(sa, hit.u_a) * brace_a;
+        let inv_m_b = blade_b.effective_inv_mass(sb, hit.u_b) * brace_b;
+
+        // Velocity-thresholded restitution + penetration slop so resting/sliding binds glide
+        // smoothly on steel without bouncing, while high-speed beats still ring crisply.
+        let closing = (-v_rel_n).max(0.0);
+        let restitution = if closing > 2.2 {
+            0.18
+        } else if closing > 1.0 {
+            0.05
+        } else {
+            0.0
+        };
+        let slop = 0.0025;
+        let pen_eff = (hit.penetration - slop).max(0.0);
+        let bias = (pen_eff / dt) * 0.12;
+        let j_mag = if v_rel_n < 0.0 || pen_eff > 0.0 {
+            ((1.0 + restitution) * closing + bias) / (inv_m_a + inv_m_b)
+        } else {
+            0.0
+        };
+        let j_clamped = clamp(j_mag, 0.0, 2.5);
+
+        // Smooth dt-integrated linear mechanical force from arm movement (stronger than wrist torque,
+        // carries opponent blade cleanly in a bind without 480 Hz impulse bouncing).
+        let arm_push_a = clamp(arm_drive_a * 16.0 * dt, 0.0, 0.14);
+        let arm_push_b = clamp(arm_drive_b * 16.0 * dt, 0.0, 0.14);
+
+        // Damp high-frequency contact chatter during resting/sliding engagements
+        if closing <= 1.5 {
+            blade_a.damp_on_jacket_contact(sa, 0.82);
+            blade_b.damp_on_jacket_contact(sb, 0.82);
+        }
+
+        if j_clamped > 1e-5 || arm_push_a > 1e-5 || arm_push_b > 1e-5 {
+            let net_impulse_on_b = hit.normal.scale(j_clamped + arm_push_a - arm_push_b);
+            let net_impulse_on_a = hit.normal.scale(-j_clamped - arm_push_a + arm_push_b);
+
+            blade_a.apply_contact_impulse(facing_a, sa, hit.u_a, net_impulse_on_a);
+            blade_b.apply_contact_impulse(facing_b, sb, hit.u_b, net_impulse_on_b);
+
+            // Strong arm-drive forces also transfer smooth linear push into the opposing arm/wrist spring
+            if arm_push_a > 0.002 {
+                blade_b.apply_arm_linear_impulse(hit.normal.scale(arm_push_a * 2.5));
+            }
+            if arm_push_b > 0.002 {
+                blade_a.apply_arm_linear_impulse(-hit.normal.scale(arm_push_b * 2.5));
+            }
+
+            let p1_u = ((sa as f64) + hit.u_a) / (n_a as f64);
+            let p2_u = ((sb as f64) + hit.u_b) / (n_b as f64);
+            let kind = if closing > 1.8 {
+                EventKind::BladeBeat
+            } else {
+                EventKind::BladeContact
+            };
+            let ev = SimEvent {
+                tick,
+                kind,
+                pos: hit.point_a.lerp(hit.point_b, 0.5),
+                intensity: closing + (j_clamped + arm_push_a + arm_push_b) * 2.0,
+                p1_u,
+                p2_u,
+            };
+            if strongest_event
+                .map(|prev| ev.intensity > prev.intensity)
+                .unwrap_or(true)
+            {
+                strongest_event = Some(ev);
             }
         }
     }
@@ -440,8 +480,10 @@ pub fn resolve_blade_collisions(
                            opp_guard_prev: Vec3,
                            opp_guard_curr: Vec3,
                            is_p1_blade: bool| {
-        for (s, &rad_s) in BLADE_SEG_RADII.iter().enumerate() {
-            let r_sum = rad_s + GUARD_RADIUS;
+        let n = blade.segments;
+        let mut primary_guard_hit: Option<(usize, SweptSegmentHit)> = None;
+        for s in 0..n {
+            let r_sum = blade.seg_radius(s) + GUARD_RADIUS;
             if let Some(hit) = swept_segment_capsule_ccd(
                 blade.prev_nodes[s],
                 blade.prev_nodes[s + 1],
@@ -453,30 +495,45 @@ pub fn resolve_blade_collisions(
                 opp_guard_curr,
                 r_sum,
             ) {
-                let vel = (blade.nodes[s].lerp(blade.nodes[s + 1], hit.u_a)
-                    - blade.prev_nodes[s].lerp(blade.prev_nodes[s + 1], hit.u_a))
-                .scale(1.0 / dt);
-                let closing = vel.dot(hit.normal).max(0.0);
-                let inv_m = blade.effective_inv_mass(s, hit.u_a);
-                let bias = (hit.penetration / dt) * 0.45;
-                let j_mag = clamp((1.2 * closing + bias) / inv_m, 0.0, 5.0);
-                if j_mag > 1e-5 {
-                    blade.apply_contact_impulse(blade_facing, s, hit.u_a, -hit.normal.scale(j_mag));
-                    let u_norm = ((s as f64) + hit.u_a) / (BLADE_SEGMENTS as f64);
-                    let ev = SimEvent {
-                        tick,
-                        kind: EventKind::GuardBlock,
-                        pos: hit.point_a,
-                        intensity: closing + j_mag * 2.0,
-                        p1_u: if is_p1_blade { u_norm } else { 0.0 },
-                        p2_u: if is_p1_blade { 0.0 } else { u_norm },
-                    };
-                    if strongest_event
-                        .map(|prev| ev.intensity > prev.intensity)
-                        .unwrap_or(true)
-                    {
-                        strongest_event = Some(ev);
-                    }
+                let is_better = primary_guard_hit
+                    .map(|(_, prev)| hit.penetration > prev.penetration)
+                    .unwrap_or(true);
+                if is_better {
+                    primary_guard_hit = Some((s, hit));
+                }
+            }
+        }
+
+        if let Some((s, hit)) = primary_guard_hit {
+            let vel = (blade.nodes[s].lerp(blade.nodes[s + 1], hit.u_a)
+                - blade.prev_nodes[s].lerp(blade.prev_nodes[s + 1], hit.u_a))
+            .scale(1.0 / dt);
+            let closing = vel.dot(hit.normal).max(0.0);
+            let inv_m = blade.effective_inv_mass(s, hit.u_a);
+            let restitution = if closing > 1.5 { 0.15 } else { 0.0 };
+            let slop = 0.0025;
+            let pen_eff = (hit.penetration - slop).max(0.0);
+            let bias = (pen_eff / dt) * 0.18;
+            let j_mag = clamp(((1.0 + restitution) * closing + bias) / inv_m, 0.0, 4.0);
+            if closing <= 1.2 {
+                blade.damp_on_jacket_contact(s, 0.86);
+            }
+            if j_mag > 1e-5 {
+                blade.apply_contact_impulse(blade_facing, s, hit.u_a, -hit.normal.scale(j_mag));
+                let u_norm = ((s as f64) + hit.u_a) / (n as f64);
+                let ev = SimEvent {
+                    tick,
+                    kind: EventKind::GuardBlock,
+                    pos: hit.point_a,
+                    intensity: closing + j_mag * 2.0,
+                    p1_u: if is_p1_blade { u_norm } else { 0.0 },
+                    p2_u: if is_p1_blade { 0.0 } else { u_norm },
+                };
+                if strongest_event
+                    .map(|prev| ev.intensity > prev.intensity)
+                    .unwrap_or(true)
+                {
+                    strongest_event = Some(ev);
                 }
             }
         }
@@ -546,7 +603,9 @@ pub fn resolve_blade_body_collisions(
     let mut strongest: Option<SimEvent> = None;
     let mut collided = false;
 
-    for (s, &blade_r) in BLADE_SEG_RADII.iter().enumerate() {
+    let n = attacker_blade.segments;
+    for s in 0..n {
+        let blade_r = attacker_blade.seg_radius(s);
         for cap in &capsules {
             let r_sum = blade_r + cap.radius;
             if let Some(hit) = swept_segment_capsule_ccd(
@@ -585,13 +644,13 @@ pub fn resolve_blade_body_collisions(
                 if j_mag > 1e-5 {
                     let push_out = -hit.normal.scale(j_mag);
                     attacker_blade.apply_contact_impulse(attacker_facing, s, hit.u_a, push_out);
-                    // Gentle linear arm pushback when forte/mid-blade presses into torso/arms
-                    if s <= 1 {
+                    // Gentle linear arm pushback when forte/mid-blade (proximal half) presses into torso/arms
+                    if 2 * s < n {
                         attacker_blade.apply_arm_linear_impulse(push_out.scale(0.16));
                     }
                     collided = true;
 
-                    let u_norm = ((s as f64) + hit.u_a) / (BLADE_SEGMENTS as f64);
+                    let u_norm = ((s as f64) + hit.u_a) / (n as f64);
                     let ev = SimEvent {
                         tick,
                         kind: EventKind::BodyDeflect,
@@ -622,7 +681,8 @@ pub fn resolve_blade_body_collisions(
 
 /// Swept axial tip-switch detection against all 10 opponent body capsules.
 ///
-/// Registers a valid tip depression ONLY when the actual tip button (`u_a >= 0.86`) contacts
+/// Registers a valid tip depression ONLY when the actual tip button (last `~3.1 cm`; `u_a >= 0.86` on
+/// the 4-segment blade) contacts
 /// an opponent capsule point-on (`axial_dot >= 0.52`) with genuine forward axial force pushing
 /// the spring tip down (`v_axial` + `v_normal` into the target, not a lateral side-swipe).
 pub fn detect_tip_hit(
@@ -632,12 +692,13 @@ pub fn detect_tip_hit(
     defender_curr_pose: &SkeletonPose,
 ) -> Option<TipHit> {
     let capsules = fencer_body_capsules(defender_prev_pose, defender_curr_pose);
-    let tip_seg = BLADE_SEGMENTS - 1;
-    let tip_axis = (attacker_blade.nodes[BLADE_SEGMENTS] - attacker_blade.nodes[tip_seg])
-        .normalize_or(Vec3::X);
-    let tip_vel = (attacker_blade.nodes[BLADE_SEGMENTS]
-        - attacker_blade.prev_nodes[BLADE_SEGMENTS])
-        .scale(1.0 / dt);
+    let tip_node = attacker_blade.segments;
+    let tip_seg = tip_node - 1;
+    let tip_button_u = attacker_blade.tip_button_u();
+    let tip_axis =
+        (attacker_blade.nodes[tip_node] - attacker_blade.nodes[tip_seg]).normalize_or(Vec3::X);
+    let tip_vel =
+        (attacker_blade.nodes[tip_node] - attacker_blade.prev_nodes[tip_node]).scale(1.0 / dt);
 
     let tip_r = 0.014;
     let mut best_hit: Option<TipHit> = None;
@@ -646,9 +707,9 @@ pub fn detect_tip_hit(
         let r_sum = tip_r + cap.radius;
         if let Some(hit) = swept_segment_capsule_ccd(
             attacker_blade.prev_nodes[tip_seg],
-            attacker_blade.prev_nodes[BLADE_SEGMENTS],
+            attacker_blade.prev_nodes[tip_node],
             attacker_blade.nodes[tip_seg],
-            attacker_blade.nodes[BLADE_SEGMENTS],
+            attacker_blade.nodes[tip_node],
             cap.prev_a,
             cap.prev_b,
             cap.curr_a,
@@ -656,7 +717,7 @@ pub fn detect_tip_hit(
             r_sum,
         ) {
             // Must strike with the actual tip button, not the side of the foible.
-            if hit.u_a < 0.86 {
+            if hit.u_a < tip_button_u {
                 continue;
             }
             let axial_dot = tip_axis.dot(hit.normal);

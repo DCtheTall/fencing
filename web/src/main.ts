@@ -18,7 +18,28 @@ import {
   type SandboxMode,
   type SparringOpponent,
   type TargetBladeMode,
+  DEFAULT_BLADE_SEGMENTS,
+  MAX_BLADE_SEGMENTS,
+  MIN_BLADE_SEGMENTS,
 } from "./ui/formSandbox";
+
+/**
+ * Blade segment count flag. Priority: `?segments=N` (alias `?bladeSegments=N`) URL query param,
+ * then the `VITE_BLADE_SEGMENTS` env var at dev-server/build time, then the 4-segment default.
+ */
+function resolveBladeSegmentsFlag(): number {
+  const params = new URLSearchParams(window.location.search);
+  const raw =
+    params.get("segments") ??
+    params.get("bladeSegments") ??
+    (import.meta.env.VITE_BLADE_SEGMENTS as string | undefined) ??
+    String(DEFAULT_BLADE_SEGMENTS);
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n)) {
+    return DEFAULT_BLADE_SEGMENTS;
+  }
+  return Math.min(MAX_BLADE_SEGMENTS, Math.max(MIN_BLADE_SEGMENTS, n));
+}
 
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById("gpu-canvas") as HTMLCanvasElement;
@@ -47,8 +68,13 @@ async function bootstrap(): Promise<void> {
   let targetMode: TargetBladeMode = "static";
   let targetLine: number = GUARD_LINE.SIXTE;
   let targetDistance = 2.1;
+  let bladeSegments = resolveBladeSegmentsFlag();
 
   const setupArenaPositions = () => {
+    // Loading a replay adopts its recorded segment count; restore the user's choice afterwards.
+    if (match.blade_segments() !== bladeSegments) {
+      match.set_blade_segments(bladeSegments);
+    }
     if (sandboxMode === "playground") {
       match.start_bout(42, boutScoreLimit, 180.0);
     } else {
@@ -345,7 +371,22 @@ async function bootstrap(): Promise<void> {
     onFormTuningChange: applyFormTuning,
     onBladeTuningChange: applyBladeTuning,
     onBalanceTuningChange: applyBalanceTuning,
-  });
+    onBladeSegmentsChange: (segments) => {
+      bladeSegments = segments;
+      const url = new URL(window.location.href);
+      if (segments === DEFAULT_BLADE_SEGMENTS) {
+        url.searchParams.delete("segments");
+      } else {
+        url.searchParams.set("segments", String(segments));
+      }
+      url.searchParams.delete("bladeSegments");
+      window.history.replaceState(null, "", url);
+      if (sandboxMode !== "replay") {
+        input.centerWrist();
+        setupArenaPositions();
+      }
+    },
+  }, bladeSegments);
 
   input.onLineChange = (line) => ui.setActiveLine(line);
   input.onPointerLockChange = (locked) => ui.setPointerLocked(locked);

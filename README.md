@@ -8,7 +8,7 @@ A deterministic, fixed-timestep (`60 Hz` outer ticks, `8` physics sub-steps = `4
 
 | Crate / Directory | Role |
 | :--- | :--- |
-| `crates/sim-core` | Zero-dependency deterministic physics, 3D skeleton/footwork, 4-segment elastic blade, swept CCD, balance/corps-à-corps, Épée ruleset + FIE Priority Minute, 48-float ego-centric obs, and FNV-1a replay log. |
+| `crates/sim-core` | Zero-dependency deterministic physics, 3D skeleton/footwork, configurable N-segment elastic blade (default 4), swept CCD, balance/corps-à-corps, Épée ruleset + FIE Priority Minute, 48-float ego-centric obs, and FNV-1a replay log. |
 | `crates/sim-wasm` | `wasm-bindgen` wrapper exposing zero-copy `BoneInstance` & torso prism buffers, live sparring bots, and deterministic `.replay.json` (`FNC1`) export/load/seek for WebGPU. |
 | `crates/sim-cli` | Native headless CLI for single matches, bit-exact replay verification (`verify`), Rayon-parallel tournaments (`tournament`), and timeout-enforced NDJSON stdio bot matches (`ipc-match`, `bot-stdio`). |
 | `crates/sim-py` | `PyO3` + `NumPy` + `Rayon` parallel RL environment (`ParallelFencingEnv`, >400k env-steps/sec on 64 envs with GIL release) and deterministic replay export. |
@@ -25,7 +25,7 @@ A deterministic, fixed-timestep (`60 Hz` outer ticks, `8` physics sub-steps = `4
   - Hold-duration variable step sizing (`Advance` / `Retreat`), variable-depth squat lunge (`Space`) with depth-scaled recovery, flèche (`Shift`), and 4 anatomical guard lines (`4 / 6 / 7 / 8`) with torso-clearing retraction.
   - Zero-copy `BoneInstance` + oriented trapezoidal torso prism rendering in WebGPU with 4 selectable wireframe styles.
 - [x] **Phase 2 — Elastic Blade Physics & Swept CCD (`blade.rs`, `collision.rs`)**
-  - 4-segment elastic blade with forte-to-foible stiffness gradient and anisotropic directional bending stiffness/damping (`down < up < sideways`).
+  - 4-segment elastic blade with forte-to-foible stiffness gradient and anisotropic directional bending stiffness/damping (`down < up < sideways`). (Segment count is configurable since Phase 6.3; 4 remains the reference.)
   - PD wrist torque controller (fast, precise) + linear shoulder/arm mechanical drive (stronger in binds/parries).
   - `480 Hz` swept-capsule CCD for blade-on-blade, blade-on-bell-guard, and flick mechanics.
 - [x] **Phase 3 — Balance, Corps-à-Corps & Body Deflection**
@@ -51,6 +51,11 @@ A deterministic, fixed-timestep (`60 Hz` outer ticks, `8` physics sub-steps = `4
 - [x] **Phase 6.1 — `epee_v1` 8-Fencer FIE Épée Grand Prix (`python/bots/epee_v1/`)**
   - 8 isolated coach sub-agents (`AresBot`, `AthenaBot`, `ApolloBot`, `ArtemisBot`, `HermesBot`, `HeraBot`, `HephaestusBot`, `PoseidonBot`) competing in a 7-round Berger Pool + Top-4 15-touch DE bracket with per-round match-tape coaching breaks, full MP4 archive, and 8 postmortems.
 
+- [x] **Phase 6.3 — Configurable Blade Segment Count (`--blade-segments N`)**
+  - `1..=32` elastic segments per blade; `4` is the bit-exact reference blade (all existing replays & bots unchanged).
+  - For `N ≠ 4`, per-hinge stiffness & inertia come from a tapered-beam model (`EI ∝ h⁴`, `h = 1 − a·ξ^(11/8)`, constant first-mode modal inertia) least-squares fitted to the reference tables, with `N`-scaling that preserves global stiffness, frequency, whip & leverage while increasing curvature resolution. See [docs/blade_physics.md](docs/blade_physics.md).
+  - Flag plumbed through `sim-cli`, `sim-py` / Gymnasium, Python tournament, WASM, and the Web playground (`?segments=N` + Blade Segments slider); replays record `bladeSegments` and stay bit-exact across native / WASM / Python.
+
 ### Upcoming
 - [ ] **Phase 7 — Foil & Sabre Rulesets (Right-of-Way, Off-Target, Edge Cuts)**
 - [ ] **Phase 8 — WebGPU Visual Upgrade (3D Character Models, Piste Scene Props & Broadcast HUD)**
@@ -75,6 +80,9 @@ cargo build --release -p sim-cli
   --replay replays/aggressive_vs_reactive_s1000.replay.json \
   --out replays/aggressive_vs_reactive_s1000.mp4
 
+# Any of match / tournament / ipc-match accept --blade-segments N (1..32, default 4 = reference)
+./target/release/sim-cli match --p1 aggressive --p2 reactive --blade-segments 10 --out replays/seg10.replay.json
+
 # NDJSON stdio IPC match
 ./target/release/sim-cli ipc-match \
   --p1-cmd "./target/release/sim-cli bot-stdio --bot reactive" \
@@ -94,6 +102,9 @@ PYTHONPATH=python .venv/bin/pytest python/tests/ -v
 # Run Python starter bot tournament & export replays
 PYTHONPATH=python .venv/bin/python python/bots/tournament.py --seeds 2 --max-ticks 900 --export-replays replays/
 
+# Same tournament with 10-segment blades (also: ParallelFencingEnv(..., blade_segments=10))
+PYTHONPATH=python .venv/bin/python python/bots/tournament.py --seeds 2 --blade-segments 10
+
 # Run PPO self-play smoke test
 PYTHONPATH=python .venv/bin/python python/train_selfplay.py --smoke-test
 ```
@@ -106,6 +117,16 @@ npm run build:wasm
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 Open `http://127.0.0.1:5173/` in a WebGPU-enabled browser (Chrome / Edge / Safari Technology Preview). Drag any `.replay.json` from `replays/` into the **Replay** tab to inspect matches frame-by-frame.
+
+Blade segment count: open `http://127.0.0.1:5173/?segments=10`, start the server with `VITE_BLADE_SEGMENTS=10 npm run dev`, or use the **Blade Segments** slider in the right-hand tuning panel. The HUD shows the active segment count and the total guard-to-tip **Tip Bend**.
+
+---
+
+## Blade Segment Count
+
+The elastic blade can be split into `1..=32` segments (`--blade-segments N` / `blade_segments=N` / `?segments=N`). More segments give a smoother bending profile, a more accurate local tip axis, and finer contact locations. Global stiffness, natural frequency, and contact leverage are kept constant, so the blade is not softer or stiffer. Whip converges about 15 % above the 4-segment value as `N` grows. `N = 4` is the bit-exact reference physics that every existing bot and replay was built on.
+
+Full derivation, fitted functions, scaling laws, and measured convergence: **[docs/blade_physics.md](docs/blade_physics.md)**.
 
 ---
 
@@ -156,6 +177,9 @@ Each competitive bot tournament round is logged below with format, standings, no
 ---
 
 ### Round 1 — `epee_v0` FIE Épée Cup (2026-12-01)
+> [!NOTE]
+> **Physics & replay compatibility:** `epee_v0` (`python/bots/epee_cup/`) was run with the **4-segment reference blade** (`--blade-segments 4`) **prior to the Phase 6.2/6.3 physics patches** (FIE double-touch non-increment, progressive bend limits, and exact-Jacobian smooth blade-bind contact). Changing the blade segment count or running on post-patch collision physics breaks bit-exact replay compatibility with archived `replays/epee_v0/` hashes. See [python/bots/epee_cup/README.md](python/bots/epee_cup/README.md).
+
 - **Format:** 4 isolated pure-Python heuristic coach sub-agents (no RL; max 10 web searches + 200 sim bouts pre-tournament; mid-pool coaching break after Round 2 for all 4 coaches and pre-final coaching break for the 2 finalists with max 2 web searches + 50 sim bouts + `.replay.json` match-tape scouting, opponent source code off-limits). FIE 5-touch Pool (`3:00` + `1:00` Priority) → FIE Seeding (`V/M > Indicator > TS`) → 15-touch DE Semifinals & Final.
 - **Pool Stage Results (Rounds 1–3):**
   - `P_R1_B1`: `AlphaBot` 3–5 **`BetaBot`** (`dbl=1`)
@@ -193,6 +217,9 @@ Each competitive bot tournament round is logged below with format, standings, no
 ---
 
 ### Round 2 — `epee_v1` 8-Fencer FIE Grand Prix (2026-12-01)
+> [!NOTE]
+> **Physics & replay compatibility:** `epee_v1` (`python/bots/epee_v1/`) was run with the **4-segment reference blade** (`--blade-segments 4`) **prior to the Phase 6.2/6.3 physics patches** (FIE double-touch non-increment, progressive bend limits, and exact-Jacobian smooth blade-bind contact). Changing the blade segment count or running on post-patch collision physics breaks bit-exact replay compatibility with archived `replays/epee_v1/` hashes. See [python/bots/epee_v1/README.md](python/bots/epee_v1/README.md).
+
 - **Format:** 8 isolated pure-Python heuristic coach sub-agents (no RL; pre-season access to `epee_v0` results, replays, code, and postmortems; max 10 web searches + 200 sim bouts pre-season; per-round `.replay.json` match-tape coaching breaks after every round with max 2 web searches + 50 sim bouts, opponent `epee_v1` `.py` code strictly off-limits). Single 8-fencer 5-touch FIE Pool (7 Berger rounds = 28 bouts) → FIE Seeding (`V/M > Indicator > TS`, Priority double-touch scores normalized to FIE `5–4`/`4–4`) → Top 4 advance to 15-touch DE Semifinals & Final.
 - **Final 8-Fencer FIE Pool Seeding (`V/M > Ind > TS`):**
 

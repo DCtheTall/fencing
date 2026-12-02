@@ -3,6 +3,8 @@
 export interface ReplayLoadSummary {
   totalTicks: number;
   weapon: string;
+  /** Elastic blade segment count recorded in the replay (`4` for legacy files). */
+  bladeSegments: number;
   p1FinalScore: number;
   p2FinalScore: number;
   expectedHash: string;

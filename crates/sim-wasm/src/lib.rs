@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use sim_core::{
     compute_sparring_input, ArmCmd, BalanceParams, BladeParams, BoneInstance, BoutConfig,
     EventKind, FootworkCmd, FormParams, GuardLine, InputState, MatchState, PrismVertex, ReplayLog,
-    SparringMode, Weapon,
+    SparringMode, Weapon, DEFAULT_BLADE_SEGMENTS,
 };
 use wasm_bindgen::prelude::*;
 
@@ -60,6 +60,8 @@ pub struct HudSnapshot {
     pub p1_torque_sat: f32,
     pub p1_tip_speed: f32,
     pub p1_max_bend_deg: f32,
+    pub p1_total_bend_deg: f32,
+    pub blade_segments: usize,
     pub p1_com_offset: f32,
     pub p1_lunge_mult: f32,
     pub p1_parry_mult: f32,
@@ -88,6 +90,12 @@ struct ReplayFileJson {
     weapon: String,
     score_limit: u8,
     bout_duration_secs: f64,
+    /// Elastic blade segment count (omitted for the default 4-segment blade).
+    #[serde(
+        default = "default_blade_segments",
+        skip_serializing_if = "is_default_blade_segments"
+    )]
+    blade_segments: usize,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -98,11 +106,20 @@ struct ReplayFileJson {
 pub struct ReplayLoadSummary {
     pub total_ticks: u32,
     pub weapon: String,
+    pub blade_segments: usize,
     pub p1_final_score: u8,
     pub p2_final_score: u8,
     pub expected_hash: String,
     pub computed_hash: String,
     pub hash_verified: bool,
+}
+
+fn default_blade_segments() -> usize {
+    DEFAULT_BLADE_SEGMENTS
+}
+
+fn is_default_blade_segments(n: &usize) -> bool {
+    *n == DEFAULT_BLADE_SEGMENTS
 }
 
 fn unpack_input(a: [i32; 5]) -> InputState {
@@ -256,7 +273,23 @@ impl WasmMatch {
             ),
             blade_damping: safe(blade_damping, 0.08, 0.95, d.blade_damping),
             whip_coupling: safe(whip_coupling, 0.2, 3.5, d.whip_coupling),
+            // Structural parameter: preserved here, changed only via `set_blade_segments`.
+            segments: self.state.blade_params.segments,
         };
+    }
+
+    /// Sets the number of elastic blade segments (`1..=32`, default `4`) and restarts the bout
+    /// from tick 0 with the current seed (the blade state layout changes).
+    pub fn set_blade_segments(&mut self, segments: u32) {
+        self.state.set_blade_segments(segments as usize);
+        self.replay = ReplayLog::new(&self.state);
+        self.state.write_bones(&mut self.bones);
+        self.state.write_torso_prisms(&mut self.torso_verts);
+    }
+
+    /// Configured number of elastic blade segments.
+    pub fn blade_segments(&self) -> u32 {
+        self.state.blade_segments() as u32
     }
 
     /// Updates tunable CoM balance & corps-à-corps parameters live from the Posture Sandbox sliders.
@@ -379,6 +412,7 @@ impl WasmMatch {
             weapon: weapon_str.to_string(),
             score_limit: self.state.bout_config.score_limit,
             bout_duration_secs: self.state.bout_config.bout_duration_secs,
+            blade_segments: self.state.blade_segments(),
             final_hash: format!("{:016x}", self.replay.final_hash),
             scores: self.state.scores,
             frames,
@@ -392,7 +426,11 @@ impl WasmMatch {
         let file: ReplayFileJson = serde_json::from_str(json)
             .map_err(|e| JsValue::from_str(&format!("Invalid replay JSON: {e}")))?;
 
-        let mut sim_state = MatchState::new(parse_weapon_str(&file.weapon), file.seed);
+        let mut sim_state = MatchState::with_blade_segments(
+            parse_weapon_str(&file.weapon),
+            file.seed,
+            file.blade_segments,
+        );
         sim_state.bout_config = BoutConfig {
             score_limit: file.score_limit,
             bout_duration_secs: if file.bout_duration_secs.is_finite() {
@@ -414,6 +452,7 @@ impl WasmMatch {
         let summary = ReplayLoadSummary {
             total_ticks: log.frames.len() as u32,
             weapon: file.weapon,
+            blade_segments: sim_state.blade_segments(),
             p1_final_score: sim_state.scores[0],
             p2_final_score: sim_state.scores[1],
             expected_hash: file.final_hash,
@@ -522,6 +561,8 @@ impl WasmMatch {
             p1_torque_sat: p1.blade.torque_saturation as f32,
             p1_tip_speed: p1.blade.tip_speed as f32,
             p1_max_bend_deg: (p1.blade.max_bend_angle * rad_to_deg) as f32,
+            p1_total_bend_deg: (p1.blade.total_bend_angle * rad_to_deg) as f32,
+            blade_segments: self.state.blade_segments(),
             p1_com_offset: p1.com_offset_ratio as f32,
             p1_lunge_mult: p1.lunge_mult as f32,
             p1_parry_mult: p1.parry_mult as f32,
@@ -559,5 +600,27 @@ mod tests {
         let json = m.export_replay_json();
         assert!(json.contains("\"version\":\"FNC1\""));
         assert!(json.contains("\"weapon\":\"epee\""));
+        // Default 4-segment replays keep the original FNC1 schema (no bladeSegments key).
+        assert!(!json.contains("bladeSegments"));
+    }
+
+    #[test]
+    fn wasm_match_ten_segment_blade_bones_and_replay() {
+        let mut m = WasmMatch::new(42);
+        m.set_blade_segments(10);
+        assert_eq!(m.blade_segments(), 10);
+        // 40 default bones + 6 extra blade segments per fencer
+        assert_eq!(m.bones_count(), 52);
+        for _ in 0..120 {
+            m.step_with_sparring(1, 1, 0, 0.2, -0.1, 2);
+        }
+        let json = m.export_replay_json();
+        assert!(json.contains("\"bladeSegments\":10"));
+        // Replaying the recorded log reproduces the live 10-segment state bit-exactly.
+        assert_eq!(
+            format!("{:016x}", m.replay.seek(120).state_hash()),
+            m.state_hash_hex()
+        );
+        assert!(m.replay.verify_from_scratch());
     }
 }

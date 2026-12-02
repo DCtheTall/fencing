@@ -587,6 +587,7 @@ pub fn render_replay_to_mp4(
     seed: u64,
     score_limit: u8,
     bout_duration_secs: f64,
+    blade_segments: usize,
     expected_hash: &str,
     frames: &[(InputState, InputState)],
     out_path: &str,
@@ -599,7 +600,7 @@ pub fn render_replay_to_mp4(
     }
 
     // First pass: verify hash so badge is accurate throughout video
-    let mut check_state = MatchState::new(weapon, seed);
+    let mut check_state = MatchState::with_blade_segments(weapon, seed, blade_segments);
     check_state.bout_config = BoutConfig {
         score_limit,
         bout_duration_secs,
@@ -649,7 +650,7 @@ pub fn render_replay_to_mp4(
         .ok_or_else(|| "failed to capture ffmpeg stdin".to_string())?;
 
     let t0 = Instant::now();
-    let mut state = MatchState::new(weapon, seed);
+    let mut state = MatchState::with_blade_segments(weapon, seed, blade_segments);
     state.bout_config = BoutConfig {
         score_limit,
         bout_duration_secs,

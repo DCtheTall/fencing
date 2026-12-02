@@ -27,6 +27,7 @@ class FencingGymEnv(gym.Env):
         bout_duration_secs: float = 180.0,
         record_replays: bool = False,
         opponent_fn: Any = None,
+        blade_segments: int = 4,
     ) -> None:
         super().__init__()
         self._env = sim_py.ParallelFencingEnv(
@@ -37,6 +38,7 @@ class FencingGymEnv(gym.Env):
             bout_duration_secs=bout_duration_secs,
             auto_reset=False,
             record_replays=record_replays,
+            blade_segments=blade_segments,
         )
         self._opponent_fn = opponent_fn
         self._last_opp_obs = np.zeros(sim_py.OBS_DIM, dtype=np.float32)

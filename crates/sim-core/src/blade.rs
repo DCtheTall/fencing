@@ -1,15 +1,43 @@
-//! 4-segment elastic blade chain with forte-to-foible stiffness gradient
+//! N-segment elastic blade chain with forte-to-foible stiffness gradient
 //! and PD wrist torque controller.
+//!
+//! The blade is a chain of `N` rigid segments joined by `N` elastic hinges (hinge `j` sits at
+//! normalized position `xi_j = j / N` along the blade, `0` = guard, `1` = tip). `N` is configurable
+//! through [`BladeParams::segments`] (`1..=MAX_BLADE_SEGMENTS`, default `4`).
+//!
+//! # Calibration & the 4-segment reference blade
+//!
+//! The default `N = 4` blade uses the original hand-calibrated per-hinge tables bit-for-bit, so every
+//! existing `.replay.json` still verifies and the `epee_v0` / `epee_v1` bots see exactly the physics
+//! they were tuned against.
+//!
+//! For any other `N`, every per-hinge coefficient is evaluated from a continuous analytic profile
+//! (see [`profile`]) derived from tapered-beam theory and least-squares fitted to the 4-segment
+//! tables, then rescaled by `N` so the *global* blade response (static tip deflection, natural
+//! frequency, total whip, total bend capacity, contact leverage) is preserved while the *curvature
+//! resolution* along the blade increases.
 
 use crate::fencer::{BoneInstance, BLADE_LEN};
 use crate::math::{clamp, lerp, sin_cos_det, Fnv1a64, Vec3};
 
-pub const BLADE_SEGMENTS: usize = 4;
+/// Default (reference / legacy) number of blade segments.
+pub const DEFAULT_BLADE_SEGMENTS: usize = 4;
+/// Minimum configurable number of blade segments.
+pub const MIN_BLADE_SEGMENTS: usize = 1;
+/// Maximum configurable number of blade segments (fixed-capacity arrays keep `BladeState: Copy`).
+pub const MAX_BLADE_SEGMENTS: usize = 32;
+/// Node capacity (`MAX_BLADE_SEGMENTS + 1`).
+pub const MAX_BLADE_NODES: usize = MAX_BLADE_SEGMENTS + 1;
+
+/// Segment count of the default reference blade (kept for API compatibility).
+pub const BLADE_SEGMENTS: usize = DEFAULT_BLADE_SEGMENTS;
+/// Node count of the default reference blade (kept for API compatibility).
 pub const BLADE_NODES: usize = BLADE_SEGMENTS + 1;
-pub const SEG_LEN: f64 = BLADE_LEN / (BLADE_SEGMENTS as f64); // 0.22 m each
+/// Segment length of the default reference blade (`0.22 m`).
+pub const SEG_LEN: f64 = BLADE_LEN / (BLADE_SEGMENTS as f64);
 pub const GUARD_RADIUS: f64 = 0.068;
 
-/// Capsule radii for each of the 4 blade segments (forte -> foible).
+/// Capsule radii for each of the 4 reference blade segments (forte -> foible).
 pub const BLADE_SEG_RADII: [f64; BLADE_SEGMENTS] = [0.011, 0.0085, 0.0065, 0.0045];
 
 /// Anatomical wrist/forearm aim limits (radians).
@@ -21,6 +49,139 @@ pub const MAX_WRIST_YAW: f64 = 0.85;
 const MAX_SEG_BEND: [f64; BLADE_SEGMENTS] = [0.14, 0.22, 0.30, 0.36];
 const MAX_OMEGA: f64 = 36.0;
 
+/// Reference 4-segment effective distal moments of inertia per hinge (decreasing toward tip).
+const SEG_INERTIA: [f64; BLADE_SEGMENTS] = [0.032, 0.017, 0.0085, 0.0038];
+/// Reference 4-segment inertial lag weights: whip propagates down the decreasing-stiffness chain.
+const WHIP_WEIGHT: [f64; BLADE_SEGMENTS] = [0.22, 0.42, 0.68, 0.95];
+/// Reference 4-segment contact compliance per hinge (forte resists, foible flexes).
+const CONTACT_COMPLIANCE: [f64; BLADE_SEGMENTS] = [0.18, 0.38, 0.68, 1.0];
+/// Reference 4-segment tip-button region: last `14 %` of the tip segment (`~3.1 cm`).
+const TIP_BUTTON_U: f64 = 0.86;
+/// Physical tip-button length (m) preserved for every `N` (`0.14 * 0.22 m`).
+const TIP_BUTTON_LEN: f64 = (1.0 - TIP_BUTTON_U) * SEG_LEN;
+
+/// Clamps a requested segment count to `MIN_BLADE_SEGMENTS..=MAX_BLADE_SEGMENTS`.
+#[inline]
+pub fn clamp_blade_segments(n: usize) -> usize {
+    n.clamp(MIN_BLADE_SEGMENTS, MAX_BLADE_SEGMENTS)
+}
+
+/// Continuous forte-to-foible blade profiles used for any segment count other than the
+/// 4-segment reference blade.
+///
+/// All functions take the normalized position `xi` along the blade (`0` = guard, `1` = tip) and use
+/// only IEEE-754 correctly-rounded operations (`+ - * / sqrt`) so results are bit-identical across
+/// native, WASM and Python targets (no `powf` / `exp` / `ln`).
+///
+/// ## Physical model
+///
+/// An épée blade is a triangular (V-channel) section that tapers from a `24 mm` forte toward the
+/// point. Modelling the section as geometrically similar with linear scale `h(xi)`:
+///
+/// * bending stiffness `EI ∝ h^4` (second moment of area of a similar section),
+/// * mass per length `λ ∝ h^2`.
+///
+/// The taper is `h(xi) = 1 - a * xi^(11/8)`: nearly parallel through the forte and narrowing
+/// progressively through the foible. The exponent `11/8 = 1.375` is the log-space least-squares fit
+/// to the reference 4-segment stiffness table (free fit: `1.3732`), and `a` is solved from the
+/// user-tunable `foible_stiffness_ratio` `r` so that `rho(0.75) = r` exactly:
+///
+/// ```text
+/// rho(xi) = EI(xi) / EI(0) = (1 - a * xi^(11/8))^4,   a = (1 - r^(1/4)) / 0.75^(11/8)
+/// ```
+///
+/// Reference fit (`r = 0.12`): legacy `[1, 0.666, 0.349, 0.120]` vs model `[1, 0.683, 0.341, 0.120]`.
+///
+/// The per-hinge "inertia" of this decoupled hinge chain is a *modal* inertia: in a continuous blade
+/// every section vibrates at the same first-mode frequency `ω₁`, which the hinge chain reproduces
+/// when `k_j / I_j = ω₁²` for every hinge, i.e. `I(xi) = I0 * rho_ref(xi)`. A free power-law fit of
+/// the legacy table (`I ∝ rho^p`) gives `p = 0.977 ≈ 1`, confirming the law, with
+/// `I0 = 0.02815 kg·m²` (`ω₁ ≈ 12.55 Hz` at `forte_stiffness = 175`). `rho_ref` uses the reference
+/// taper (`r = 0.12`): mass distribution is geometry, while `foible_stiffness_ratio` is a tunable.
+///
+/// The remaining auxiliary tuning tables are smooth least-squares fits of the reference values.
+pub mod profile {
+    use crate::math::clamp;
+
+    /// Normalized position of the reference foible hinge (`hinge 3 of 4`).
+    pub const XI_FOIBLE: f64 = 0.75;
+    /// Reference foible stiffness ratio used for the (geometric) mass distribution.
+    pub const REFERENCE_FOIBLE_RATIO: f64 = 0.12;
+    /// Modal inertia at the forte (`kg·m²`), fitted to the reference 4-segment table.
+    pub const MODAL_INERTIA_FORTE: f64 = 0.028_15;
+    /// Lower bound on section scale `h` (keeps extreme slider values from collapsing the tip).
+    pub const MIN_SECTION_SCALE: f64 = 0.05;
+
+    /// `x^(11/8) = x * x^(1/4) * x^(1/8)` using only `sqrt` (deterministic across targets).
+    #[inline]
+    pub fn pow_11_8(x: f64) -> f64 {
+        let x = x.max(0.0);
+        let q = x.sqrt().sqrt();
+        let e = q.sqrt();
+        x * q * e
+    }
+
+    /// `x^(19/8) = x * x^(11/8)`.
+    #[inline]
+    pub fn pow_19_8(x: f64) -> f64 {
+        x.max(0.0) * pow_11_8(x)
+    }
+
+    /// Linear section scale `h(xi) = 1 - a * xi^(11/8)` with `a` pinned by `rho(0.75) = r`.
+    #[inline]
+    pub fn section_scale(xi: f64, foible_ratio: f64) -> f64 {
+        let r = clamp(foible_ratio, 0.01, 1.0);
+        let a = (1.0 - r.sqrt().sqrt()) / pow_11_8(XI_FOIBLE);
+        (1.0 - a * pow_11_8(clamp(xi, 0.0, 1.0))).max(MIN_SECTION_SCALE)
+    }
+
+    /// Relative bending stiffness `rho(xi) = EI(xi) / EI(0) = h(xi)^4`.
+    #[inline]
+    pub fn stiffness_ratio(xi: f64, foible_ratio: f64) -> f64 {
+        let h = section_scale(xi, foible_ratio);
+        let h2 = h * h;
+        h2 * h2
+    }
+
+    /// Modal (first-mode, constant-frequency) inertia `I(xi) = I0 * rho_ref(xi)`.
+    #[inline]
+    pub fn modal_inertia(xi: f64) -> f64 {
+        MODAL_INERTIA_FORTE * stiffness_ratio(xi, REFERENCE_FOIBLE_RATIO)
+    }
+
+    /// Inertial whip lag weight (fit of `[0.22, 0.42, 0.68, 0.95]`).
+    #[inline]
+    pub fn whip_weight(xi: f64) -> f64 {
+        0.20 + 0.98 * xi
+    }
+
+    /// Contact impulse compliance per hinge (fit of `[0.18, 0.38, 0.68, 1.0]`).
+    #[inline]
+    pub fn contact_compliance(xi: f64) -> f64 {
+        0.146 + 1.104 * xi
+    }
+
+    /// Per-unit-length elastic bend capacity (rad per reference segment; fit of
+    /// `[0.14, 0.22, 0.30, 0.36]`). Multiply by `4 / N` for an `N`-segment hinge.
+    #[inline]
+    pub fn bend_capacity(xi: f64) -> f64 {
+        0.144 + 0.296 * xi
+    }
+
+    /// Transverse contact flex term at contact position `xi` (fit `0.486 + 12.37 * xi^(19/8)` of
+    /// `[0.5, 1.8, 4.5, 9.5]` at segment centers; the steep growth mirrors cantilever compliance).
+    #[inline]
+    pub fn contact_flex(xi: f64) -> f64 {
+        0.486 + 12.37 * pow_19_8(clamp(xi, 0.0, 1.0))
+    }
+
+    /// Capsule radius at segment-center position `xi` (fit of `[0.011, 0.0085, 0.0065, 0.0045]`).
+    #[inline]
+    pub fn segment_radius(xi: f64) -> f64 {
+        (0.011_93 - 0.0086 * xi).max(0.003)
+    }
+}
+
 /// Tunable elastic blade & PD wrist parameters (editable live in the Phase 2 Blade Sandbox).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BladeParams {
@@ -30,14 +191,18 @@ pub struct BladeParams {
     pub wrist_kd: f64,
     /// Maximum anatomical wrist torque cap (N*m).
     pub max_wrist_torque: f64,
-    /// Base angular spring stiffness at the forte (segment 0, N*m / rad).
+    /// Base angular spring stiffness at the forte (segment 0, N*m / rad, reference 4-segment scale).
     pub forte_stiffness: f64,
-    /// Stiffness ratio at the foible (segment 3) relative to forte (`0.05..0.50`).
+    /// Stiffness ratio at the foible (`xi = 0.75`, reference segment 3) relative to forte (`0.05..0.50`).
     pub foible_stiffness_ratio: f64,
     /// Angular damping scale for elastic blade oscillation decay.
     pub blade_damping: f64,
     /// Inertial whip coupling strength (controls flick bend amplitude).
     pub whip_coupling: f64,
+    /// Number of elastic blade segments (`1..=MAX_BLADE_SEGMENTS`, default `4`).
+    ///
+    /// Structural: changing it requires rebuilding the blades (see `MatchState::set_blade_segments`).
+    pub segments: usize,
 }
 
 impl Default for BladeParams {
@@ -50,6 +215,7 @@ impl Default for BladeParams {
             foible_stiffness_ratio: 0.12,
             blade_damping: 0.30,
             whip_coupling: 1.8,
+            segments: DEFAULT_BLADE_SEGMENTS,
         }
     }
 }
@@ -63,9 +229,15 @@ impl BladeParams {
         h.write_f64(self.foible_stiffness_ratio);
         h.write_f64(self.blade_damping);
         h.write_f64(self.whip_coupling);
+        // Only non-default segment counts enter the hash so all pre-existing 4-segment replay
+        // hashes remain valid.
+        if self.segments != DEFAULT_BLADE_SEGMENTS {
+            h.write_u32(self.segments as u32);
+        }
     }
 
-    /// Returns angular spring stiffness `k_i` for segment `i` (`0` = forte, `3` = foible).
+    /// Returns reference 4-segment angular spring stiffness `k_i` for segment `i`
+    /// (`0` = forte, `3` = foible).
     #[inline]
     pub fn segment_stiffness(&self, seg: usize) -> f64 {
         let ratio = match seg {
@@ -76,11 +248,43 @@ impl BladeParams {
         };
         self.forte_stiffness * ratio
     }
+
+    /// Returns hinge `seg` angular spring stiffness for an `n`-segment blade.
+    ///
+    /// `n = 4` returns the reference table. Otherwise `k_j = k_forte * rho(j / n) * (n / 4)`: a
+    /// lumped hinge represents `EI / Δℓ` with `Δℓ = L / n`, so hinges stiffen as they shorten and the
+    /// summed static deflection of the blade is independent of `n`.
+    #[inline]
+    pub fn hinge_stiffness(&self, seg: usize, n: usize) -> f64 {
+        if n == DEFAULT_BLADE_SEGMENTS {
+            return self.segment_stiffness(seg);
+        }
+        let xi = (seg as f64) / (n as f64);
+        let scale = (n as f64) / (DEFAULT_BLADE_SEGMENTS as f64);
+        self.forte_stiffness * profile::stiffness_ratio(xi, self.foible_stiffness_ratio) * scale
+    }
 }
 
-/// Physical state of one fencer's 4-segment elastic blade and PD wrist joint.
+/// Per-hinge integration coefficients.
+#[derive(Clone, Copy, Debug)]
+struct Hinge {
+    /// Angular spring stiffness (N*m / rad).
+    k_base: f64,
+    /// Effective distal inertia used for the inertial whip torque.
+    inertia: f64,
+    /// Dynamic inertia dividing hinge torques (`inertia * n / 4`; equals `inertia` for `n = 4`).
+    dyn_inertia: f64,
+    whip_weight: f64,
+    max_bend: f64,
+    max_omega: f64,
+    contact_compliance: f64,
+}
+
+/// Physical state of one fencer's N-segment elastic blade and PD wrist joint.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BladeState {
+    /// Active number of blade segments (`1..=MAX_BLADE_SEGMENTS`).
+    pub segments: usize,
     /// Current wrist pitch & yaw orientation (radians) driven by PD torque controller.
     pub root_pitch: f64,
     pub root_yaw: f64,
@@ -91,16 +295,16 @@ pub struct BladeState {
     pub prev_omega_pitch: f64,
     pub prev_omega_yaw: f64,
 
-    /// Per-segment elastic bend angles relative to parent segment (radians).
-    pub bend_pitch: [f64; BLADE_SEGMENTS],
-    pub bend_yaw: [f64; BLADE_SEGMENTS],
+    /// Per-segment elastic bend angles relative to parent segment (radians; `[..segments]` active).
+    pub bend_pitch: [f64; MAX_BLADE_SEGMENTS],
+    pub bend_yaw: [f64; MAX_BLADE_SEGMENTS],
     /// Per-segment elastic bend angular velocities (rad/s).
-    pub bend_vel_pitch: [f64; BLADE_SEGMENTS],
-    pub bend_vel_yaw: [f64; BLADE_SEGMENTS],
+    pub bend_vel_pitch: [f64; MAX_BLADE_SEGMENTS],
+    pub bend_vel_yaw: [f64; MAX_BLADE_SEGMENTS],
 
-    /// World-space 5 node positions (0 = guard/wrist, 4 = tip) at start and end of sub-step.
-    pub prev_nodes: [Vec3; BLADE_NODES],
-    pub nodes: [Vec3; BLADE_NODES],
+    /// World-space node positions (0 = guard/wrist, `segments` = tip) at start and end of sub-step.
+    pub prev_nodes: [Vec3; MAX_BLADE_NODES],
+    pub nodes: [Vec3; MAX_BLADE_NODES],
     /// Previous wrist world position for linear-acceleration whip coupling and arm-drive force.
     pub prev_wrist_pos: Vec3,
     pub prev_wrist_vel: Vec3,
@@ -111,24 +315,39 @@ pub struct BladeState {
     /// Telemetry for HUD & AI observations.
     pub torque_saturation: f64,
     pub tip_speed: f64,
+    /// Largest single-hinge bend magnitude (rad). Scales roughly with `4 / N`.
     pub max_bend_angle: f64,
+    /// Total guard-to-tip bend magnitude (rad), comparable across segment counts.
+    pub total_bend_angle: f64,
 }
 
 impl BladeState {
+    /// Creates a default 4-segment reference blade.
     pub fn new(facing: f64, wrist_pos: Vec3, initial_pitch: f64) -> Self {
+        Self::with_segments(facing, wrist_pos, initial_pitch, DEFAULT_BLADE_SEGMENTS)
+    }
+
+    /// Creates an `segments`-segment blade (clamped to `1..=MAX_BLADE_SEGMENTS`).
+    pub fn with_segments(
+        facing: f64,
+        wrist_pos: Vec3,
+        initial_pitch: f64,
+        segments: usize,
+    ) -> Self {
         let mut b = Self {
+            segments: clamp_blade_segments(segments),
             root_pitch: initial_pitch,
             root_yaw: 0.0,
             root_omega_pitch: 0.0,
             root_omega_yaw: 0.0,
             prev_omega_pitch: 0.0,
             prev_omega_yaw: 0.0,
-            bend_pitch: [0.0; BLADE_SEGMENTS],
-            bend_yaw: [0.0; BLADE_SEGMENTS],
-            bend_vel_pitch: [0.0; BLADE_SEGMENTS],
-            bend_vel_yaw: [0.0; BLADE_SEGMENTS],
-            prev_nodes: [wrist_pos; BLADE_NODES],
-            nodes: [wrist_pos; BLADE_NODES],
+            bend_pitch: [0.0; MAX_BLADE_SEGMENTS],
+            bend_yaw: [0.0; MAX_BLADE_SEGMENTS],
+            bend_vel_pitch: [0.0; MAX_BLADE_SEGMENTS],
+            bend_vel_yaw: [0.0; MAX_BLADE_SEGMENTS],
+            prev_nodes: [wrist_pos; MAX_BLADE_NODES],
+            nodes: [wrist_pos; MAX_BLADE_NODES],
             prev_wrist_pos: wrist_pos,
             prev_wrist_vel: Vec3::ZERO,
             arm_deflection: Vec3::ZERO,
@@ -136,13 +355,100 @@ impl BladeState {
             torque_saturation: 0.0,
             tip_speed: 0.0,
             max_bend_angle: 0.0,
+            total_bend_angle: 0.0,
         };
         b.rebuild_nodes(facing, wrist_pos);
         b.prev_nodes = b.nodes;
         b
     }
 
-    /// Advances wrist PD torque controller and 4-segment elastic chain by one `480 Hz` sub-step.
+    /// Active segment count.
+    #[inline]
+    pub fn segment_count(&self) -> usize {
+        self.segments
+    }
+
+    /// Length of each segment (`BLADE_LEN / N`).
+    #[inline]
+    pub fn seg_len(&self) -> f64 {
+        BLADE_LEN / (self.segments as f64)
+    }
+
+    /// Collision/render capsule radius of segment `i` (forte -> foible taper).
+    #[inline]
+    pub fn seg_radius(&self, i: usize) -> f64 {
+        if self.segments == DEFAULT_BLADE_SEGMENTS {
+            BLADE_SEG_RADII[i.min(BLADE_SEGMENTS - 1)]
+        } else {
+            profile::segment_radius(((i as f64) + 0.5) / (self.segments as f64))
+        }
+    }
+
+    /// Minimum normalized position along the tip segment that counts as the tip button.
+    /// Preserves the physical `~3.1 cm` button length for every segment count.
+    #[inline]
+    pub fn tip_button_u(&self) -> f64 {
+        if self.segments == DEFAULT_BLADE_SEGMENTS {
+            TIP_BUTTON_U
+        } else {
+            (1.0 - TIP_BUTTON_LEN / self.seg_len()).max(0.0)
+        }
+    }
+
+    /// World-space point at normalized blade position `frac` (`0` = guard, `1` = tip), linearly
+    /// interpolated along the node polyline. Exact node positions are returned when `frac * N` is
+    /// integral (e.g. `k / 4` on a 4-segment blade).
+    pub fn sample_point(&self, frac: f64) -> Vec3 {
+        let n = self.segments;
+        let s = clamp(frac, 0.0, 1.0) * (n as f64);
+        let i = (s as usize).min(n);
+        let t = s - (i as f64);
+        if i >= n || t <= 0.0 {
+            self.nodes[i]
+        } else {
+            self.nodes[i].lerp(self.nodes[i + 1], t)
+        }
+    }
+
+    /// Per-hinge integration coefficients. The 4-segment reference blade uses its calibrated tables
+    /// verbatim; every other `N` evaluates the analytic [`profile`] at `xi = j / N`.
+    #[inline]
+    fn hinge(&self, i: usize, params: &BladeParams) -> Hinge {
+        let n = self.segments;
+        if n == DEFAULT_BLADE_SEGMENTS {
+            let inertia = SEG_INERTIA[i];
+            return Hinge {
+                k_base: params.segment_stiffness(i),
+                inertia,
+                dyn_inertia: inertia,
+                whip_weight: WHIP_WEIGHT[i],
+                max_bend: MAX_SEG_BEND[i],
+                max_omega: MAX_OMEGA,
+                contact_compliance: CONTACT_COMPLIANCE[i],
+            };
+        }
+        let nf = n as f64;
+        let xi = (i as f64) / nf;
+        // Ratio of reference segment length to this segment length.
+        let scale = nf / (DEFAULT_BLADE_SEGMENTS as f64);
+        let inv_scale = (DEFAULT_BLADE_SEGMENTS as f64) / nf;
+        let inertia = profile::modal_inertia(xi);
+        Hinge {
+            k_base: params.hinge_stiffness(i, n),
+            inertia,
+            // Each of the N hinges carries 4/N of the reference blade's modal participation, so
+            // k/I (natural frequency) and c/sqrt(kI) (damping ratio) match the reference blade.
+            dyn_inertia: inertia * scale,
+            whip_weight: profile::whip_weight(xi),
+            // Bend capacity and hinge rate limits are per unit length: shorter hinges get 4/N of it,
+            // preserving total bend capacity (~58 deg) and peak tip angular rate.
+            max_bend: profile::bend_capacity(xi) * inv_scale,
+            max_omega: MAX_OMEGA * inv_scale,
+            contact_compliance: profile::contact_compliance(xi),
+        }
+    }
+
+    /// Advances wrist PD torque controller and N-segment elastic chain by one `480 Hz` sub-step.
     pub fn step_substep(
         &mut self,
         facing: f64,
@@ -225,21 +531,18 @@ impl BladeState {
             self.arm_deflection = self.arm_deflection.scale(0.14 / defl_len);
         }
 
-        // 2. 4-Segment Elastic Chain Integration (forte stiff -> foible whippy)
-        // Effective distal moments of inertia per joint (decreasing toward tip)
-        const SEG_INERTIA: [f64; BLADE_SEGMENTS] = [0.032, 0.017, 0.0085, 0.0038];
-        // Inertial lag weights: whip propagates down the decreasing-stiffness chain
-        const WHIP_WEIGHT: [f64; BLADE_SEGMENTS] = [0.22, 0.42, 0.68, 0.95];
-
+        // 2. N-Segment Elastic Chain Integration (forte stiff -> foible whippy)
         let root_alpha_p = (self.root_omega_pitch - self.prev_omega_pitch) / dt;
         let root_alpha_y = (self.root_omega_yaw - self.prev_omega_yaw) / dt;
         let linear_pitch_acc = clamp(wrist_acc.y, -40.0, 40.0) * 0.08;
         let linear_yaw_acc = clamp(wrist_acc.z * facing, -40.0, 40.0) * 0.08;
 
         let mut max_bend = 0.0_f64;
-        for i in 0..BLADE_SEGMENTS {
-            let k_base = params.segment_stiffness(i);
-            let inertia = SEG_INERTIA[i];
+        let mut sum_pitch = 0.0_f64;
+        let mut sum_yaw = 0.0_f64;
+        for i in 0..self.segments {
+            let hg = self.hinge(i, params);
+            let k_base = hg.k_base;
 
             // Anisotropic V-channel blade cross-section:
             // - Bending DOWN (negative pitch) offers the least resistance (authentic downward flicks)
@@ -262,8 +565,8 @@ impl BladeState {
             let zeta_yaw = (params.blade_damping * 1.55).min(1.15);
 
             // Critical damping = 2 * sqrt(k * I); scale by directional damping ratio
-            let c_pitch = 2.0 * (k_pitch * inertia).sqrt() * zeta_pitch;
-            let c_yaw = 2.0 * (k_yaw * inertia).sqrt() * zeta_yaw;
+            let c_pitch = 2.0 * (k_pitch * hg.dyn_inertia).sqrt() * zeta_pitch;
+            let c_yaw = 2.0 * (k_yaw * hg.dyn_inertia).sqrt() * zeta_yaw;
 
             // Spring restoring torque + directional damping
             let spring_p = -k_pitch * self.bend_pitch[i] - c_pitch * self.bend_vel_pitch[i];
@@ -271,35 +574,37 @@ impl BladeState {
 
             // Inertial whip reaction from wrist angular & linear acceleration (creates flicks!)
             let whip_p = -(root_alpha_p + linear_pitch_acc)
-                * inertia
-                * WHIP_WEIGHT[i]
+                * hg.inertia
+                * hg.whip_weight
                 * params.whip_coupling;
-            let whip_y =
-                -(root_alpha_y + linear_yaw_acc) * inertia * WHIP_WEIGHT[i] * params.whip_coupling;
+            let whip_y = -(root_alpha_y + linear_yaw_acc)
+                * hg.inertia
+                * hg.whip_weight
+                * params.whip_coupling;
 
-            let seg_alpha_p = (spring_p + whip_p) / inertia;
-            let seg_alpha_y = (spring_y + whip_y) / inertia;
+            let seg_alpha_p = (spring_p + whip_p) / hg.dyn_inertia;
+            let seg_alpha_y = (spring_y + whip_y) / hg.dyn_inertia;
 
             self.bend_vel_pitch[i] = clamp(
                 self.bend_vel_pitch[i] + seg_alpha_p * dt,
-                -MAX_OMEGA,
-                MAX_OMEGA,
+                -hg.max_omega,
+                hg.max_omega,
             );
             self.bend_vel_yaw[i] = clamp(
                 self.bend_vel_yaw[i] + seg_alpha_y * dt,
-                -MAX_OMEGA,
-                MAX_OMEGA,
+                -hg.max_omega,
+                hg.max_omega,
             );
 
             self.bend_pitch[i] = clamp(
                 self.bend_pitch[i] + self.bend_vel_pitch[i] * dt,
-                -MAX_SEG_BEND[i],
-                MAX_SEG_BEND[i],
+                -hg.max_bend,
+                hg.max_bend,
             );
             self.bend_yaw[i] = clamp(
                 self.bend_yaw[i] + self.bend_vel_yaw[i] * dt,
-                -MAX_SEG_BEND[i],
-                MAX_SEG_BEND[i],
+                -hg.max_bend,
+                hg.max_bend,
             );
 
             let bend_mag = (self.bend_pitch[i] * self.bend_pitch[i]
@@ -308,13 +613,16 @@ impl BladeState {
             if bend_mag > max_bend {
                 max_bend = bend_mag;
             }
+            sum_pitch += self.bend_pitch[i];
+            sum_yaw += self.bend_yaw[i];
         }
         self.max_bend_angle = max_bend;
+        self.total_bend_angle = (sum_pitch * sum_pitch + sum_yaw * sum_yaw).sqrt();
 
-        // 3. Reconstruct 5 world-space nodes from (wrist + linear arm deflection) + accumulated chain angles
+        // 3. Reconstruct world-space nodes from (wrist + linear arm deflection) + accumulated chain angles
         self.rebuild_nodes(facing, wrist_pos + self.arm_deflection);
-        self.tip_speed =
-            (self.nodes[BLADE_SEGMENTS] - self.prev_nodes[BLADE_SEGMENTS]).length() / dt;
+        let n = self.segments;
+        self.tip_speed = (self.nodes[n] - self.prev_nodes[n]).length() / dt;
     }
 
     /// Applies a pure linear arm-drive reaction impulse to the wrist/arm spring (stronger, slower than wrist).
@@ -337,51 +645,53 @@ impl BladeState {
         let root_r = lerp(r, 1.0, 0.35);
         self.root_omega_pitch *= root_r;
         self.root_omega_yaw *= root_r;
-        let seg = seg_idx.min(BLADE_SEGMENTS - 1);
+        let seg = seg_idx.min(self.segments - 1);
         for j in 0..=seg {
             self.bend_vel_pitch[j] *= r;
             self.bend_vel_yaw[j] *= r;
         }
     }
 
-    /// Reconstructs `self.nodes[0..=4]` from `wrist_pos`, `facing`, and accumulated pitch/yaw angles.
+    /// Reconstructs `self.nodes[0..=N]` from `wrist_pos`, `facing`, and accumulated pitch/yaw angles.
     pub fn rebuild_nodes(&mut self, facing: f64, wrist_pos: Vec3) {
         let fwd = Vec3::new(facing, 0.0, 0.0);
         let up = Vec3::Y;
         let right = Vec3::new(0.0, 0.0, facing);
+        let seg_len = self.seg_len();
 
         self.nodes[0] = wrist_pos;
         let mut acc_pitch = self.root_pitch;
         let mut acc_yaw = self.root_yaw;
 
-        for i in 0..BLADE_SEGMENTS {
+        for i in 0..self.segments {
             acc_pitch += self.bend_pitch[i];
             acc_yaw += self.bend_yaw[i];
             let (sp, cp) = sin_cos_det(acc_pitch);
             let (sy, cy) = sin_cos_det(acc_yaw);
             let seg_dir =
                 (fwd.scale(cp * cy) + up.scale(sp) + right.scale(cp * sy)).normalize_or(fwd);
-            self.nodes[i + 1] = self.nodes[i] + seg_dir.scale(SEG_LEN);
+            self.nodes[i + 1] = self.nodes[i] + seg_dir.scale(seg_len);
         }
     }
 
     /// Applies a world-space contact impulse `impulse` at `(seg_idx, u)` along the blade.
     ///
     /// Because torque is `tau = r x F`, contact near the **forte** (`seg_idx = 0`) has a tiny
-    /// lever arm against the wrist PD controller, while contact near the **foible** (`seg_idx = 3`)
+    /// lever arm against the wrist PD controller, while contact near the **foible** (last segment)
     /// has a long lever arm and low stiffness — producing authentic forte-beats-foible leverage!
     pub fn apply_contact_impulse(&mut self, facing: f64, seg_idx: usize, u: f64, impulse: Vec3) {
-        let seg = seg_idx.min(BLADE_SEGMENTS - 1);
+        let seg = seg_idx.min(self.segments - 1);
         let local_u = clamp(u, 0.0, 1.0);
         let up = Vec3::Y;
         let right = Vec3::new(0.0, 0.0, facing);
+        let seg_len = self.seg_len();
 
         // Project impulse onto pitch (+up) and yaw (+right) transverse directions
         let j_pitch = impulse.dot(up);
         let j_yaw = impulse.dot(right);
 
         // Lever arm from wrist pivot to exact contact point
-        let lever_wrist = ((seg as f64) + local_u) * SEG_LEN;
+        let lever_wrist = ((seg as f64) + local_u) * seg_len;
         let root_inertia = 0.055;
         let d_root_p = (lever_wrist * j_pitch) / root_inertia;
         let d_root_y = (lever_wrist * j_yaw) / root_inertia;
@@ -389,49 +699,51 @@ impl BladeState {
         self.root_omega_pitch = clamp(self.root_omega_pitch + d_root_p, -MAX_OMEGA, MAX_OMEGA);
         self.root_omega_yaw = clamp(self.root_omega_yaw + d_root_y, -MAX_OMEGA, MAX_OMEGA);
 
-        // Distribute elastic angular impulse into joints `0..=seg` proportionally to distal lever arm
-        const SEG_INERTIA: [f64; BLADE_SEGMENTS] = [0.032, 0.017, 0.0085, 0.0038];
-        for (j, &inertia) in SEG_INERTIA.iter().enumerate().take(seg + 1) {
-            let lever_joint = ((seg - j) as f64 + local_u) * SEG_LEN;
-            // Forte joints resist deformation strongly; foible joints flex easily
-            let compliance = match j {
-                0 => 0.18,
-                1 => 0.38,
-                2 => 0.68,
-                _ => 1.0,
-            };
-            let inv_i = compliance / inertia;
+        // Distribute elastic angular impulse into joints `0..=seg` proportionally to distal lever arm.
+        // Forte joints resist deformation strongly; foible joints flex easily. The hinge chain only
+        // needs inertia/compliance; `BladeParams` is not required (stiffness is not used here).
+        let dummy = BladeParams::default();
+        for j in 0..=seg {
+            let hg = self.hinge(j, &dummy);
+            let lever_joint = ((seg - j) as f64 + local_u) * seg_len;
+            let inv_i = hg.contact_compliance / hg.dyn_inertia;
             self.bend_vel_pitch[j] = clamp(
                 self.bend_vel_pitch[j] + lever_joint * j_pitch * inv_i,
-                -MAX_OMEGA,
-                MAX_OMEGA,
+                -hg.max_omega,
+                hg.max_omega,
             );
             self.bend_vel_yaw[j] = clamp(
                 self.bend_vel_yaw[j] + lever_joint * j_yaw * inv_i,
-                -MAX_OMEGA,
-                MAX_OMEGA,
+                -hg.max_omega,
+                hg.max_omega,
             );
         }
     }
 
-    /// Computes effective transverse inverse mass at `(seg_idx, u)` for realistic collision impulses.
-    /// Forte contacts have high effective mass (small inv_mass); foible contacts are light (large inv_mass).
+    /// Computes the exact kinematic transverse inverse mass `J M^{-1} J^T` at `(seg_idx, u)`
+    /// matching `apply_contact_impulse` line-for-line.
+    ///
+    /// Matching the exact impulse Jacobian guarantees that a zero-restitution collision (`e = 0`)
+    /// brings the contact point's relative normal velocity to exactly `0.0` with zero super-elastic
+    /// bouncing for any blade segment count `N = 1..=32`, while naturally preserving forte-beats-foible
+    /// leverage (small `inv_m` near forte, large `inv_m` near foible).
     #[inline]
     pub fn effective_inv_mass(&self, seg_idx: usize, u: f64) -> f64 {
-        let s = (seg_idx.min(BLADE_SEGMENTS - 1) as f64) + clamp(u, 0.0, 1.0);
-        let lever = (s * SEG_LEN).max(0.06);
-        // Rotational effective inv_mass = r^2 / I_eff (scaled for forte stiffness vs foible flex)
-        let root_term = (lever * lever) / 0.055;
-        let flex_term = match seg_idx {
-            0 => 0.5,
-            1 => 1.8,
-            2 => 4.5,
-            _ => 9.5,
-        };
-        0.8 + root_term + flex_term
+        let seg = seg_idx.min(self.segments - 1);
+        let local_u = clamp(u, 0.0, 1.0);
+        let seg_len = self.seg_len();
+        let lever_wrist = ((seg as f64) + local_u) * seg_len;
+        let mut inv_m = (lever_wrist * lever_wrist) / 0.055;
+        let dummy = BladeParams::default();
+        for j in 0..=seg {
+            let hg = self.hinge(j, &dummy);
+            let lever_joint = ((seg - j) as f64 + local_u) * seg_len;
+            inv_m += (lever_joint * lever_joint) * (hg.contact_compliance / hg.dyn_inertia);
+        }
+        inv_m.max(0.25)
     }
 
-    /// Emits bell guard + 4 elastic blade `BoneInstance` segments into `out`.
+    /// Emits bell guard + N elastic blade `BoneInstance` segments into `out`.
     pub fn write_bones(&self, team_index: u8, facing: f64, out: &mut Vec<BoneInstance>) {
         let blade_style = if team_index == 0 { 2.0_f32 } else { 12.0_f32 };
         let guard_dir = (self.nodes[1] - self.nodes[0]).normalize_or(Vec3::new(facing, 0.0, 0.0));
@@ -445,13 +757,13 @@ impl BladeState {
             style: blade_style,
         });
 
-        // 4 tapered elastic blade segments
-        for (i, &radius) in BLADE_SEG_RADII.iter().enumerate() {
+        // N tapered elastic blade segments
+        for i in 0..self.segments {
             let a = if i == 0 { guard_end } else { self.nodes[i] };
             let b = self.nodes[i + 1];
             out.push(BoneInstance {
                 start: a.to_f32_array(),
-                radius: radius as f32,
+                radius: self.seg_radius(i) as f32,
                 end: b.to_f32_array(),
                 style: blade_style,
             });
@@ -460,7 +772,7 @@ impl BladeState {
 
     #[inline]
     pub fn tip(&self) -> Vec3 {
-        self.nodes[BLADE_SEGMENTS]
+        self.nodes[self.segments]
     }
 
     pub fn hash_into(&self, h: &mut Fnv1a64) {
@@ -470,18 +782,281 @@ impl BladeState {
         h.write_f64(self.root_omega_yaw);
         h.write_f64(self.prev_omega_pitch);
         h.write_f64(self.prev_omega_yaw);
-        for i in 0..BLADE_SEGMENTS {
+        for i in 0..self.segments {
             h.write_f64(self.bend_pitch[i]);
             h.write_f64(self.bend_yaw[i]);
             h.write_f64(self.bend_vel_pitch[i]);
             h.write_f64(self.bend_vel_yaw[i]);
         }
-        for n in &self.nodes {
+        for n in &self.nodes[..=self.segments] {
             h.write_vec3(*n);
         }
         h.write_vec3(self.prev_wrist_pos);
         h.write_vec3(self.prev_wrist_vel);
         h.write_vec3(self.arm_deflection);
         h.write_vec3(self.arm_deflection_vel);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::{ArmCmd, FootworkCmd, GuardLine, InputState};
+    use crate::sim::{MatchState, Weapon, SUBSTEP_DT};
+
+    const WRIST: Vec3 = Vec3::new(0.0, 1.2, 0.0);
+
+    fn total_pitch(b: &BladeState) -> f64 {
+        b.bend_pitch[..b.segments].iter().sum()
+    }
+
+    fn total_yaw(b: &BladeState) -> f64 {
+        b.bend_yaw[..b.segments].iter().sum()
+    }
+
+    /// Peak guard-to-tip whip bend during the standard "raise then snap down" flick.
+    fn flick_peak(n: usize) -> f64 {
+        let mut m = MatchState::with_blade_segments(Weapon::Epee, 55, n);
+        let input =
+            |p: f64| InputState::new(FootworkCmd::Idle, ArmCmd::Extend, GuardLine::Sixte, p, 0.0);
+        for _ in 0..15 {
+            m.step(input(0.85), InputState::default());
+        }
+        let mut peak = 0.0_f64;
+        for _ in 0..18 {
+            m.step(input(-0.85), InputState::default());
+            peak = peak.max(total_pitch(&m.fencers[0].blade).abs());
+        }
+        peak
+    }
+
+    /// Contact impulse at physical blade position `xi`; returns (peak total yaw bend, peak tip
+    /// lateral displacement, settling frequency in Hz from zero crossings of the total bend).
+    fn contact_response(n: usize, xi: f64) -> (f64, f64, f64) {
+        let params = BladeParams::default();
+        let mut b = BladeState::with_segments(1.0, WRIST, 0.0, n);
+        let s = xi * n as f64;
+        let seg = (s as usize).min(n - 1);
+        b.apply_contact_impulse(1.0, seg, s - seg as f64, Vec3::new(0.0, 0.0, 0.35));
+        // Hold the wrist rigidly so only the elastic chain responds.
+        b.root_omega_pitch = 0.0;
+        b.root_omega_yaw = 0.0;
+        let (mut peak, mut peak_tip, mut crossings, mut prev) = (0.0_f64, 0.0_f64, 0u32, 0.0_f64);
+        let steps = 480;
+        for _ in 0..steps {
+            b.step_substep(1.0, WRIST, 0.0, 0.0, &params, SUBSTEP_DT);
+            b.root_yaw = 0.0;
+            b.root_omega_yaw = 0.0;
+            b.rebuild_nodes(1.0, WRIST + b.arm_deflection);
+            let t = total_yaw(&b);
+            peak = peak.max(t.abs());
+            peak_tip = peak_tip.max(b.tip().z.abs());
+            if prev != 0.0 && t != 0.0 && (t > 0.0) != (prev > 0.0) {
+                crossings += 1;
+            }
+            if t != 0.0 {
+                prev = t;
+            }
+        }
+        let secs = steps as f64 * SUBSTEP_DT;
+        (peak, peak_tip, crossings as f64 / (2.0 * secs))
+    }
+
+    #[test]
+    fn deterministic_pow_helpers_match_powf() {
+        for &x in &[0.0, 0.05, 0.25, 0.5, 0.75, 0.9, 1.0] {
+            assert!((profile::pow_11_8(x) - f64::powf(x, 1.375)).abs() < 1e-12);
+            assert!((profile::pow_19_8(x) - f64::powf(x, 2.375)).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    #[allow(clippy::needless_range_loop)]
+    fn analytic_profiles_fit_reference_tables() {
+        let p = BladeParams::default();
+        for j in 0..4 {
+            let xi = j as f64 / 4.0;
+            let k_ref = p.segment_stiffness(j);
+            let k_fit = p.forte_stiffness * profile::stiffness_ratio(xi, p.foible_stiffness_ratio);
+            assert!(
+                (k_fit / k_ref - 1.0).abs() < 0.03,
+                "stiffness fit hinge {j}: {k_fit:.3} vs {k_ref:.3}"
+            );
+            let i_fit = profile::modal_inertia(xi);
+            assert!(
+                (i_fit / SEG_INERTIA[j] - 1.0).abs() < 0.15,
+                "inertia fit hinge {j}: {i_fit:.5} vs {:.5}",
+                SEG_INERTIA[j]
+            );
+        }
+        // Foible ratio is pinned exactly at xi = 0.75 for any slider value.
+        for &r in &[0.05, 0.12, 0.3, 0.5] {
+            assert!((profile::stiffness_ratio(0.75, r) - r).abs() < 1e-12);
+        }
+        // Stiffness and inertia decrease monotonically toward the tip.
+        let mut prev = (f64::INFINITY, f64::INFINITY);
+        for j in 0..=20 {
+            let xi = j as f64 / 20.0;
+            let cur = (
+                profile::stiffness_ratio(xi, 0.12),
+                profile::modal_inertia(xi),
+            );
+            assert!(cur.0 < prev.0 && cur.1 < prev.1 && cur.0 > 0.0 && cur.1 > 0.0);
+            prev = cur;
+        }
+    }
+
+    #[test]
+    fn reference_blade_keeps_legacy_tables() {
+        let p = BladeParams::default();
+        let b = BladeState::new(1.0, WRIST, 0.0);
+        assert_eq!(b.segments, 4);
+        for j in 0..4 {
+            let hg = b.hinge(j, &p);
+            assert_eq!(hg.k_base, p.segment_stiffness(j));
+            assert_eq!(hg.inertia, SEG_INERTIA[j]);
+            assert_eq!(hg.dyn_inertia, SEG_INERTIA[j]);
+            assert_eq!(hg.whip_weight, WHIP_WEIGHT[j]);
+            assert_eq!(hg.max_bend, MAX_SEG_BEND[j]);
+            assert_eq!(b.seg_radius(j), BLADE_SEG_RADII[j]);
+            assert_eq!(b.sample_point(j as f64 / 4.0), b.nodes[j]);
+        }
+        assert_eq!(b.tip_button_u(), 0.86);
+        assert_eq!(b.seg_len(), SEG_LEN);
+    }
+
+    #[test]
+    fn segment_count_is_clamped_and_geometry_is_consistent() {
+        assert_eq!(
+            BladeState::with_segments(1.0, WRIST, 0.0, 0).segments,
+            MIN_BLADE_SEGMENTS
+        );
+        assert_eq!(
+            BladeState::with_segments(1.0, WRIST, 0.0, 500).segments,
+            MAX_BLADE_SEGMENTS
+        );
+        for n in [1, 2, 7, 10, 32] {
+            let b = BladeState::with_segments(1.0, WRIST, 0.0, n);
+            let len: f64 = (0..n).map(|i| (b.nodes[i + 1] - b.nodes[i]).length()).sum();
+            assert!((len - BLADE_LEN).abs() < 1e-9, "N={n} blade length {len}");
+            assert!((b.tip() - b.sample_point(1.0)).length() < 1e-12);
+            // Physical tip-button length (~3.1 cm) is preserved.
+            let button = (1.0 - b.tip_button_u()) * b.seg_len();
+            assert!(button <= TIP_BUTTON_LEN + 1e-12);
+            if b.seg_len() >= TIP_BUTTON_LEN {
+                assert!((button - TIP_BUTTON_LEN).abs() < 1e-12);
+            }
+        }
+    }
+
+    /// Global blade response must converge as segments are added: more segments resolve the
+    /// curvature better, but must not change the blade's overall stiffness, frequency or leverage.
+    #[test]
+    fn global_response_converges_with_segment_count() {
+        let reference = (
+            flick_peak(4),
+            contact_response(4, 0.85),
+            contact_response(4, 0.40),
+        );
+        println!("N | flick_peak | contact@0.85 peak | tip_z | freq_hz | contact@0.40 peak");
+        let mut flicks = Vec::new();
+        for n in [2, 3, 4, 5, 6, 8, 10, 16, 32] {
+            let f = flick_peak(n);
+            let (p, tz, hz) = contact_response(n, 0.85);
+            let (p2, _, _) = contact_response(n, 0.40);
+            println!("{n:2} | {f:.4} | {p:.4} | {tz:.4} | {hz:.2} | {p2:.4}");
+            flicks.push((n, f));
+            if n >= 4 {
+                let rel = |a: f64, b: f64| (a / b - 1.0).abs();
+                assert!(
+                    rel(f, reference.0) < 0.25,
+                    "N={n} flick {f:.4} vs {:.4}",
+                    reference.0
+                );
+                assert!(rel(p, reference.1 .0) < 0.15, "N={n} foible contact {p:.4}");
+                assert!(
+                    rel(tz, reference.1 .1) < 0.15,
+                    "N={n} tip displacement {tz:.4}"
+                );
+                assert!(rel(hz, reference.1 .2) < 0.15, "N={n} frequency {hz:.2} Hz");
+                assert!(
+                    rel(p2, reference.2 .0) < 0.30,
+                    "N={n} mid-blade contact {p2:.4}"
+                );
+            }
+        }
+        // Successive refinements change the answer less and less (convergence).
+        let f = |n: usize| flicks.iter().find(|(m, _)| *m == n).unwrap().1;
+        assert!((f(32) - f(16)).abs() < (f(8) - f(4)).abs());
+        assert!((f(16) - f(10)).abs() < (f(10) - f(4)).abs());
+    }
+
+    #[test]
+    fn ten_segment_match_is_deterministic_scores_and_replays() {
+        use crate::replay::ReplayLog;
+        use crate::sparring::{compute_sparring_input, SparringMode};
+        let run = |n: usize| {
+            let mut m = MatchState::with_blade_segments(Weapon::Epee, 9, n);
+            let mut log = ReplayLog::new(&m);
+            for _ in 0..1500 {
+                let i1 = compute_sparring_input(&m, 0, SparringMode::AggressiveLunger);
+                let i2 = compute_sparring_input(&m, 1, SparringMode::ReactiveGuard);
+                log.record_step(&mut m, i1, i2);
+            }
+            (m, log)
+        };
+        let (a, log_a) = run(10);
+        let (b, _) = run(10);
+        let (c, _) = run(4);
+        assert_eq!(a.state_hash(), b.state_hash());
+        assert_ne!(a.state_hash(), c.state_hash());
+        assert!(log_a.verify_from_scratch());
+        assert_eq!(log_a.seek(900).fencers[0].blade.segments, 10);
+        assert!(
+            a.scores[0] + a.scores[1] > 0,
+            "10-segment blades must still score touches"
+        );
+        for f in &a.fencers {
+            assert_eq!(f.blade.segments, 10);
+            for i in 0..=10 {
+                let v = f.blade.nodes[i];
+                assert!(v.x.is_finite() && v.y.is_finite() && v.z.is_finite());
+            }
+        }
+    }
+
+    #[test]
+    fn ten_segment_forte_still_beats_foible() {
+        let params = BladeParams::default();
+        let mut forte = BladeState::with_segments(1.0, WRIST, 0.0, 10);
+        let mut foible = BladeState::with_segments(-1.0, Vec3::new(1.0, 1.2, 0.0), 0.0, 10);
+        let impulse = Vec3::new(0.0, 0.0, 1.5);
+        // Same physical positions as the 4-segment test: xi = 0.0625 (forte) vs 0.9375 (foible).
+        forte.apply_contact_impulse(1.0, 0, 0.625, -impulse);
+        foible.apply_contact_impulse(-1.0, 9, 0.375, impulse);
+        for _ in 0..12 {
+            forte.step_substep(1.0, WRIST, 0.0, 0.0, &params, SUBSTEP_DT);
+            foible.step_substep(
+                -1.0,
+                Vec3::new(1.0, 1.2, 0.0),
+                0.0,
+                0.0,
+                &params,
+                SUBSTEP_DT,
+            );
+        }
+        let d = |b: &BladeState| {
+            b.root_yaw.abs()
+                + b.bend_yaw[..b.segments]
+                    .iter()
+                    .map(|v| v.abs())
+                    .sum::<f64>()
+        };
+        assert!(
+            d(&foible) > d(&forte) * 3.0,
+            "foible {:.3} vs forte {:.3}",
+            d(&foible),
+            d(&forte)
+        );
     }
 }

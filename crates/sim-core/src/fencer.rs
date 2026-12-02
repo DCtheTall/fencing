@@ -414,7 +414,7 @@ pub struct FencerState {
     pub wrist_pitch: f64,
     pub wrist_yaw: f64,
 
-    /// 4-segment elastic blade physics and PD wrist controller.
+    /// N-segment elastic blade physics and PD wrist controller.
     pub blade: BladeState,
 
     /// Mass-weighted 3D Center of Mass in world space (including reactive swing shift).
@@ -437,7 +437,13 @@ pub struct FencerState {
 }
 
 impl FencerState {
+    /// Creates a fencer in en-garde with the default 4-segment reference blade.
     pub fn new(facing: f64, start_x: f64) -> Self {
+        Self::with_blade_segments(facing, start_x, crate::blade::DEFAULT_BLADE_SEGMENTS)
+    }
+
+    /// Creates a fencer in en-garde holding an `blade_segments`-segment elastic blade.
+    pub fn with_blade_segments(facing: f64, start_x: f64, blade_segments: usize) -> Self {
         let (line_y, line_lat) = guard_line_offsets(GuardLine::Sixte);
         let mut f = Self {
             facing,
@@ -461,7 +467,7 @@ impl FencerState {
             line_lat,
             wrist_pitch: 0.0,
             wrist_yaw: 0.0,
-            blade: BladeState::new(facing, Vec3::ZERO, 0.04),
+            blade: BladeState::with_segments(facing, Vec3::ZERO, 0.04, blade_segments),
             com_world: Vec3::new(start_x, 0.95, 0.0),
             swing_com_shift: Vec3::ZERO,
             swing_instability: 0.0,
@@ -474,7 +480,7 @@ impl FencerState {
         };
         f.solve_skeleton();
         f.prev_pose = f.pose;
-        f.blade = BladeState::new(facing, f.pose.sword_wrist, 0.04);
+        f.blade = BladeState::with_segments(facing, f.pose.sword_wrist, 0.04, blade_segments);
         f.pose.blade_tip = f.blade.tip();
         f.update_balance(&BalanceParams::default(), 0.0);
         f
@@ -993,7 +999,7 @@ impl FencerState {
         // 3. Solve full 3D articulated skeleton
         self.solve_skeleton();
 
-        // 4. Step 4-segment elastic blade chain & PD wrist torque controller (scaled by parry_mult)
+        // 4. Step N-segment elastic blade chain & PD wrist torque controller (scaled by parry_mult)
         let mut effective_blade_params = *blade_params;
         effective_blade_params.wrist_kp *= self.parry_mult;
         effective_blade_params.max_wrist_torque *= self.parry_mult;
@@ -1456,7 +1462,7 @@ impl FencerState {
         push(out, p.sword_shoulder, p.sword_elbow, 0.046, sword_arm);
         push(out, p.sword_elbow, active_wrist, 0.038, sword_arm);
 
-        // Bell guard + 4-segment elastic blade chain
+        // Bell guard + N-segment elastic blade chain
         self.blade.write_bones(team_index, self.facing, out);
 
         // CoM plumb line (vertical from CoM straight to piste floor) + base-of-support floor bracket

@@ -61,6 +61,41 @@ def test_cross_target_determinism_sim_py_to_sim_cli(tmp_path: Path) -> None:
     assert py_hash in proc.stdout
 
 
+def test_ten_segment_blade_cross_target_determinism(tmp_path: Path) -> None:
+    """A 10-segment blade match from `sim-py` records its segment count and verifies in `sim-cli`."""
+    env = sim_py.ParallelFencingEnv(num_envs=2, seed=5, blade_segments=10)
+    assert env.blade_segments == 10
+    obs = env.reset()
+    assert obs.shape == (2, 2, sim_py.OBS_DIM)  # observation size is independent of segments
+
+    _scores, rbytes, py_hash = run_match(
+        AggressiveLungerBot(),
+        ParryRiposteBot(),
+        seed=778,
+        max_ticks=600,
+        record_replay=True,
+        blade_segments=10,
+    )
+    assert rbytes is not None and b'"bladeSegments":10' in rbytes
+    _s4, _r4, hash4 = run_match(AggressiveLungerBot(), ParryRiposteBot(), seed=778, max_ticks=600)
+    assert hash4 != py_hash
+
+    replay_file = tmp_path / "ten_segments.replay.json"
+    replay_file.write_bytes(rbytes)
+    cli_bin = REPO_ROOT / "target" / "release" / "sim-cli"
+    proc = subprocess.run(
+        [str(cli_bin), "verify", "--replay", str(replay_file)], capture_output=True, text=True, check=True
+    )
+    assert "blade_segments=10" in proc.stdout and py_hash in proc.stdout
+
+    try:
+        sim_py.ParallelFencingEnv(num_envs=1, blade_segments=0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("blade_segments=0 must be rejected")
+
+
 def test_gymnasium_wrapper_and_tournament(tmp_path: Path) -> None:
     gym_env = FencingGymEnv(weapon="epee", seed=12, score_limit=3, record_replays=True)
     obs, info = gym_env.reset()

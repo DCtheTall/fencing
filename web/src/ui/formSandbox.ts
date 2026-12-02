@@ -48,6 +48,9 @@ export interface HudSnapshot {
   p1TorqueSat: number;
   p1TipSpeed: number;
   p1MaxBendDeg: number;
+  /** Total guard-to-tip elastic bend (comparable across segment counts). */
+  p1TotalBendDeg: number;
+  bladeSegments: number;
   p1ComOffset: number;
   p1LungeMult: number;
   p1ParryMult: number;
@@ -153,7 +156,14 @@ export interface SandboxCallbacks {
   onFormTuningChange: (tuning: FormTuning) => void;
   onBladeTuningChange: (tuning: BladeTuning) => void;
   onBalanceTuningChange: (tuning: BalanceTuning) => void;
+  /** Structural blade change: restarts the bout with `segments` elastic segments per blade. */
+  onBladeSegmentsChange: (segments: number) => void;
 }
+
+/** Min / max / default elastic blade segments (mirrors `sim-core` limits). */
+export const MIN_BLADE_SEGMENTS = 1;
+export const MAX_BLADE_SEGMENTS = 32;
+export const DEFAULT_BLADE_SEGMENTS = 4;
 
 export class FormSandboxUI {
   private pauseBtn: HTMLButtonElement;
@@ -187,14 +197,22 @@ export class FormSandboxUI {
     balanceMult: HTMLElement;
     corpsTimer: HTMLElement;
     tipSpeed: HTMLElement;
+    segments: HTMLElement;
+    tipBend: HTMLElement;
     contact: HTMLElement;
     hash: HTMLElement;
   };
   private formTuning: FormTuning = { ...DEFAULT_FORM_TUNING };
   private bladeTuning: BladeTuning = { ...DEFAULT_BLADE_TUNING };
   private balanceTuning: BalanceTuning = { ...DEFAULT_BALANCE_TUNING };
+  private segmentsInput!: HTMLInputElement;
+  private segmentsVal!: HTMLElement;
 
-  constructor(container: HTMLElement, cb: SandboxCallbacks) {
+  constructor(
+    container: HTMLElement,
+    cb: SandboxCallbacks,
+    initialBladeSegments: number = DEFAULT_BLADE_SEGMENTS,
+  ) {
     container.innerHTML = `
       <div id="scoreboard-bar" class="scoreboard-bar">
         <div class="sb-side">
@@ -395,6 +413,8 @@ export class FormSandboxUI {
       <div><span class="k">Lunge / Parry</span><span class="v" data-stat="balanceMult">100%</span></div>
       <div><span class="k">Corps-à-Corps</span><span class="v mono" data-stat="corpsTimer">0 ms</span></div>
       <div><span class="k">Tip Speed</span><span class="v" data-stat="tipSpeed">0.0 m/s</span></div>
+      <div><span class="k">Blade Segments</span><span class="v accent" data-stat="segments">4</span></div>
+      <div><span class="k">Tip Bend</span><span class="v" data-stat="tipBend">0.0°</span></div>
       <div style="grid-column:span 2"><span class="k">Last Event</span><span class="v mono" data-stat="contact">None</span></div>
       <div style="grid-column:span 2"><span class="k">Tick / Hash</span><span class="v mono" data-stat="hash">0</span></div>
     `;
@@ -405,6 +425,8 @@ export class FormSandboxUI {
       balanceMult: statsEl.querySelector('[data-stat="balanceMult"]') as HTMLElement,
       corpsTimer: statsEl.querySelector('[data-stat="corpsTimer"]') as HTMLElement,
       tipSpeed: statsEl.querySelector('[data-stat="tipSpeed"]') as HTMLElement,
+      segments: statsEl.querySelector('[data-stat="segments"]') as HTMLElement,
+      tipBend: statsEl.querySelector('[data-stat="tipBend"]') as HTMLElement,
       contact: statsEl.querySelector('[data-stat="contact"]') as HTMLElement,
       hash: statsEl.querySelector('[data-stat="hash"]') as HTMLElement,
     };
@@ -534,6 +556,25 @@ export class FormSandboxUI {
       () => cb.onBalanceTuningChange({ ...this.balanceTuning }),
     );
 
+    // Structural blade segment count (restarts the bout; 4 = reference physics)
+    const segRow = document.createElement("label");
+    segRow.className = "slider-row";
+    segRow.innerHTML = `
+      <div class="slider-head"><span>Blade Segments</span><span class="slider-val" id="blade-seg-val"></span></div>
+      <input type="range" id="blade-seg-slider" min="${MIN_BLADE_SEGMENTS}" max="${MAX_BLADE_SEGMENTS}" step="1" />
+      <div class="hint">Restarts the bout. 4 = reference physics (epee_v0 / epee_v1 bots). Or use <code>?segments=N</code>.</div>
+    `;
+    this.bladeSlidersHost.appendChild(segRow);
+    this.segmentsInput = segRow.querySelector("#blade-seg-slider") as HTMLInputElement;
+    this.segmentsVal = segRow.querySelector("#blade-seg-val") as HTMLElement;
+    this.setBladeSegments(initialBladeSegments);
+    this.segmentsInput.addEventListener("input", () => {
+      this.segmentsVal.textContent = this.segmentsInput.value;
+    });
+    this.segmentsInput.addEventListener("change", () => {
+      cb.onBladeSegmentsChange(Number(this.segmentsInput.value));
+    });
+
     // Build Blade Physics Sliders
     this.buildSliders(
       this.bladeSlidersHost,
@@ -607,6 +648,12 @@ export class FormSandboxUI {
     }
   }
 
+  /** Syncs the Blade Segments slider without firing the change callback. */
+  public setBladeSegments(segments: number): void {
+    this.segmentsInput.value = String(segments);
+    this.segmentsVal.textContent = String(segments);
+  }
+
   public setPausedState(paused: boolean): void {
     this.pauseBtn.textContent = paused ? "Resume" : "Pause";
   }
@@ -632,7 +679,8 @@ export class FormSandboxUI {
     this.replayScrub.max = String(summary.totalTicks);
     this.replayScrub.value = "0";
     this.replayTickLabel.textContent = `0 / ${summary.totalTicks}`;
-    this.replayHashBadge.textContent = summary.hashVerified ? "HASH VERIFIED" : "HASH MISMATCH";
+    const segTag = summary.bladeSegments !== DEFAULT_BLADE_SEGMENTS ? ` • ${summary.bladeSegments} SEG` : "";
+    this.replayHashBadge.textContent = (summary.hashVerified ? "HASH VERIFIED" : "HASH MISMATCH") + segTag;
     this.replayHashBadge.style.color = summary.hashVerified ? "#4dffb8" : "#ff6e66";
     this.setReplayPlaying(true);
   }
@@ -686,6 +734,10 @@ export class FormSandboxUI {
       : "0 ms";
     this.statEls.corpsTimer.style.color = snap.inCorpsACorps ? "#ffcf5c" : "#e6eef8";
     this.statEls.tipSpeed.textContent = `${snap.p1TipSpeed.toFixed(1)} m/s`;
+    this.statEls.segments.textContent =
+      snap.bladeSegments === DEFAULT_BLADE_SEGMENTS ? "4 (ref)" : String(snap.bladeSegments);
+    this.statEls.segments.style.color = snap.bladeSegments === DEFAULT_BLADE_SEGMENTS ? "" : "#ffcf5c";
+    this.statEls.tipBend.textContent = `${snap.p1TotalBendDeg.toFixed(1)}°`;
     if (snap.lastContact) {
       const c = snap.lastContact;
       if (c.kind === "Corps-a-Corps Halt") {
