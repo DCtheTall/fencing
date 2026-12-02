@@ -394,6 +394,22 @@ impl ParallelFencingEnv {
             .ok_or_else(|| PyValueError::new_err("env_idx out of range"))?;
         Ok(slot.state.priority_fencer)
     }
+
+    fn row_owner(&self, env_idx: usize) -> PyResult<Option<u8>> {
+        let slot = self
+            .slots
+            .get(env_idx)
+            .ok_or_else(|| PyValueError::new_err("env_idx out of range"))?;
+        Ok(slot.state.foil_row.owner.as_idx().map(|i| i as u8))
+    }
+
+    fn row_reason(&self, env_idx: usize) -> PyResult<String> {
+        let slot = self
+            .slots
+            .get(env_idx)
+            .ok_or_else(|| PyValueError::new_err("env_idx out of range"))?;
+        Ok(slot.state.foil_row.reason.label().to_string())
+    }
 }
 
 #[pymodule]

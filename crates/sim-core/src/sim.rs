@@ -12,6 +12,7 @@ use crate::fencer::{
 use crate::input::InputState;
 use crate::math::{clamp, splitmix64, Fnv1a64, Vec3};
 use crate::rules::epee::{evaluate_epee_lockout, is_valid_epee_target};
+use crate::rules::foil::{evaluate_foil_lockout, is_valid_foil_target, FoilRowState};
 use crate::rules::BoutConfig;
 
 pub const TICK_RATE_HZ: u32 = 60;
@@ -157,6 +158,8 @@ pub struct MatchState {
     pub bout_clock_secs: f64,
     /// Active FIE sudden-death priority holder (`None` during regulation, `Some(0)` for P1, `Some(1)` for P2).
     pub priority_fencer: Option<u8>,
+    /// Active FIE Foil Right-of-Way state machine (unused / neutral in Épée).
+    pub foil_row: FoilRowState,
     pub params: FormParams,
     pub blade_params: BladeParams,
     pub balance_params: BalanceParams,
@@ -165,8 +168,10 @@ pub struct MatchState {
     pub corps_a_corps_timer: f64,
     /// True when body capsules overlapped during the current tick.
     pub in_corps_a_corps: bool,
-    /// Scoring lamp state for UI (`[p1_lamp, p2_lamp]`).
+    /// Valid-target scoring lamp state for UI (`[p1_lamp, p2_lamp]`, Red/Green).
     pub scoring_lights: [bool; 2],
+    /// Off-target (white) lamp state for UI in Foil (`[p1_white, p2_white]`).
+    pub off_target_lights: [bool; 2],
     /// Strongest collision/hit event emitted during the most recent `60 Hz` tick.
     pub tick_event: Option<SimEvent>,
     /// Most recent collision/hit/halt event across the match (for HUD inspection).
@@ -206,6 +211,7 @@ impl MatchState {
             scores: [0, 0],
             bout_clock_secs: bout_config.bout_duration_secs,
             priority_fencer: None,
+            foil_row: FoilRowState::default(),
             params,
             blade_params,
             balance_params,
@@ -216,6 +222,7 @@ impl MatchState {
             corps_a_corps_timer: 0.0,
             in_corps_a_corps: false,
             scoring_lights: [false, false],
+            off_target_lights: [false, false],
             tick_event: None,
             last_contact_event: None,
         }
@@ -275,6 +282,8 @@ impl MatchState {
             self.corps_a_corps_timer = 0.0;
             self.in_corps_a_corps = false;
             self.scoring_lights = [false, false];
+            self.off_target_lights = [false, false];
+            self.foil_row.reset();
             self.phase = MatchPhase::Fence;
         }
     }
@@ -293,6 +302,8 @@ impl MatchState {
         self.corps_a_corps_timer = 0.0;
         self.in_corps_a_corps = false;
         self.scoring_lights = [false, false];
+        self.off_target_lights = [false, false];
+        self.foil_row.reset();
         self.phase = MatchPhase::Fence;
     }
 
@@ -304,7 +315,38 @@ impl MatchState {
         self.corps_a_corps_timer = 0.0;
         self.in_corps_a_corps = false;
         self.scoring_lights = [false, false];
+        self.off_target_lights = [false, false];
+        self.foil_row.reset();
         self.phase = MatchPhase::Fence;
+    }
+
+    /// Weapon-aware human-readable match phase label for HUDs and rendered overlays.
+    pub fn phase_label(&self) -> &'static str {
+        match (self.phase, self.priority_fencer) {
+            (MatchPhase::Fence, Some(0)) => "PRIORITY (P1)",
+            (MatchPhase::Fence, Some(1)) => "PRIORITY (P2)",
+            (MatchPhase::Lockout { .. }, _) if self.weapon == Weapon::Foil => "LOCKOUT (300ms)",
+            (
+                MatchPhase::TouchScored {
+                    p1_scored: false,
+                    p2_scored: false,
+                    ..
+                },
+                _,
+            ) if self.weapon == Weapon::Foil => match (
+                self.off_target_lights[0],
+                self.off_target_lights[1],
+                self.scoring_lights[0],
+                self.scoring_lights[1],
+            ) {
+                (true, true, _, _) => "OFF-TARGET (BOTH)",
+                (true, false, _, _) => "OFF-TARGET (P1)",
+                (false, true, _, _) => "OFF-TARGET (P2)",
+                (false, false, true, true) => "SIMULTANEOUS — NO TOUCH",
+                _ => "HALT — NO TOUCH",
+            },
+            _ => self.phase.label(),
+        }
     }
 
     /// Returns the winning fencer index (`Some(0)` for P1, `Some(1)` for P2) once `MatchOver`.
@@ -325,7 +367,23 @@ impl MatchState {
     }
 
     fn award_touch(&mut self, p1_scored: bool, p2_scored: bool) {
-        self.scoring_lights = [p1_scored, p2_scored];
+        self.award_touch_with_lamps(
+            p1_scored,
+            p2_scored,
+            [p1_scored, p2_scored],
+            [false, false],
+        );
+    }
+
+    fn award_touch_with_lamps(
+        &mut self,
+        p1_scored: bool,
+        p2_scored: bool,
+        valid_lights: [bool; 2],
+        off_target_lights: [bool; 2],
+    ) {
+        self.scoring_lights = valid_lights;
+        self.off_target_lights = off_target_lights;
         self.corps_a_corps_timer = 0.0;
         self.in_corps_a_corps = false;
 
@@ -491,6 +549,11 @@ impl MatchState {
                 SUBSTEP_DT,
             );
 
+            // 0. Update FIE Foil Right-of-Way state machine during active fencing (frozen during lockout)
+            if self.weapon == Weapon::Foil && matches!(self.phase, MatchPhase::Fence) {
+                self.foil_row.update(SUBSTEP_DT, &self.fencers);
+            }
+
             let (left, right) = self.fencers.split_at_mut(1);
             let f0 = &mut left[0];
             let f1 = &mut right[0];
@@ -501,18 +564,30 @@ impl MatchState {
             }
 
             // 2. Swept-capsule blade-on-blade & bell-guard CCD
+            let pre_tip0 = f0.blade.tip();
+            let pre_tip1 = f1.blade.tip();
+            let mut blade_ev_this_substep: Option<SimEvent> = None;
+            let mut opp_blade_moved = [0.0f64; 2];
             if let Some(ev) = resolve_blade_collisions(
                 self.tick,
                 SUBSTEP_DT,
                 f0.facing,
                 f0.pose.sword_wrist,
+                f0.parry_mult,
                 &mut f0.blade,
                 f1.facing,
                 f1.pose.sword_wrist,
+                f1.parry_mult,
                 &mut f1.blade,
             ) {
                 f0.pose.blade_tip = f0.blade.tip();
                 f1.pose.blade_tip = f1.blade.tip();
+                // opp_blade_moved[0] = how far P1 displaced P2's blade; [1] = how far P2 displaced P1's blade
+                opp_blade_moved = [
+                    (f1.pose.blade_tip - pre_tip1).length(),
+                    (f0.pose.blade_tip - pre_tip0).length(),
+                ];
+                blade_ev_this_substep = Some(ev);
                 if best_event
                     .map(|prev| ev.intensity > prev.intensity)
                     .unwrap_or(true)
@@ -521,11 +596,30 @@ impl MatchState {
                 }
             }
 
+            // 2b. Blade-contact FIE Foil Right-of-Way transition (parry-riposte / beat-attack / PIL break)
+            if let Some(ev) = blade_ev_this_substep {
+                if self.weapon == Weapon::Foil && matches!(self.phase, MatchPhase::Fence) {
+                    self.foil_row
+                        .on_blade_contact(ev, &self.fencers, opp_blade_moved);
+                }
+            }
+
             // 3. Axial Tip Hit Switch detection (BEFORE padded jacket pushes tip back out)
+            let (left, right) = self.fencers.split_at_mut(1);
+            let f0 = &mut left[0];
+            let f1 = &mut right[0];
             let p1_tip_hit = detect_tip_hit(SUBSTEP_DT, &f0.blade, &f1.prev_pose, &f1.pose)
-                .filter(|h| is_valid_epee_target(h.zone));
+                .filter(|h| match self.weapon {
+                    Weapon::Epee => is_valid_epee_target(h.zone),
+                    Weapon::Foil => true, // Valid (Torso) & Off-Target (Mask/Arm/Leg) both enter 300ms lockout
+                    Weapon::Sabre => true,
+                });
             let p2_tip_hit = detect_tip_hit(SUBSTEP_DT, &f1.blade, &f0.prev_pose, &f0.pose)
-                .filter(|h| is_valid_epee_target(h.zone));
+                .filter(|h| match self.weapon {
+                    Weapon::Epee => is_valid_epee_target(h.zone),
+                    Weapon::Foil => true,
+                    Weapon::Sabre => true,
+                });
 
             if let Some(hit) = p1_tip_hit {
                 best_event = Some(SimEvent {
@@ -548,18 +642,48 @@ impl MatchState {
                 });
             }
 
-            // Update Épée 40 ms lockout state machine at 480 Hz precision
+            // Update lockout state machine at 480 Hz precision (40 ms Épée / 300 ms Foil)
+            let update_foil_lamps = |p1_h: Option<TargetZone>, p2_h: Option<TargetZone>| {
+                let p1_v = p1_h.map(is_valid_foil_target).unwrap_or(false);
+                let p2_v = p2_h.map(is_valid_foil_target).unwrap_or(false);
+                let p1_o = p1_h.is_some() && !p1_v;
+                let p2_o = p2_h.is_some() && !p2_v;
+                ([p1_v, p2_v], [p1_o, p2_o])
+            };
+
             match self.phase {
                 MatchPhase::Fence => {
                     if p1_tip_hit.is_some() || p2_tip_hit.is_some() {
                         let p1_z = p1_tip_hit.map(|h| h.zone);
                         let p2_z = p2_tip_hit.map(|h| h.zone);
-                        self.scoring_lights = [p1_z.is_some(), p2_z.is_some()];
-                        if let Some(outcome) =
-                            evaluate_epee_lockout(0.0, p1_z, p2_z, &self.bout_config)
-                        {
-                            self.award_touch(outcome.p1_scored, outcome.p2_scored);
-                            break;
+                        if self.weapon == Weapon::Foil {
+                            let (v_lamps, o_lamps) = update_foil_lamps(p1_z, p2_z);
+                            self.scoring_lights = v_lamps;
+                            self.off_target_lights = o_lamps;
+                            if let Some(outcome) = evaluate_foil_lockout(
+                                0.0,
+                                p1_z,
+                                p2_z,
+                                self.foil_row.owner,
+                                &self.bout_config,
+                            ) {
+                                self.award_touch_with_lamps(
+                                    outcome.p1_scored,
+                                    outcome.p2_scored,
+                                    v_lamps,
+                                    o_lamps,
+                                );
+                                break;
+                            }
+                        } else {
+                            self.scoring_lights = [p1_z.is_some(), p2_z.is_some()];
+                            self.off_target_lights = [false, false];
+                            if let Some(outcome) =
+                                evaluate_epee_lockout(0.0, p1_z, p2_z, &self.bout_config)
+                            {
+                                self.award_touch(outcome.p1_scored, outcome.p2_scored);
+                                break;
+                            }
                         }
                         self.phase = MatchPhase::Lockout {
                             timer: 0.0,
@@ -584,12 +708,34 @@ impl MatchState {
                             p2_hit = Some(h.zone);
                         }
                     }
-                    self.scoring_lights = [p1_hit.is_some(), p2_hit.is_some()];
-                    if let Some(outcome) =
-                        evaluate_epee_lockout(timer, p1_hit, p2_hit, &self.bout_config)
-                    {
-                        self.award_touch(outcome.p1_scored, outcome.p2_scored);
-                        break;
+                    if self.weapon == Weapon::Foil {
+                        let (v_lamps, o_lamps) = update_foil_lamps(p1_hit, p2_hit);
+                        self.scoring_lights = v_lamps;
+                        self.off_target_lights = o_lamps;
+                        if let Some(outcome) = evaluate_foil_lockout(
+                            timer,
+                            p1_hit,
+                            p2_hit,
+                            self.foil_row.owner,
+                            &self.bout_config,
+                        ) {
+                            self.award_touch_with_lamps(
+                                outcome.p1_scored,
+                                outcome.p2_scored,
+                                v_lamps,
+                                o_lamps,
+                            );
+                            break;
+                        }
+                    } else {
+                        self.scoring_lights = [p1_hit.is_some(), p2_hit.is_some()];
+                        self.off_target_lights = [false, false];
+                        if let Some(outcome) =
+                            evaluate_epee_lockout(timer, p1_hit, p2_hit, &self.bout_config)
+                        {
+                            self.award_touch(outcome.p1_scored, outcome.p2_scored);
+                            break;
+                        }
                     }
                     self.phase = MatchPhase::Lockout {
                         timer,
@@ -719,6 +865,7 @@ impl MatchState {
         h.write_u8(self.scores[1]);
         h.write_f64(self.bout_clock_secs);
         h.write_u8(self.priority_fencer.map(|p| p + 1).unwrap_or(0));
+        self.foil_row.hash_into(&mut h);
         self.params.hash_into(&mut h);
         self.blade_params.hash_into(&mut h);
         self.balance_params.hash_into(&mut h);
@@ -728,6 +875,8 @@ impl MatchState {
         h.write_u8(u8::from(self.in_corps_a_corps));
         h.write_u8(u8::from(self.scoring_lights[0]));
         h.write_u8(u8::from(self.scoring_lights[1]));
+        h.write_u8(u8::from(self.off_target_lights[0]));
+        h.write_u8(u8::from(self.off_target_lights[1]));
         if let Some(ev) = self.tick_event {
             h.write_u8(1);
             ev.hash_into(&mut h);

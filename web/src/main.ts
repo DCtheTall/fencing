@@ -18,10 +18,17 @@ import {
   type SandboxMode,
   type SparringOpponent,
   type TargetBladeMode,
+  type WeaponMode,
   DEFAULT_BLADE_SEGMENTS,
   MAX_BLADE_SEGMENTS,
   MIN_BLADE_SEGMENTS,
 } from "./ui/formSandbox";
+
+function resolveWeaponFlag(): WeaponMode {
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("weapon") ?? "epee").toLowerCase();
+  return raw === "foil" ? "foil" : "epee";
+}
 
 /**
  * Blade segment count flag. Priority: `?segments=N` (alias `?bladeSegments=N`) URL query param,
@@ -69,9 +76,13 @@ async function bootstrap(): Promise<void> {
   let targetLine: number = GUARD_LINE.SIXTE;
   let targetDistance = 2.1;
   let bladeSegments = resolveBladeSegmentsFlag();
+  let weaponMode: WeaponMode = resolveWeaponFlag();
 
   const setupArenaPositions = () => {
-    // Loading a replay adopts its recorded segment count; restore the user's choice afterwards.
+    // Loading a replay adopts its recorded segment count & weapon; restore the user's choice afterwards.
+    if (match.weapon() !== weaponMode) {
+      match.set_weapon(weaponMode);
+    }
     if (match.blade_segments() !== bladeSegments) {
       match.set_blade_segments(bladeSegments);
     }
@@ -240,7 +251,7 @@ async function bootstrap(): Promise<void> {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `epee_bout_${match.state_hash_hex().slice(0, 8)}.replay.json`;
+    a.download = `${weaponMode}_bout_${match.state_hash_hex().slice(0, 8)}.replay.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -295,6 +306,18 @@ async function bootstrap(): Promise<void> {
       stepOnce();
     },
     onReset: () => {
+      input.centerWrist();
+      setupArenaPositions();
+    },
+    onWeaponChange: (weapon) => {
+      weaponMode = weapon;
+      const url = new URL(window.location.href);
+      if (weapon === "epee") {
+        url.searchParams.delete("weapon");
+      } else {
+        url.searchParams.set("weapon", weapon);
+      }
+      window.history.replaceState(null, "", url);
       input.centerWrist();
       setupArenaPositions();
     },
@@ -386,7 +409,7 @@ async function bootstrap(): Promise<void> {
         setupArenaPositions();
       }
     },
-  }, bladeSegments);
+  }, bladeSegments, weaponMode);
 
   input.onLineChange = (line) => ui.setActiveLine(line);
   input.onPointerLockChange = (locked) => ui.setPointerLocked(locked);

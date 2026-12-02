@@ -272,6 +272,11 @@ input[type="range"] {
   box-shadow: 0 0 14px #ff5d52;
 }
 
+.sb-lamp.lit-off {
+  background: #f5f9ff;
+  box-shadow: 0 0 14px #ffffff;
+}
+
 .sb-score {
   font-size: 22px;
   font-weight: 750;

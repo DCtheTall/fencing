@@ -56,8 +56,16 @@ A deterministic, fixed-timestep (`60 Hz` outer ticks, `8` physics sub-steps = `4
   - Exact kinematic Jacobian `effective_inv_mass`, single primary contact per substep, and `dt`-integrated arm bind forces for smooth blade-on-blade sliding without chatter.
   - Real FIE rear piste-boundary touch penalty (`±7.0 m`): stepping off the back of the piste immediately awards the opponent a touch instead of hitting an invisible wall.
 
+- [x] **Phase 6.5 — `epee_v1` 4-Fencer FIE Épée Cup (`python/bots/epee_v1/`, 10-Segment v1 Physics)**
+  - First tournament on 10-segment v1 physics (`SeleneBot` champion `15–13` over `#4 OrionBot`), zero self-OOB losses across all 9 bouts.
+- [x] **Phase 7.0 — FIE Foil Ruleset, Forte×Balance Bind Control & `foil_v0` Cup (`rules/foil.rs`, `python/bots/foil_v0/`)**
+  - Torso-only valid target (lamé), white off-target lamps (`Mask`/`Arm`/`Leg`), `300 ms` Foil lockout, and `480 Hz` FIE Right-of-Way state machine (Attack initiation, `80 ms` simultaneous window, Point-in-Line, Beat-Attack, Parry-Riposte, Attack-No, and forte/displacement ambiguous-contact tie-breaker).
+  - Forte × balance (`parry_mult`) bind control (`BladeState::bind_loss`) so dominant binds smoothly overpower the opponent's wrist control across all weapons.
+  - Multi-weapon parry-diversion & riposte physics tests (`Épée` + `Foil`, `4` & `10` segments), WebGPU Foil toggle (`?weapon=foil`) + live RoW HUD + white lamps, MP4 RoW overlay, and `obs[43]` ego-centric RoW.
+  - Inaugural 6-fencer `foil_v0` FIE Foil Cup (`LyraBot` champion `15–0` over `AltairBot` on a `50–2` streak after a `0–5` opener).
+
 ### Upcoming
-- [ ] **Phase 7 — Foil & Sabre Rulesets (Right-of-Way, Off-Target, Edge Cuts)**
+- [ ] **Phase 7.1 — Sabre Ruleset (Right-of-Way, Above-Waist Target, Edge Cuts)**
 - [ ] **Phase 8 — WebGPU Visual Upgrade (3D Character Models, Piste Scene Props & Broadcast HUD)**
 
 ---
@@ -294,3 +302,40 @@ Each competitive bot tournament round is logged below with format, standings, no
   - Every `epee_v1` bot learned strict `±7.0 m` rear-boundary discipline (zero self-OOB losses across all 9 bouts) and zero-`Planting` footwork on 10-segment blades.
   - Per-round tape scouting produced the sharpest adaptation loop yet: `OrionBot` evolved from `0–5` in Pool R1 to upset undefeated `#1 HeliosBot` `3–2` in `DE_SF1` via zero-whip 10-segment pre-alignment and a `2.54 m` extended clock-stall; `SeleneBot` then scouted that exact clock-stall in Break 4, adding a safe `FW_ADVANCE + ARM_NEUTRAL` stall-breaker and `Octave (3)` thigh disengage to win the Final `15–13`.
   - All 9 tournament bouts were archived as `HASH VERIFIED` `.replay.json` + `1280×720` 60 FPS `.mp4` videos under `replays/epee_v1/`.
+
+---
+
+### Round 4 — `foil_v0` 6-Fencer FIE Foil Cup (2026-12-02, 10-Segment FIE Foil)
+> [!NOTE]
+> **Inaugural FIE Foil tournament:** `foil_v0` (`python/bots/foil_v0/`) is the first tournament run under **Phase 7 FIE Foil rules** (`weapon = "foil"`, `blade_segments = 10`, torso-only valid target, white off-target halts, `300 ms` lockout, `480 Hz` Right-of-Way state machine, and `forte × balance` bind control). See [python/bots/foil_v0/README.md](python/bots/foil_v0/README.md).
+
+- **Format:** 6 isolated pure-Python heuristic coach sub-agents (`CyrusBot`, `LyraBot`, `VegaBot`, `AltairBot`, `CassioBot`, `DracoBot`; zero RL/ML; pre-season budget: 3 Foil tactical seeds, ≤10 web searches on Foil vs. Épée tactics, ≤200 sim bouts, full access to prior Épée code & postmortems; per-round `.replay.json` adjustment breaks after every round: ≤2 searches, ≤25 bouts, opponent `foil_v0/*.py` strictly off-limits). 5-round Berger Pool (15 bouts, 5T) → Top 4 FIE Seeding (`V/M > Indicator > TS`) → 15-touch DE Semifinals & Final.
+- **Final 6-Fencer FIE Foil Pool Seeding (Top 4 to DE):**
+
+| Seed | Bot | V/M | Indicator | TS | TR | Result |
+| :---: | :--- | :---: | :---: | :---: | :---: | :--- |
+| #1 | **`LyraBot`** | 4/5 (0.80) | +13 | 20 | 7 | **CHAMPION** |
+| #2 | `CassioBot` | 4/5 (0.80) | +11 | 22 | 11 | DE Semifinalist |
+| #3 | `AltairBot` | 3/5 (0.60) | -2 | 17 | 19 | **Runner-Up** |
+| #4 | `DracoBot` | 2/5 (0.40) | -2 | 17 | 19 | DE Semifinalist |
+| #5 | `VegaBot` | 1/5 (0.20) | -9 | 13 | 22 | Pool Stage |
+| #6 | `CyrusBot` | 1/5 (0.20) | -11 | 12 | 23 | Pool Stage |
+
+- **Direct Elimination (15 Touches + FIE Priority):**
+  - *Pre-Semifinal Adjustment Break 5*
+  - **Semifinal 1 (`DE_SF1`):** **#1 `LyraBot`** 15–0 #4 `DracoBot` (`3789 ticks, halts=9`)
+  - **Semifinal 2 (`DE_SF2`):** #2 `CassioBot` 7–15 **#3 `AltairBot`** (`2853 ticks, halts=0`) — `AltairBot` backed up its R5 `5–2` upset!
+  - *Pre-Final Adjustment Break 6 (`LyraBot` & `AltairBot`)*
+  - **Championship Final (`DE_FINAL`):** **#1 `LyraBot`** 15–0 #3 `AltairBot` (`2834 ticks, halts=0, HASH VERIFIED`)
+- **Champion:** **`LyraBot`** (Coach Lyra) | **Runner-Up:** `AltairBot` | **Semifinalists:** `CassioBot`, `DracoBot`
+- **Coach Postmortems (with `foil_v1` & Sabre AI Lessons):**
+  - [Coach Lyra (`LyraBot` — Champion)](python/bots/foil_v0/postmortems/lyra_postmortem.md)
+  - [Coach Altair (`AltairBot` — Runner-Up)](python/bots/foil_v0/postmortems/altair_postmortem.md)
+  - [Coach Cassio (`CassioBot` — #2 Seed / Semifinalist)](python/bots/foil_v0/postmortems/cassio_postmortem.md)
+  - [Coach Draco (`DracoBot` — Semifinalist)](python/bots/foil_v0/postmortems/draco_postmortem.md)
+  - [Coach Vega (`VegaBot` — 5th)](python/bots/foil_v0/postmortems/vega_postmortem.md)
+  - [Coach Cyrus (`CyrusBot` — 6th)](python/bots/foil_v0/postmortems/cyrus_postmortem.md)
+- **Key Takeaways:**
+  - Every `foil_v0` bot crushed prior `epee_v1` bots `10–0` / `15–0` in Foil mode, confirming that Foil demands a completely distinct tactical stack (torso-only lamé targeting ~35–40 cm closer than Épée forearm sniping, active Right-of-Way preservation, exact 3D blade-tracking parries, and `forte × balance` `bind_loss` exploitation).
+  - `LyraBot` authored the most dominant mid-tournament turnaround yet: dropping Round 1 `0–5` to `CassioBot` before upgrading its grace-window `Attack-No` reprises and exact 3D closed-loop `obs[36:39]` parries + `BeatAttack` to rattle off **6 straight wins (`50–2`), including back-to-back `15–0` DE shutouts**.
+  - All 18 tournament bouts were archived as `HASH VERIFIED` `.replay.json` + `1280×720` 60 FPS `.mp4` videos under `replays/foil_v0/` with zero self-OOB losses.

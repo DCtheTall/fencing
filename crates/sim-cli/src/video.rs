@@ -474,14 +474,18 @@ fn render_hud(
     canvas.fill_rect(sb_x, sb_y, sb_w, sb_h, [10, 16, 26], 0.84);
     canvas.stroke_rect(sb_x, sb_y, sb_w, sb_h, [68, 96, 132], 0.90);
 
-    // P1 & P2 scoring lamps
+    // P1 & P2 scoring lamps (Green/Red for valid target, White for Foil off-target)
     let p1_lamp_col = if state.scoring_lights[0] {
         [68, 255, 168]
+    } else if state.off_target_lights[0] {
+        [242, 246, 255]
     } else {
         [28, 42, 56]
     };
     let p2_lamp_col = if state.scoring_lights[1] {
         [255, 86, 86]
+    } else if state.off_target_lights[1] {
+        [242, 246, 255]
     } else {
         [48, 28, 34]
     };
@@ -529,13 +533,25 @@ fn render_hud(
     };
     canvas.draw_text_centered(FRAME_W as i32 / 2, sb_y + 14, &clock_str, 4, clock_col, 1.0);
 
-    // Phase / Priority banner
-    let phase_str = match (state.phase, state.priority_fencer) {
-        (MatchPhase::Fence, Some(0)) => "PRIORITY: P1".to_string(),
-        (MatchPhase::Fence, Some(1)) => "PRIORITY: P2".to_string(),
-        _ => state.phase.label().to_ascii_uppercase(),
+    // Phase / Priority / Foil RoW banner
+    let phase_str = if state.weapon == Weapon::Foil && matches!(state.phase, MatchPhase::Fence) {
+        if let Some(p) = state.priority_fencer {
+            format!("PRIORITY: P{}", p + 1)
+        } else if let Some(idx) = state.foil_row.owner.as_idx() {
+            format!(
+                "ROW: P{} ({})",
+                idx + 1,
+                state.foil_row.reason.label().to_ascii_uppercase()
+            )
+        } else {
+            "ROW: NEUTRAL".to_string()
+        }
+    } else {
+        state.phase_label().to_ascii_uppercase()
     };
-    let phase_col = if state.priority_fencer.is_some() || !matches!(state.phase, MatchPhase::Fence)
+    let phase_col = if state.priority_fencer.is_some()
+        || !matches!(state.phase, MatchPhase::Fence)
+        || (state.weapon == Weapon::Foil && state.foil_row.owner.as_idx().is_some())
     {
         [255, 207, 92]
     } else {
@@ -551,8 +567,14 @@ fn render_hud(
     );
 
     // Bottom status bar
+    let weapon_tag = match state.weapon {
+        Weapon::Epee => "EPEE",
+        Weapon::Foil => "FOIL",
+        Weapon::Sabre => "SABRE",
+    };
     let footer = format!(
-        "EPEE {}T  |  TICK {:04}/{:04}  |  {}",
+        "{} {}T  |  TICK {:04}/{:04}  |  {}",
+        weapon_tag,
         state.bout_config.score_limit,
         tick,
         total_ticks,

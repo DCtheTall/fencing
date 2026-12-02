@@ -76,7 +76,11 @@ pub fn write_ego_observation(state: &MatchState, idx: usize, out: &mut [f32]) {
 
     // [42..48]: ruleset & bout state
     push(state.weapon as u8 as f64);
-    push(0.0); // Right-of-Way owner (-1, 0, +1; populated in Phase 7 Foil/Sabre)
+    let row_val = match state.weapon {
+        crate::sim::Weapon::Foil => state.foil_row.owner.ego_sign(idx),
+        _ => 0.0,
+    };
+    push(row_val); // Right-of-Way owner (-1.0 opponent, 0.0 neutral, +1.0 self)
     push(state.corps_a_corps_timer / state.balance_params.corps_a_corps_grace_secs.max(0.05));
     let clock_norm = if state.bout_config.bout_duration_secs > 0.0 {
         state.bout_clock_secs / state.bout_config.bout_duration_secs

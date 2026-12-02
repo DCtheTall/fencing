@@ -115,3 +115,42 @@ def test_selfplay_ppo_smoke() -> None:
     metrics = train(num_envs=8, rollout_steps=32, updates=2, seed=99)
     assert metrics["total_steps"] == 512.0
     assert np.isfinite(metrics["vloss"])
+
+
+def test_foil_row_observations_and_cross_target_determinism(tmp_path: Path) -> None:
+    env = sim_py.ParallelFencingEnv(
+        num_envs=1,
+        weapon="foil",
+        score_limit=5,
+        bout_duration_secs=180.0,
+        seed=909,
+        record_replays=True,
+        blade_segments=10,
+    )
+    obs = env.reset()
+    assert obs[0, 0, 42] == 1.0  # Weapon::Foil
+    assert obs[0, 0, 43] == 0.0  # Neutral RoW at en-garde
+
+    # P1 attacks forward with extended arm while P2 stays idle -> P1 must own RoW (+1.0 / -1.0)
+    actions = np.zeros((1, 2, 5), dtype=np.float32)
+    actions[0, 0] = [1.0, 1.0, 1.0, 0.0, 0.0]  # Advance, Extend, Sixte
+    saw_p1_row = False
+    for _ in range(30):
+        obs, _rew, dones, _info = env.step(actions)
+        if obs[0, 0, 43] == 1.0 and obs[0, 1, 43] == -1.0 and env.row_owner(0) == 0:
+            saw_p1_row = True
+        if bool(dones[0]):
+            break
+    assert saw_p1_row, "Foil RoW must populate obs[43] (+1.0 owner / -1.0 opponent) and row_owner(0)"
+
+    py_hash = env.state_hash(0)
+    replay_file = tmp_path / "foil_ten_seg.replay.json"
+    replay_file.write_bytes(bytes(env.export_replay(0)))
+    cli_bin = REPO_ROOT / "target" / "release" / "sim-cli"
+    proc = subprocess.run(
+        [str(cli_bin), "verify", "--replay", str(replay_file)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert py_hash in proc.stdout and "blade_segments=10" in proc.stdout

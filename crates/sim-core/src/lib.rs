@@ -26,6 +26,10 @@ pub use input::{ArmCmd, FootworkCmd, GuardLine, InputState};
 pub use math::{Fnv1a64, Quat, Vec3};
 pub use obs::{write_ego_observation, OBS_BLADE_SAMPLES, OBS_DIM};
 pub use replay::{ReplayFrame, ReplayLog, SNAPSHOT_INTERVAL};
+pub use rules::foil::{
+    evaluate_foil_lockout, is_valid_foil_target, FoilLockoutOutcome, FoilRowState, RowOwner,
+    RowReason,
+};
 pub use rules::BoutConfig;
 pub use sim::{
     MatchPhase, MatchState, Weapon, CORPS_A_CORPS_PAUSE_TICKS, PHYSICS_SUBSTEPS, SUBSTEP_DT,
@@ -1233,5 +1237,482 @@ mod tests {
         }
         assert!(matches!(m.phase, MatchPhase::Fence));
         assert!(m.fencers[0].root_x.abs() < 2.5);
+    }
+
+    #[test]
+    fn foil_valid_torso_vs_off_target_and_300ms_lockout() {
+        let cfg = BoutConfig::default();
+        assert!((cfg.foil_lockout_secs - 0.300).abs() < 1e-9);
+        assert!(is_valid_foil_target(TargetZone::Torso));
+        assert!(!is_valid_foil_target(TargetZone::Arm));
+        assert!(!is_valid_foil_target(TargetZone::Leg));
+        assert!(!is_valid_foil_target(TargetZone::Mask));
+
+        // 1. Single valid torso hit waits for 300ms lockout then awards point
+        assert_eq!(
+            evaluate_foil_lockout(0.150, Some(TargetZone::Torso), None, RowOwner::P1, &cfg),
+            None
+        );
+        let single_valid =
+            evaluate_foil_lockout(0.301, Some(TargetZone::Torso), None, RowOwner::P1, &cfg)
+                .unwrap();
+        assert!(single_valid.p1_scored && !single_valid.p2_scored);
+        assert!(!single_valid.p1_off_target && !single_valid.p2_off_target);
+
+        // 2. Single off-target (arm/mask/leg) lights white lamp and awards NO point
+        let single_off =
+            evaluate_foil_lockout(0.301, Some(TargetZone::Arm), None, RowOwner::P1, &cfg).unwrap();
+        assert!(!single_off.p1_scored && !single_off.p2_scored);
+        assert!(single_off.p1_off_target && !single_off.p2_off_target);
+
+        // 3. Both hit valid within 300ms -> RoW holder scores
+        let both_valid_p1 = evaluate_foil_lockout(
+            0.120,
+            Some(TargetZone::Torso),
+            Some(TargetZone::Torso),
+            RowOwner::P1,
+            &cfg,
+        )
+        .unwrap();
+        assert!(both_valid_p1.p1_scored && !both_valid_p1.p2_scored);
+
+        // 4. FIE t.89: RoW holder hits OFF-TARGET while defender hits VALID -> NO touch awarded
+        let row_off_def_valid = evaluate_foil_lockout(
+            0.120,
+            Some(TargetZone::Arm),
+            Some(TargetZone::Torso),
+            RowOwner::P1,
+            &cfg,
+        )
+        .unwrap();
+        assert!(!row_off_def_valid.p1_scored && !row_off_def_valid.p2_scored);
+        assert!(row_off_def_valid.p1_off_target && !row_off_def_valid.p2_off_target);
+
+        // 5. Simultaneous valid-valid with RowOwner::None -> NO touch awarded
+        let simul = evaluate_foil_lockout(
+            0.050,
+            Some(TargetZone::Torso),
+            Some(TargetZone::Torso),
+            RowOwner::None,
+            &cfg,
+        )
+        .unwrap();
+        assert!(!simul.p1_scored && !simul.p2_scored && simul.simultaneous_no_touch);
+    }
+
+    #[test]
+    fn foil_attack_initiation_simultaneous_and_attack_no() {
+        // 1. P1 initiates an extending advance + lunge while P2 stays neutral -> P1 owns Attack RoW
+        let mut m = MatchState::with_blade_segments(Weapon::Foil, 701, 10);
+        let p1_atk = InputState::new(
+            FootworkCmd::Advance,
+            ArmCmd::Extend,
+            GuardLine::Sixte,
+            0.0,
+            0.0,
+        );
+        for _ in 0..18 {
+            m.step(p1_atk, InputState::default());
+        }
+        assert_eq!(m.foil_row.owner, RowOwner::P1);
+        assert_eq!(m.foil_row.reason, RowReason::Attack);
+
+        // Ego-centric observation slot [43] reports +1.0 for P1 and -1.0 for P2
+        let mut obs0 = [0.0f32; OBS_DIM];
+        let mut obs1 = [0.0f32; OBS_DIM];
+        write_ego_observation(&m, 0, &mut obs0);
+        write_ego_observation(&m, 1, &mut obs1);
+        assert_eq!(obs0[42], 1.0); // Weapon::Foil
+        assert_eq!(obs0[43], 1.0);
+        assert_eq!(obs1[43], -1.0);
+
+        // 2. P1 retreats -> Attack-No drops RoW, P2 advancing with extended arm takes over!
+        let p1_ret = InputState::new(
+            FootworkCmd::Retreat,
+            ArmCmd::Neutral,
+            GuardLine::Sixte,
+            0.0,
+            0.0,
+        );
+        let p2_atk = InputState::new(
+            FootworkCmd::Advance,
+            ArmCmd::Extend,
+            GuardLine::Sixte,
+            0.0,
+            0.0,
+        );
+        for _ in 0..25 {
+            m.step(p1_ret, p2_atk);
+        }
+        assert_eq!(
+            m.foil_row.owner,
+            RowOwner::P2,
+            "once P1 retreats (Attack-No), P2's forward extending attack must take RoW"
+        );
+        assert_eq!(m.foil_row.reason, RowReason::Attack);
+
+        // 3. Simultaneous initiation within 80ms -> RowOwner::None
+        let mut ms = MatchState::with_blade_segments(Weapon::Foil, 702, 10);
+        for _ in 0..15 {
+            ms.step(p1_atk, p2_atk);
+        }
+        assert_eq!(
+            ms.foil_row.owner,
+            RowOwner::None,
+            "simultaneous attacks initiated together must leave RoW neutral"
+        );
+        write_ego_observation(&ms, 0, &mut obs0);
+        assert_eq!(obs0[43], 0.0);
+    }
+
+    #[test]
+    fn foil_point_in_line_and_beat_attack() {
+        let mut m = MatchState::with_blade_segments(Weapon::Foil, 703, 10);
+        let p1_pil = InputState::new(
+            FootworkCmd::Idle,
+            ArmCmd::Extend,
+            GuardLine::Sixte,
+            0.0,
+            0.0,
+        );
+        // Hold Point-in-Line for > 0.25s (30 ticks = 0.50s)
+        for _ in 0..30 {
+            m.step(p1_pil, InputState::default());
+        }
+        assert_eq!(m.foil_row.owner, RowOwner::P1);
+        assert_eq!(m.foil_row.reason, RowReason::PointInLine);
+
+        // P2 launches an attack WITHOUT beating P1's blade -> P1 keeps Point-in-Line priority!
+        let p2_atk = InputState::new(
+            FootworkCmd::Advance,
+            ArmCmd::Extend,
+            GuardLine::Sixte,
+            0.0,
+            0.0,
+        );
+        for _ in 0..12 {
+            m.step(p1_pil, p2_atk);
+        }
+        assert_eq!(m.foil_row.owner, RowOwner::P1);
+        assert_eq!(m.foil_row.reason, RowReason::PointInLine);
+
+        // P2 executes a blade beat on P1's Point-in-Line -> Point-in-Line broken, P2 gains BeatAttack!
+        let beat_ev = SimEvent {
+            tick: m.tick,
+            kind: EventKind::BladeBeat,
+            pos: Vec3::ZERO,
+            intensity: 2.0,
+            p1_u: 0.70,
+            p2_u: 0.35,
+        };
+        m.foil_row.on_blade_contact(beat_ev, &m.fencers, [0.01, 0.08]);
+        assert_eq!(m.foil_row.owner, RowOwner::P2);
+        assert_eq!(m.foil_row.reason, RowReason::BeatAttack);
+    }
+
+    #[test]
+    fn foil_ambiguous_blade_contact_forte_and_displacement_tiebreaker() {
+        let m = MatchState::with_blade_segments(Weapon::Foil, 704, 10);
+
+        // 1. Ambiguous neutral contact: P1 closer to forte (u=0.40 vs 0.55) -> P1 wins RoW
+        let mut row1 = FoilRowState::default();
+        let ev_forte = SimEvent {
+            tick: 10,
+            kind: EventKind::BladeContact,
+            pos: Vec3::ZERO,
+            intensity: 1.5,
+            p1_u: 0.40,
+            p2_u: 0.55,
+        };
+        row1.on_blade_contact(ev_forte, &m.fencers, [0.02, 0.02]);
+        assert_eq!(row1.owner, RowOwner::P1);
+        assert_eq!(row1.reason, RowReason::BeatAttack);
+
+        // 2. Equal u (0.50 vs 0.50): P2 displaced P1's blade more (0.06m vs 0.01m) -> P2 wins RoW!
+        let mut row2 = FoilRowState::default();
+        let ev_equal = SimEvent {
+            tick: 10,
+            kind: EventKind::BladeContact,
+            pos: Vec3::ZERO,
+            intensity: 1.5,
+            p1_u: 0.50,
+            p2_u: 0.50,
+        };
+        row2.on_blade_contact(ev_equal, &m.fencers, [0.01, 0.06]);
+        assert_eq!(row2.owner, RowOwner::P2);
+        assert_eq!(row2.reason, RowReason::BeatAttack);
+
+        // 3. Active P1 attacker with equal u (0.50 vs 0.50), but P2 displaced P1's blade more -> P2 ParryRiposte!
+        let mut row3 = FoilRowState {
+            owner: RowOwner::P1,
+            reason: RowReason::Attack,
+            ..FoilRowState::default()
+        };
+        row3.on_blade_contact(ev_equal, &m.fencers, [0.01, 0.06]);
+        assert_eq!(row3.owner, RowOwner::P2);
+        assert_eq!(row3.reason, RowReason::ParryRiposte);
+    }
+
+    #[test]
+    fn parry_diverts_attack_without_bouncing_through_and_enables_riposte_all_weapons() {
+        // Test across BOTH Épée and Foil, and BOTH 4-segment reference and 10-segment v1 blades!
+        for weapon in [Weapon::Epee, Weapon::Foil] {
+            for segs in [4usize, 10usize] {
+                // --- Control run: P1 lunges straight at P2's upper torso (chest level) ---
+                let mut ctrl = MatchState::with_blade_segments(weapon, 705, segs);
+                ctrl.place_fencer(0, -1.20);
+                ctrl.place_fencer(1, 1.20);
+
+                let mut ctrl_tip_z = Vec::with_capacity(40);
+                for t in 0..85usize {
+                    let p1_in = if t < 4 {
+                        InputState::new(
+                            FootworkCmd::Idle,
+                            ArmCmd::Extend,
+                            GuardLine::Quarte,
+                            -0.06,
+                            0.06,
+                        )
+                    } else if t < 24 {
+                        InputState::new(
+                            FootworkCmd::Lunge,
+                            ArmCmd::Extend,
+                            GuardLine::Quarte,
+                            -0.06,
+                            0.06,
+                        )
+                    } else {
+                        InputState::new(
+                            FootworkCmd::Recover,
+                            ArmCmd::Neutral,
+                            GuardLine::Quarte,
+                            -0.06,
+                            0.06,
+                        )
+                    };
+                    // P2 holds blade out of the way in Octave (low outside) and does NOT parry
+                    let p2_idle = InputState::new(
+                        FootworkCmd::Idle,
+                        ArmCmd::Neutral,
+                        GuardLine::Octave,
+                        -0.35,
+                        0.30,
+                    );
+                    ctrl.step(p1_in, p2_idle);
+                    if t < 40 {
+                        ctrl_tip_z.push(ctrl.fencers[0].blade.tip().z);
+                    }
+                }
+                assert_eq!(
+                    ctrl.scores, [1, 0],
+                    "{weapon:?} N={segs}: control unparried lunge must cleanly score a valid Torso touch for P1 (off_target={:?}, phase={:?})",
+                    ctrl.off_target_lights, ctrl.phase
+                );
+
+                // --- Parry-Riposte run: identical P1 lunge, P2 closes Quarte parry then ripostes ---
+                let mut parry = MatchState::with_blade_segments(weapon, 705, segs);
+                parry.place_fencer(0, -1.20);
+                parry.place_fencer(1, 1.20);
+
+                let mut p2_gained_parry_row = false;
+                let mut max_diversion_z = 0.0f64;
+                let mut parry_contact_ticks = 0u32;
+                for t in 0..115 {
+                    let p1_in = if t < 4 {
+                        InputState::new(
+                            FootworkCmd::Idle,
+                            ArmCmd::Extend,
+                            GuardLine::Quarte,
+                            -0.06,
+                            0.06,
+                        )
+                    } else if t < 24 {
+                        InputState::new(
+                            FootworkCmd::Lunge,
+                            ArmCmd::Extend,
+                            GuardLine::Quarte,
+                            -0.06,
+                            0.06,
+                        )
+                    } else {
+                        InputState::new(
+                            FootworkCmd::Recover,
+                            ArmCmd::Neutral,
+                            GuardLine::Quarte,
+                            -0.06,
+                            0.06,
+                        )
+                    };
+
+                    // P2 meets P1's chest-level attack by closing a real Quarte parry (carrying P1's
+                    // blade smoothly off-line and keeping the line closed), then delivers a direct
+                    // riposte aimed cleanly at P1's torso!
+                    let p2_in = if t < 20 {
+                        InputState::new(
+                            FootworkCmd::Idle,
+                            ArmCmd::Neutral,
+                            GuardLine::Quarte,
+                            -0.14,
+                            -0.30,
+                        )
+                    } else {
+                        let g = parry.fencers[1].blade.nodes[0];
+                        let tgt = parry.fencers[0]
+                            .pose
+                            .pelvis
+                            .lerp(parry.fencers[0].pose.chest, 0.35);
+                        let dx = (g.x - tgt.x).max(0.25);
+                        let dy = tgt.y - g.y;
+                        let dz = -(tgt.z - g.z);
+                        let pitch = (dy.atan2(dx) - 0.04).clamp(-0.6, 0.6);
+                        let yaw = dz.atan2(dx).clamp(-0.6, 0.6);
+                        let fw = if dx > 1.25 {
+                            FootworkCmd::Advance
+                        } else {
+                            FootworkCmd::Idle
+                        };
+                        InputState::new(fw, ArmCmd::Extend, GuardLine::Quarte, pitch, yaw)
+                    };
+
+                    parry.step(p1_in, p2_in);
+                    if let Some(ev) = parry.tick_event {
+                        if matches!(
+                            ev.kind,
+                            EventKind::BladeContact | EventKind::BladeBeat | EventKind::GuardBlock
+                        ) {
+                            parry_contact_ticks += 1;
+                        }
+                    }
+                    if parry.foil_row.owner == RowOwner::P2
+                        && parry.foil_row.reason == RowReason::ParryRiposte
+                    {
+                        p2_gained_parry_row = true;
+                    }
+                    if let Some(&cz) = ctrl_tip_z.get(t) {
+                        if (8..30).contains(&t) {
+                            let dz = (parry.fencers[0].blade.tip().z - cz).abs();
+                            if dz > max_diversion_z {
+                                max_diversion_z = dz;
+                            }
+                        }
+                    }
+                }
+
+                assert!(
+                    parry_contact_ticks > 0,
+                    "{weapon:?} N={segs}: P2's parry must make blade contact"
+                );
+                if weapon == Weapon::Foil {
+                    assert!(
+                        p2_gained_parry_row,
+                        "Foil N={segs}: P2's parry must transfer Foil Right-of-Way to P2 (ParryRiposte)"
+                    );
+                }
+                assert!(
+                    max_diversion_z > 0.12,
+                    "{weapon:?} N={segs}: parry must genuinely divert P1's blade trajectory laterally off target (got max_diversion_z={max_diversion_z:.3} m, scores={:?})",
+                    parry.scores
+                );
+                assert_eq!(
+                    parry.scores[0], 0,
+                    "{weapon:?} N={segs}: P1's parried attack must NOT bounce through or score on P2's torso (scores={:?})",
+                    parry.scores
+                );
+                assert_eq!(
+                    parry.scores[1], 1,
+                    "{weapon:?} N={segs}: P2's riposte after parry must score a valid Torso touch (scores={:?}, off_target={:?}, phase={:?})",
+                    parry.scores, parry.off_target_lights, parry.phase
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bind_control_depends_on_forte_leverage_and_fencer_balance() {
+        // 1. Forte vs Foible: P1's forte binds P2's foible (Quarte -> Sixte vs extended Quarte)
+        for segs in [4usize, 10usize] {
+            let mut m = MatchState::with_blade_segments(Weapon::Foil, 811, segs);
+            m.place_fencer(0, -1.05);
+            m.place_fencer(1, 1.05);
+            let mut max_p1_loss = 0.0f64;
+            let mut max_p2_loss = 0.0f64;
+            for t in 0..60 {
+                let p1_line = if t < 15 {
+                    GuardLine::Quarte
+                } else {
+                    GuardLine::Sixte
+                };
+                // P1 uses ArmCmd::Neutral (forte at contact, pitch=+0.08 to match extended height)
+                // vs P2 ArmCmd::Extend (foible at contact).
+                m.step(
+                    InputState::new(FootworkCmd::Idle, ArmCmd::Neutral, p1_line, 0.08, 0.0),
+                    InputState::new(
+                        FootworkCmd::Idle,
+                        ArmCmd::Extend,
+                        GuardLine::Quarte,
+                        0.0,
+                        0.0,
+                    ),
+                );
+                max_p1_loss = max_p1_loss.max(m.fencers[0].blade.bind_loss);
+                max_p2_loss = max_p2_loss.max(m.fencers[1].blade.bind_loss);
+            }
+            assert!(
+                max_p2_loss > 0.04 && max_p2_loss > max_p1_loss * 1.5,
+                "N={segs}: forte must win bind control over foible (max_p1_loss={max_p1_loss:.3}, max_p2_loss={max_p2_loss:.3})"
+            );
+        }
+
+        // 2. Pure balance tie-breaker at equal leverage (identical opposing blades, P1 balanced vs P2 off-balance)
+        let mut m_eq = MatchState::with_blade_segments(Weapon::Foil, 812, 10);
+        m_eq.place_fencer(0, -1.05);
+        m_eq.place_fencer(1, 1.05);
+        for _ in 0..18 {
+            m_eq.step(
+                InputState::new(FootworkCmd::Idle, ArmCmd::Extend, GuardLine::Quarte, 0.0, 0.0),
+                InputState::new(FootworkCmd::Idle, ArmCmd::Extend, GuardLine::Quarte, 0.0, 0.0),
+            );
+        }
+        let mut max_p1_loss = 0.0f64;
+        let mut max_p2_loss = 0.0f64;
+        for t in 0..30 {
+            let (left, right) = m_eq.fencers.split_at_mut(1);
+            let f0 = &mut left[0];
+            let f1 = &mut right[0];
+            f0.blade.step_substep(
+                f0.facing,
+                f0.pose.sword_wrist,
+                0.0,
+                0.28,
+                &m_eq.blade_params,
+                SUBSTEP_DT,
+            );
+            f1.blade.step_substep(
+                f1.facing,
+                f1.pose.sword_wrist,
+                0.0,
+                0.28,
+                &m_eq.blade_params,
+                SUBSTEP_DT,
+            );
+            collision::resolve_blade_collisions(
+                t,
+                SUBSTEP_DT,
+                f0.facing,
+                f0.pose.sword_wrist,
+                1.0, // P1 balanced
+                &mut f0.blade,
+                f1.facing,
+                f1.pose.sword_wrist,
+                0.40, // P2 off-balance
+                &mut f1.blade,
+            );
+            max_p1_loss = max_p1_loss.max(f0.blade.bind_loss);
+            max_p2_loss = max_p2_loss.max(f1.blade.bind_loss);
+        }
+        assert!(
+            max_p2_loss > 0.05 && max_p2_loss > max_p1_loss * 2.0,
+            "balanced fencer must overpower off-balance fencer in an equal-leverage bind (max_p1_loss={max_p1_loss:.3}, max_p2_loss={max_p2_loss:.3})"
+        );
     }
 }

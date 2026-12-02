@@ -331,6 +331,8 @@ pub fn swept_segment_capsule_ccd(
 }
 
 /// Resolves blade-on-blade and blade-on-bell-guard CCD for one `480 Hz` sub-step.
+/// `balance_a` / `balance_b` are each fencer's `parry_mult` (`0.35..=1.0`, higher = better balanced),
+/// which combines with forte leverage (`1 - u`) to determine who wins control in a competing bind.
 /// Returns the strongest collision event (if any) for this sub-step.
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_blade_collisions(
@@ -338,9 +340,11 @@ pub fn resolve_blade_collisions(
     dt: f64,
     facing_a: f64,
     wrist_a: Vec3,
+    balance_a: f64,
     blade_a: &mut BladeState,
     facing_b: f64,
     wrist_b: Vec3,
+    balance_b: f64,
     blade_b: &mut BladeState,
 ) -> Option<SimEvent> {
     let mut strongest_event: Option<SimEvent> = None;
@@ -426,8 +430,44 @@ pub fn resolve_blade_collisions(
 
         // Smooth dt-integrated linear mechanical force from arm movement (stronger than wrist torque,
         // carries opponent blade cleanly in a bind without 480 Hz impulse bouncing).
-        let arm_push_a = clamp(arm_drive_a * 16.0 * dt, 0.0, 0.14);
-        let arm_push_b = clamp(arm_drive_b * 16.0 * dt, 0.0, 0.14);
+        let p1_u = ((sa as f64) + hit.u_a) / (n_a as f64);
+        let p2_u = ((sb as f64) + hit.u_b) / (n_b as f64);
+
+        // Bind-control authority: closer to forte (smaller u) × fencer balance (parry_mult) ×
+        // active torque/arm effort determines who wins control in a competing blade bind.
+        let forte_a = (1.15 - 0.85 * p1_u).powi(2);
+        let forte_b = (1.15 - 0.85 * p2_u).powi(2);
+        let bal_a = clamp(balance_a, 0.35, 1.0);
+        let bal_b = clamp(balance_b, 0.35, 1.0);
+        let effort_a = 0.55 + 0.45 * blade_a.torque_saturation + 0.35 * arm_drive_a;
+        let effort_b = 0.55 + 0.45 * blade_b.torque_saturation + 0.35 * arm_drive_b;
+        let ctrl_a = forte_a * bal_a * effort_a;
+        let ctrl_b = forte_b * bal_b * effort_b;
+        let bind_adv = (ctrl_a - ctrl_b) / (ctrl_a + ctrl_b + 1e-6);
+
+        let mut bind_push_a = 0.0;
+        let mut bind_push_b = 0.0;
+        if bind_adv > 0.08 {
+            blade_b.bind_loss = clamp(blade_b.bind_loss + bind_adv * 28.0 * dt, 0.0, 0.85);
+            blade_a.bind_loss = (blade_a.bind_loss - 10.0 * dt).max(0.0);
+            bind_push_a = clamp(
+                bind_adv * (0.50 + blade_a.torque_saturation) * 9.0 * dt,
+                0.0,
+                0.11,
+            );
+        } else if bind_adv < -0.08 {
+            let adv_b = -bind_adv;
+            blade_a.bind_loss = clamp(blade_a.bind_loss + adv_b * 28.0 * dt, 0.0, 0.85);
+            blade_b.bind_loss = (blade_b.bind_loss - 10.0 * dt).max(0.0);
+            bind_push_b = clamp(
+                adv_b * (0.50 + blade_b.torque_saturation) * 9.0 * dt,
+                0.0,
+                0.11,
+            );
+        }
+
+        let arm_push_a = clamp(arm_drive_a * 16.0 * dt * bal_a, 0.0, 0.14) + bind_push_a;
+        let arm_push_b = clamp(arm_drive_b * 16.0 * dt * bal_b, 0.0, 0.14) + bind_push_b;
 
         // Damp high-frequency contact chatter during resting/sliding engagements
         if closing <= 1.5 {
@@ -442,7 +482,8 @@ pub fn resolve_blade_collisions(
             blade_a.apply_contact_impulse(facing_a, sa, hit.u_a, net_impulse_on_a);
             blade_b.apply_contact_impulse(facing_b, sb, hit.u_b, net_impulse_on_b);
 
-            // Strong arm-drive forces also transfer smooth linear push into the opposing arm/wrist spring
+            // Strong arm-drive and bind-dominance forces transfer smooth linear push into the
+            // opposing arm/wrist spring, forcing the losing blade out of its handler's control.
             if arm_push_a > 0.002 {
                 blade_b.apply_arm_linear_impulse(hit.normal.scale(arm_push_a * 2.5));
             }
@@ -450,8 +491,6 @@ pub fn resolve_blade_collisions(
                 blade_a.apply_arm_linear_impulse(-hit.normal.scale(arm_push_b * 2.5));
             }
 
-            let p1_u = ((sa as f64) + hit.u_a) / (n_a as f64);
-            let p2_u = ((sb as f64) + hit.u_b) / (n_b as f64);
             let kind = if closing > 1.8 {
                 EventKind::BladeBeat
             } else {

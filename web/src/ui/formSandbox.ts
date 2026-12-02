@@ -4,6 +4,7 @@ import type { ReplayLoadSummary } from "../replay/theater";
 import { ARM, FOOTWORK, GUARD_LINE } from "../input/controller";
 
 export type SandboxMode = "playground" | "replay" | "posture" | "blade" | "form";
+export type WeaponMode = "epee" | "foil";
 export type TargetBladeMode = "solo" | "static" | "oscillating";
 export type PostureDummyMode = "stationary" | "advancing" | "solo";
 export type SparringOpponent = 0 | 1 | 2; // 0=IdleDummy, 1=ReactiveGuard, 2=AggressiveLunger
@@ -28,15 +29,20 @@ export interface ContactEventJs {
 export interface HudSnapshot {
   tick: number;
   stateHash: string;
+  weapon: string;
   matchPhase: string;
   p1Score: number;
   p2Score: number;
   scoreLimit: number;
   boutClockSecs: number;
   priorityFencer: number | null;
+  rowOwner: number | null;
+  rowReason: string;
   winner: number | null;
   p1Light: boolean;
   p2Light: boolean;
+  p1OffTarget: boolean;
+  p2OffTarget: boolean;
   p1X: number;
   p1Vx: number;
   p1HipY: number;
@@ -133,6 +139,7 @@ export interface SandboxCallbacks {
   onTogglePause: () => boolean;
   onStepOneTick: () => void;
   onReset: () => void;
+  onWeaponChange: (weapon: WeaponMode) => void;
   onStartBout: (scoreLimit: number) => void;
   onSparringChange: (mode: SparringOpponent) => void;
   onExportReplay: () => void;
@@ -192,6 +199,7 @@ export class FormSandboxUI {
   };
   private statEls: {
     phase: HTMLElement;
+    row: HTMLElement;
     footwork: HTMLElement;
     comOffset: HTMLElement;
     balanceMult: HTMLElement;
@@ -212,6 +220,7 @@ export class FormSandboxUI {
     container: HTMLElement,
     cb: SandboxCallbacks,
     initialBladeSegments: number = DEFAULT_BLADE_SEGMENTS,
+    initialWeapon: WeaponMode = "epee",
   ) {
     container.innerHTML = `
       <div id="scoreboard-bar" class="scoreboard-bar">
@@ -231,11 +240,11 @@ export class FormSandboxUI {
 
       <div class="panel panel-left">
         <div class="panel-header">
-          <span class="badge">PHASE 5</span>
+          <span class="badge">PHASE 7</span>
           <h1>Playground &amp; Replay</h1>
         </div>
         <div class="btn-row" id="mode-btns" style="margin-bottom:8px">
-          <button data-mode="playground" class="active">Épée</button>
+          <button data-mode="playground" class="active">Bout</button>
           <button data-mode="replay">Replay</button>
           <button data-mode="posture">Posture</button>
           <button data-mode="blade">Blade</button>
@@ -267,7 +276,11 @@ export class FormSandboxUI {
         </div>
 
         <div class="section" id="playground-controls-sec">
-          <div class="section-title">Épée Bout &amp; Opponent <span id="lock-badge" class="badge" style="float:right">UNLOCKED</span></div>
+          <div class="section-title">Weapon, Bout &amp; Opponent <span id="lock-badge" class="badge" style="float:right">UNLOCKED</span></div>
+          <div class="btn-row" id="weapon-btns" style="margin-bottom:6px">
+            <button data-weapon="epee" class="${initialWeapon === "epee" ? "active" : ""}">Épée</button>
+            <button data-weapon="foil" class="${initialWeapon === "foil" ? "active" : ""}">Foil (FIE RoW)</button>
+          </div>
           <div class="btn-row" id="sparring-btns">
             <button data-spar="0">Idle Dummy</button>
             <button data-spar="1" class="active">Reactive Guard</button>
@@ -408,6 +421,7 @@ export class FormSandboxUI {
     const statsEl = container.querySelector("#hud-stats") as HTMLElement;
     statsEl.innerHTML = `
       <div><span class="k">Phase</span><span class="v accent" data-stat="phase">Fence</span></div>
+      <div><span class="k">Right of Way</span><span class="v" data-stat="row">—</span></div>
       <div><span class="k">Form</span><span class="v" data-stat="footwork">-</span></div>
       <div><span class="k">CoM Offset</span><span class="v" data-stat="comOffset">0%</span></div>
       <div><span class="k">Lunge / Parry</span><span class="v" data-stat="balanceMult">100%</span></div>
@@ -420,6 +434,7 @@ export class FormSandboxUI {
     `;
     this.statEls = {
       phase: statsEl.querySelector('[data-stat="phase"]') as HTMLElement,
+      row: statsEl.querySelector('[data-stat="row"]') as HTMLElement,
       footwork: statsEl.querySelector('[data-stat="footwork"]') as HTMLElement,
       comOffset: statsEl.querySelector('[data-stat="comOffset"]') as HTMLElement,
       balanceMult: statsEl.querySelector('[data-stat="balanceMult"]') as HTMLElement,
@@ -501,6 +516,7 @@ export class FormSandboxUI {
     wireGroup("#cam-btns", (b) => cb.onCameraChange(b.dataset.cam as CameraMode));
     wireGroup("#wire-btns", (b) => cb.onWireframeStyleChange(b.dataset.wire as WireframeStyle));
     wireGroup("#speed-btns", (b) => cb.onSpeedChange(Number(b.dataset.speed)));
+    wireGroup("#weapon-btns", (b) => cb.onWeaponChange(b.dataset.weapon as WeaponMode));
     wireGroup("#sparring-btns", (b) => cb.onSparringChange(Number(b.dataset.spar) as SparringOpponent));
     wireGroup("#posture-dummy-btns", (b) => cb.onPostureDummyChange(b.dataset.pdummy as PostureDummyMode));
     wireGroup("#target-mode-btns", (b) => cb.onTargetModeChange(b.dataset.tmode as TargetBladeMode));
@@ -704,26 +720,60 @@ export class FormSandboxUI {
     this.sbEls.p1Score.textContent = String(snap.p1Score);
     this.sbEls.p2Score.textContent = String(snap.p2Score);
     this.sbEls.p1Lamp.classList.toggle("lit-p1", snap.p1Light);
+    this.sbEls.p1Lamp.classList.toggle("lit-off", !snap.p1Light && snap.p1OffTarget);
     this.sbEls.p2Lamp.classList.toggle("lit-p2", snap.p2Light);
+    this.sbEls.p2Lamp.classList.toggle("lit-off", !snap.p2Light && snap.p2OffTarget);
     const totalSec = Math.max(0, Math.ceil(snap.boutClockSecs));
     const mins = Math.floor(totalSec / 60);
     const secs = totalSec % 60;
     this.sbEls.clock.textContent = `${mins}:${String(secs).padStart(2, "0")}`;
+    const weaponTag = snap.weapon === "foil" ? "FOIL" : "ÉPÉE";
+    const rowTag =
+      snap.weapon === "foil" && snap.matchPhase === "Fence"
+        ? snap.rowOwner === 0
+          ? ` • RoW: P1 (${snap.rowReason})`
+          : snap.rowOwner === 1
+            ? ` • RoW: P2 (${snap.rowReason})`
+            : " • RoW: Neutral"
+        : "";
     const prioTag =
       snap.priorityFencer === 0
         ? " • ★ P1 PRIORITY"
         : snap.priorityFencer === 1
           ? " • ★ P2 PRIORITY"
           : "";
-    this.sbEls.phase.textContent = `ÉPÉE (${snap.scoreLimit}T) • ${snap.matchPhase}${prioTag}`;
-    this.sbEls.phase.style.color = snap.priorityFencer !== null ? "#ffcf5c" : "";
+    this.sbEls.phase.textContent = `${weaponTag} (${snap.scoreLimit}T) • ${snap.matchPhase}${rowTag}${prioTag}`;
+    this.sbEls.phase.style.color =
+      snap.priorityFencer !== null
+        ? "#ffcf5c"
+        : snap.weapon === "foil" && snap.rowOwner !== null
+          ? snap.rowOwner === 0
+            ? "#5ee7f6"
+            : "#ff8c7a"
+          : "";
 
     // Side telemetry
     this.statEls.phase.textContent = snap.matchPhase;
     this.statEls.phase.style.color =
-      snap.matchPhase.startsWith("HALT") || snap.matchPhase.includes("TOUCH")
+      snap.matchPhase.startsWith("HALT") ||
+      snap.matchPhase.includes("TOUCH") ||
+      snap.matchPhase.startsWith("OFF-TARGET") ||
+      snap.matchPhase.startsWith("SIMULTANEOUS")
         ? "#ffcf5c"
         : "#5ee7f6";
+    if (snap.weapon === "foil") {
+      this.statEls.row.textContent =
+        snap.rowOwner === 0
+          ? `P1 (${snap.rowReason})`
+          : snap.rowOwner === 1
+            ? `P2 (${snap.rowReason})`
+            : snap.rowReason;
+      this.statEls.row.style.color =
+        snap.rowOwner === 0 ? "#5ee7f6" : snap.rowOwner === 1 ? "#ff8c7a" : "#9cb2cc";
+    } else {
+      this.statEls.row.textContent = "N/A (Épée)";
+      this.statEls.row.style.color = "#6c7f99";
+    }
     this.statEls.footwork.textContent = snap.p1Footwork;
     this.statEls.comOffset.textContent = `${(snap.p1ComOffset * 100).toFixed(0)}%`;
     this.statEls.comOffset.style.color =

@@ -40,15 +40,20 @@ fn event_kind_label(k: EventKind) -> &'static str {
 pub struct HudSnapshot {
     pub tick: u32,
     pub state_hash: String,
+    pub weapon: &'static str,
     pub match_phase: &'static str,
     pub p1_score: u8,
     pub p2_score: u8,
     pub score_limit: u8,
     pub bout_clock_secs: f32,
     pub priority_fencer: Option<u8>,
+    pub row_owner: Option<u8>,
+    pub row_reason: &'static str,
     pub winner: Option<u8>,
     pub p1_light: bool,
     pub p2_light: bool,
+    pub p1_off_target: bool,
+    pub p2_off_target: bool,
     pub p1_x: f32,
     pub p1_vx: f32,
     pub p1_hip_y: f32,
@@ -171,6 +176,22 @@ impl WasmMatch {
         self.replay = ReplayLog::new(&self.state);
         self.state.write_bones(&mut self.bones);
         self.state.write_torso_prisms(&mut self.torso_verts);
+    }
+
+    /// Switches active weapon ruleset (`"epee"`, `"foil"`, `"sabre"`) and resets to tick 0.
+    pub fn set_weapon(&mut self, weapon: &str) {
+        self.state.weapon = parse_weapon_str(weapon);
+        let seed = self.state.seed as u32;
+        self.reset(seed);
+    }
+
+    /// Returns the active weapon ruleset string (`"epee"`, `"foil"`, `"sabre"`).
+    pub fn weapon(&self) -> String {
+        match self.state.weapon {
+            Weapon::Epee => "epee".to_string(),
+            Weapon::Foil => "foil".to_string(),
+            Weapon::Sabre => "sabre".to_string(),
+        }
     }
 
     /// Starts a fresh Épée bout with the requested score limit (e.g. 5 or 15) and clock duration.
@@ -533,23 +554,39 @@ impl WasmMatch {
             p1_u: ev.p1_u as f32,
             p2_u: ev.p2_u as f32,
         };
-        let match_phase = match (self.state.phase, self.state.priority_fencer) {
-            (sim_core::MatchPhase::Fence, Some(0)) => "PRIORITY (P1)",
-            (sim_core::MatchPhase::Fence, Some(1)) => "PRIORITY (P2)",
-            _ => self.state.phase.label(),
+        let weapon = match self.state.weapon {
+            Weapon::Epee => "epee",
+            Weapon::Foil => "foil",
+            Weapon::Sabre => "sabre",
+        };
+        let match_phase = self.state.phase_label();
+        let row_owner = if self.state.weapon == Weapon::Foil {
+            self.state.foil_row.owner.as_idx().map(|i| i as u8)
+        } else {
+            None
+        };
+        let row_reason = if self.state.weapon == Weapon::Foil {
+            self.state.foil_row.reason.label()
+        } else {
+            "Neutral"
         };
         let snap = HudSnapshot {
             tick: self.state.tick,
             state_hash: self.state_hash_hex(),
+            weapon,
             match_phase,
             p1_score: self.state.scores[0],
             p2_score: self.state.scores[1],
             score_limit: self.state.bout_config.score_limit,
             bout_clock_secs: self.state.bout_clock_secs as f32,
             priority_fencer: self.state.priority_fencer,
+            row_owner,
+            row_reason,
             winner: self.state.winner(),
             p1_light: self.state.scoring_lights[0],
             p2_light: self.state.scoring_lights[1],
+            p1_off_target: self.state.off_target_lights[0],
+            p2_off_target: self.state.off_target_lights[1],
             p1_x: p1.root_x as f32,
             p1_vx: p1.root_vx as f32,
             p1_hip_y: p1.hip_y as f32,

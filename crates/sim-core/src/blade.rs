@@ -311,6 +311,9 @@ pub struct BladeState {
     /// Damped 3D wrist deflection offset caused by heavy opponent arm-drive / bind forces.
     pub arm_deflection: Vec3,
     pub arm_deflection_vel: Vec3,
+    /// Temporary handler wrist-control suppression (`0.0..=1.0`) when overpowered in a bind
+    /// by an opponent with superior forte leverage and/or balance. Decays smoothly on separation.
+    pub bind_loss: f64,
 
     /// Telemetry for HUD & AI observations.
     pub torque_saturation: f64,
@@ -352,6 +355,7 @@ impl BladeState {
             prev_wrist_vel: Vec3::ZERO,
             arm_deflection: Vec3::ZERO,
             arm_deflection_vel: Vec3::ZERO,
+            bind_loss: 0.0,
             torque_saturation: 0.0,
             tip_speed: 0.0,
             max_bend_angle: 0.0,
@@ -464,12 +468,19 @@ impl BladeState {
         let clamped_target_p = clamp(target_pitch, -MAX_WRIST_PITCH, MAX_WRIST_PITCH);
         let clamped_target_y = clamp(target_yaw, -MAX_WRIST_YAW, MAX_WRIST_YAW);
 
-        // 1. PD Wrist Torque Controller: tau = clamp(Kp * err - Kd * omega, -tau_max, tau_max)
-        let raw_tau_p = params.wrist_kp * (clamped_target_p - self.root_pitch)
-            - params.wrist_kd * self.root_omega_pitch;
-        let raw_tau_y = params.wrist_kp * (clamped_target_y - self.root_yaw)
-            - params.wrist_kd * self.root_omega_yaw;
-        let tau_max = params.max_wrist_torque.max(1.0);
+        // Decay bind control suppression smoothly (~0.30 s) once blades separate
+        self.bind_loss = (self.bind_loss - 2.5 * dt).max(0.0);
+        let ctrl_scale = 1.0 - 0.65 * clamp(self.bind_loss, 0.0, 1.0);
+
+        // 1. PD Wrist Torque Controller: tau = clamp(Kp * ctrl_scale * err - Kd * omega, -tau_max, tau_max)
+        // Keeping derivative damping (Kd) intact while scaling restoring gain & torque cap lets an
+        // overpowered blade yield smoothly out of the handler's control without chatter.
+        let eff_kp = params.wrist_kp * ctrl_scale;
+        let raw_tau_p =
+            eff_kp * (clamped_target_p - self.root_pitch) - params.wrist_kd * self.root_omega_pitch;
+        let raw_tau_y =
+            eff_kp * (clamped_target_y - self.root_yaw) - params.wrist_kd * self.root_omega_yaw;
+        let tau_max = (params.max_wrist_torque * ctrl_scale).max(1.0);
         let tau_p = clamp(raw_tau_p, -tau_max, tau_max);
         let tau_y = clamp(raw_tau_y, -tau_max, tau_max);
 
@@ -795,6 +806,7 @@ impl BladeState {
         h.write_vec3(self.prev_wrist_vel);
         h.write_vec3(self.arm_deflection);
         h.write_vec3(self.arm_deflection_vel);
+        h.write_f64(self.bind_loss);
     }
 }
 
