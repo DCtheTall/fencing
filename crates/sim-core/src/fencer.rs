@@ -1578,7 +1578,11 @@ fn step_cmd_dir(cmd: FootworkCmd) -> f64 {
     }
 }
 
+/// Outer safety clamp beyond the regulation `±7.0 m` piste so fencers can physically step off
+/// the rear boundary (triggering a FIE boundary touch penalty in `sim.rs`) without numerical runaway.
+const PISTE_OUTER_SAFETY: f64 = PISTE_HALF_LENGTH + 2.0;
+
 #[inline]
 fn clamp_piste_x(x: f64) -> f64 {
-    clamp(x, -PISTE_HALF_LENGTH + 0.15, PISTE_HALF_LENGTH - 0.15)
+    clamp(x, -PISTE_OUTER_SAFETY, PISTE_OUTER_SAFETY)
 }

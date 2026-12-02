@@ -642,6 +642,19 @@ impl MatchState {
             }
         }
 
+        // Check FIE rear piste-boundary violation (stepping off ±7.0 m awards opponent a touch)
+        if matches!(self.phase, MatchPhase::Fence) {
+            let p1_oob = self.fencers[0].root_x.abs() > PISTE_HALF_LENGTH;
+            let p2_oob = self.fencers[1].root_x.abs() > PISTE_HALF_LENGTH;
+            if p1_oob && !p2_oob {
+                self.award_touch(false, true);
+            } else if p2_oob && !p1_oob {
+                self.award_touch(true, false);
+            } else if p1_oob && p2_oob {
+                self.reset_en_garde_center();
+            }
+        }
+
         // Update 200 ms corps-à-corps grace timer (only while still in active Fence, not during Lockout/TouchScored)
         if matches!(self.phase, MatchPhase::Fence) {
             let torso_dist = (self.fencers[1].root_x - self.fencers[0].root_x).abs();

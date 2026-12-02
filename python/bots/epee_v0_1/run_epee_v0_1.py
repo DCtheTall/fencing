@@ -25,14 +25,14 @@ import sim_py
 from bots.base import BaseFencerBot, action_dict_to_vec
 
 BOT_SPECS = [
-    ("AresBot", "bots.epee_v1.ares_bot", "AresBot"),
-    ("AthenaBot", "bots.epee_v1.athena_bot", "AthenaBot"),
-    ("ApolloBot", "bots.epee_v1.apollo_bot", "ApolloBot"),
-    ("ArtemisBot", "bots.epee_v1.artemis_bot", "ArtemisBot"),
-    ("HermesBot", "bots.epee_v1.hermes_bot", "HermesBot"),
-    ("HeraBot", "bots.epee_v1.hera_bot", "HeraBot"),
-    ("HephaestusBot", "bots.epee_v1.hephaestus_bot", "HephaestusBot"),
-    ("PoseidonBot", "bots.epee_v1.poseidon_bot", "PoseidonBot"),
+    ("AresBot", "bots.epee_v0_1.ares_bot", "AresBot"),
+    ("AthenaBot", "bots.epee_v0_1.athena_bot", "AthenaBot"),
+    ("ApolloBot", "bots.epee_v0_1.apollo_bot", "ApolloBot"),
+    ("ArtemisBot", "bots.epee_v0_1.artemis_bot", "ArtemisBot"),
+    ("HermesBot", "bots.epee_v0_1.hermes_bot", "HermesBot"),
+    ("HeraBot", "bots.epee_v0_1.hera_bot", "HeraBot"),
+    ("HephaestusBot", "bots.epee_v0_1.hephaestus_bot", "HephaestusBot"),
+    ("PoseidonBot", "bots.epee_v0_1.poseidon_bot", "PoseidonBot"),
 ]
 
 # Standard 8-player Berger round-robin schedule (7 rounds x 4 pairings = 28 unique bouts)
@@ -271,9 +271,9 @@ def print_table(title: str, table: list[dict[str, Any]]) -> None:
 
 def main() -> None:
     stages = [f"pool-r{i}" for i in range(1, 8)] + ["semis", "final"]
-    parser = argparse.ArgumentParser(description="FIE 8-Fencer Épée Grand Prix (epee_v1)")
+    parser = argparse.ArgumentParser(description="FIE 8-Fencer Épée Grand Prix (epee_v0.1)")
     parser.add_argument("--stage", required=True, choices=stages)
-    parser.add_argument("--out-dir", default="replays/epee_v1")
+    parser.add_argument("--out-dir", default="replays/epee_v0.1")
     parser.add_argument("--render-mp4", action="store_true")
     args = parser.parse_args()
 

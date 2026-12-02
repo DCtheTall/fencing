@@ -1201,4 +1201,37 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn retreating_off_piste_awards_touch_to_opponent() {
+        let mut m = MatchState::new(Weapon::Epee, 808);
+        m.place_fencer(0, -6.65);
+        m.place_fencer(1, -2.0);
+
+        // P1 retreats straight off the rear piste boundary (-7.0 m)
+        for _ in 0..40 {
+            m.step(
+                InputState::new(
+                    FootworkCmd::Retreat,
+                    ArmCmd::Neutral,
+                    GuardLine::Sixte,
+                    0.0,
+                    0.0,
+                ),
+                InputState::default(),
+            );
+        }
+        assert_eq!(
+            m.scores,
+            [0, 1],
+            "stepping off the rear piste boundary must award a touch to the opponent"
+        );
+
+        // After the 60-tick TouchScored pause, fencers should reset cleanly to center en-garde
+        for _ in 0..70 {
+            m.step(InputState::default(), InputState::default());
+        }
+        assert!(matches!(m.phase, MatchPhase::Fence));
+        assert!(m.fencers[0].root_x.abs() < 2.5);
+    }
 }

@@ -233,7 +233,7 @@ def save_state(state_path: str, state: dict[str, Any]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="FIE 4-Fencer Épée Cup Runner")
     parser.add_argument("--stage", required=True, choices=["pool-r12", "pool-r3", "semis", "final"])
-    parser.add_argument("--out-dir", default="replays/epee_v0")
+    parser.add_argument("--out-dir", default="replays/epee_v0.0")
     parser.add_argument("--render-mp4", action="store_true")
     args = parser.parse_args()
 
