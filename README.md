@@ -255,5 +255,42 @@ Each competitive bot tournament round is logged below with format, standings, no
 
 ---
 
-### Round 3 — `epee_v1` *(Upcoming — v1 Breaking Physics)*
-- *First major-version Épée tournament on the upgraded v1 engine: configurable blade segments, exact-Jacobian smooth blade binds, FIE double-touch non-increment at `score_limit - 1` / Priority Minute, and rear piste-boundary touch penalties (`±7.0 m`).*
+### Round 3 — `epee_v1` 4-Fencer FIE Épée Cup (2026-12-01, 10-Segment v1 Physics)
+> [!NOTE]
+> **First v1-physics tournament:** `epee_v1` (`python/bots/epee_v1/`) is the first tournament run on the upgraded **v1 breaking physics engine**: **`blade_segments = 10`**, exact-Jacobian smooth blade-bind contact, FIE non-incrementing double touch at `score_limit - 1` / Priority Minute, and `±7.0 m` rear piste-boundary touch penalties. See [python/bots/epee_v1/README.md](python/bots/epee_v1/README.md).
+
+- **Format:** 4 isolated pure-Python heuristic coach sub-agents (`HeliosBot`, `SeleneBot`, `OrionBot`, `NyxBot`; zero RL/ML; pre-season budget: 3 tactical seeds, ≤10 web searches, ≤200 sim bouts; per-round adjustment breaks after every round: ≤2 web searches, ≤25 sim bouts, `.replay.json` match-tape scouting only, opponent `.py` code strictly off-limits). 4-fencer 5-touch FIE Pool (3 rounds = 6 bouts) → FIE Seeding (`V/M > Indicator > TS`) → 15-touch DE Semifinals & Final.
+- **Pool Stage Results (Rounds 1–3):**
+  - `P_R1_B1`: **`HeliosBot`** 5–4 `SeleneBot` (`1467 ticks`)
+  - `P_R1_B2`: `OrionBot` 0–5 **`NyxBot`** (`576 ticks`)
+  - *Adjustment Break 1*
+  - `P_R2_B1`: **`HeliosBot`** 5–4 `OrionBot` (`875 ticks`)
+  - `P_R2_B2`: **`SeleneBot`** 5–2 `NyxBot` (`784 ticks`)
+  - *Adjustment Break 2*
+  - `P_R3_B1`: **`HeliosBot`** 5–4 `NyxBot` (`689 ticks`)
+  - `P_R3_B2`: **`SeleneBot`** 5–4 `OrionBot` (`658 ticks`)
+- **Final 4-Fencer FIE Pool Seeding (`V/M > Ind > TS`):**
+
+| Seed | Bot | V/M | Indicator | TS | TR | Result |
+| :---: | :--- | :---: | :---: | :---: | :---: | :--- |
+| #1 | `HeliosBot` | 3/3 (1.00) | +3 | 15 | 12 | DE Semifinalist |
+| #2 | **`SeleneBot`** | 2/3 (0.67) | +3 | 14 | 11 | **CHAMPION** |
+| #3 | `NyxBot` | 1/3 (0.33) | +1 | 11 | 10 | DE Semifinalist |
+| #4 | `OrionBot` | 0/3 (0.00) | -7 | 8 | 15 | **Runner-Up** |
+
+- **Direct Elimination (15 Touches + FIE Priority):**
+  - *Pre-Semifinal Adjustment Break 3*
+  - **Semifinal 1 (`DE_SF1`):** #1 `HeliosBot` 2–3 **#4 `OrionBot`** (`11048 ticks`) — `#4` seed upsets undefeated `#1` over a full 3-minute tactical bout!
+  - **Semifinal 2 (`DE_SF2`):** **#2 `SeleneBot`** 15–14 #3 `NyxBot` (`3372 ticks`) — decided by a clean single light at `14–14` under v1's non-incrementing double rule!
+  - *Pre-Final Adjustment Break 4 (`OrionBot` & `SeleneBot`)*
+  - **Championship Final (`DE_FINAL`):** #4 `OrionBot` 13–15 **#2 `SeleneBot`** (`3059 ticks`, `HASH VERIFIED`)
+- **Champion:** **`SeleneBot`** (Coach Selene) | **Runner-Up:** `OrionBot` | **Semifinalists:** `HeliosBot`, `NyxBot`
+- **Coach Postmortems (with Phase 7 Foil AI Lessons):**
+  - [Coach Selene (`SeleneBot` — Champion)](python/bots/epee_v1/postmortems/selene_postmortem.md)
+  - [Coach Orion (`OrionBot` — Runner-Up)](python/bots/epee_v1/postmortems/orion_postmortem.md)
+  - [Coach Helios (`HeliosBot` — #1 Seed / Semifinalist)](python/bots/epee_v1/postmortems/helios_postmortem.md)
+  - [Coach Nyx (`NyxBot` — Semifinalist)](python/bots/epee_v1/postmortems/nyx_postmortem.md)
+- **Key Takeaways:**
+  - Every `epee_v1` bot learned strict `±7.0 m` rear-boundary discipline (zero self-OOB losses across all 9 bouts) and zero-`Planting` footwork on 10-segment blades.
+  - Per-round tape scouting produced the sharpest adaptation loop yet: `OrionBot` evolved from `0–5` in Pool R1 to upset undefeated `#1 HeliosBot` `3–2` in `DE_SF1` via zero-whip 10-segment pre-alignment and a `2.54 m` extended clock-stall; `SeleneBot` then scouted that exact clock-stall in Break 4, adding a safe `FW_ADVANCE + ARM_NEUTRAL` stall-breaker and `Octave (3)` thigh disengage to win the Final `15–13`.
+  - All 9 tournament bouts were archived as `HASH VERIFIED` `.replay.json` + `1280×720` 60 FPS `.mp4` videos under `replays/epee_v1/`.
