@@ -16,9 +16,10 @@ pub const BLADE_SEG_RADII: [f64; BLADE_SEGMENTS] = [0.011, 0.0085, 0.0065, 0.004
 pub const MAX_WRIST_PITCH: f64 = 0.85;
 pub const MAX_WRIST_YAW: f64 = 0.85;
 
-/// Safety clamps keeping 480 Hz explicit/symplectic integration unconditionally stable.
-const MAX_SEG_BEND: f64 = 0.62;
-const MAX_OMEGA: f64 = 48.0;
+/// Progressive per-segment elastic bend limits (forte stiff -> foible flexible; total <= ~58 deg)
+/// and angular velocity clamp keeping 480 Hz integration unconditionally stable without hair-pin folds.
+const MAX_SEG_BEND: [f64; BLADE_SEGMENTS] = [0.14, 0.22, 0.30, 0.36];
+const MAX_OMEGA: f64 = 36.0;
 
 /// Tunable elastic blade & PD wrist parameters (editable live in the Phase 2 Blade Sandbox).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -292,13 +293,13 @@ impl BladeState {
 
             self.bend_pitch[i] = clamp(
                 self.bend_pitch[i] + self.bend_vel_pitch[i] * dt,
-                -MAX_SEG_BEND,
-                MAX_SEG_BEND,
+                -MAX_SEG_BEND[i],
+                MAX_SEG_BEND[i],
             );
             self.bend_yaw[i] = clamp(
                 self.bend_yaw[i] + self.bend_vel_yaw[i] * dt,
-                -MAX_SEG_BEND,
-                MAX_SEG_BEND,
+                -MAX_SEG_BEND[i],
+                MAX_SEG_BEND[i],
             );
 
             let bend_mag = (self.bend_pitch[i] * self.bend_pitch[i]

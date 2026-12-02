@@ -1091,10 +1091,48 @@ mod tests {
                 ),
             );
         }
-        assert_eq!(m_dbl.scores, [1, 1]);
+        assert_eq!(
+            m_dbl.scores,
+            [0, 0],
+            "double touch in priority minute must NOT increment scores"
+        );
         assert!(
             !matches!(m_dbl.phase, MatchPhase::MatchOver { .. }),
             "double touch in priority minute must NOT end the match"
+        );
+
+        // 5. Regulation double touch at (score_limit - 1) does NOT increment scores (stays 4-4)
+        let mut m_44 = MatchState::new(Weapon::Epee, 101);
+        m_44.bout_config.score_limit = 5;
+        m_44.scores = [4, 4];
+        m_44.place_fencer(0, -1.10);
+        m_44.place_fencer(1, 1.10);
+        for _ in 0..45 {
+            m_44.step(
+                InputState::new(
+                    FootworkCmd::Lunge,
+                    ArmCmd::Extend,
+                    GuardLine::Quarte,
+                    0.0,
+                    0.0,
+                ),
+                InputState::new(
+                    FootworkCmd::Lunge,
+                    ArmCmd::Extend,
+                    GuardLine::Quarte,
+                    0.0,
+                    0.0,
+                ),
+            );
+        }
+        assert_eq!(
+            m_44.scores,
+            [4, 4],
+            "regulation double touch at 4-4 must NOT count (scores stay 4-4)"
+        );
+        assert!(
+            !matches!(m_44.phase, MatchPhase::MatchOver { .. }),
+            "regulation double touch at 4-4 must NOT end the bout"
         );
     }
 }

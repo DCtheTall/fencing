@@ -291,21 +291,18 @@ impl MatchState {
     }
 
     fn award_touch(&mut self, p1_scored: bool, p2_scored: bool) {
-        if p1_scored {
-            self.scores[0] = self.scores[0].saturating_add(1);
-        }
-        if p2_scored {
-            self.scores[1] = self.scores[1].saturating_add(1);
-        }
         self.scoring_lights = [p1_scored, p2_scored];
         self.corps_a_corps_timer = 0.0;
         self.in_corps_a_corps = false;
 
-        // Sudden-death Priority Minute: a single touch wins immediately; double touch continues overtime.
+        // Sudden-death Priority Minute: a single touch increments score and wins immediately;
+        // a double touch does NOT increment scores (real FIE rule) and continues overtime.
         if self.priority_fencer.is_some() {
             if p1_scored && !p2_scored {
+                self.scores[0] = self.scores[0].saturating_add(1);
                 self.phase = MatchPhase::MatchOver { winner: Some(0) };
             } else if p2_scored && !p1_scored {
+                self.scores[1] = self.scores[1].saturating_add(1);
                 self.phase = MatchPhase::MatchOver { winner: Some(1) };
             } else {
                 self.phase = MatchPhase::TouchScored {
@@ -318,13 +315,35 @@ impl MatchState {
         }
 
         let limit = self.bout_config.score_limit;
+        // Real FIE Épée rule: a double touch when both fencers are at (score_limit - 1)
+        // does not count; both lamps light, scores stay tied, and fencing continues.
+        if p1_scored
+            && p2_scored
+            && limit > 0
+            && self.scores[0] == limit - 1
+            && self.scores[1] == limit - 1
+        {
+            self.phase = MatchPhase::TouchScored {
+                remaining_ticks: TOUCH_SCORED_PAUSE_TICKS,
+                p1_scored,
+                p2_scored,
+            };
+            return;
+        }
+
+        if p1_scored {
+            self.scores[0] = self.scores[0].saturating_add(1);
+        }
+        if p2_scored {
+            self.scores[1] = self.scores[1].saturating_add(1);
+        }
+
         if limit > 0 && (self.scores[0] >= limit || self.scores[1] >= limit) {
             if self.scores[0] > self.scores[1] {
                 self.phase = MatchPhase::MatchOver { winner: Some(0) };
             } else if self.scores[1] > self.scores[0] {
                 self.phase = MatchPhase::MatchOver { winner: Some(1) };
             } else if self.bout_config.priority_duration_secs > 0.0 {
-                // Tied at score limit via double touch -> enter 1-minute sudden-death priority after touch pause.
                 self.assign_priority_holder();
                 self.phase = MatchPhase::TouchScored {
                     remaining_ticks: TOUCH_SCORED_PAUSE_TICKS,
