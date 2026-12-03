@@ -383,3 +383,38 @@ Each competitive bot tournament round is logged below with format, standings, no
 - **Key Takeaways:**
   - Phase 7.0.1's walking-march parryability and `OBS_DIM = 51` (`row_reason` + `bind_loss`) completely broke `foil_v0`'s walking-march dominance: `foil_v1` bots routinely defeated `LyraBot` `15–0` in sparring, and all 4 bots finished in a 4-way `1–1` tie after Round 2 before two `5–4` Round 3 thrillers.
   - Both 15-touch DE semifinals had **zero off-target halts** (`3175` and `2761` ticks) and zero self-OOB losses across the entire tournament; `#1 IrisBot` avenged her sole `4–5` Pool R2 loss to `SoraBot` with a `15–4` Championship Final victory.
+
+---
+
+### Round 6 — `sabre_v0` 6-Fencer FIE Sabre Cup (2026-12-03, Phase 7.1.2 10-Segment Sabre)
+> [!NOTE]
+> **Inaugural FIE Sabre tournament:** `sabre_v0` (`python/bots/sabre_v0/`) was run on the **Phase 7.1.2 Sabre engine** (`weapon="sabre"`, `blade_segments=10`, above-waist `Mask | Torso | Arm` cuts + thrusts, `170 ms` lockout, `120 ms` S2000 anti-whip-over, banned offensive Flèche, 5-line `Quinte (4)` overhead head parry, upright en-garde posture, blade-locked knuckle-bow finger guard, and sideways-flex Sabre anisotropy) with 6 isolated `Model="flash"` coaches. See [python/bots/sabre_v0/README.md](python/bots/sabre_v0/README.md).
+
+- **Format:** 6 isolated pure-Python heuristic `Model="flash"` coach sub-agents (`NeraBot`, `RazeBot`, `MakoBot`, `KoraBot`, `ValkBot`, `ZephBot`; same pre-season and per-round adjustment budgets as `foil_v0`/`foil_v1`, full access to prior Épée & Foil code/postmortems). 5-round Berger Pool (15 bouts, 5T) → Top 4 advance to 15-touch DE Semifinals & Championship Final.
+- **Final 6-Fencer FIE Sabre Pool Seeding (Top 4 to DE):**
+
+| Seed | Bot | V/M | Indicator | TS | TR | Result |
+| :---: | :--- | :---: | :---: | :---: | :---: | :--- |
+| #1 | **`NeraBot`** | 4/5 (0.80) | +13 | 23 | 10 | **CHAMPION** |
+| #2 | `RazeBot` | 4/5 (0.80) | +9 | 24 | 15 | **Runner-Up** |
+| #3 | `MakoBot` | 4/5 (0.80) | +3 | 21 | 18 | DE Semifinalist |
+| #4 | `KoraBot` | 2/5 (0.40) | -1 | 19 | 20 | DE Semifinalist |
+| #5 | `ValkBot` | 1/5 (0.20) | -11 | 12 | 23 | Pool Stage |
+| #6 | `ZephBot` | 0/5 (0.00) | -13 | 12 | 25 | Pool Stage |
+
+- **Direct Elimination (15 Touches + FIE Priority):**
+  - **Semifinal 1 (`DE_SF1`):** **#1 `NeraBot`** 15–2 #4 `KoraBot` (`2147` ticks, `0` sim halts, `HASH VERIFIED`)
+  - **Semifinal 2 (`DE_SF2`):** **#2 `RazeBot`** 15–11 #3 `MakoBot` (`3850` ticks, `0` sim halts, `HASH VERIFIED`)
+  - **Championship Final (`DE_FINAL`):** **#1 `NeraBot`** 15–8 #2 `RazeBot` (`3781` ticks, `0` sim halts, `HASH VERIFIED`)
+- **Champion:** **`NeraBot`** (Coach Nera) | **Runner-Up:** `RazeBot` | **Semifinalists:** `MakoBot`, `KoraBot`
+- **Coach Postmortems:**
+  - [Coach Nera (`NeraBot` — Champion)](python/bots/sabre_v0/postmortems/nera_postmortem.md)
+  - [Coach Raze (`RazeBot` — Runner-Up)](python/bots/sabre_v0/postmortems/raze_postmortem.md)
+  - [Coach Mako (`MakoBot` — Semifinalist)](python/bots/sabre_v0/postmortems/mako_postmortem.md)
+  - [Coach Kora (`KoraBot` — Semifinalist)](python/bots/sabre_v0/postmortems/kora_postmortem.md)
+  - [Coach Valk (`ValkBot` — 5th)](python/bots/sabre_v0/postmortems/valk_postmortem.md)
+  - [Coach Zeph (`ZephBot` — 6th)](python/bots/sabre_v0/postmortems/zeph_postmortem.md)
+- **Key Takeaways:**
+  - Only **2 simultaneous halts across all 18 bouts (`0` across all 3 DE bouts)** and zero self-OOB / zero `Planting` / zero illegal `Fleche` violations across the field.
+  - `#1 NeraBot` lost Pool R1 `3–5` to `RazeBot`, then applied Break 1–2 upgrades (2-tier chest parry, outer-measure counter-beat, continuous `sweep_prog` whip cuts, `<= 2.10 m` lunge gate) and zero-regression discipline across Breaks 3–6 to close on a **6-bout winning streak (`50–15`)**, avenging `RazeBot` `15–8` in the Final.
+  - Continuous multi-tick wrist sweeps (`v_normal >= 0.95 m/s`), upright-compensated `Quarte`/`Sixte` chest parries, and compact `2–4` tick `Quinte (4)` overhead latches emerged as the defining Phase 7.1.2 Sabre fundamentals.
