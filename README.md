@@ -76,6 +76,7 @@ A deterministic, fixed-timestep (`60 Hz` outer ticks, `8` physics sub-steps = `4
   - Above-waist valid target (`Mask`, `Torso`, `Arm`; legs ignored without halt/white lamp), swept edge-cut + point-thrust scoring (`detect_sabre_cut`), `170 ms` Sabre lockout, and tighter FIE Sabre Right-of-Way (`60 ms` simultaneous window, `160 ms` hesitation timeout).
   - Banned offensive flèche (`FootworkCmd::Fleche` rejected in Sabre per FIE `t.101`).
   - Added **Quinte (`5`-line)** overhead horizontal head-parry (`GuardLine::Quinte = 4`, key `5` / `Tab`) protecting the `Mask` from downward head cuts, verified by `sabre_quinte_5_line_blocks_downward_head_cut_and_grants_parry_riposte` (`4` & `10` segments) and extended `parry_diverts_attack_without_bouncing_through_and_enables_riposte_all_weapons` across all 3 weapons.
+  - Authentic **upright Sabre en-garde** (`~73°` perpendicular to ground in neutral `Quarte`/`Sixte`, lowering smoothly to horizontal for `PointInLine`/cuts) and **directional Sabre knuckle-bow / finger-guard capsule** (`resolve_sabre_finger_guard_collisions` + visible 3D guard bone, stopping cuts to the hand only when oriented toward the cut).
   - Full WebGPU (`?weapon=sabre`, Sabre toggle, `5 Quinte` button), MP4 RoW overlay, and `sim-py` parity.
 
 ### Upcoming

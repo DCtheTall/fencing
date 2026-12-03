@@ -1,7 +1,9 @@
 //! Articulated 3D fencer skeleton, fencing forms, variable-stride footwork state machine,
 //! analytic 2-bone IK, and zero-copy `BoneInstance` export.
 
-use crate::blade::{BladeParams, BladeState, MAX_WRIST_PITCH, MAX_WRIST_YAW};
+use crate::blade::{
+    BladeParams, BladeState, MAX_WRIST_PITCH, MAX_WRIST_PITCH_SABRE, MAX_WRIST_YAW,
+};
 use crate::input::{ArmCmd, FootworkCmd, GuardLine, InputState};
 use crate::math::{clamp, lerp, sin_cos_det, smoothstep, solve_two_bone_ik, Fnv1a64, Vec3};
 
@@ -487,6 +489,18 @@ impl FencerState {
     }
 
     /// Steps fencer kinematics, CoM balance, and elastic blade physics by `dt` (480 Hz sub-step).
+    /// Initializes the blade upright (nearly perpendicular to the ground, `~73°`) for Sabre en-garde.
+    pub fn set_sabre_en_garde(&mut self) {
+        let upright_pitch = 1.28;
+        self.wrist_pitch = upright_pitch;
+        self.blade.root_pitch = upright_pitch;
+        self.blade.root_omega_pitch = 0.0;
+        self.blade.rebuild_nodes(self.facing, self.pose.sword_wrist);
+        self.blade.prev_nodes = self.blade.nodes;
+        self.pose.blade_tip = self.blade.tip();
+        self.prev_pose = self.pose;
+    }
+
     pub fn step(
         &mut self,
         input: InputState,
@@ -495,6 +509,29 @@ impl FencerState {
         balance_params: &BalanceParams,
         rng_salt: u64,
         dt: f64,
+    ) {
+        self.step_for_weapon(
+            input,
+            params,
+            blade_params,
+            balance_params,
+            rng_salt,
+            dt,
+            false,
+        );
+    }
+
+    /// Weapon-aware 480 Hz fencer step (`is_sabre = true` enables upright Sabre en-garde posture).
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_for_weapon(
+        &mut self,
+        input: InputState,
+        params: &FormParams,
+        blade_params: &BladeParams,
+        balance_params: &BalanceParams,
+        rng_salt: u64,
+        dt: f64,
+        is_sabre: bool,
     ) {
         self.action_cooldown = (self.action_cooldown - dt).max(0.0);
         self.reversal_window = (self.reversal_window - dt).max(0.0);
@@ -970,17 +1007,37 @@ impl FencerState {
         };
         self.arm_extension += (target_ext - self.arm_extension) * clamp(ext_rate * dt, 0.0, 1.0);
 
-        let (target_ly, target_llat) = guard_line_offsets(self.guard_line);
+        let in_pitch = input.wrist_pitch_f64();
+        let sabre_upright = if is_sabre
+            && matches!(self.guard_line, GuardLine::Quarte | GuardLine::Sixte)
+        {
+            let ext_factor = clamp((0.82 - self.arm_extension) / 0.32, 0.0, 1.0);
+            let cut_drop = clamp((in_pitch + 0.45) / 0.35, 0.0, 1.0);
+            ext_factor * cut_drop
+        } else {
+            0.0
+        };
+        let (target_ly_raw, target_llat) = guard_line_offsets(self.guard_line);
+        // In upright Sabre en-garde, the guard sits slightly lower (lower-chest height) so the
+        // vertical blade covers both the torso and head cleanly.
+        let target_ly = target_ly_raw - 0.18 * sabre_upright;
         let line_alpha = clamp(16.0 * dt, 0.0, 1.0);
         self.line_y += (target_ly - self.line_y) * line_alpha;
         self.line_lat += (target_llat - self.line_lat) * line_alpha;
 
         // Target wrist aim from mouse-torque / bot input + guard-line natural blade bias.
-        // Quinte (5) holds the blade horizontally across the forehead/mask to block downward head cuts.
+        // In Sabre en-garde (Quarte/Sixte with neutral arm), the blade is held upright (nearly
+        // perpendicular to the ground, ~73°) and drops horizontal when extending (e.g. Point-in-Line)
+        // or actively swinging downward into a cut. Quinte (5) holds the blade horizontally overhead.
         let (line_pitch_bias, line_yaw_bias) = match self.guard_line {
             GuardLine::Septime | GuardLine::Octave => (-0.14, 0.0),
-            GuardLine::Quarte | GuardLine::Sixte => (0.04, 0.0),
+            GuardLine::Quarte | GuardLine::Sixte => (lerp(0.04, 1.28, sabre_upright), 0.0),
             GuardLine::Quinte => (0.08, -0.85),
+        };
+        let max_pitch_up = if is_sabre {
+            MAX_WRIST_PITCH_SABRE
+        } else {
+            MAX_WRIST_PITCH
         };
         // Off-balance wild swinging introduces deterministic tip precision drift
         let jitter_p = if self.precision_jitter > 1e-5 {
@@ -993,9 +1050,9 @@ impl FencerState {
         } else {
             0.0
         };
-        let target_pitch = input.wrist_pitch_f64() * MAX_WRIST_PITCH + line_pitch_bias + jitter_p;
+        let target_pitch = in_pitch * MAX_WRIST_PITCH + line_pitch_bias + jitter_p;
         let target_yaw = input.wrist_yaw_f64() * MAX_WRIST_YAW + line_yaw_bias + jitter_y;
-        self.wrist_pitch = clamp(target_pitch, -MAX_WRIST_PITCH, MAX_WRIST_PITCH);
+        self.wrist_pitch = clamp(target_pitch, -MAX_WRIST_PITCH, max_pitch_up);
         self.wrist_yaw = clamp(target_yaw, -MAX_WRIST_YAW, MAX_WRIST_YAW);
 
         // 3. Solve full 3D articulated skeleton
@@ -1006,13 +1063,14 @@ impl FencerState {
         effective_blade_params.wrist_kp *= self.parry_mult;
         effective_blade_params.max_wrist_torque *= self.parry_mult;
 
-        self.blade.step_substep(
+        self.blade.step_substep_with_pitch_limit(
             self.facing,
             self.pose.sword_wrist,
             self.wrist_pitch,
             self.wrist_yaw,
             &effective_blade_params,
             dt,
+            max_pitch_up,
         );
         self.pose.blade_tip = self.blade.tip();
 

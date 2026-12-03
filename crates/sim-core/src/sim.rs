@@ -3,7 +3,8 @@
 use crate::blade::{clamp_blade_segments, BladeParams};
 use crate::collision::{
     detect_sabre_cut, detect_tip_hit, resolve_blade_body_collisions, resolve_blade_collisions,
-    resolve_body_collision, EventKind, SimEvent, TargetZone,
+    resolve_body_collision, resolve_sabre_finger_guard_collisions, sabre_finger_guard_segment,
+    EventKind, SimEvent, TargetZone, SABRE_FINGER_GUARD_RADIUS,
 };
 use crate::fencer::{
     BalanceParams, BoneInstance, FencerState, FormParams, PrismVertex, EN_GARDE_X,
@@ -202,6 +203,12 @@ impl MatchState {
         let rng_state = splitmix64(seed);
         let mut blade_params = blade_params;
         blade_params.segments = clamp_blade_segments(blade_params.segments);
+        let mut f0 = FencerState::with_blade_segments(1.0, -EN_GARDE_X, blade_params.segments);
+        let mut f1 = FencerState::with_blade_segments(-1.0, EN_GARDE_X, blade_params.segments);
+        if weapon == Weapon::Sabre {
+            f0.set_sabre_en_garde();
+            f1.set_sabre_en_garde();
+        }
         Self {
             seed,
             rng_state,
@@ -216,10 +223,7 @@ impl MatchState {
             params,
             blade_params,
             balance_params,
-            fencers: [
-                FencerState::with_blade_segments(1.0, -EN_GARDE_X, blade_params.segments),
-                FencerState::with_blade_segments(-1.0, EN_GARDE_X, blade_params.segments),
-            ],
+            fencers: [f0, f1],
             corps_a_corps_timer: 0.0,
             in_corps_a_corps: false,
             scoring_lights: [false, false],
@@ -300,6 +304,10 @@ impl MatchState {
         let n = self.blade_segments();
         self.fencers[0] = FencerState::with_blade_segments(1.0, safe_mid - half_sep, n);
         self.fencers[1] = FencerState::with_blade_segments(-1.0, safe_mid + half_sep, n);
+        if self.weapon == Weapon::Sabre {
+            self.fencers[0].set_sabre_en_garde();
+            self.fencers[1].set_sabre_en_garde();
+        }
         self.corps_a_corps_timer = 0.0;
         self.in_corps_a_corps = false;
         self.scoring_lights = [false, false];
@@ -313,6 +321,10 @@ impl MatchState {
         let n = self.blade_segments();
         self.fencers[0] = FencerState::with_blade_segments(1.0, -EN_GARDE_X, n);
         self.fencers[1] = FencerState::with_blade_segments(-1.0, EN_GARDE_X, n);
+        if self.weapon == Weapon::Sabre {
+            self.fencers[0].set_sabre_en_garde();
+            self.fencers[1].set_sabre_en_garde();
+        }
         self.corps_a_corps_timer = 0.0;
         self.in_corps_a_corps = false;
         self.scoring_lights = [false, false];
@@ -577,24 +589,27 @@ impl MatchState {
         let mut best_event: Option<SimEvent> = None;
         let mut body_contact_this_tick = false;
 
+        let is_sabre = self.weapon == Weapon::Sabre;
         for sub in 0..PHYSICS_SUBSTEPS {
             let salt0 = splitmix64(self.rng_state ^ ((self.tick as u64) << 8) ^ (sub as u64));
             let salt1 = splitmix64(salt0 ^ 0x55AA_55AA_55AA_55AA);
-            self.fencers[0].step(
+            self.fencers[0].step_for_weapon(
                 p1_input,
                 &self.params,
                 &self.blade_params,
                 &self.balance_params,
                 salt0,
                 SUBSTEP_DT,
+                is_sabre,
             );
-            self.fencers[1].step(
+            self.fencers[1].step_for_weapon(
                 p2_input,
                 &self.params,
                 &self.blade_params,
                 &self.balance_params,
                 salt1,
                 SUBSTEP_DT,
+                is_sabre,
             );
 
             // 0. Update FIE Foil / Sabre Right-of-Way state machine during active fencing (frozen during lockout)
@@ -645,6 +660,27 @@ impl MatchState {
                     .unwrap_or(true)
                 {
                     best_event = Some(ev);
+                }
+            }
+
+            // 2a. Directional Sabre knuckle-bow / finger-guard collision (stops cuts to the hand
+            //     when oriented toward the incoming blade; Foil & Épée have no finger guard).
+            if is_sabre {
+                if let Some(ev) =
+                    resolve_sabre_finger_guard_collisions(self.tick, SUBSTEP_DT, f0, f1)
+                {
+                    if blade_ev_this_substep
+                        .map(|prev| ev.kind == EventKind::GuardBlock || ev.intensity > prev.intensity)
+                        .unwrap_or(true)
+                    {
+                        blade_ev_this_substep = Some(ev);
+                    }
+                    if best_event
+                        .map(|prev| ev.intensity > prev.intensity)
+                        .unwrap_or(true)
+                    {
+                        best_event = Some(ev);
+                    }
                 }
             }
 
@@ -970,6 +1006,26 @@ impl MatchState {
         out.clear();
         self.fencers[0].write_bones(0, out);
         self.fencers[1].write_bones(1, out);
+        if self.weapon == Weapon::Sabre {
+            for (team_idx, f) in self.fencers.iter().enumerate() {
+                let bdir = (f.blade.nodes[1] - f.blade.nodes[0])
+                    .normalize_or(Vec3::new(f.facing, 0.0, 0.0));
+                let (ga, gb) = sabre_finger_guard_segment(
+                    f.facing,
+                    f.pose.sword_wrist,
+                    f.pose.sword_elbow,
+                    bdir,
+                    f.guard_line,
+                );
+                let style = if team_idx == 0 { 2.0_f32 } else { 12.0_f32 };
+                out.push(BoneInstance {
+                    start: ga.to_f32_array(),
+                    radius: (SABRE_FINGER_GUARD_RADIUS * 0.45) as f32,
+                    end: gb.to_f32_array(),
+                    style,
+                });
+            }
+        }
     }
 
     /// Writes oriented upside-down trapezoidal torso prism vertices for both fencers (`8` per fencer).

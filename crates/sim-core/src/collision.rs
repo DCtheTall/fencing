@@ -3,7 +3,39 @@
 
 use crate::blade::{BladeState, GUARD_RADIUS};
 use crate::fencer::{FencerState, SkeletonPose};
+use crate::input::GuardLine;
 use crate::math::{clamp, Fnv1a64, Vec3};
+
+/// Sabre knuckle-bow / finger-guard capsule radius (meters).
+pub const SABRE_FINGER_GUARD_RADIUS: f64 = 0.044;
+
+/// Computes the 3D capsule endpoints `(guard_front, guard_pommel)` of a Sabre's curved
+/// knuckle-bow finger guard. Unlike Foil and Épée's circular bell guard, the Sabre knuckle-bow
+/// wraps along the knuckle side of the sword hand and stops cuts to the hand ONLY when oriented
+/// toward the incoming cut.
+#[inline]
+pub fn sabre_finger_guard_segment(
+    facing: f64,
+    wrist_pos: Vec3,
+    elbow_pos: Vec3,
+    blade_dir: Vec3,
+    guard_line: GuardLine,
+) -> (Vec3, Vec3) {
+    let forearm_dir = (wrist_pos - elbow_pos).normalize_or(Vec3::new(facing, 0.0, 0.0));
+    let right = Vec3::new(0.0, 0.0, facing);
+    let up = Vec3::Y;
+    let shield_dir = match guard_line {
+        GuardLine::Sixte => right,
+        GuardLine::Quarte => -right,
+        GuardLine::Octave => (right + up.scale(-0.45)).normalize_or(right),
+        GuardLine::Septime => (-right + up.scale(-0.45)).normalize_or(-right),
+        GuardLine::Quinte => (up + right.scale(0.25)).normalize_or(up),
+    };
+    let offset = shield_dir.scale(0.056);
+    let guard_front = wrist_pos + blade_dir.scale(0.03) + offset;
+    let guard_pommel = wrist_pos - forearm_dir.scale(0.14) + offset;
+    (guard_front, guard_pommel)
+}
 
 /// Torso vertical capsule radius (meters) used for corps-à-corps separation.
 pub const TORSO_CAPSULE_RADIUS: f64 = 0.20;
@@ -602,6 +634,106 @@ pub fn resolve_blade_collisions(
     strongest_event
 }
 
+/// Swept CCD against each Sabre fencer's directional knuckle-bow / finger-guard capsule.
+///
+/// Stops and deflects cuts to the hand/wrist when the defender's finger guard is oriented toward
+/// the incoming blade, emitting `EventKind::GuardBlock` so FIE Right-of-Way awards `ParryRiposte`.
+pub fn resolve_sabre_finger_guard_collisions(
+    tick: u32,
+    dt: f64,
+    f0: &mut FencerState,
+    f1: &mut FencerState,
+) -> Option<SimEvent> {
+    let mut strongest: Option<SimEvent> = None;
+
+    let mut check_finger_guard = |atk: &mut FencerState, def: &FencerState, is_p1_atk: bool| {
+        let prev_bdir = (def.blade.prev_nodes[1] - def.blade.prev_nodes[0])
+            .normalize_or(Vec3::new(def.facing, 0.0, 0.0));
+        let curr_bdir = (def.blade.nodes[1] - def.blade.nodes[0])
+            .normalize_or(Vec3::new(def.facing, 0.0, 0.0));
+        let (prev_a, prev_b) = sabre_finger_guard_segment(
+            def.facing,
+            def.prev_pose.sword_wrist,
+            def.prev_pose.sword_elbow,
+            prev_bdir,
+            def.guard_line,
+        );
+        let (curr_a, curr_b) = sabre_finger_guard_segment(
+            def.facing,
+            def.pose.sword_wrist,
+            def.pose.sword_elbow,
+            curr_bdir,
+            def.guard_line,
+        );
+
+        let n = atk.blade.segments;
+        let mut primary: Option<(usize, SweptSegmentHit)> = None;
+        for s in 0..n {
+            let r_sum = atk.blade.seg_radius(s) + SABRE_FINGER_GUARD_RADIUS;
+            if let Some(hit) = swept_segment_capsule_ccd(
+                atk.blade.prev_nodes[s],
+                atk.blade.prev_nodes[s + 1],
+                atk.blade.nodes[s],
+                atk.blade.nodes[s + 1],
+                prev_a,
+                prev_b,
+                curr_a,
+                curr_b,
+                r_sum,
+            ) {
+                let is_better = primary
+                    .map(|(_, prev)| hit.penetration > prev.penetration)
+                    .unwrap_or(true);
+                if is_better {
+                    primary = Some((s, hit));
+                }
+            }
+        }
+
+        if let Some((s, hit)) = primary {
+            let vel = (atk.blade.nodes[s].lerp(atk.blade.nodes[s + 1], hit.u_a)
+                - atk.blade.prev_nodes[s].lerp(atk.blade.prev_nodes[s + 1], hit.u_a))
+            .scale(1.0 / dt);
+            let closing = vel.dot(hit.normal).max(0.0);
+            let inv_m = atk.blade.effective_inv_mass(s, hit.u_a);
+            let restitution = if closing > 1.5 { 0.18 } else { 0.02 };
+            let slop = 0.002;
+            let pen_eff = (hit.penetration - slop).max(0.0);
+            let bias = (pen_eff / dt) * 0.22;
+            let j_mag = clamp(((1.0 + restitution) * closing + bias) / inv_m, 0.0, 4.5);
+            atk.blade.damp_on_jacket_contact(s, 0.80);
+            if j_mag > 1e-5 {
+                atk.blade
+                    .apply_contact_impulse(atk.facing, s, hit.u_a, -hit.normal.scale(j_mag));
+                atk.blade.rebuild_nodes(
+                    atk.facing,
+                    atk.pose.sword_wrist + atk.blade.arm_deflection,
+                );
+                atk.pose.blade_tip = atk.blade.tip();
+                let u_norm = ((s as f64) + hit.u_a) / (n as f64);
+                let ev = SimEvent {
+                    tick,
+                    kind: EventKind::GuardBlock,
+                    pos: hit.point_a,
+                    intensity: closing + j_mag * 2.0,
+                    p1_u: if is_p1_atk { u_norm } else { 0.02 },
+                    p2_u: if is_p1_atk { 0.02 } else { u_norm },
+                };
+                if strongest
+                    .map(|prev| ev.intensity > prev.intensity)
+                    .unwrap_or(true)
+                {
+                    strongest = Some(ev);
+                }
+            }
+        }
+    };
+
+    check_finger_guard(f0, f1, true);
+    check_finger_guard(f1, f0, false);
+    strongest
+}
+
 /// Checks vertical torso/hip capsules for corps-à-corps overlap and applies a soft
 /// separation impulse so fencers cannot clip through each other or bull-rush hitboxes.
 /// Returns `true` if the fencers are in corps-à-corps contact on this sub-step.
@@ -852,12 +984,6 @@ pub fn detect_sabre_cut(
                     .lerp(attacker_blade.prev_nodes[seg + 1], hit.u_a);
                 let curr_pt =
                     attacker_blade.nodes[seg].lerp(attacker_blade.nodes[seg + 1], hit.u_a);
-                // The Sabre bell guard / stirrup protects the defender's hand and wrist.
-                if cap.zone == TargetZone::Arm
-                    && (curr_pt - defender_curr_pose.sword_wrist).length() < GUARD_RADIUS + 0.03
-                {
-                    continue;
-                }
                 let edge_vel = (curr_pt - prev_pt).scale(1.0 / dt);
                 let body_vel = (cap.curr_a.lerp(cap.curr_b, hit.u_b)
                     - cap.prev_a.lerp(cap.prev_b, hit.u_b))

@@ -2034,7 +2034,7 @@ mod tests {
                         FootworkCmd::Advance,
                         ArmCmd::Extend,
                         GuardLine::Quarte,
-                        -0.25,
+                        -0.08,
                         0.04,
                     )
                 };
@@ -2068,6 +2068,152 @@ mod tests {
             assert_eq!(
                 block.scores[1], 1,
                 "Sabre N={segs}: P2 must be able to riposte and score after blocking with Quinte (5)"
+            );
+        }
+    }
+
+    #[test]
+    fn sabre_en_garde_holds_blade_upright_and_lowers_for_point_in_line() {
+        let mut m = MatchState::new(Weapon::Sabre, 910);
+        let idle = InputState::default();
+        // Tick 0 and steady-state en-garde: blade held nearly perpendicular to the ground
+        assert!(
+            m.fencers[0].blade.root_pitch >= 1.15,
+            "Sabre must start upright in en-garde (got {:.2} rad)",
+            m.fencers[0].blade.root_pitch
+        );
+        for _ in 0..20 {
+            m.step(idle, idle);
+        }
+        let wrist = m.fencers[0].pose.sword_wrist;
+        let tip = m.fencers[0].blade.tip();
+        assert!(
+            m.fencers[0].blade.root_pitch >= 1.15 && (tip.y - wrist.y) >= 0.78,
+            "Sabre en-garde must keep blade nearly perpendicular to ground (pitch={:.2}, dy={:.2})",
+            m.fencers[0].blade.root_pitch,
+            tip.y - wrist.y
+        );
+
+        // Extending into Point-in-Line smoothly lowers the blade horizontal and establishes PiL
+        let pil = InputState::new(FootworkCmd::Idle, ArmCmd::Extend, GuardLine::Sixte, 0.0, 0.0);
+        for _ in 0..25 {
+            m.step(pil, idle);
+        }
+        assert!(
+            m.fencers[0].blade.root_pitch.abs() <= 0.25,
+            "Sabre Point-in-Line must drop blade horizontal (got pitch={:.2})",
+            m.fencers[0].blade.root_pitch
+        );
+        assert_eq!(m.foil_row.owner, RowOwner::P1);
+        assert_eq!(m.foil_row.reason, RowReason::PointInLine);
+
+        // Contrast: Foil & Épée remain horizontal in en-garde
+        let mut m_foil = MatchState::new(Weapon::Foil, 910);
+        for _ in 0..15 {
+            m_foil.step(idle, idle);
+        }
+        assert!(m_foil.fencers[0].blade.root_pitch.abs() <= 0.20);
+    }
+
+    #[test]
+    fn sabre_finger_guard_stops_hand_cut_when_oriented_correctly_and_exposes_when_turned_away() {
+        for segs in [4usize, 10usize] {
+            // P1 & P2 at wrist-cut measure (sep = 2.04 m): P1 whips an outside-in cut (from world -Z
+            // toward world +Z) directly onto the outside (world -Z) of P2's extended wrist/hand.
+            let aim_hand_cut = |m: &MatchState, t: usize| -> InputState {
+                let g = m.fencers[0].pose.sword_wrist;
+                let hand = m.fencers[1]
+                    .pose
+                    .sword_wrist
+                    .lerp(m.fencers[1].pose.sword_elbow, 0.30);
+                let dx = (hand.x - g.x).max(0.25);
+                let dy = hand.y - g.y;
+                let dz = hand.z - g.z;
+                let base_pitch = (dy.atan2(dx) / blade::MAX_WRIST_PITCH).clamp(-0.85, 0.85);
+                let base_yaw = (dz.atan2(dx) / blade::MAX_WRIST_YAW).clamp(-0.85, 0.85);
+                if t < 16 {
+                    // Extend from upright Sabre en-garde and wind up outside (world -Z)
+                    InputState::new(
+                        FootworkCmd::Idle,
+                        ArmCmd::Extend,
+                        GuardLine::Quarte,
+                        base_pitch,
+                        (base_yaw - 0.50).clamp(-0.95, 0.95),
+                    )
+                } else {
+                    // Whip inward directly across the outside of P2's hand/wrist
+                    InputState::new(
+                        FootworkCmd::Idle,
+                        ArmCmd::Extend,
+                        GuardLine::Quarte,
+                        base_pitch,
+                        (base_yaw + 0.35).clamp(-0.95, 0.95),
+                    )
+                }
+            };
+
+            // 1. Wrong guard orientation: P2 turns knuckle-bow AWAY into Quarte (shield faces inside
+            //    world +Z, leaving the outside world -Z of P2's hand/wrist exposed) -> P1 cuts hand and scores!
+            let mut exposed = MatchState::with_blade_segments(Weapon::Sabre, 915, segs);
+            exposed.place_fencer(0, -1.02);
+            exposed.place_fencer(1, 1.02);
+            for t in 0..65 {
+                let p1_in = aim_hand_cut(&exposed, t);
+                // P2 points blade down-inside so only the finger-guard orientation decides the hand cut
+                let p2_exposed = InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Extend,
+                    GuardLine::Quarte,
+                    -0.45,
+                    -0.60,
+                );
+                exposed.step(p1_in, p2_exposed);
+            }
+            assert_eq!(
+                exposed.scores, [1, 0],
+                "Sabre N={segs}: when P2 turns the finger guard away (Quarte), outside cut to hand/arm must score (phase={:?})",
+                exposed.phase
+            );
+
+            // 2. Correct guard orientation: P2 orients knuckle-bow into Sixte (shield faces outside
+            //    world -Z directly into P1's incoming outside-in hand cut) -> finger guard stops it!
+            let mut guarded = MatchState::with_blade_segments(Weapon::Sabre, 915, segs);
+            guarded.place_fencer(0, -1.02);
+            guarded.place_fencer(1, 1.02);
+            let mut finger_guard_blocked = false;
+            let mut p2_got_parry = false;
+            for t in 0..65 {
+                let p1_in = aim_hand_cut(&guarded, t);
+                let p2_guarded = InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Extend,
+                    GuardLine::Sixte,
+                    -0.45,
+                    -0.60,
+                );
+                guarded.step(p1_in, p2_guarded);
+                if let Some(ev) = guarded.tick_event {
+                    if ev.kind == EventKind::GuardBlock {
+                        finger_guard_blocked = true;
+                    }
+                }
+                if guarded.foil_row.owner == RowOwner::P2
+                    && guarded.foil_row.reason == RowReason::ParryRiposte
+                {
+                    p2_got_parry = true;
+                }
+            }
+            assert!(
+                finger_guard_blocked,
+                "Sabre N={segs}: properly oriented Sixte finger guard must register GuardBlock on hand cut"
+            );
+            assert_eq!(
+                guarded.scores[0], 0,
+                "Sabre N={segs}: properly oriented Sabre finger guard must stop the cut to the hand"
+            );
+            assert!(
+                p2_got_parry,
+                "Sabre N={segs}: Sabre finger-guard block must grant P2 ParryRiposte priority"
             );
         }
     }

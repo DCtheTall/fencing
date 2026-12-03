@@ -42,6 +42,8 @@ pub const BLADE_SEG_RADII: [f64; BLADE_SEGMENTS] = [0.011, 0.0085, 0.0065, 0.004
 
 /// Anatomical wrist/forearm aim limits (radians).
 pub const MAX_WRIST_PITCH: f64 = 0.85;
+/// Extended upward wrist pitch limit for Sabre en-garde (blade held nearly perpendicular to ground).
+pub const MAX_WRIST_PITCH_SABRE: f64 = 1.45;
 pub const MAX_WRIST_YAW: f64 = 0.85;
 
 /// Progressive per-segment elastic bend limits (forte stiff -> foible flexible; total <= ~58 deg)
@@ -462,10 +464,34 @@ impl BladeState {
         params: &BladeParams,
         dt: f64,
     ) {
+        self.step_substep_with_pitch_limit(
+            facing,
+            wrist_pos,
+            target_pitch,
+            target_yaw,
+            params,
+            dt,
+            MAX_WRIST_PITCH,
+        );
+    }
+
+    /// Advances wrist PD torque controller and N-segment elastic chain with a configurable upward
+    /// pitch ceiling (`MAX_WRIST_PITCH` for Épée/Foil, `MAX_WRIST_PITCH_SABRE` for upright Sabre).
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_substep_with_pitch_limit(
+        &mut self,
+        facing: f64,
+        wrist_pos: Vec3,
+        target_pitch: f64,
+        target_yaw: f64,
+        params: &BladeParams,
+        dt: f64,
+        max_pitch_up: f64,
+    ) {
         // Save previous node positions for swept-capsule CCD
         self.prev_nodes = self.nodes;
 
-        let clamped_target_p = clamp(target_pitch, -MAX_WRIST_PITCH, MAX_WRIST_PITCH);
+        let clamped_target_p = clamp(target_pitch, -MAX_WRIST_PITCH, max_pitch_up);
         let clamped_target_y = clamp(target_yaw, -MAX_WRIST_YAW, MAX_WRIST_YAW);
 
         // Decay bind control suppression smoothly (~0.30 s) once blades separate
@@ -502,8 +528,8 @@ impl BladeState {
         self.root_yaw += self.root_omega_yaw * dt;
 
         // Soft anatomical wrist stops
-        if self.root_pitch > MAX_WRIST_PITCH {
-            self.root_pitch = MAX_WRIST_PITCH;
+        if self.root_pitch > max_pitch_up {
+            self.root_pitch = max_pitch_up;
             if self.root_omega_pitch > 0.0 {
                 self.root_omega_pitch *= -0.15;
             }
