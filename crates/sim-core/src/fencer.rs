@@ -1063,14 +1063,14 @@ impl FencerState {
         effective_blade_params.wrist_kp *= self.parry_mult;
         effective_blade_params.max_wrist_torque *= self.parry_mult;
 
-        self.blade.step_substep_with_pitch_limit(
+        self.blade.step_substep_for_weapon(
             self.facing,
             self.pose.sword_wrist,
             self.wrist_pitch,
             self.wrist_yaw,
             &effective_blade_params,
             dt,
-            max_pitch_up,
+            is_sabre,
         );
         self.pose.blade_tip = self.blade.tip();
 

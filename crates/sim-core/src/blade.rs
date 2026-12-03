@@ -36,6 +36,8 @@ pub const BLADE_NODES: usize = BLADE_SEGMENTS + 1;
 /// Segment length of the default reference blade (`0.22 m`).
 pub const SEG_LEN: f64 = BLADE_LEN / (BLADE_SEGMENTS as f64);
 pub const GUARD_RADIUS: f64 = 0.068;
+/// Larger Épée bell-guard base rim radius (meters) reflecting Épée's wider hand-protecting cup vs. Foil.
+pub const EPEE_GUARD_RIM_RADIUS: f64 = 0.086;
 
 /// Capsule radii for each of the 4 reference blade segments (forte -> foible).
 pub const BLADE_SEG_RADII: [f64; BLADE_SEGMENTS] = [0.011, 0.0085, 0.0065, 0.0045];
@@ -464,21 +466,21 @@ impl BladeState {
         params: &BladeParams,
         dt: f64,
     ) {
-        self.step_substep_with_pitch_limit(
+        self.step_substep_for_weapon(
             facing,
             wrist_pos,
             target_pitch,
             target_yaw,
             params,
             dt,
-            MAX_WRIST_PITCH,
+            false,
         );
     }
 
-    /// Advances wrist PD torque controller and N-segment elastic chain with a configurable upward
-    /// pitch ceiling (`MAX_WRIST_PITCH` for Épée/Foil, `MAX_WRIST_PITCH_SABRE` for upright Sabre).
+    /// Weapon-aware 480 Hz blade substep (`is_sabre = true` enables upright pitch ceiling and
+    /// Sabre sideways-flex / edge-stiff anisotropic stiffness & damping).
     #[allow(clippy::too_many_arguments)]
-    pub fn step_substep_with_pitch_limit(
+    pub fn step_substep_for_weapon(
         &mut self,
         facing: f64,
         wrist_pos: Vec3,
@@ -486,8 +488,13 @@ impl BladeState {
         target_yaw: f64,
         params: &BladeParams,
         dt: f64,
-        max_pitch_up: f64,
+        is_sabre: bool,
     ) {
+        let max_pitch_up = if is_sabre {
+            MAX_WRIST_PITCH_SABRE
+        } else {
+            MAX_WRIST_PITCH
+        };
         // Save previous node positions for swept-capsule CCD
         self.prev_nodes = self.nodes;
 
@@ -581,25 +588,38 @@ impl BladeState {
             let hg = self.hinge(i, params);
             let k_base = hg.k_base;
 
-            // Anisotropic V-channel blade cross-section:
-            // - Bending DOWN (negative pitch) offers the least resistance (authentic downward flicks)
-            // - Bending UP (positive pitch) offers noticeably more resistance
-            // - Bending SIDEWAYS (yaw) offers the highest resistance & damping
-            let k_pitch = if self.bend_pitch[i] < 0.0 {
-                k_base * 0.78
+            let (k_pitch, k_yaw, zeta_pitch, zeta_yaw) = if is_sabre {
+                // Sabre flat-ribbon / Y-channel cutting blade cross-section:
+                // - Front-and-back (pitch: cutting edge & spine) has the HIGHEST stiffness & damping
+                // - Sides (yaw: flat faces) have the WEAKEST stiffness & damping (Sabre bends sideways)
+                (
+                    k_base * 1.75,
+                    k_base * 0.95,
+                    (params.blade_damping * 1.55).min(1.15),
+                    (params.blade_damping * 0.72).min(1.15),
+                )
             } else {
-                k_base * 1.22
+                // Épée / Foil V-channel / rectangular thrusting blade cross-section:
+                // - Bending DOWN (negative pitch) offers the least resistance (authentic downward flicks)
+                // - Bending UP (positive pitch) offers noticeably more resistance
+                // - Bending SIDEWAYS (yaw) offers the highest resistance & damping
+                (
+                    if self.bend_pitch[i] < 0.0 {
+                        k_base * 0.78
+                    } else {
+                        k_base * 1.22
+                    },
+                    k_base * 1.65,
+                    (params.blade_damping
+                        * if self.bend_vel_pitch[i] < 0.0 {
+                            0.72
+                        } else {
+                            1.28
+                        })
+                    .min(1.15),
+                    (params.blade_damping * 1.55).min(1.15),
+                )
             };
-            let k_yaw = k_base * 1.65;
-
-            let zeta_pitch = (params.blade_damping
-                * if self.bend_vel_pitch[i] < 0.0 {
-                    0.72
-                } else {
-                    1.28
-                })
-            .min(1.15);
-            let zeta_yaw = (params.blade_damping * 1.55).min(1.15);
 
             // Critical damping = 2 * sqrt(k * I); scale by directional damping ratio
             let c_pitch = 2.0 * (k_pitch * hg.dyn_inertia).sqrt() * zeta_pitch;

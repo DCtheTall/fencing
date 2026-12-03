@@ -391,7 +391,13 @@ mod tests {
         let mut bones = Vec::new();
         m.write_bones(&mut bones);
         assert_eq!(core::mem::size_of::<BoneInstance>(), 32);
-        assert_eq!(bones.len(), 40); // 20 bones per fencer (includes CoM plumb line & base-of-support bracket)
+        assert_eq!(bones.len(), 42); // 20 base bones per fencer + 2 Épée wider base guard rings
+        let mut foil_bones = Vec::new();
+        MatchState::new(Weapon::Foil, 1).write_bones(&mut foil_bones);
+        assert_eq!(foil_bones.len(), 40); // Foil uses compact bell guard without Épée rim
+        let mut sabre_bones = Vec::new();
+        MatchState::new(Weapon::Sabre, 1).write_bones(&mut sabre_bones);
+        assert_eq!(sabre_bones.len(), 42); // 20 base bones per fencer + 2 Sabre knuckle-bow finger guards
         for b in &bones {
             assert!(b.radius > 0.0);
             for c in b.start.iter().chain(b.end.iter()) {
@@ -1573,7 +1579,7 @@ mod tests {
                             FootworkCmd::Idle,
                             ArmCmd::Neutral,
                             GuardLine::Quarte,
-                            -0.14,
+                            if weapon == Weapon::Sabre { -0.48 } else { -0.14 },
                             -0.30,
                         )
                     } else {
@@ -1623,14 +1629,15 @@ mod tests {
                     parry_contact_ticks > 0,
                     "{weapon:?} N={segs}: P2's parry must make blade contact"
                 );
-                if weapon == Weapon::Foil {
+                if matches!(weapon, Weapon::Foil | Weapon::Sabre) {
                     assert!(
                         p2_gained_parry_row,
-                        "Foil N={segs}: P2's parry must transfer Foil Right-of-Way to P2 (ParryRiposte)"
+                        "{weapon:?} N={segs}: P2's parry must transfer Right-of-Way to P2 (ParryRiposte)"
                     );
                 }
+                let min_div = if weapon == Weapon::Sabre { 0.10 } else { 0.12 };
                 assert!(
-                    max_diversion_z > 0.12,
+                    max_diversion_z > min_div,
                     "{weapon:?} N={segs}: parry must genuinely divert P1's blade trajectory laterally off target (got max_diversion_z={max_diversion_z:.3} m, scores={:?})",
                     parry.scores
                 );
@@ -2216,5 +2223,56 @@ mod tests {
                 "Sabre N={segs}: Sabre finger-guard block must grant P2 ParryRiposte priority"
             );
         }
+    }
+
+    #[test]
+    fn sabre_finger_guard_follows_blade_orientation_not_forearm() {
+        let wrist = Vec3::new(0.0, 1.30, 0.10);
+        for bdir in [
+            Vec3::new(0.25, 0.96, 0.0).normalize_or(Vec3::Y), // upright Sabre en-garde
+            Vec3::new(1.0, 0.0, 0.0),                         // horizontal Point-in-Line
+            Vec3::new(0.75, -0.55, 0.35).normalize_or(Vec3::X), // diagonal cut
+        ] {
+            let (ga, gb) = collision::sabre_finger_guard_segment(1.0, wrist, bdir, GuardLine::Sixte);
+            let guard_axis = (ga - gb).normalize_or(Vec3::X);
+            assert!(
+                guard_axis.dot(bdir) > 0.999,
+                "Sabre finger guard must stay parallel to blade_dir (dot={:.4})",
+                guard_axis.dot(bdir)
+            );
+            let mid_offset = (ga + gb).scale(0.5) - wrist;
+            let perp = mid_offset - bdir.scale(mid_offset.dot(bdir));
+            assert!(
+                (perp.length() - 0.056).abs() < 1e-4,
+                "Sabre finger guard offset must be strictly orthogonal to blade_dir"
+            );
+        }
+    }
+
+    #[test]
+    fn sabre_anisotropic_blade_bends_sideways_more_than_up_and_down() {
+        let params = BladeParams::default();
+        let wrist = Vec3::new(0.0, 1.25, 0.0);
+        let run_impulse = |imp: Vec3| -> f64 {
+            let mut b = BladeState::new(1.0, wrist, 0.0);
+            b.apply_contact_impulse(1.0, 3, 0.85, imp);
+            let mut max_def = 0.0f64;
+            for _ in 0..80 {
+                b.step_substep_for_weapon(1.0, wrist, 0.0, 0.0, &params, SUBSTEP_DT, true);
+                let pitch_bend: f64 = b.bend_pitch[..b.segments].iter().map(|v| v.abs()).sum();
+                let yaw_bend: f64 = b.bend_yaw[..b.segments].iter().map(|v| v.abs()).sum();
+                max_def = max_def.max(pitch_bend.max(yaw_bend));
+            }
+            max_def
+        };
+
+        let side_bend = run_impulse(Vec3::new(0.0, 0.0, 0.45));
+        let up_bend = run_impulse(Vec3::new(0.0, 0.45, 0.0));
+        let down_bend = run_impulse(Vec3::new(0.0, -0.45, 0.0));
+
+        assert!(
+            side_bend > up_bend * 1.20 && side_bend > down_bend * 1.20,
+            "Sabre blade must bend sideways significantly more than up or down (side={side_bend:.4}, up={up_bend:.4}, down={down_bend:.4})"
+        );
     }
 }

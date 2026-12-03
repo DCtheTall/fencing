@@ -1,10 +1,11 @@
 //! Fixed-timestep deterministic match state (`60 Hz` outer ticks, `8` sub-steps = `480 Hz`).
 
-use crate::blade::{clamp_blade_segments, BladeParams};
+use crate::blade::{clamp_blade_segments, BladeParams, EPEE_GUARD_RIM_RADIUS, GUARD_RADIUS};
 use crate::collision::{
-    detect_sabre_cut, detect_tip_hit, resolve_blade_body_collisions, resolve_blade_collisions,
-    resolve_body_collision, resolve_sabre_finger_guard_collisions, sabre_finger_guard_segment,
-    EventKind, SimEvent, TargetZone, SABRE_FINGER_GUARD_RADIUS,
+    detect_sabre_cut, detect_tip_hit, resolve_blade_body_collisions,
+    resolve_blade_collisions_with_guard_radius, resolve_body_collision,
+    resolve_sabre_finger_guard_collisions, sabre_finger_guard_segment, EventKind, SimEvent,
+    TargetZone, SABRE_FINGER_GUARD_RADIUS,
 };
 use crate::fencer::{
     BalanceParams, BoneInstance, FencerState, FormParams, PrismVertex, EN_GARDE_X,
@@ -635,7 +636,12 @@ impl MatchState {
             let pre_tip1 = f1.blade.tip();
             let mut blade_ev_this_substep: Option<SimEvent> = None;
             let mut opp_blade_moved = [0.0f64; 2];
-            if let Some(ev) = resolve_blade_collisions(
+            let guard_radius = if self.weapon == Weapon::Epee {
+                EPEE_GUARD_RIM_RADIUS
+            } else {
+                GUARD_RADIUS
+            };
+            if let Some(ev) = resolve_blade_collisions_with_guard_radius(
                 self.tick,
                 SUBSTEP_DT,
                 f0.facing,
@@ -646,6 +652,7 @@ impl MatchState {
                 f1.pose.sword_wrist,
                 f1.parry_mult,
                 &mut f1.blade,
+                guard_radius,
             ) {
                 f0.pose.blade_tip = f0.blade.tip();
                 f1.pose.blade_tip = f1.blade.tip();
@@ -1006,25 +1013,43 @@ impl MatchState {
         out.clear();
         self.fencers[0].write_bones(0, out);
         self.fencers[1].write_bones(1, out);
-        if self.weapon == Weapon::Sabre {
-            for (team_idx, f) in self.fencers.iter().enumerate() {
-                let bdir = (f.blade.nodes[1] - f.blade.nodes[0])
-                    .normalize_or(Vec3::new(f.facing, 0.0, 0.0));
-                let (ga, gb) = sabre_finger_guard_segment(
-                    f.facing,
-                    f.pose.sword_wrist,
-                    f.pose.sword_elbow,
-                    bdir,
-                    f.guard_line,
-                );
-                let style = if team_idx == 0 { 2.0_f32 } else { 12.0_f32 };
-                out.push(BoneInstance {
-                    start: ga.to_f32_array(),
-                    radius: (SABRE_FINGER_GUARD_RADIUS * 0.45) as f32,
-                    end: gb.to_f32_array(),
-                    style,
-                });
+        match self.weapon {
+            Weapon::Epee => {
+                // Larger flared base ring around the Épée bell guard (wider cup than Foil)
+                for (team_idx, f) in self.fencers.iter().enumerate() {
+                    let bdir = (f.blade.nodes[1] - f.blade.nodes[0])
+                        .normalize_or(Vec3::new(f.facing, 0.0, 0.0));
+                    let rim_start = f.blade.nodes[0] - bdir.scale(0.008);
+                    let rim_end = f.blade.nodes[0] + bdir.scale(0.012);
+                    let style = if team_idx == 0 { 2.0_f32 } else { 12.0_f32 };
+                    out.push(BoneInstance {
+                        start: rim_start.to_f32_array(),
+                        radius: EPEE_GUARD_RIM_RADIUS as f32,
+                        end: rim_end.to_f32_array(),
+                        style,
+                    });
+                }
             }
+            Weapon::Sabre => {
+                for (team_idx, f) in self.fencers.iter().enumerate() {
+                    let bdir = (f.blade.nodes[1] - f.blade.nodes[0])
+                        .normalize_or(Vec3::new(f.facing, 0.0, 0.0));
+                    let (ga, gb) = sabre_finger_guard_segment(
+                        f.facing,
+                        f.pose.sword_wrist,
+                        bdir,
+                        f.guard_line,
+                    );
+                    let style = if team_idx == 0 { 2.0_f32 } else { 12.0_f32 };
+                    out.push(BoneInstance {
+                        start: ga.to_f32_array(),
+                        radius: (SABRE_FINGER_GUARD_RADIUS * 0.45) as f32,
+                        end: gb.to_f32_array(),
+                        style,
+                    });
+                }
+            }
+            Weapon::Foil => {}
         }
     }
 

@@ -11,29 +11,32 @@ pub const SABRE_FINGER_GUARD_RADIUS: f64 = 0.044;
 
 /// Computes the 3D capsule endpoints `(guard_front, guard_pommel)` of a Sabre's curved
 /// knuckle-bow finger guard. Unlike Foil and Épée's circular bell guard, the Sabre knuckle-bow
-/// wraps along the knuckle side of the sword hand and stops cuts to the hand ONLY when oriented
-/// toward the incoming cut.
+/// is rigidly attached to the hilt/blade (running along `-blade_dir` from the bell guard back to
+/// the pommel, offset strictly orthogonal to `blade_dir` on the knuckle side of the grip) so its
+/// orientation follows the blade rather than the fencer's forearm.
 #[inline]
 pub fn sabre_finger_guard_segment(
     facing: f64,
     wrist_pos: Vec3,
-    elbow_pos: Vec3,
     blade_dir: Vec3,
     guard_line: GuardLine,
 ) -> (Vec3, Vec3) {
-    let forearm_dir = (wrist_pos - elbow_pos).normalize_or(Vec3::new(facing, 0.0, 0.0));
+    let bdir = blade_dir.normalize_or(Vec3::new(facing, 0.0, 0.0));
     let right = Vec3::new(0.0, 0.0, facing);
     let up = Vec3::Y;
-    let shield_dir = match guard_line {
+    let raw_shield = match guard_line {
         GuardLine::Sixte => right,
         GuardLine::Quarte => -right,
         GuardLine::Octave => (right + up.scale(-0.45)).normalize_or(right),
         GuardLine::Septime => (-right + up.scale(-0.45)).normalize_or(-right),
         GuardLine::Quinte => (up + right.scale(0.25)).normalize_or(up),
     };
+    let orth = raw_shield - bdir.scale(raw_shield.dot(bdir));
+    let fallback = bdir.cross(right).normalize_or(up);
+    let shield_dir = orth.normalize_or(fallback);
     let offset = shield_dir.scale(0.056);
-    let guard_front = wrist_pos + blade_dir.scale(0.03) + offset;
-    let guard_pommel = wrist_pos - forearm_dir.scale(0.14) + offset;
+    let guard_front = wrist_pos + bdir.scale(0.03) + offset;
+    let guard_pommel = wrist_pos - bdir.scale(0.14) + offset;
     (guard_front, guard_pommel)
 }
 
@@ -379,6 +382,35 @@ pub fn resolve_blade_collisions(
     balance_b: f64,
     blade_b: &mut BladeState,
 ) -> Option<SimEvent> {
+    resolve_blade_collisions_with_guard_radius(
+        tick,
+        dt,
+        facing_a,
+        wrist_a,
+        balance_a,
+        blade_a,
+        facing_b,
+        wrist_b,
+        balance_b,
+        blade_b,
+        GUARD_RADIUS,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_blade_collisions_with_guard_radius(
+    tick: u32,
+    dt: f64,
+    facing_a: f64,
+    wrist_a: Vec3,
+    balance_a: f64,
+    blade_a: &mut BladeState,
+    facing_b: f64,
+    wrist_b: Vec3,
+    balance_b: f64,
+    blade_b: &mut BladeState,
+    guard_radius: f64,
+) -> Option<SimEvent> {
     let mut strongest_event: Option<SimEvent> = None;
 
     // 1. Blade-on-Blade swept-capsule CCD across all N_a x N_b segment pairs.
@@ -554,7 +586,7 @@ pub fn resolve_blade_collisions(
         let n = blade.segments;
         let mut primary_guard_hit: Option<(usize, SweptSegmentHit)> = None;
         for s in 0..n {
-            let r_sum = blade.seg_radius(s) + GUARD_RADIUS;
+            let r_sum = blade.seg_radius(s) + guard_radius;
             if let Some(hit) = swept_segment_capsule_ccd(
                 blade.prev_nodes[s],
                 blade.prev_nodes[s + 1],
@@ -654,14 +686,12 @@ pub fn resolve_sabre_finger_guard_collisions(
         let (prev_a, prev_b) = sabre_finger_guard_segment(
             def.facing,
             def.prev_pose.sword_wrist,
-            def.prev_pose.sword_elbow,
             prev_bdir,
             def.guard_line,
         );
         let (curr_a, curr_b) = sabre_finger_guard_segment(
             def.facing,
             def.pose.sword_wrist,
-            def.pose.sword_elbow,
             curr_bdir,
             def.guard_line,
         );

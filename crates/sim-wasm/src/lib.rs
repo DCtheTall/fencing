@@ -623,8 +623,8 @@ mod tests {
     #[test]
     fn wasm_match_zero_copy_buffer_and_replay_export() {
         let mut m = WasmMatch::new(42);
-        assert_eq!(m.bones_count(), 40);
-        assert_eq!(m.bones_f32_len(), 320);
+        assert_eq!(m.bones_count(), 42); // 40 base bones + 2 Épée base guard rings
+        assert_eq!(m.bones_f32_len(), 336);
         assert!(!m.bones_ptr().is_null());
         assert_eq!(m.torso_count(), 2);
         assert_eq!(m.torso_verts_f32_len(), 64);
@@ -647,8 +647,8 @@ mod tests {
         let mut m = WasmMatch::new(42);
         m.set_blade_segments(10);
         assert_eq!(m.blade_segments(), 10);
-        // 40 default bones + 6 extra blade segments per fencer
-        assert_eq!(m.bones_count(), 52);
+        // 42 default Épée bones (incl. 2 wider base guard rings) + 6 extra blade segments per fencer
+        assert_eq!(m.bones_count(), 54);
         for _ in 0..120 {
             m.step_with_sparring(1, 1, 0, 0.2, -0.1, 2);
         }
