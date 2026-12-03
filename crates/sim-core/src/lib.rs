@@ -997,8 +997,28 @@ mod tests {
                 m.step(InputState::default(), InputState::default());
             }
             assert!(
+                matches!(
+                    m.phase,
+                    MatchPhase::TouchScored {
+                        p1_scored: false,
+                        p2_scored: false,
+                        ..
+                    }
+                ),
+                "tied regulation expiry must pause in En-Garde halt before Priority Minute"
+            );
+            // Finish the 60-tick (1.0 s) En-Garde pause and verify clean reset to ±2.0 m Fence
+            for _ in 0..65 {
+                m.step(InputState::default(), InputState::default());
+            }
+            assert!(
                 matches!(m.phase, MatchPhase::Fence),
-                "tied regulation expiry must enter Priority Minute, not MatchOver"
+                "after Priority En-Garde halt, match must resume in Fence, not MatchOver"
+            );
+            assert!(
+                (m.fencers[0].root_x - (-2.0)).abs() < 0.05
+                    && (m.fencers[1].root_x - 2.0).abs() < 0.05,
+                "fencers must reset to ±2.0 m en-garde for Priority Minute"
             );
             assert!(
                 m.bout_clock_secs > 59.0 && m.bout_clock_secs <= 60.0,
@@ -1025,7 +1045,7 @@ mod tests {
             m_exp.step(InputState::default(), InputState::default());
         }
         let holder = m_exp.priority_fencer.expect("must be in priority");
-        for _ in 0..70 {
+        for _ in 0..130 {
             m_exp.step(InputState::default(), InputState::default());
         }
         assert_eq!(
@@ -1040,7 +1060,7 @@ mod tests {
         let mut m_sd = MatchState::new(Weapon::Epee, 88);
         m_sd.bout_config.bout_duration_secs = 0.1;
         m_sd.bout_clock_secs = 0.1;
-        for _ in 0..10 {
+        for _ in 0..75 {
             m_sd.step(InputState::default(), InputState::default());
         }
         assert!(m_sd.priority_fencer.is_some());

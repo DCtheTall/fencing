@@ -332,6 +332,34 @@ impl MatchState {
                     p2_scored: false,
                     ..
                 },
+                Some(0),
+            ) if !self.off_target_lights[0]
+                && !self.off_target_lights[1]
+                && !self.scoring_lights[0]
+                && !self.scoring_lights[1] =>
+            {
+                "PRIORITY (P1) — EN GARDE"
+            }
+            (
+                MatchPhase::TouchScored {
+                    p1_scored: false,
+                    p2_scored: false,
+                    ..
+                },
+                Some(1),
+            ) if !self.off_target_lights[0]
+                && !self.off_target_lights[1]
+                && !self.scoring_lights[0]
+                && !self.scoring_lights[1] =>
+            {
+                "PRIORITY (P2) — EN GARDE"
+            }
+            (
+                MatchPhase::TouchScored {
+                    p1_scored: false,
+                    p2_scored: false,
+                    ..
+                },
                 _,
             ) if self.weapon == Weapon::Foil => match (
                 self.off_target_lights[0],
@@ -512,9 +540,17 @@ impl MatchState {
                 } else if self.priority_fencer.is_none()
                     && self.bout_config.priority_duration_secs > 0.0
                 {
-                    // Regulation ended in a tie -> enter 1-minute sudden-death priority with random holder.
+                    // Regulation ended in a tie -> halt briefly (60 ticks = 1.0 s) before
+                    // resetting en-garde at center for the 1-minute sudden-death priority period.
                     self.assign_priority_holder();
-                    self.reset_en_garde_center();
+                    self.scoring_lights = [false, false];
+                    self.off_target_lights = [false, false];
+                    self.foil_row.reset();
+                    self.phase = MatchPhase::TouchScored {
+                        remaining_ticks: TOUCH_SCORED_PAUSE_TICKS,
+                        p1_scored: false,
+                        p2_scored: false,
+                    };
                 } else {
                     // Priority minute expired while still tied -> priority holder wins.
                     self.phase = MatchPhase::MatchOver {

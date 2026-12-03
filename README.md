@@ -68,7 +68,9 @@ A deterministic, fixed-timestep (`60 Hz` outer ticks, `8` physics sub-steps = `4
   - **Out-of-measure Point-in-Line (`rules/foil.rs`):** `POINT_IN_LINE_HOLD_SECS` tuned from `0.250 s` to `0.150 s`, and defenders at out-of-measure distance (`>= 2.80 m`) can establish `PointInLine` even against a tick-1 marching advance (forcing the marcher to beat the line).
   - **Expanded Observation & Info Telemetry (`obs.rs`, `sim-py`):** `OBS_DIM` expanded from `48` → `51` (`obs[48]` = normalized `row_reason`, `obs[49]` = self `bind_loss`, `obs[50]` = opponent `bind_loss`), plus vectorized `info["row_owner"]`, `info["row_reason"]`, and `info["bind_loss"]`.
   - **Safer `ParallelFencingEnv` Default (`sim-py`):** `auto_reset` now defaults to `False` (RL loops like `train_selfplay.py` opt in with `auto_reset=True`) so tournament/eval scripts never silently lose terminal bout state.
+  - **Priority Minute En-Garde Halt (`sim.rs`):** Tied regulation expiry now pauses for a `60`-tick (`1.0 s`) `PRIORITY (P1/P2) — EN GARDE` halt before resetting to `±2.0 m` `Fence`.
   - **Documented Right-Handed Shoulder-Offset Asymmetry (`obs.rs`, `python/bots/base.py`):** Right-handed `sword_shoulder` sits at ego `z ≈ +0.105 m`, placing `Quarte`/`Septime` near piste centerline (`z ≈ -0.05 m`) and `Sixte`/`Octave` far outside (`z ≈ +0.27 m`).
+  - **`foil_v1` 4-Fencer FIE Foil Cup (`python/bots/foil_v1/`):** First tournament on Phase 7.0.1 rules (`Model="flash"` coaches; `#1 IrisBot` champion `15–4` over `#2 SoraBot` after `15–5` and `15–1` zero-halt DE semifinals).
 
 ### Upcoming
 - [ ] **Phase 7.1 — Sabre Ruleset (Right-of-Way, Above-Waist Target, Edge Cuts)**
@@ -345,3 +347,33 @@ Each competitive bot tournament round is logged below with format, standings, no
   - Every `foil_v0` bot crushed prior `epee_v1` bots `10–0` / `15–0` in Foil mode, confirming that Foil demands a completely distinct tactical stack (torso-only lamé targeting ~35–40 cm closer than Épée forearm sniping, active Right-of-Way preservation, exact 3D blade-tracking parries, and `forte × balance` `bind_loss` exploitation).
   - `LyraBot` authored the most dominant mid-tournament turnaround yet: dropping Round 1 `0–5` to `CassioBot` before upgrading its grace-window `Attack-No` reprises and exact 3D closed-loop `obs[36:39]` parries + `BeatAttack` to rattle off **6 straight wins (`50–2`), including back-to-back `15–0` DE shutouts**.
   - All 18 tournament bouts were archived as `HASH VERIFIED` `.replay.json` + `1280×720` 60 FPS `.mp4` videos under `replays/foil_v0/` with zero self-OOB losses.
+
+---
+
+### Round 5 — `foil_v1` 4-Fencer FIE Foil Cup (2026-12-02, Phase 7.0.1 10-Segment Foil)
+> [!NOTE]
+> **First Phase 7.0.1 Foil tournament:** `foil_v1` (`python/bots/foil_v1/`) was run on the **Phase 7.0.1 breaking ruleset** (walking-march parryability, `0.150 s` / `>= 2.80 m` out-of-measure `PointInLine`, `OBS_DIM = 51`, `auto_reset=False`, and `1.0 s` Priority En-Garde Halt) with 4 isolated `Model="flash"` coaches. See [python/bots/foil_v1/README.md](python/bots/foil_v1/README.md).
+
+- **Format:** 4 isolated pure-Python heuristic `Model="flash"` coach sub-agents (`IrisBot`, `SoraBot`, `TaroBot`, `KaelBot`; same pre-season and per-round adjustment budgets as `foil_v0`, full access to all prior Épée and `foil_v0` code & postmortems). 3-round FIE Pool (6 bouts, 5T) → All 4 advance to 15-touch DE Semifinals & Final.
+- **Final 4-Fencer FIE Foil Pool Seeding (All 4 to DE):**
+
+| Seed | Bot | V/M | Indicator | TS | TR | Result |
+| :---: | :--- | :---: | :---: | :---: | :---: | :--- |
+| #1 | **`IrisBot`** | 2/3 (0.67) | +4 | 14 | 10 | **CHAMPION** |
+| #2 | `SoraBot` | 2/3 (0.67) | -1 | 12 | 13 | **Runner-Up** |
+| #3 | `TaroBot` | 1/3 (0.33) | 0 | 10 | 10 | DE Semifinalist |
+| #4 | `KaelBot` | 1/3 (0.33) | -3 | 9 | 12 | DE Semifinalist |
+
+- **Direct Elimination (15 Touches + FIE Priority):**
+  - **Semifinal 1 (`DE_SF1`):** **#1 `IrisBot`** 15–5 #4 `KaelBot` (`3175` ticks, `0` halts, `HASH VERIFIED`)
+  - **Semifinal 2 (`DE_SF2`):** **#2 `SoraBot`** 15–1 #3 `TaroBot` (`2761` ticks, `0` halts, `HASH VERIFIED`)
+  - **Championship Final (`DE_FINAL`):** **#1 `IrisBot`** 15–4 #2 `SoraBot` (`3703` ticks, `3` halts, `HASH VERIFIED`)
+- **Champion:** **`IrisBot`** (Coach Iris) | **Runner-Up:** `SoraBot` | **Semifinalists:** `TaroBot`, `KaelBot`
+- **Coach Postmortems:**
+  - [Coach Iris (`IrisBot` — Champion)](python/bots/foil_v1/postmortems/iris_postmortem.md)
+  - [Coach Sora (`SoraBot` — Runner-Up)](python/bots/foil_v1/postmortems/sora_postmortem.md)
+  - [Coach Taro (`TaroBot` — Semifinalist)](python/bots/foil_v1/postmortems/taro_postmortem.md)
+  - [Coach Kael (`KaelBot` — Semifinalist)](python/bots/foil_v1/postmortems/kael_postmortem.md)
+- **Key Takeaways:**
+  - Phase 7.0.1's walking-march parryability and `OBS_DIM = 51` (`row_reason` + `bind_loss`) completely broke `foil_v0`'s walking-march dominance: `foil_v1` bots routinely defeated `LyraBot` `15–0` in sparring, and all 4 bots finished in a 4-way `1–1` tie after Round 2 before two `5–4` Round 3 thrillers.
+  - Both 15-touch DE semifinals had **zero off-target halts** (`3175` and `2761` ticks) and zero self-OOB losses across the entire tournament; `#1 IrisBot` avenged her sole `4–5` Pool R2 loss to `SoraBot` with a `15–4` Championship Final victory.
