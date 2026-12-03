@@ -1,4 +1,16 @@
-"""Clean base interface for deterministic scripted bots and neural policies."""
+"""Clean base interface for deterministic scripted bots and neural policies.
+
+Observation Notes (`OBS_DIM = 51`, ego-centric per fencer):
+- `obs[43]`: Right-of-Way owner (`+1.0` self, `-1.0` opponent, `0.0` neutral / Épée).
+- `obs[48]`: Right-of-Way reason (`0.0` None, `0.2` PointInLine, `0.4` Attack, `0.6` BeatAttack,
+  `0.8` ParryRiposte, `1.0` AttackNo; `0.0` in Épée).
+- `obs[49]`, `obs[50]`: self and opponent `bind_loss` (`0.0..=0.85`, wrist-control suppression).
+- **Right-handed shoulder-offset asymmetry:** Both fencers are right-handed (`sword_shoulder` sits
+  at `z ≈ +0.105 m` outside centerline in ego coords). `Quarte (0)` (`z ≈ -0.045 m`) and
+  `Septime (2)` (`z ≈ -0.055 m`) sit near piste centerline, while `Sixte (1)` (`z ≈ +0.265 m`) and
+  `Octave (3)` (`z ≈ +0.285 m`) sit far outside. Because `obs[18..42]` are relative to `my_guard`,
+  switching `GuardLine` shifts `my_guard` laterally by up to `~0.34 m`.
+"""
 
 from __future__ import annotations
 

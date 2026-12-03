@@ -26,9 +26,13 @@ def test_parallel_env_shapes_and_throughput() -> None:
     actions[:, :, 2] = 1.0  # Sixte
     obs2, rew, dones, info = env.step(actions)
     assert obs2.shape == (64, 2, sim_py.OBS_DIM)
+    assert sim_py.OBS_DIM == 51
     assert rew.shape == (64, 2)
     assert dones.shape == (64,)
     assert info["scores"].shape == (64, 2)
+    assert info["row_owner"].shape == (64,)
+    assert info["row_reason"].shape == (64,)
+    assert info["bind_loss"].shape == (64, 2)
 
     sps = benchmark_throughput(num_envs=64, steps=100)
     assert sps > 1000.0, f"expected high Rayon throughput, got {sps:.1f} env-steps/sec"
@@ -136,12 +140,19 @@ def test_foil_row_observations_and_cross_target_determinism(tmp_path: Path) -> N
     actions[0, 0] = [1.0, 1.0, 1.0, 0.0, 0.0]  # Advance, Extend, Sixte
     saw_p1_row = False
     for _ in range(30):
-        obs, _rew, dones, _info = env.step(actions)
-        if obs[0, 0, 43] == 1.0 and obs[0, 1, 43] == -1.0 and env.row_owner(0) == 0:
+        obs, _rew, dones, info = env.step(actions)
+        if (
+            obs[0, 0, 43] == 1.0
+            and obs[0, 1, 43] == -1.0
+            and abs(float(obs[0, 0, 48]) - 0.4) < 1e-5  # RowReason::Attack = 2 / 5
+            and env.row_owner(0) == 0
+            and int(info["row_owner"][0]) == 0
+            and int(info["row_reason"][0]) == 2
+        ):
             saw_p1_row = True
         if bool(dones[0]):
             break
-    assert saw_p1_row, "Foil RoW must populate obs[43] (+1.0 owner / -1.0 opponent) and row_owner(0)"
+    assert saw_p1_row, "Foil RoW must populate obs[43], obs[48], info['row_owner'], and info['row_reason']"
 
     py_hash = env.state_hash(0)
     replay_file = tmp_path / "foil_ten_seg.replay.json"
@@ -154,3 +165,22 @@ def test_foil_row_observations_and_cross_target_determinism(tmp_path: Path) -> N
         check=True,
     )
     assert py_hash in proc.stdout and "blade_segments=10" in proc.stdout
+
+
+def test_parallel_env_default_auto_reset_false_preserves_terminal_state() -> None:
+    """`ParallelFencingEnv` defaults to `auto_reset=False` so finished bouts preserve scores/phase."""
+    env = sim_py.ParallelFencingEnv(num_envs=1, weapon="epee", seed=77, score_limit=1)
+    env.reset()
+    # Drive P1 straight off the back of the piste (-7.0 m) to trigger a fast 1-touch terminal bout.
+    retreat = np.zeros((1, 2, 5), dtype=np.float32)
+    retreat[0, 0, 0] = 2.0  # Retreat
+    finished = False
+    for _ in range(600):
+        obs, _rew, dones, info = env.step(retreat)
+        if bool(dones[0]):
+            finished = True
+            assert env.scores(0) == (0, 1)
+            assert int(info["scores"][0, 1]) == 1
+            assert abs(float(obs[0, 0, 47]) - 1.0) < 1e-5  # MatchPhase::MatchOver = 4/4
+            break
+    assert finished, "expected bout to terminate via rear-boundary penalty"

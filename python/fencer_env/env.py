@@ -90,7 +90,7 @@ class FencingGymEnv(gym.Env):
 
 def benchmark_throughput(num_envs: int = 64, steps: int = 500) -> float:
     """Benchmarks Rayon-parallel simulation steps/second across `num_envs`."""
-    env = sim_py.ParallelFencingEnv(num_envs=num_envs, weapon="epee", seed=42)
+    env = sim_py.ParallelFencingEnv(num_envs=num_envs, weapon="epee", seed=42, auto_reset=True)
     env.reset()
     rng = np.random.default_rng(0)
     actions = np.zeros((num_envs, 2, 5), dtype=np.float32)

@@ -1,7 +1,7 @@
 //! High-throughput PyO3 + Rayon parallel fencing simulation manager (`ParallelFencingEnv`).
 //!
 //! Releases the Python GIL during parallel Rayon stepping and returns zero-copy NumPy arrays
-//! with 48-float ego-centric perspective-mirrored observations per fencer.
+//! with 51-float ego-centric perspective-mirrored observations per fencer.
 
 use numpy::{
     IntoPyArray, PyArray1, PyArray2, PyArray3, PyReadonlyArray3, PyUntypedArrayMethods,
@@ -121,7 +121,7 @@ impl ParallelFencingEnv {
         seed = 42,
         score_limit = 5,
         bout_duration_secs = 180.0,
-        auto_reset = true,
+        auto_reset = false,
         record_replays = false,
         blade_segments = DEFAULT_BLADE_SEGMENTS
     ))]
@@ -194,7 +194,7 @@ impl ParallelFencingEnv {
         OBS_DIM
     }
 
-    /// Resets all parallel environments and returns ego-centric obs `(num_envs, 2, 48)`.
+    /// Resets all parallel environments and returns ego-centric obs `(num_envs, 2, OBS_DIM)`.
     fn reset<'py>(&mut self, py: Python<'py>) -> Bound<'py, PyArray3<f32>> {
         let mut obs = vec![0.0_f32; self.num_envs * 2 * OBS_DIM];
         let base_seed = self.base_seed;
@@ -254,6 +254,9 @@ impl ParallelFencingEnv {
         let mut rewards = vec![0.0_f32; self.num_envs * 2];
         let mut dones = vec![false; self.num_envs];
         let mut scores_out = vec![0u8; self.num_envs * 2];
+        let mut row_owner_out = vec![-1i8; self.num_envs];
+        let mut row_reason_out = vec![0u8; self.num_envs];
+        let mut bind_loss_out = vec![0.0_f32; self.num_envs * 2];
 
         let base_seed = self.base_seed;
         let weapon = self.weapon;
@@ -270,43 +273,70 @@ impl ParallelFencingEnv {
                 .zip(rewards.par_chunks_exact_mut(2))
                 .zip(dones.par_iter_mut())
                 .zip(scores_out.par_chunks_exact_mut(2))
+                .zip(row_owner_out.par_iter_mut())
+                .zip(row_reason_out.par_iter_mut())
+                .zip(bind_loss_out.par_chunks_exact_mut(2))
                 .enumerate()
-                .for_each(|(idx, (((((slot, act_env), out_obs), out_rew), out_done), out_sc))| {
-                    let i1 = decode_action(&act_env[0..5]);
-                    let i2 = decode_action(&act_env[5..10]);
-                    let prev_scores = slot.state.scores;
+                .for_each(
+                    |(
+                        idx,
+                        (
+                            (
+                                (
+                                    (((((slot, act_env), out_obs), out_rew), out_done), out_sc),
+                                    out_row_owner,
+                                ),
+                                out_row_reason,
+                            ),
+                            out_bind_loss,
+                        ),
+                    )| {
+                        let i1 = decode_action(&act_env[0..5]);
+                        let i2 = decode_action(&act_env[5..10]);
+                        let prev_scores = slot.state.scores;
 
-                    if record_replays {
-                        slot.replay.record_step(&mut slot.state, i1, i2);
-                    } else {
-                        slot.state.step(i1, i2);
-                    }
-
-                    let d0 = (slot.state.scores[0].saturating_sub(prev_scores[0])) as f32;
-                    let d1 = (slot.state.scores[1].saturating_sub(prev_scores[1])) as f32;
-                    out_rew[0] = d0 - d1;
-                    out_rew[1] = d1 - d0;
-                    out_sc[0] = slot.state.scores[0];
-                    out_sc[1] = slot.state.scores[1];
-
-                    let done = matches!(slot.state.phase, MatchPhase::MatchOver { .. });
-                    *out_done = done;
-
-                    if done && auto_reset {
-                        slot.episode = slot.episode.wrapping_add(1);
-                        let s = env_episode_seed(base_seed, idx, slot.episode);
-                        let mut st = MatchState::with_blade_segments(weapon, s, blade_segments);
-                        st.bout_config = cfg;
-                        st.bout_clock_secs = cfg.bout_duration_secs;
                         if record_replays {
-                            slot.replay = ReplayLog::new(&st);
+                            slot.replay.record_step(&mut slot.state, i1, i2);
+                        } else {
+                            slot.state.step(i1, i2);
                         }
-                        slot.state = st;
-                    }
 
-                    write_ego_observation(&slot.state, 0, &mut out_obs[0..OBS_DIM]);
-                    write_ego_observation(&slot.state, 1, &mut out_obs[OBS_DIM..2 * OBS_DIM]);
-                });
+                        let d0 = (slot.state.scores[0].saturating_sub(prev_scores[0])) as f32;
+                        let d1 = (slot.state.scores[1].saturating_sub(prev_scores[1])) as f32;
+                        out_rew[0] = d0 - d1;
+                        out_rew[1] = d1 - d0;
+                        out_sc[0] = slot.state.scores[0];
+                        out_sc[1] = slot.state.scores[1];
+                        *out_row_owner = slot
+                            .state
+                            .foil_row
+                            .owner
+                            .as_idx()
+                            .map(|i| i as i8)
+                            .unwrap_or(-1);
+                        *out_row_reason = slot.state.foil_row.reason as u8;
+                        out_bind_loss[0] = slot.state.fencers[0].blade.bind_loss as f32;
+                        out_bind_loss[1] = slot.state.fencers[1].blade.bind_loss as f32;
+
+                        let done = matches!(slot.state.phase, MatchPhase::MatchOver { .. });
+                        *out_done = done;
+
+                        if done && auto_reset {
+                            slot.episode = slot.episode.wrapping_add(1);
+                            let s = env_episode_seed(base_seed, idx, slot.episode);
+                            let mut st = MatchState::with_blade_segments(weapon, s, blade_segments);
+                            st.bout_config = cfg;
+                            st.bout_clock_secs = cfg.bout_duration_secs;
+                            if record_replays {
+                                slot.replay = ReplayLog::new(&st);
+                            }
+                            slot.state = st;
+                        }
+
+                        write_ego_observation(&slot.state, 0, &mut out_obs[0..OBS_DIM]);
+                        write_ego_observation(&slot.state, 1, &mut out_obs[OBS_DIM..2 * OBS_DIM]);
+                    },
+                );
         });
 
         let obs_arr = numpy::ndarray::Array3::from_shape_vec((self.num_envs, 2, OBS_DIM), obs)
@@ -319,9 +349,18 @@ impl ParallelFencingEnv {
         let sc_arr = numpy::ndarray::Array2::from_shape_vec((self.num_envs, 2), scores_out)
             .expect("valid scores shape")
             .into_pyarray(py);
+        let row_owner_arr = numpy::ndarray::Array1::from_vec(row_owner_out).into_pyarray(py);
+        let row_reason_arr = numpy::ndarray::Array1::from_vec(row_reason_out).into_pyarray(py);
+        let bind_loss_arr =
+            numpy::ndarray::Array2::from_shape_vec((self.num_envs, 2), bind_loss_out)
+                .expect("valid bind_loss shape")
+                .into_pyarray(py);
 
         let info = PyDict::new(py);
         info.set_item("scores", sc_arr)?;
+        info.set_item("row_owner", row_owner_arr)?;
+        info.set_item("row_reason", row_reason_arr)?;
+        info.set_item("bind_loss", bind_loss_arr)?;
         Ok((obs_arr, rew_arr, done_arr, info))
     }
 

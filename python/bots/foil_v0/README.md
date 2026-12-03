@@ -1,6 +1,9 @@
 # `foil_v0` — 6-Fencer FIE Foil Cup (10-Segment v1 Physics + FIE Right-of-Way)
 
-Inaugural competitive Foil tournament run on the **Phase 7 FIE Foil engine**:
+> [!NOTE]
+> **Breaking changes after `foil_v0` (Phase 7.0.1):** This tournament was run on the original **Phase 7.0** Foil ruleset (`OBS_DIM = 48`, `POINT_IN_LINE_HOLD_SECS = 0.250 s`, lunge-only active parry override, `auto_reset = True` default). Subsequent **Phase 7.0.1** patches made breaking changes to Foil RoW (`rules/foil.rs`: active parry sweep vs. walking marches, `0.150 s` / `>= 2.80 m` out-of-measure Point-in-Line establishment), expanded `OBS_DIM` from `48 -> 51` (`obs[48]` = `row_reason`, `obs[49..51]` = self/opp `bind_loss`), and changed `ParallelFencingEnv` default `auto_reset` to `False`. Re-running `foil_v0` on Phase 7.0.1+ will not reproduce bit-exact `replays/foil_v0/` hashes (check out commit `0aa705f` for exact `foil_v0` reproduction).
+
+Inaugural competitive Foil tournament run on the **Phase 7.0 FIE Foil engine**:
 - **Weapon & Physics:** `weapon = "foil"`, `blade_segments = 10`
 - **FIE Right-of-Way (`crates/sim-core/src/rules/foil.rs`):** Attack initiation (`80 ms` simultaneous window), Point-in-Line (`>= 0.25 s`), Beat-Attack, Parry-Riposte (`0.65 s` window), Attack-No (`220 ms` hesitation / `80 ms` recovery), ambiguous blade contact tie-breaker (closer to forte, then moved opponent's blade more).
 - **Valid Target & Lockout:** Torso-only lamé valid target, white off-target lights (`Mask`/`Arm`/`Leg`), `300 ms` lockout, `±7.0 m` rear piste-boundary touch penalty.

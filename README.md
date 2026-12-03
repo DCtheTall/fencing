@@ -8,7 +8,7 @@ A deterministic, fixed-timestep (`60 Hz` outer ticks, `8` physics sub-steps = `4
 
 | Crate / Directory | Role |
 | :--- | :--- |
-| `crates/sim-core` | Zero-dependency deterministic physics, 3D skeleton/footwork, configurable N-segment elastic blade (default 4), swept CCD, balance/corps-à-corps, Épée ruleset + FIE Priority Minute, 48-float ego-centric obs, and FNV-1a replay log. |
+| `crates/sim-core` | Zero-dependency deterministic physics, 3D skeleton/footwork, configurable N-segment elastic blade (default 4), swept CCD, balance/corps-à-corps, Épée & Foil rulesets + FIE Priority Minute, 51-float ego-centric obs, and FNV-1a replay log. |
 | `crates/sim-wasm` | `wasm-bindgen` wrapper exposing zero-copy `BoneInstance` & torso prism buffers, live sparring bots, and deterministic `.replay.json` (`FNC1`) export/load/seek for WebGPU. |
 | `crates/sim-cli` | Native headless CLI for single matches, bit-exact replay verification (`verify`), Rayon-parallel tournaments (`tournament`), and timeout-enforced NDJSON stdio bot matches (`ipc-match`, `bot-stdio`). |
 | `crates/sim-py` | `PyO3` + `NumPy` + `Rayon` parallel RL environment (`ParallelFencingEnv`, >400k env-steps/sec on 64 envs with GIL release) and deterministic replay export. |
@@ -63,6 +63,12 @@ A deterministic, fixed-timestep (`60 Hz` outer ticks, `8` physics sub-steps = `4
   - Forte × balance (`parry_mult`) bind control (`BladeState::bind_loss`) so dominant binds smoothly overpower the opponent's wrist control across all weapons.
   - Multi-weapon parry-diversion & riposte physics tests (`Épée` + `Foil`, `4` & `10` segments), WebGPU Foil toggle (`?weapon=foil`) + live RoW HUD + white lamps, MP4 RoW overlay, and `obs[43]` ego-centric RoW.
   - Inaugural 6-fencer `foil_v0` FIE Foil Cup (`LyraBot` champion `15–0` over `AltairBot` on a `50–2` streak after a `0–5` opener).
+- [x] **Phase 7.0.1 — Post-`foil_v0` Foil Rules & SDK Refinements (Breaking Changes Ahead of `foil_v1`)**
+  - **Active parry vs. walking march (`rules/foil.rs`):** Defender middle-on-middle active parries (`ev.intensity >= 0.80`, active blade sweep, or larger displacement at `d_u <= 0.68 && d_u <= a_u + 0.06` when not cleanly beaten forte-on-foible) now earn `ParryRiposte` against marching attackers (`StepReach`/`StepClose`), not only `LungeDrive`/`Fleche`.
+  - **Out-of-measure Point-in-Line (`rules/foil.rs`):** `POINT_IN_LINE_HOLD_SECS` tuned from `0.250 s` to `0.150 s`, and defenders at out-of-measure distance (`>= 2.80 m`) can establish `PointInLine` even against a tick-1 marching advance (forcing the marcher to beat the line).
+  - **Expanded Observation & Info Telemetry (`obs.rs`, `sim-py`):** `OBS_DIM` expanded from `48` → `51` (`obs[48]` = normalized `row_reason`, `obs[49]` = self `bind_loss`, `obs[50]` = opponent `bind_loss`), plus vectorized `info["row_owner"]`, `info["row_reason"]`, and `info["bind_loss"]`.
+  - **Safer `ParallelFencingEnv` Default (`sim-py`):** `auto_reset` now defaults to `False` (RL loops like `train_selfplay.py` opt in with `auto_reset=True`) so tournament/eval scripts never silently lose terminal bout state.
+  - **Documented Right-Handed Shoulder-Offset Asymmetry (`obs.rs`, `python/bots/base.py`):** Right-handed `sword_shoulder` sits at ego `z ≈ +0.105 m`, placing `Quarte`/`Septime` near piste centerline (`z ≈ -0.05 m`) and `Sixte`/`Octave` far outside (`z ≈ +0.27 m`).
 
 ### Upcoming
 - [ ] **Phase 7.1 — Sabre Ruleset (Right-of-Way, Above-Waist Target, Edge Cuts)**
@@ -307,7 +313,7 @@ Each competitive bot tournament round is logged below with format, standings, no
 
 ### Round 4 — `foil_v0` 6-Fencer FIE Foil Cup (2026-12-02, 10-Segment FIE Foil)
 > [!NOTE]
-> **Inaugural FIE Foil tournament:** `foil_v0` (`python/bots/foil_v0/`) is the first tournament run under **Phase 7 FIE Foil rules** (`weapon = "foil"`, `blade_segments = 10`, torso-only valid target, white off-target halts, `300 ms` lockout, `480 Hz` Right-of-Way state machine, and `forte × balance` bind control). See [python/bots/foil_v0/README.md](python/bots/foil_v0/README.md).
+> **Ruleset & replay compatibility (Breaking Changes post-`foil_v0`):** `foil_v0` (`python/bots/foil_v0/`) was run on **Phase 7.0 Foil rules** (`OBS_DIM = 48`, `POINT_IN_LINE_HOLD_SECS = 0.250 s`, lunge-only `defender_stops_lunge`) **prior to the Phase 7.0.1 breaking patches** (active parryability vs. walking marches, `0.150 s` / `>= 2.80 m` out-of-measure Point-in-Line establishment, `OBS_DIM` expanded `48 -> 51`, and `ParallelFencingEnv(auto_reset=False)` default). Re-running `foil_v0` bots on Phase 7.0.1+ breaks bit-exact replay compatibility with archived `replays/foil_v0/` hashes. See [python/bots/foil_v0/README.md](python/bots/foil_v0/README.md).
 
 - **Format:** 6 isolated pure-Python heuristic coach sub-agents (`CyrusBot`, `LyraBot`, `VegaBot`, `AltairBot`, `CassioBot`, `DracoBot`; zero RL/ML; pre-season budget: 3 Foil tactical seeds, ≤10 web searches on Foil vs. Épée tactics, ≤200 sim bouts, full access to prior Épée code & postmortems; per-round `.replay.json` adjustment breaks after every round: ≤2 searches, ≤25 bouts, opponent `foil_v0/*.py` strictly off-limits). 5-round Berger Pool (15 bouts, 5T) → Top 4 FIE Seeding (`V/M > Indicator > TS`) → 15-touch DE Semifinals & Final.
 - **Final 6-Fencer FIE Foil Pool Seeding (Top 4 to DE):**

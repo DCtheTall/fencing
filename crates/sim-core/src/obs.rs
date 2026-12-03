@@ -1,15 +1,32 @@
-//! Shared 48-float ego-centric observation vector for `sim-py`, `sim-cli` IPC, and RL policies.
+//! Shared 51-float ego-centric observation vector for `sim-py`, `sim-cli` IPC, and RL policies.
+//!
+//! ## Right-Handed Sword-Shoulder Asymmetry (Important for Bots)
+//! Both fencers are right-handed: the sword shoulder sits on the outside (`+z ≈ +0.105 m` in ego
+//! coordinates, where `+x` points toward the opponent, `+y` is up, and `+z` is to the fencer's
+//! right/outside). Because `GuardLine` lateral offsets are applied relative to `sword_shoulder`,
+//! inside and outside guards are intentionally asymmetric around the piste centerline (`z = 0`):
+//! - `Quarte (0)`  → `y ≈ +0.02 m`, `z ≈ -0.045 m` (high inside, near centerline)
+//! - `Sixte (1)`   → `y ≈ +0.02 m`, `z ≈ +0.265 m` (high outside, far outside)
+//! - `Septime (2)` → `y ≈ -0.34 m`, `z ≈ -0.055 m` (low inside, near centerline)
+//! - `Octave (3)`  → `y ≈ -0.34 m`, `z ≈ +0.285 m` (low outside, far outside)
+//!
+//! Furthermore, `obs[18..42]` are expressed relative to `my_guard` (`me.blade.nodes[0]`), so
+//! switching `GuardLine` shifts `my_guard` laterally by up to `~0.34 m` and shifts the reported
+//! opponent blade coordinates `obs[30..42]` by the opposite amount.
 
 use crate::fencer::PISTE_HALF_LENGTH;
 use crate::sim::MatchState;
 
 /// Ego-centric observation vector length per fencer.
-pub const OBS_DIM: usize = 48;
+///
+/// Breaking change post-`foil_v0`: expanded from `48` to `51` to append `row_reason` (`obs[48]`),
+/// `my_bind_loss` (`obs[49]`), and `opp_bind_loss` (`obs[50]`).
+pub const OBS_DIM: usize = 51;
 
 /// Number of blade points sampled per fencer (independent of the configured segment count).
 pub const OBS_BLADE_SAMPLES: usize = 4;
 
-/// Writes a 48-float perspective-normalized observation for fencer `idx` (`0` or `1`) into `out`.
+/// Writes a 51-float perspective-normalized observation for fencer `idx` (`0` or `1`) into `out`.
 ///
 /// All longitudinal (`x`) and lateral (`z`) coordinates are mirrored by `me.facing` (`+1` for P1,
 /// `-1` for P2) so a single policy or scripted bot fences identically from either end of the piste.
@@ -57,7 +74,7 @@ pub fn write_ego_observation(state: &MatchState, idx: usize, out: &mut [f32]) {
 
     // [18..30]: self blade points at 1/4, 2/4, 3/4 and tip relative to self guard (ego frame).
     // These are exactly nodes 1..=4 on the 4-segment reference blade and are interpolated along the
-    // node polyline for any other segment count, so `OBS_DIM` stays fixed at 48.
+    // node polyline for any other segment count, so `OBS_DIM` stays fixed at 51.
     let my_guard = me.blade.nodes[0];
     for i in 1..=OBS_BLADE_SAMPLES {
         let rel = me.blade.sample_point(i as f64 / OBS_BLADE_SAMPLES as f64) - my_guard;
@@ -90,6 +107,15 @@ pub fn write_ego_observation(state: &MatchState, idx: usize, out: &mut [f32]) {
     push(clock_norm);
     push(((state.scores[idx] as f64) - (state.scores[1 - idx] as f64)) / 15.0);
     push((state.phase.code() as f64) / 4.0);
+
+    // [48..51]: Right-of-Way reason & forte×balance bind-control loss
+    let row_reason_norm = match state.weapon {
+        crate::sim::Weapon::Foil => (state.foil_row.reason as u8 as f64) / 5.0,
+        _ => 0.0,
+    };
+    push(row_reason_norm); // 0.0=None, 0.2=PointInLine, 0.4=Attack, 0.6=BeatAttack, 0.8=ParryRiposte, 1.0=AttackNo
+    push(me.blade.bind_loss); // 0.0..=0.85 self wrist-control suppression from losing a blade bind
+    push(opp.blade.bind_loss); // 0.0..=0.85 opponent wrist-control suppression from losing a blade bind
 
     debug_assert_eq!(k, OBS_DIM);
 }

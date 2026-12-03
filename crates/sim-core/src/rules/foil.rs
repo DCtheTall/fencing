@@ -11,7 +11,10 @@ use crate::rules::BoutConfig;
 /// Window (seconds) within which two opposing attack initiations are judged simultaneous (FIE t.89).
 pub const SIMULTANEOUS_WINDOW_SECS: f64 = 0.080;
 /// Minimum continuous hold (seconds) with extended threatening arm to establish Point-in-Line (FIE t.84).
-pub const POINT_IN_LINE_HOLD_SECS: f64 = 0.250;
+pub const POINT_IN_LINE_HOLD_SECS: f64 = 0.150;
+/// Minimum root-to-root separation (meters) considered out-of-measure, where a defender may
+/// establish Point-in-Line even if the opponent has already started a distant marching advance.
+pub const POINT_IN_LINE_OUT_OF_MEASURE_DIST: f64 = 2.80;
 /// Time (seconds) a marching attacker may hesitate/stall before losing priority (preparation / attack-no).
 pub const HESITATION_TIMEOUT_SECS: f64 = 0.220;
 /// Grace window (seconds) for an attacker finishing a lunge (`LungeHold`/`Recovering`) before Attack-No.
@@ -287,6 +290,9 @@ impl FoilRowState {
             }
         }
 
+        let sep = (fencers[1].root_x - fencers[0].root_x).abs();
+        let out_of_measure = sep >= POINT_IN_LINE_OUT_OF_MEASURE_DIST;
+
         match self.owner {
             RowOwner::None => {
                 // If locked in simultaneous attacks, stay neutral until at least one fencer stops attacking.
@@ -304,11 +310,13 @@ impl FoilRowState {
                     }
                 } else {
                     // Check Point-in-Line establishment first (FIE t.84).
+                    // Out of measure (>= 2.80 m), a clean Point-in-Line establishes even against a
+                    // distant marching advance, forcing the marcher to beat the line.
                     let p1_pil = self.pil_hold[0] >= POINT_IN_LINE_HOLD_SECS;
                     let p2_pil = self.pil_hold[1] >= POINT_IN_LINE_HOLD_SECS;
-                    if p1_pil && !p2_pil && !attacking[1] {
+                    if p1_pil && !p2_pil && (!attacking[1] || out_of_measure) {
                         self.set_owner(RowOwner::P1, RowReason::PointInLine);
-                    } else if p2_pil && !p1_pil && !attacking[0] {
+                    } else if p2_pil && !p1_pil && (!attacking[0] || out_of_measure) {
                         self.set_owner(RowOwner::P2, RowReason::PointInLine);
                     } else if attacking[0] && attacking[1] {
                         // Both initiated attacks on the exact same substep -> Simultaneous.
@@ -348,8 +356,20 @@ impl FoilRowState {
                         }
                     }
                     RowReason::Attack | RowReason::BeatAttack => {
-                        // Check simultaneous initiation window for plain Attack (not BeatAttack!).
+                        // FIE t.84: If the attacker is only marching out of measure (not lunging/flèching
+                        // and has not beaten the blade), a defender who cleanly holds Point-in-Line
+                        // establishes priority and forces the attacker to beat the line.
+                        let attacker_committing = matches!(
+                            me.footwork,
+                            FootworkState::LungeDrive { .. } | FootworkState::Fleche { .. }
+                        );
                         if self.reason == RowReason::Attack
+                            && out_of_measure
+                            && !attacker_committing
+                            && self.pil_hold[opp_idx] >= POINT_IN_LINE_HOLD_SECS
+                        {
+                            self.set_owner(RowOwner::from_idx(opp_idx), RowReason::PointInLine);
+                        } else if self.reason == RowReason::Attack
                             && self.phase_timer <= SIMULTANEOUS_WINDOW_SECS
                             && attacking[opp_idx]
                         {
@@ -530,17 +550,28 @@ impl FoilRowState {
                     fencers[owner_idx].footwork,
                     FootworkState::LungeDrive { .. } | FootworkState::Fleche { .. }
                 );
+                let attacker_marching = matches!(
+                    fencers[owner_idx].footwork,
+                    FootworkState::StepReach { dir, .. } | FootworkState::StepClose { dir, .. }
+                        if dir > 0.0
+                ) || (fencers[owner_idx].root_vx * fencers[owner_idx].facing >= 0.35);
                 let defender_forte_parry = d_u <= 0.68 && (d_u + 0.02 < a_u);
                 let defender_displaced_more =
                     opp_blade_moved[opp_idx] > opp_blade_moved[owner_idx] + 1e-4 && d_u <= 0.72;
-                let defender_stops_lunge = attacker_committing
+                let defender_active_sweep =
+                    speed[opp_idx] > speed[owner_idx] * 1.15 && ev.intensity >= 0.45;
+                let defender_stops_attack = (attacker_committing || attacker_marching)
                     && d_u <= 0.68
                     && d_u <= a_u + 0.06
-                    && (ev.intensity >= 0.80 || defender_displaced_more);
+                    && (ev.intensity >= 0.80 || defender_displaced_more || defender_active_sweep);
                 let ambiguous_to_defender =
                     (d_u - a_u).abs() <= 0.02 && ambiguous_winner() == Some(opp_idx);
 
-                if defender_forte_parry || defender_stops_lunge || defender_displaced_more || ambiguous_to_defender {
+                if defender_forte_parry
+                    || defender_stops_attack
+                    || defender_displaced_more
+                    || ambiguous_to_defender
+                {
                     self.pil_hold[owner_idx] = 0.0;
                     self.set_owner(RowOwner::from_idx(opp_idx), RowReason::ParryRiposte);
                     self.blade_contact_cooldown = BLADE_CONTACT_DEBOUNCE_SECS;

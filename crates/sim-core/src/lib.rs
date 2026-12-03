@@ -1715,4 +1715,128 @@ mod tests {
             "balanced fencer must overpower off-balance fencer in an equal-leverage bind (max_p1_loss={max_p1_loss:.3}, max_p2_loss={max_p2_loss:.3})"
         );
     }
+
+    #[test]
+    fn foil_active_parry_stops_walking_march_and_preserves_forte_beat() {
+        let mut m = MatchState::new(Weapon::Foil, 801);
+        m.fencers[0].footwork = fencer::FootworkState::StepReach {
+            dir: 1.0,
+            elapsed: 0.1,
+            start_root_x: -2.0,
+            start_front_x: -1.65,
+            start_rear_x: -2.35,
+        };
+        m.fencers[0].arm_extension = 0.95;
+        m.fencers[0].blade.root_omega_yaw = 0.5;
+        m.fencers[1].blade.root_omega_yaw = 4.0; // Defender actively sweeps across line
+
+        let mut row = FoilRowState {
+            owner: RowOwner::P1,
+            reason: RowReason::Attack,
+            ..FoilRowState::default()
+        };
+
+        // Middle-on-middle active parry sweep against walking march -> defender wins ParryRiposte
+        let ev_mid = SimEvent {
+            tick: 10,
+            kind: EventKind::BladeContact,
+            pos: math::Vec3::ZERO,
+            p1_u: 0.45,
+            p2_u: 0.48, // slightly further from forte (within 0.06), but active sweep
+            intensity: 0.60,
+        };
+        row.on_blade_contact(ev_mid, &m.fencers, [0.0, 0.0]);
+        assert_eq!(row.owner, RowOwner::P2);
+        assert_eq!(row.reason, RowReason::ParryRiposte);
+
+        // Attacker forte-on-foible beat (a_u + 0.02 < d_u) must STILL win BeatAttack
+        let mut row_beat = FoilRowState {
+            owner: RowOwner::P1,
+            reason: RowReason::Attack,
+            ..FoilRowState::default()
+        };
+        let ev_beat = SimEvent {
+            tick: 11,
+            kind: EventKind::BladeBeat,
+            pos: math::Vec3::ZERO,
+            p1_u: 0.35,
+            p2_u: 0.65,
+            intensity: 0.90,
+        };
+        row_beat.on_blade_contact(ev_beat, &m.fencers, [0.02, 0.0]);
+        assert_eq!(row_beat.owner, RowOwner::P1);
+        assert_eq!(row_beat.reason, RowReason::BeatAttack);
+    }
+
+    #[test]
+    fn foil_point_in_line_establishes_out_of_measure_against_march_but_not_in_measure() {
+        // Out of measure (4.0 m apart): P2 marches on tick 0 while P1 holds clean Point-in-Line.
+        // P1 must establish Point-in-Line once hold >= 0.150 s.
+        let mut m_far = MatchState::new(Weapon::Foil, 802);
+        let p1_pil = InputState::new(FootworkCmd::Idle, ArmCmd::Extend, GuardLine::Sixte, 0.0, 0.0);
+        let p2_march = InputState::new(
+            FootworkCmd::Advance,
+            ArmCmd::Extend,
+            GuardLine::Sixte,
+            0.0,
+            0.0,
+        );
+        let mut saw_p1_pil = false;
+        for _ in 0..25 {
+            m_far.step(p1_pil, p2_march);
+            if m_far.foil_row.owner == RowOwner::P1
+                && m_far.foil_row.reason == RowReason::PointInLine
+            {
+                saw_p1_pil = true;
+                break;
+            }
+        }
+        assert!(
+            saw_p1_pil,
+            "P1 holding clean Point-in-Line at >= 2.80 m must establish PiL even vs tick-1 march (owner={:?}, reason={:?})",
+            m_far.foil_row.owner, m_far.foil_row.reason
+        );
+
+        // Inside measure (2.2 m apart): P2 already owns Attack; P1 extending late must NOT steal PiL.
+        let mut m_near = MatchState::new(Weapon::Foil, 803);
+        m_near.place_fencer(0, -1.10);
+        m_near.place_fencer(1, 1.10);
+        let p1_idle = InputState::new(FootworkCmd::Idle, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0);
+        for _ in 0..4 {
+            m_near.step(p1_idle, p2_march);
+        }
+        assert_eq!(m_near.foil_row.owner, RowOwner::P2);
+        assert_eq!(m_near.foil_row.reason, RowReason::Attack);
+
+        for _ in 0..15 {
+            m_near.step(p1_pil, p2_march);
+            assert!(
+                !(m_near.foil_row.owner == RowOwner::P1
+                    && m_near.foil_row.reason == RowReason::PointInLine),
+                "P1 must not establish late Point-in-Line inside 2.80 m against an active attack"
+            );
+        }
+    }
+
+    #[test]
+    fn observation_exposes_row_reason_and_bind_loss() {
+        let mut m = MatchState::new(Weapon::Foil, 804);
+        m.foil_row.owner = RowOwner::P1;
+        m.foil_row.reason = RowReason::ParryRiposte;
+        m.fencers[0].blade.bind_loss = 0.25;
+        m.fencers[1].blade.bind_loss = 0.70;
+
+        let mut obs0 = [0.0f32; OBS_DIM];
+        let mut obs1 = [0.0f32; OBS_DIM];
+        write_ego_observation(&m, 0, &mut obs0);
+        write_ego_observation(&m, 1, &mut obs1);
+
+        assert_eq!(OBS_DIM, 51);
+        assert!((obs0[48] - 0.8).abs() < 1e-5, "ParryRiposte = 4/5 = 0.8");
+        assert!((obs1[48] - 0.8).abs() < 1e-5);
+        assert!((obs0[49] - 0.25).abs() < 1e-5);
+        assert!((obs0[50] - 0.70).abs() < 1e-5);
+        assert!((obs1[49] - 0.70).abs() < 1e-5);
+        assert!((obs1[50] - 0.25).abs() < 1e-5);
+    }
 }

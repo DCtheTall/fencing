@@ -82,7 +82,9 @@ class LinearSelfPlayPolicy:
 
 
 def train(num_envs: int = 32, rollout_steps: int = 128, updates: int = 5, seed: int = 42) -> dict[str, float]:
-    env = sim_py.ParallelFencingEnv(num_envs=num_envs, weapon="epee", seed=seed, score_limit=5)
+    env = sim_py.ParallelFencingEnv(
+        num_envs=num_envs, weapon="epee", seed=seed, score_limit=5, auto_reset=True
+    )
     policy = LinearSelfPlayPolicy(env.obs_dim, seed=seed)
     obs = env.reset()
     t0 = time.perf_counter()
