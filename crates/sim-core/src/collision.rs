@@ -802,3 +802,88 @@ pub fn detect_tip_hit(
 
     best_hit
 }
+
+/// Swept Sabre edge-cut detection against valid above-waist opponent body capsules (`Mask`/`Torso`/`Arm`).
+///
+/// Checks the cutting portion of the blade (`u >= 0.35`, middle-to-tip edge) for genuine cutting
+/// impact velocity into an above-waist target capsule (`v_normal >= 0.65 m/s` or firm edge contact).
+/// Legs (`TargetZone::Leg`) are ignored without halting the bout per FIE Sabre t.105.
+pub fn detect_sabre_cut(
+    dt: f64,
+    attacker_blade: &BladeState,
+    defender_prev_pose: &SkeletonPose,
+    defender_curr_pose: &SkeletonPose,
+) -> Option<TipHit> {
+    let capsules = fencer_body_capsules(defender_prev_pose, defender_curr_pose);
+    let n = attacker_blade.segments;
+    let inv_n = 1.0 / (n as f64);
+    let blade_r = 0.012;
+    let mut best_hit: Option<TipHit> = None;
+
+    for cap in &capsules {
+        if !matches!(
+            cap.zone,
+            TargetZone::Mask | TargetZone::Torso | TargetZone::Arm
+        ) {
+            continue;
+        }
+        let r_sum = blade_r + cap.radius;
+        for seg in 0..n {
+            let u_hi = (seg + 1) as f64 * inv_n;
+            if u_hi < 0.35 {
+                continue; // Forte near guard does not register as a cutting edge
+            }
+            if let Some(hit) = swept_segment_capsule_ccd(
+                attacker_blade.prev_nodes[seg],
+                attacker_blade.prev_nodes[seg + 1],
+                attacker_blade.nodes[seg],
+                attacker_blade.nodes[seg + 1],
+                cap.prev_a,
+                cap.prev_b,
+                cap.curr_a,
+                cap.curr_b,
+                r_sum,
+            ) {
+                let u_blade = (seg as f64 + hit.u_a) * inv_n;
+                if u_blade < 0.35 {
+                    continue;
+                }
+                let prev_pt = attacker_blade.prev_nodes[seg]
+                    .lerp(attacker_blade.prev_nodes[seg + 1], hit.u_a);
+                let curr_pt =
+                    attacker_blade.nodes[seg].lerp(attacker_blade.nodes[seg + 1], hit.u_a);
+                // The Sabre bell guard / stirrup protects the defender's hand and wrist.
+                if cap.zone == TargetZone::Arm
+                    && (curr_pt - defender_curr_pose.sword_wrist).length() < GUARD_RADIUS + 0.03
+                {
+                    continue;
+                }
+                let edge_vel = (curr_pt - prev_pt).scale(1.0 / dt);
+                let body_vel = (cap.curr_a.lerp(cap.curr_b, hit.u_b)
+                    - cap.prev_a.lerp(cap.prev_b, hit.u_b))
+                .scale(1.0 / dt);
+                let rel_vel = edge_vel - body_vel;
+                let v_normal = rel_vel.dot(hit.normal);
+
+                let dynamic_cut = v_normal >= 0.95;
+                let firm_cut = hit.penetration >= 0.012 && v_normal >= 0.45;
+                if dynamic_cut || firm_cut {
+                    let intensity = v_normal.max(0.6) + hit.penetration * 35.0;
+                    let candidate = TipHit {
+                        zone: cap.zone,
+                        pos: hit.point_a,
+                        intensity,
+                    };
+                    if best_hit
+                        .map(|prev| candidate.intensity > prev.intensity)
+                        .unwrap_or(true)
+                    {
+                        best_hit = Some(candidate);
+                    }
+                }
+            }
+        }
+    }
+
+    best_hit
+}

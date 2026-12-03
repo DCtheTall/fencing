@@ -2,6 +2,7 @@
 
 pub mod epee;
 pub mod foil;
+pub mod sabre;
 
 use crate::math::Fnv1a64;
 
@@ -16,6 +17,8 @@ pub struct BoutConfig {
     pub epee_lockout_secs: f64,
     /// Foil simultaneous lockout window (seconds, regulation 0.300 s = 300 ms).
     pub foil_lockout_secs: f64,
+    /// Sabre simultaneous lockout window (seconds, FIE 2016+ regulation 0.170 s = 170 ms).
+    pub sabre_lockout_secs: f64,
     /// FIE sudden-death priority tie-breaker duration in seconds (default 60.0 s = 1:00; 0.0 disables).
     pub priority_duration_secs: f64,
 }
@@ -27,6 +30,7 @@ impl Default for BoutConfig {
             bout_duration_secs: 180.0,
             epee_lockout_secs: 0.040,
             foil_lockout_secs: 0.300,
+            sabre_lockout_secs: 0.170,
             priority_duration_secs: 60.0,
         }
     }
@@ -38,6 +42,7 @@ impl BoutConfig {
         h.write_f64(self.bout_duration_secs);
         h.write_f64(self.epee_lockout_secs);
         h.write_f64(self.foil_lockout_secs);
+        h.write_f64(self.sabre_lockout_secs);
         h.write_f64(self.priority_duration_secs);
     }
 }

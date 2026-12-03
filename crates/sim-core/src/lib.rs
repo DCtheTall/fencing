@@ -30,6 +30,7 @@ pub use rules::foil::{
     evaluate_foil_lockout, is_valid_foil_target, FoilLockoutOutcome, FoilRowState, RowOwner,
     RowReason,
 };
+pub use rules::sabre::{evaluate_sabre_lockout, is_valid_sabre_target, SabreLockoutOutcome};
 pub use rules::BoutConfig;
 pub use sim::{
     MatchPhase, MatchState, Weapon, CORPS_A_CORPS_PAUSE_TICKS, PHYSICS_SUBSTEPS, SUBSTEP_DT,
@@ -1475,8 +1476,8 @@ mod tests {
 
     #[test]
     fn parry_diverts_attack_without_bouncing_through_and_enables_riposte_all_weapons() {
-        // Test across BOTH Épée and Foil, and BOTH 4-segment reference and 10-segment v1 blades!
-        for weapon in [Weapon::Epee, Weapon::Foil] {
+        // Test across ALL THREE weapons (Épée, Foil, Sabre) and BOTH 4-segment and 10-segment blades!
+        for weapon in [Weapon::Epee, Weapon::Foil, Weapon::Sabre] {
             for segs in [4usize, 10usize] {
                 // --- Control run: P1 lunges straight at P2's upper torso (chest level) ---
                 let mut ctrl = MatchState::with_blade_segments(weapon, 705, segs);
@@ -1858,5 +1859,216 @@ mod tests {
         assert!((obs0[50] - 0.70).abs() < 1e-5);
         assert!((obs1[49] - 0.70).abs() < 1e-5);
         assert!((obs1[50] - 0.25).abs() < 1e-5);
+    }
+
+    #[test]
+    fn sabre_bans_offensive_fleche_and_enforces_above_waist_target_and_170ms_lockout() {
+        // 1. Flèche is banned for offense in Sabre (FIE t.101)
+        let mut m = MatchState::new(Weapon::Sabre, 901);
+        let fleche_in = InputState::new(
+            FootworkCmd::Fleche,
+            ArmCmd::Extend,
+            GuardLine::Sixte,
+            0.0,
+            0.0,
+        );
+        let idle = InputState::default();
+        for _ in 0..30 {
+            m.step(fleche_in, idle);
+            assert!(
+                !matches!(m.fencers[0].footwork, FootworkState::Fleche { .. }),
+                "Sabre must ban offensive flèche (FIE t.101)"
+            );
+        }
+
+        // 2. Above-waist target mask: Mask, Torso, Arm valid; Leg ignored
+        assert!(is_valid_sabre_target(TargetZone::Mask));
+        assert!(is_valid_sabre_target(TargetZone::Torso));
+        assert!(is_valid_sabre_target(TargetZone::Arm));
+        assert!(!is_valid_sabre_target(TargetZone::Leg));
+
+        // 3. 170 ms lockout + FIE RoW resolution
+        let cfg = BoutConfig::default();
+        assert!((cfg.sabre_lockout_secs - 0.170).abs() < 1e-9);
+        assert!(evaluate_sabre_lockout(
+            0.100,
+            Some(TargetZone::Mask),
+            None,
+            RowOwner::P1,
+            &cfg
+        )
+        .is_none());
+        let single = evaluate_sabre_lockout(
+            0.171,
+            Some(TargetZone::Mask),
+            None,
+            RowOwner::None,
+            &cfg,
+        )
+        .unwrap();
+        assert!(single.p1_scored && !single.p2_scored && !single.simultaneous_no_touch);
+
+        let row_win = evaluate_sabre_lockout(
+            0.080,
+            Some(TargetZone::Arm),
+            Some(TargetZone::Torso),
+            RowOwner::P2,
+            &cfg,
+        )
+        .unwrap();
+        assert!(!row_win.p1_scored && row_win.p2_scored);
+
+        let sim_no_touch = evaluate_sabre_lockout(
+            0.080,
+            Some(TargetZone::Mask),
+            Some(TargetZone::Mask),
+            RowOwner::None,
+            &cfg,
+        )
+        .unwrap();
+        assert!(!sim_no_touch.p1_scored && !sim_no_touch.p2_scored && sim_no_touch.simultaneous_no_touch);
+    }
+
+    #[test]
+    fn sabre_quinte_5_line_blocks_downward_head_cut_and_grants_parry_riposte() {
+        for segs in [4usize, 10usize] {
+            // --- Control run: P1 raises blade overhead out of reach, then advances and cuts
+            // downward onto P2's head (Mask) while P2 stays low in Octave ---
+            let mut ctrl = MatchState::with_blade_segments(Weapon::Sabre, 905, segs);
+            ctrl.place_fencer(0, -1.02);
+            ctrl.place_fencer(1, 1.02);
+
+            for t in 0..75 {
+                let p1_in = if t < 12 {
+                    // Wind up high overhead while out of reach
+                    InputState::new(FootworkCmd::Idle, ArmCmd::Extend, GuardLine::Quarte, 0.95, 0.04)
+                } else if t < 22 {
+                    // Step into head-cut measure with blade raised high
+                    InputState::new(
+                        FootworkCmd::Advance,
+                        ArmCmd::Extend,
+                        GuardLine::Quarte,
+                        0.85,
+                        0.04,
+                    )
+                } else {
+                    // Fast downward vertical head cut onto P2's Mask
+                    InputState::new(
+                        FootworkCmd::Idle,
+                        ArmCmd::Extend,
+                        GuardLine::Quarte,
+                        -0.65,
+                        0.04,
+                    )
+                };
+                let p2_low = InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Neutral,
+                    GuardLine::Octave,
+                    -0.45,
+                    0.35,
+                );
+                ctrl.step(p1_in, p2_low);
+            }
+            assert_eq!(
+                ctrl.scores, [1, 0],
+                "Sabre N={segs}: unblocked downward head cut must cleanly score on Mask (phase={:?})",
+                ctrl.phase
+            );
+
+            // --- Quinte (5) parry run: identical downward head cut, P2 raises GuardLine::Quinte (5) ---
+            let mut block = MatchState::with_blade_segments(Weapon::Sabre, 905, segs);
+            block.place_fencer(0, -1.02);
+            block.place_fencer(1, 1.02);
+
+            let mut quinte_contact = false;
+            let mut p2_gained_parry_row = false;
+            for t in 0..105 {
+                let p1_in = if t < 12 {
+                    InputState::new(FootworkCmd::Idle, ArmCmd::Extend, GuardLine::Quarte, 0.95, 0.04)
+                } else if t < 22 {
+                    InputState::new(
+                        FootworkCmd::Advance,
+                        ArmCmd::Extend,
+                        GuardLine::Quarte,
+                        0.85,
+                        0.04,
+                    )
+                } else if t < 28 {
+                    InputState::new(
+                        FootworkCmd::Idle,
+                        ArmCmd::Extend,
+                        GuardLine::Quarte,
+                        -0.65,
+                        0.04,
+                    )
+                } else {
+                    InputState::new(
+                        FootworkCmd::Idle,
+                        ArmCmd::Neutral,
+                        GuardLine::Octave,
+                        -0.40,
+                        0.30,
+                    )
+                };
+                // P2 stays low in Octave while P1 winds up (t < 18), then snaps up Quinte (5)
+                // (t = 18..28) to block P1's downward head cut, then immediately ripostes (t >= 28)!
+                let p2_in = if t < 18 {
+                    InputState::new(
+                        FootworkCmd::Idle,
+                        ArmCmd::Neutral,
+                        GuardLine::Octave,
+                        -0.45,
+                        0.35,
+                    )
+                } else if t < 28 {
+                    InputState::new(
+                        FootworkCmd::Idle,
+                        ArmCmd::Neutral,
+                        GuardLine::Quinte,
+                        0.0,
+                        0.0,
+                    )
+                } else {
+                    InputState::new(
+                        FootworkCmd::Advance,
+                        ArmCmd::Extend,
+                        GuardLine::Quarte,
+                        -0.25,
+                        0.04,
+                    )
+                };
+                block.step(p1_in, p2_in);
+                if let Some(ev) = block.tick_event {
+                    if matches!(
+                        ev.kind,
+                        EventKind::BladeContact | EventKind::BladeBeat | EventKind::GuardBlock
+                    ) {
+                        quinte_contact = true;
+                    }
+                }
+                if block.foil_row.owner == RowOwner::P2
+                    && block.foil_row.reason == RowReason::ParryRiposte
+                {
+                    p2_gained_parry_row = true;
+                }
+            }
+            assert!(
+                quinte_contact,
+                "Sabre N={segs}: Quinte (5) overhead bar must intercept P1's downward head cut"
+            );
+            assert_eq!(
+                block.scores[0], 0,
+                "Sabre N={segs}: Quinte (5) must block P1's downward head cut without letting it hit the Mask"
+            );
+            assert!(
+                p2_gained_parry_row,
+                "Sabre N={segs}: Quinte (5) block must grant P2 ParryRiposte priority"
+            );
+            assert_eq!(
+                block.scores[1], 1,
+                "Sabre N={segs}: P2 must be able to riposte and score after blocking with Quinte (5)"
+            );
+        }
     }
 }

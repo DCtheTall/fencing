@@ -533,8 +533,9 @@ fn render_hud(
     };
     canvas.draw_text_centered(FRAME_W as i32 / 2, sb_y + 14, &clock_str, 4, clock_col, 1.0);
 
-    // Phase / Priority / Foil RoW banner
-    let phase_str = if state.weapon == Weapon::Foil && matches!(state.phase, MatchPhase::Fence) {
+    // Phase / Priority / Foil & Sabre RoW banner
+    let has_row = matches!(state.weapon, Weapon::Foil | Weapon::Sabre);
+    let phase_str = if has_row && matches!(state.phase, MatchPhase::Fence) {
         if let Some(p) = state.priority_fencer {
             format!("PRIORITY: P{}", p + 1)
         } else if let Some(idx) = state.foil_row.owner.as_idx() {
@@ -551,7 +552,7 @@ fn render_hud(
     };
     let phase_col = if state.priority_fencer.is_some()
         || !matches!(state.phase, MatchPhase::Fence)
-        || (state.weapon == Weapon::Foil && state.foil_row.owner.as_idx().is_some())
+        || (has_row && state.foil_row.owner.as_idx().is_some())
     {
         [255, 207, 92]
     } else {

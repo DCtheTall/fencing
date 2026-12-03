@@ -72,8 +72,13 @@ A deterministic, fixed-timestep (`60 Hz` outer ticks, `8` physics sub-steps = `4
   - **Documented Right-Handed Shoulder-Offset Asymmetry (`obs.rs`, `python/bots/base.py`):** Right-handed `sword_shoulder` sits at ego `z ≈ +0.105 m`, placing `Quarte`/`Septime` near piste centerline (`z ≈ -0.05 m`) and `Sixte`/`Octave` far outside (`z ≈ +0.27 m`).
   - **`foil_v1` 4-Fencer FIE Foil Cup (`python/bots/foil_v1/`):** First tournament on Phase 7.0.1 rules (`Model="flash"` coaches; `#1 IrisBot` champion `15–4` over `#2 SoraBot` after `15–5` and `15–1` zero-halt DE semifinals).
 
+- [x] **Phase 7.1 — FIE Sabre Ruleset, Quinte (5-Line) Overhead Parry & Flèche Ban (`rules/sabre.rs`, `collision.rs`, `fencer.rs`)**
+  - Above-waist valid target (`Mask`, `Torso`, `Arm`; legs ignored without halt/white lamp), swept edge-cut + point-thrust scoring (`detect_sabre_cut`), `170 ms` Sabre lockout, and tighter FIE Sabre Right-of-Way (`60 ms` simultaneous window, `160 ms` hesitation timeout).
+  - Banned offensive flèche (`FootworkCmd::Fleche` rejected in Sabre per FIE `t.101`).
+  - Added **Quinte (`5`-line)** overhead horizontal head-parry (`GuardLine::Quinte = 4`, key `5` / `Tab`) protecting the `Mask` from downward head cuts, verified by `sabre_quinte_5_line_blocks_downward_head_cut_and_grants_parry_riposte` (`4` & `10` segments) and extended `parry_diverts_attack_without_bouncing_through_and_enables_riposte_all_weapons` across all 3 weapons.
+  - Full WebGPU (`?weapon=sabre`, Sabre toggle, `5 Quinte` button), MP4 RoW overlay, and `sim-py` parity.
+
 ### Upcoming
-- [ ] **Phase 7.1 — Sabre Ruleset (Right-of-Way, Above-Waist Target, Edge Cuts)**
 - [ ] **Phase 8 — WebGPU Visual Upgrade (3D Character Models, Piste Scene Props & Broadcast HUD)**
 
 ---
@@ -156,7 +161,7 @@ Full derivation, fitted functions, scaling laws, and measured convergence: **[do
 | `E` / `W` / `LMB` | Extend sword arm |
 | `Q` / `RMB` | Retract sword arm |
 | `S` | Recover from lunge |
-| `1` / `2` / `3` / `4` (or `Tab`) | Guard lines: Quarte (4), Sixte (6), Septime (7), Octave (8) |
+| `1` / `2` / `3` / `4` / `5` (or `Tab`) | Guard lines: Quarte (4), Sixte (6), Septime (7), Octave (8), Quinte (5 overhead head parry) |
 | `Mouse` (click canvas to lock) | Fine wrist point control + wide-swing forearm follow |
 | `C` | Center wrist aim |
 | `R` | Reset bout (or rewind to tick 0 in Replay Theater) |

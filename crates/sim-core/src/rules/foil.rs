@@ -267,15 +267,79 @@ impl FoilRowState {
         ) || fwd_vx < -0.25
     }
 
-    /// Updates Right-of-Way from fencer kinematics and footwork each `480 Hz` substep.
+    /// True if fencer is actively executing or initiating an FIE Sabre offensive attack (FIE t.101).
+    ///
+    /// Unlike Foil, Sabre bans offensive flèche (`FootworkState::Fleche` returns `false`), and
+    /// accepts cutting blade motions/sweeps as threatening offensive actions.
+    #[inline]
+    fn is_attacking_sabre(f: &FencerState, prev_arm: f64) -> bool {
+        if matches!(f.footwork, FootworkState::Fleche { .. }) {
+            return false;
+        }
+        let fwd_vx = f.root_vx * f.facing;
+        let active_cut_swing =
+            f.blade.root_omega_pitch.hypot(f.blade.root_omega_yaw) >= 2.2 || f.blade.tip_speed >= 2.2;
+        let on_target_cone = f.blade.root_pitch.abs() <= 0.85 && f.blade.root_yaw.abs() <= 0.85;
+        let actively_extending = f.arm_extension > prev_arm + 0.0004 && f.arm_extension >= 0.25;
+        let threatening =
+            on_target_cone && (f.arm_extension >= 0.45 || actively_extending || active_cut_swing);
+
+        match f.footwork {
+            FootworkState::LungeDrive { .. } => {
+                (f.arm_extension >= 0.25 || active_cut_swing) && on_target_cone
+            }
+            FootworkState::StepReach { dir, .. } | FootworkState::StepClose { dir, .. } => {
+                dir > 0.0 && threatening
+            }
+            _ => fwd_vx >= 0.35 && threatening,
+        }
+    }
+
+    /// Updates Right-of-Way for FIE Foil at `480 Hz`.
     pub fn update(&mut self, dt: f64, fencers: &[FencerState; 2]) {
+        self.update_with_timing(
+            dt,
+            fencers,
+            false,
+            SIMULTANEOUS_WINDOW_SECS,
+            HESITATION_TIMEOUT_SECS,
+        );
+    }
+
+    /// Updates Right-of-Way for FIE Sabre at `480 Hz` (tighter simultaneous & hesitation windows,
+    /// cut-aware attack detection, and banned offensive flèche).
+    pub fn update_sabre(&mut self, dt: f64, fencers: &[FencerState; 2]) {
+        self.update_with_timing(
+            dt,
+            fencers,
+            true,
+            crate::rules::sabre::SABRE_SIMULTANEOUS_WINDOW_SECS,
+            crate::rules::sabre::SABRE_HESITATION_TIMEOUT_SECS,
+        );
+    }
+
+    fn update_with_timing(
+        &mut self,
+        dt: f64,
+        fencers: &[FencerState; 2],
+        is_sabre: bool,
+        simultaneous_window: f64,
+        hesitation_timeout: f64,
+    ) {
         self.phase_timer += dt;
         self.blade_contact_cooldown = (self.blade_contact_cooldown - dt).max(0.0);
 
-        let attacking = [
-            Self::is_attacking(&fencers[0], self.prev_arm_ext[0]),
-            Self::is_attacking(&fencers[1], self.prev_arm_ext[1]),
-        ];
+        let attacking = if is_sabre {
+            [
+                Self::is_attacking_sabre(&fencers[0], self.prev_arm_ext[0]),
+                Self::is_attacking_sabre(&fencers[1], self.prev_arm_ext[1]),
+            ]
+        } else {
+            [
+                Self::is_attacking(&fencers[0], self.prev_arm_ext[0]),
+                Self::is_attacking(&fencers[1], self.prev_arm_ext[1]),
+            ]
+        };
         let pil_posture = [
             Self::is_point_in_line_posture(&fencers[0]),
             Self::is_point_in_line_posture(&fencers[1]),
@@ -370,7 +434,7 @@ impl FoilRowState {
                         {
                             self.set_owner(RowOwner::from_idx(opp_idx), RowReason::PointInLine);
                         } else if self.reason == RowReason::Attack
-                            && self.phase_timer <= SIMULTANEOUS_WINDOW_SECS
+                            && self.phase_timer <= simultaneous_window
                             && attacking[opp_idx]
                         {
                             self.owner = RowOwner::None;
@@ -393,7 +457,7 @@ impl FoilRowState {
                         } else {
                             // Marching hesitation / arm withdrawal (preparation).
                             self.hesitation_timer += dt;
-                            if self.hesitation_timer >= HESITATION_TIMEOUT_SECS {
+                            if self.hesitation_timer >= hesitation_timeout {
                                 self.clear_owner(RowReason::AttackNo);
                                 if attacking[opp_idx] {
                                     self.set_owner(RowOwner::from_idx(opp_idx), RowReason::Attack);
@@ -421,7 +485,7 @@ impl FoilRowState {
                         } else {
                             self.hesitation_timer += dt;
                             if self.phase_timer >= RIPOSTE_WINDOW_SECS
-                                || self.hesitation_timer >= HESITATION_TIMEOUT_SECS
+                                || self.hesitation_timer >= hesitation_timeout
                             {
                                 self.clear_owner(RowReason::AttackNo);
                                 if attacking[opp_idx] {

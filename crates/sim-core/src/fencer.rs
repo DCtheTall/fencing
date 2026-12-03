@@ -975,10 +975,12 @@ impl FencerState {
         self.line_y += (target_ly - self.line_y) * line_alpha;
         self.line_lat += (target_llat - self.line_lat) * line_alpha;
 
-        // Target wrist aim from mouse-torque / bot input + subtle low-line pitch bias
-        let low_line_pitch = match self.guard_line {
-            GuardLine::Septime | GuardLine::Octave => -0.14,
-            GuardLine::Quarte | GuardLine::Sixte => 0.04,
+        // Target wrist aim from mouse-torque / bot input + guard-line natural blade bias.
+        // Quinte (5) holds the blade horizontally across the forehead/mask to block downward head cuts.
+        let (line_pitch_bias, line_yaw_bias) = match self.guard_line {
+            GuardLine::Septime | GuardLine::Octave => (-0.14, 0.0),
+            GuardLine::Quarte | GuardLine::Sixte => (0.04, 0.0),
+            GuardLine::Quinte => (0.08, -0.85),
         };
         // Off-balance wild swinging introduces deterministic tip precision drift
         let jitter_p = if self.precision_jitter > 1e-5 {
@@ -991,8 +993,8 @@ impl FencerState {
         } else {
             0.0
         };
-        let target_pitch = input.wrist_pitch_f64() * MAX_WRIST_PITCH + low_line_pitch + jitter_p;
-        let target_yaw = input.wrist_yaw_f64() * MAX_WRIST_YAW + jitter_y;
+        let target_pitch = input.wrist_pitch_f64() * MAX_WRIST_PITCH + line_pitch_bias + jitter_p;
+        let target_yaw = input.wrist_yaw_f64() * MAX_WRIST_YAW + line_yaw_bias + jitter_y;
         self.wrist_pitch = clamp(target_pitch, -MAX_WRIST_PITCH, MAX_WRIST_PITCH);
         self.wrist_yaw = clamp(target_yaw, -MAX_WRIST_YAW, MAX_WRIST_YAW);
 
@@ -1323,10 +1325,11 @@ impl FencerState {
             .cross(shoulder_axis)
             .normalize_or(fwd.scale(0.5) + right.scale(-0.86));
 
+        let quinte_blend = clamp((self.line_y - 0.12) / 0.22, 0.0, 1.0);
         let reach = lerp(
-            0.06,
-            UPPER_ARM_LEN + FOREARM_LEN - 0.015,
-            self.arm_extension,
+            lerp(0.06, UPPER_ARM_LEN + FOREARM_LEN - 0.015, self.arm_extension),
+            lerp(0.00, 0.14, self.arm_extension),
+            quinte_blend,
         );
         // Base wrist target for normal/extended & outside-line poses.
         // Small mouse swings stay within the wrist deadzone (<= 0.28 rad) keeping the arm stationary;
@@ -1337,7 +1340,7 @@ impl FencerState {
             * ((self.wrist_pitch.abs() - wide_deadzone).max(0.0) / wide_span);
         let wide_y =
             self.wrist_yaw.signum() * ((self.wrist_yaw.abs() - wide_deadzone).max(0.0) / wide_span);
-        let follow_scale = 1.0 - inside_retract;
+        let follow_scale = (1.0 - inside_retract) * (1.0 - 0.75 * quinte_blend);
         let wide_arm_follow =
             up.scale(wide_p * 0.10 * follow_scale) + right.scale(wide_y * 0.12 * follow_scale);
 
@@ -1355,11 +1358,14 @@ impl FencerState {
         let wrist_target = base_wrist_target.lerp(inside_retract_wrist, inside_retract);
 
         let normal_elbow_pole = up.scale(-0.85) + right.scale(0.45) + fwd.scale(-0.20);
+        let quinte_elbow_pole = up.scale(-0.15) + right.scale(0.88) + fwd.scale(0.32);
         let outside_retract_pole = fwd.scale(-0.75) + up.scale(-0.55) + right.scale(0.65);
         // Inside-line retraction drops the upper arm straight down outside the torso along shoulder_axis
         let inside_retract_pole = up.scale(-0.92) + shoulder_axis.scale(0.65);
         let retract_elbow_pole = outside_retract_pole.lerp(inside_retract_pole, inside_blend);
-        let sword_elbow_pole = normal_elbow_pole.lerp(retract_elbow_pole, retract_blend);
+        let sword_elbow_pole = normal_elbow_pole
+            .lerp(retract_elbow_pole, retract_blend)
+            .lerp(quinte_elbow_pole, quinte_blend);
         let (sword_elbow, sword_wrist) = solve_two_bone_ik(
             sword_shoulder,
             wrist_target,
@@ -1566,6 +1572,7 @@ pub fn guard_line_offsets(line: GuardLine) -> (f64, f64) {
         GuardLine::Sixte => (0.02, 0.16),     // High outside (6)
         GuardLine::Septime => (-0.34, -0.16), // Low inside (7)
         GuardLine::Octave => (-0.34, 0.18),   // Low outside (8)
+        GuardLine::Quinte => (0.36, 0.12),    // High overhead head parry (5) clearing forehead/Mask
     }
 }
 

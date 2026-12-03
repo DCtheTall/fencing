@@ -50,7 +50,7 @@ impl ArmCmd {
     }
 }
 
-/// Four canonical fencing guard lines.
+/// Five canonical fencing guard lines (4/6/7/8 + Sabre overhead 5 / Quinte).
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GuardLine {
@@ -59,6 +59,8 @@ pub enum GuardLine {
     Sixte = 1,
     Septime = 2,
     Octave = 3,
+    /// High overhead horizontal parry protecting the head/mask (Sabre 5-line).
+    Quinte = 4,
 }
 
 impl GuardLine {
@@ -69,6 +71,7 @@ impl GuardLine {
             1 => Self::Sixte,
             2 => Self::Septime,
             3 => Self::Octave,
+            4 => Self::Quinte,
             _ => Self::Sixte,
         }
     }
@@ -80,6 +83,7 @@ impl GuardLine {
             Self::Sixte => "Sixte (6)",
             Self::Septime => "Septime (7)",
             Self::Octave => "Octave (8)",
+            Self::Quinte => "Quinte (5)",
         }
     }
 }

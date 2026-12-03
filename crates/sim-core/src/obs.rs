@@ -9,6 +9,7 @@
 //! - `Sixte (1)`   → `y ≈ +0.02 m`, `z ≈ +0.265 m` (high outside, far outside)
 //! - `Septime (2)` → `y ≈ -0.34 m`, `z ≈ -0.055 m` (low inside, near centerline)
 //! - `Octave (3)`  → `y ≈ -0.34 m`, `z ≈ +0.285 m` (low outside, far outside)
+//! - `Quinte (4)`  → `y ≈ +0.36 m`, `z ≈ +0.245 m` (high overhead horizontal head parry, Sabre 5-line)
 //!
 //! Furthermore, `obs[18..42]` are expressed relative to `my_guard` (`me.blade.nodes[0]`), so
 //! switching `GuardLine` shifts `my_guard` laterally by up to `~0.34 m` and shifts the reported
@@ -94,7 +95,7 @@ pub fn write_ego_observation(state: &MatchState, idx: usize, out: &mut [f32]) {
     // [42..48]: ruleset & bout state
     push(state.weapon as u8 as f64);
     let row_val = match state.weapon {
-        crate::sim::Weapon::Foil => state.foil_row.owner.ego_sign(idx),
+        crate::sim::Weapon::Foil | crate::sim::Weapon::Sabre => state.foil_row.owner.ego_sign(idx),
         _ => 0.0,
     };
     push(row_val); // Right-of-Way owner (-1.0 opponent, 0.0 neutral, +1.0 self)
@@ -110,7 +111,9 @@ pub fn write_ego_observation(state: &MatchState, idx: usize, out: &mut [f32]) {
 
     // [48..51]: Right-of-Way reason & forte×balance bind-control loss
     let row_reason_norm = match state.weapon {
-        crate::sim::Weapon::Foil => (state.foil_row.reason as u8 as f64) / 5.0,
+        crate::sim::Weapon::Foil | crate::sim::Weapon::Sabre => {
+            (state.foil_row.reason as u8 as f64) / 5.0
+        }
         _ => 0.0,
     };
     push(row_reason_norm); // 0.0=None, 0.2=PointInLine, 0.4=Attack, 0.6=BeatAttack, 0.8=ParryRiposte, 1.0=AttackNo

@@ -27,7 +27,9 @@ import {
 function resolveWeaponFlag(): WeaponMode {
   const params = new URLSearchParams(window.location.search);
   const raw = (params.get("weapon") ?? "epee").toLowerCase();
-  return raw === "foil" ? "foil" : "epee";
+  if (raw === "foil") return "foil";
+  if (raw === "sabre") return "sabre";
+  return "epee";
 }
 
 /**

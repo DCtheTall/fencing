@@ -184,3 +184,51 @@ def test_parallel_env_default_auto_reset_false_preserves_terminal_state() -> Non
             assert abs(float(obs[0, 0, 47]) - 1.0) < 1e-5  # MatchPhase::MatchOver = 4/4
             break
     assert finished, "expected bout to terminate via rear-boundary penalty"
+
+
+def test_sabre_row_quinte_fleche_ban_and_cross_target_determinism(tmp_path: Path) -> None:
+    env = sim_py.ParallelFencingEnv(
+        num_envs=1,
+        weapon="sabre",
+        score_limit=5,
+        bout_duration_secs=180.0,
+        seed=919,
+        record_replays=True,
+        blade_segments=10,
+    )
+    obs = env.reset()
+    assert obs[0, 0, 42] == 2.0  # Weapon::Sabre
+    assert obs[0, 0, 43] == 0.0  # Neutral RoW at en-garde
+
+    # P1 advances + extends while P2 tries banned Fleche (5) and holds Quinte (4)
+    actions = np.zeros((1, 2, 5), dtype=np.float32)
+    actions[0, 0] = [1.0, 1.0, 1.0, 0.0, 0.0]  # Advance, Extend, Sixte
+    actions[0, 1] = [5.0, 0.0, 4.0, 0.0, 0.0]  # Banned Fleche, Neutral, Quinte (5)
+    saw_p1_row = False
+    for _ in range(25):
+        obs, _rew, dones, info = env.step(actions)
+        # P2 must never enter FootworkState::Fleche (code 7 -> 1.0)
+        assert float(obs[0, 1, 5]) < 0.99, "Sabre must ban offensive flèche"
+        assert abs(float(obs[0, 1, 8]) - (4.0 / 3.0)) < 1e-4, "GuardLine::Quinte (4) must be selectable"
+        if (
+            obs[0, 0, 43] == 1.0
+            and obs[0, 1, 43] == -1.0
+            and abs(float(obs[0, 0, 48]) - 0.4) < 1e-5
+            and int(info["row_owner"][0]) == 0
+        ):
+            saw_p1_row = True
+        if bool(dones[0]):
+            break
+    assert saw_p1_row, "Sabre RoW must populate obs[43], obs[48], and info['row_owner']"
+
+    py_hash = env.state_hash(0)
+    replay_file = tmp_path / "sabre_ten_seg.replay.json"
+    replay_file.write_bytes(bytes(env.export_replay(0)))
+    cli_bin = REPO_ROOT / "target" / "release" / "sim-cli"
+    proc = subprocess.run(
+        [str(cli_bin), "verify", "--replay", str(replay_file)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert py_hash in proc.stdout and "blade_segments=10" in proc.stdout

@@ -4,7 +4,7 @@ import type { ReplayLoadSummary } from "../replay/theater";
 import { ARM, FOOTWORK, GUARD_LINE } from "../input/controller";
 
 export type SandboxMode = "playground" | "replay" | "posture" | "blade" | "form";
-export type WeaponMode = "epee" | "foil";
+export type WeaponMode = "epee" | "foil" | "sabre";
 export type TargetBladeMode = "solo" | "static" | "oscillating";
 export type PostureDummyMode = "stationary" | "advancing" | "solo";
 export type SparringOpponent = 0 | 1 | 2; // 0=IdleDummy, 1=ReactiveGuard, 2=AggressiveLunger
@@ -279,7 +279,8 @@ export class FormSandboxUI {
           <div class="section-title">Weapon, Bout &amp; Opponent <span id="lock-badge" class="badge" style="float:right">UNLOCKED</span></div>
           <div class="btn-row" id="weapon-btns" style="margin-bottom:6px">
             <button data-weapon="epee" class="${initialWeapon === "epee" ? "active" : ""}">Épée</button>
-            <button data-weapon="foil" class="${initialWeapon === "foil" ? "active" : ""}">Foil (FIE RoW)</button>
+            <button data-weapon="foil" class="${initialWeapon === "foil" ? "active" : ""}">Foil</button>
+            <button data-weapon="sabre" class="${initialWeapon === "sabre" ? "active" : ""}">Sabre</button>
           </div>
           <div class="btn-row" id="sparring-btns">
             <button data-spar="0">Idle Dummy</button>
@@ -364,6 +365,7 @@ export class FormSandboxUI {
             <button data-line="${GUARD_LINE.SIXTE}" class="active">6 Sixte</button>
             <button data-line="${GUARD_LINE.SEPTIME}">7 Septime</button>
             <button data-line="${GUARD_LINE.OCTAVE}">8 Octave</button>
+            <button data-line="${GUARD_LINE.QUINTE}">5 Quinte</button>
           </div>
           <div class="btn-row" style="margin-top:6px" id="arm-btns">
             <button data-arm="null" class="active">Arm Neutral</button>
@@ -727,9 +729,10 @@ export class FormSandboxUI {
     const mins = Math.floor(totalSec / 60);
     const secs = totalSec % 60;
     this.sbEls.clock.textContent = `${mins}:${String(secs).padStart(2, "0")}`;
-    const weaponTag = snap.weapon === "foil" ? "FOIL" : "ÉPÉE";
+    const hasRow = snap.weapon === "foil" || snap.weapon === "sabre";
+    const weaponTag = snap.weapon === "foil" ? "FOIL" : snap.weapon === "sabre" ? "SABRE" : "ÉPÉE";
     const rowTag =
-      snap.weapon === "foil" && snap.matchPhase === "Fence"
+      hasRow && snap.matchPhase === "Fence"
         ? snap.rowOwner === 0
           ? ` • RoW: P1 (${snap.rowReason})`
           : snap.rowOwner === 1
@@ -746,7 +749,7 @@ export class FormSandboxUI {
     this.sbEls.phase.style.color =
       snap.priorityFencer !== null
         ? "#ffcf5c"
-        : snap.weapon === "foil" && snap.rowOwner !== null
+        : hasRow && snap.rowOwner !== null
           ? snap.rowOwner === 0
             ? "#5ee7f6"
             : "#ff8c7a"
@@ -761,7 +764,7 @@ export class FormSandboxUI {
       snap.matchPhase.startsWith("SIMULTANEOUS")
         ? "#ffcf5c"
         : "#5ee7f6";
-    if (snap.weapon === "foil") {
+    if (hasRow) {
       this.statEls.row.textContent =
         snap.rowOwner === 0
           ? `P1 (${snap.rowReason})`

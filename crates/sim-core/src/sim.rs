@@ -2,17 +2,18 @@
 
 use crate::blade::{clamp_blade_segments, BladeParams};
 use crate::collision::{
-    detect_tip_hit, resolve_blade_body_collisions, resolve_blade_collisions,
+    detect_sabre_cut, detect_tip_hit, resolve_blade_body_collisions, resolve_blade_collisions,
     resolve_body_collision, EventKind, SimEvent, TargetZone,
 };
 use crate::fencer::{
     BalanceParams, BoneInstance, FencerState, FormParams, PrismVertex, EN_GARDE_X,
     PISTE_HALF_LENGTH,
 };
-use crate::input::InputState;
+use crate::input::{FootworkCmd, InputState};
 use crate::math::{clamp, splitmix64, Fnv1a64, Vec3};
 use crate::rules::epee::{evaluate_epee_lockout, is_valid_epee_target};
 use crate::rules::foil::{evaluate_foil_lockout, is_valid_foil_target, FoilRowState};
+use crate::rules::sabre::{evaluate_sabre_lockout, is_valid_sabre_target};
 use crate::rules::BoutConfig;
 
 pub const TICK_RATE_HZ: u32 = 60;
@@ -326,6 +327,7 @@ impl MatchState {
             (MatchPhase::Fence, Some(0)) => "PRIORITY (P1)",
             (MatchPhase::Fence, Some(1)) => "PRIORITY (P2)",
             (MatchPhase::Lockout { .. }, _) if self.weapon == Weapon::Foil => "LOCKOUT (300ms)",
+            (MatchPhase::Lockout { .. }, _) if self.weapon == Weapon::Sabre => "LOCKOUT (170ms)",
             (
                 MatchPhase::TouchScored {
                     p1_scored: false,
@@ -361,7 +363,7 @@ impl MatchState {
                     ..
                 },
                 _,
-            ) if self.weapon == Weapon::Foil => match (
+            ) if matches!(self.weapon, Weapon::Foil | Weapon::Sabre) => match (
                 self.off_target_lights[0],
                 self.off_target_lights[1],
                 self.scoring_lights[0],
@@ -483,8 +485,18 @@ impl MatchState {
     }
 
     /// Advances the match by exactly one `60 Hz` tick (`8` deterministic `480 Hz` sub-steps).
-    pub fn step(&mut self, p1_input: InputState, p2_input: InputState) {
+    pub fn step(&mut self, mut p1_input: InputState, mut p2_input: InputState) {
         self.tick_event = None;
+
+        // FIE Sabre t.101: Flèche (crossing feet forward) is banned for offense.
+        if self.weapon == Weapon::Sabre {
+            if p1_input.footwork == FootworkCmd::Fleche {
+                p1_input.footwork = FootworkCmd::Idle;
+            }
+            if p2_input.footwork == FootworkCmd::Fleche {
+                p2_input.footwork = FootworkCmd::Idle;
+            }
+        }
 
         // Handle non-active phases (pauses / match over)
         match self.phase {
@@ -585,9 +597,13 @@ impl MatchState {
                 SUBSTEP_DT,
             );
 
-            // 0. Update FIE Foil Right-of-Way state machine during active fencing (frozen during lockout)
-            if self.weapon == Weapon::Foil && matches!(self.phase, MatchPhase::Fence) {
-                self.foil_row.update(SUBSTEP_DT, &self.fencers);
+            // 0. Update FIE Foil / Sabre Right-of-Way state machine during active fencing (frozen during lockout)
+            if matches!(self.phase, MatchPhase::Fence) {
+                match self.weapon {
+                    Weapon::Foil => self.foil_row.update(SUBSTEP_DT, &self.fencers),
+                    Weapon::Sabre => self.foil_row.update_sabre(SUBSTEP_DT, &self.fencers),
+                    Weapon::Epee => {}
+                }
             }
 
             let (left, right) = self.fencers.split_at_mut(1);
@@ -632,30 +648,67 @@ impl MatchState {
                 }
             }
 
-            // 2b. Blade-contact FIE Foil Right-of-Way transition (parry-riposte / beat-attack / PIL break)
+            // 2b. Blade-contact FIE Foil / Sabre Right-of-Way transition (parry-riposte / beat-attack / PIL break)
             if let Some(ev) = blade_ev_this_substep {
-                if self.weapon == Weapon::Foil && matches!(self.phase, MatchPhase::Fence) {
+                if matches!(self.weapon, Weapon::Foil | Weapon::Sabre)
+                    && matches!(self.phase, MatchPhase::Fence)
+                {
                     self.foil_row
                         .on_blade_contact(ev, &self.fencers, opp_blade_moved);
                 }
             }
 
-            // 3. Axial Tip Hit Switch detection (BEFORE padded jacket pushes tip back out)
+            // 3. Target Hit detection (BEFORE padded jacket pushes blade back out)
+            //    - Épée: axial point-on tip switch on full body.
+            //    - Foil: axial point-on tip switch (Torso valid, Mask/Arm/Leg off-target).
+            //    - Sabre: axial point thrust OR swept edge cut on above-waist target (Mask/Torso/Arm; legs ignored).
             let (left, right) = self.fencers.split_at_mut(1);
             let f0 = &mut left[0];
             let f1 = &mut right[0];
-            let p1_tip_hit = detect_tip_hit(SUBSTEP_DT, &f0.blade, &f1.prev_pose, &f1.pose)
-                .filter(|h| match self.weapon {
-                    Weapon::Epee => is_valid_epee_target(h.zone),
-                    Weapon::Foil => true, // Valid (Torso) & Off-Target (Mask/Arm/Leg) both enter 300ms lockout
-                    Weapon::Sabre => true,
-                });
-            let p2_tip_hit = detect_tip_hit(SUBSTEP_DT, &f1.blade, &f0.prev_pose, &f0.pose)
-                .filter(|h| match self.weapon {
-                    Weapon::Epee => is_valid_epee_target(h.zone),
-                    Weapon::Foil => true,
-                    Weapon::Sabre => true,
-                });
+            // FIE Sabre S2000 anti-whip-over: for 120 ms after a clean ParryRiposte deflection,
+            // the parried attacker's blade cannot score a phantom whip-over onto the parrier.
+            let p1_parried_in_sabre = self.weapon == Weapon::Sabre
+                && self.foil_row.owner == crate::rules::foil::RowOwner::P2
+                && self.foil_row.reason == crate::rules::foil::RowReason::ParryRiposte
+                && self.foil_row.phase_timer < 0.120;
+            let p2_parried_in_sabre = self.weapon == Weapon::Sabre
+                && self.foil_row.owner == crate::rules::foil::RowOwner::P1
+                && self.foil_row.reason == crate::rules::foil::RowReason::ParryRiposte
+                && self.foil_row.phase_timer < 0.120;
+            let sabre_cut_allowed_p1 = blade_ev_this_substep.is_none() && !p1_parried_in_sabre;
+            let sabre_cut_allowed_p2 = blade_ev_this_substep.is_none() && !p2_parried_in_sabre;
+            let p1_tip_hit = match self.weapon {
+                Weapon::Epee => detect_tip_hit(SUBSTEP_DT, &f0.blade, &f1.prev_pose, &f1.pose)
+                    .filter(|h| is_valid_epee_target(h.zone)),
+                Weapon::Foil => detect_tip_hit(SUBSTEP_DT, &f0.blade, &f1.prev_pose, &f1.pose),
+                Weapon::Sabre => {
+                    if sabre_cut_allowed_p1 {
+                        detect_tip_hit(SUBSTEP_DT, &f0.blade, &f1.prev_pose, &f1.pose)
+                            .filter(|h| is_valid_sabre_target(h.zone))
+                            .or_else(|| {
+                                detect_sabre_cut(SUBSTEP_DT, &f0.blade, &f1.prev_pose, &f1.pose)
+                            })
+                    } else {
+                        None
+                    }
+                }
+            };
+            let p2_tip_hit = match self.weapon {
+                Weapon::Epee => detect_tip_hit(SUBSTEP_DT, &f1.blade, &f0.prev_pose, &f0.pose)
+                    .filter(|h| is_valid_epee_target(h.zone)),
+                Weapon::Foil => detect_tip_hit(SUBSTEP_DT, &f1.blade, &f0.prev_pose, &f0.pose),
+                Weapon::Sabre => {
+                    if sabre_cut_allowed_p2 {
+                        detect_tip_hit(SUBSTEP_DT, &f1.blade, &f0.prev_pose, &f0.pose)
+                            .filter(|h| is_valid_sabre_target(h.zone))
+                            .or_else(|| {
+                                detect_sabre_cut(SUBSTEP_DT, &f1.blade, &f0.prev_pose, &f0.pose)
+                            })
+                    } else {
+                        None
+                    }
+                }
+            };
 
             if let Some(hit) = p1_tip_hit {
                 best_event = Some(SimEvent {
@@ -711,6 +764,25 @@ impl MatchState {
                                 );
                                 break;
                             }
+                        } else if self.weapon == Weapon::Sabre {
+                            let v_lamps = [p1_z.is_some(), p2_z.is_some()];
+                            self.scoring_lights = v_lamps;
+                            self.off_target_lights = [false, false];
+                            if let Some(outcome) = evaluate_sabre_lockout(
+                                0.0,
+                                p1_z,
+                                p2_z,
+                                self.foil_row.owner,
+                                &self.bout_config,
+                            ) {
+                                self.award_touch_with_lamps(
+                                    outcome.p1_scored,
+                                    outcome.p2_scored,
+                                    v_lamps,
+                                    [false, false],
+                                );
+                                break;
+                            }
                         } else {
                             self.scoring_lights = [p1_z.is_some(), p2_z.is_some()];
                             self.off_target_lights = [false, false];
@@ -760,6 +832,25 @@ impl MatchState {
                                 outcome.p2_scored,
                                 v_lamps,
                                 o_lamps,
+                            );
+                            break;
+                        }
+                    } else if self.weapon == Weapon::Sabre {
+                        let v_lamps = [p1_hit.is_some(), p2_hit.is_some()];
+                        self.scoring_lights = v_lamps;
+                        self.off_target_lights = [false, false];
+                        if let Some(outcome) = evaluate_sabre_lockout(
+                            timer,
+                            p1_hit,
+                            p2_hit,
+                            self.foil_row.owner,
+                            &self.bout_config,
+                        ) {
+                            self.award_touch_with_lamps(
+                                outcome.p1_scored,
+                                outcome.p2_scored,
+                                v_lamps,
+                                [false, false],
                             );
                             break;
                         }

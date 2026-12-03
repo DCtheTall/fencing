@@ -45,7 +45,7 @@ fn weapon_name(w: Weapon) -> &'static str {
 fn decode_action(row: &[f32]) -> InputState {
     let fw = row[0].round().clamp(0.0, 5.0) as u8;
     let arm = row[1].round().clamp(0.0, 2.0) as u8;
-    let line = row[2].round().clamp(0.0, 3.0) as u8;
+    let line = row[2].round().clamp(0.0, 4.0) as u8;
     let pitch = if row[3].is_finite() {
         row[3] as f64
     } else {

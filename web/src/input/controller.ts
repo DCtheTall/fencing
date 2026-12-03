@@ -18,6 +18,7 @@ export const GUARD_LINE = {
   SIXTE: 1,
   SEPTIME: 2,
   OCTAVE: 3,
+  QUINTE: 4,
 } as const;
 
 export interface FencerInput {
@@ -65,9 +66,10 @@ export class SandboxInputController {
       else if (e.code === "Digit2") this.activeLine = GUARD_LINE.SIXTE;
       else if (e.code === "Digit3") this.activeLine = GUARD_LINE.SEPTIME;
       else if (e.code === "Digit4") this.activeLine = GUARD_LINE.OCTAVE;
+      else if (e.code === "Digit5") this.activeLine = GUARD_LINE.QUINTE;
       else if (e.code === "Tab") {
         e.preventDefault();
-        this.activeLine = (this.activeLine + 1) % 4;
+        this.activeLine = (this.activeLine + 1) % 5;
       } else if (e.code === "KeyC" && !e.repeat) {
         this.centerWrist();
       } else if (e.code === "KeyR" && !e.repeat) {

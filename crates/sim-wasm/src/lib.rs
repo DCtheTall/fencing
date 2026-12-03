@@ -131,7 +131,7 @@ fn unpack_input(a: [i32; 5]) -> InputState {
     InputState {
         footwork: FootworkCmd::from_u8(a[0].clamp(0, 5) as u8),
         arm: ArmCmd::from_u8(a[1].clamp(0, 2) as u8),
-        line: GuardLine::from_u8(a[2].clamp(0, 3) as u8),
+        line: GuardLine::from_u8(a[2].clamp(0, 4) as u8),
         wrist_pitch: a[3].clamp(-32767, 32767) as i16,
         wrist_yaw: a[4].clamp(-32767, 32767) as i16,
     }
@@ -560,12 +560,13 @@ impl WasmMatch {
             Weapon::Sabre => "sabre",
         };
         let match_phase = self.state.phase_label();
-        let row_owner = if self.state.weapon == Weapon::Foil {
+        let has_row = matches!(self.state.weapon, Weapon::Foil | Weapon::Sabre);
+        let row_owner = if has_row {
             self.state.foil_row.owner.as_idx().map(|i| i as u8)
         } else {
             None
         };
-        let row_reason = if self.state.weapon == Weapon::Foil {
+        let row_reason = if has_row {
             self.state.foil_row.reason.label()
         } else {
             "Neutral"

@@ -83,7 +83,7 @@ fn unpack_input(a: [i32; 5]) -> InputState {
     InputState {
         footwork: FootworkCmd::from_u8(a[0].clamp(0, 5) as u8),
         arm: ArmCmd::from_u8(a[1].clamp(0, 2) as u8),
-        line: GuardLine::from_u8(a[2].clamp(0, 3) as u8),
+        line: GuardLine::from_u8(a[2].clamp(0, 4) as u8),
         wrist_pitch: a[3].clamp(-32767, 32767) as i16,
         wrist_yaw: a[4].clamp(-32767, 32767) as i16,
     }
