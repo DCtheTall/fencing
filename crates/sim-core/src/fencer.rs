@@ -1,9 +1,7 @@
 //! Articulated 3D fencer skeleton, fencing forms, variable-stride footwork state machine,
 //! analytic 2-bone IK, and zero-copy `BoneInstance` export.
 
-use crate::blade::{
-    BladeParams, BladeState, MAX_WRIST_PITCH, MAX_WRIST_PITCH_SABRE, MAX_WRIST_YAW,
-};
+use crate::blade::{BladeParams, BladeState, MAX_WRIST_PITCH};
 use crate::input::{ArmCmd, FootworkCmd, GuardLine, InputState};
 use crate::math::{clamp, lerp, sin_cos_det, smoothstep, solve_two_bone_ik, Fnv1a64, Vec3};
 
@@ -1012,7 +1010,9 @@ impl FencerState {
             && matches!(self.guard_line, GuardLine::Quarte | GuardLine::Sixte)
         {
             let ext_factor = clamp((0.82 - self.arm_extension) / 0.32, 0.0, 1.0);
-            let cut_drop = clamp((in_pitch + 0.45) / 0.35, 0.0, 1.0);
+            // Smooth monotonic blend from upright en-garde (in_pitch = 0.0) down to horizontal/low
+            // cut (in_pitch <= -0.75), eliminating the abrupt mid-stroke pitch cliff.
+            let cut_drop = clamp((in_pitch + 0.75) / 0.75, 0.0, 1.0);
             ext_factor * cut_drop
         } else {
             0.0
@@ -1032,13 +1032,11 @@ impl FencerState {
         let (line_pitch_bias, line_yaw_bias) = match self.guard_line {
             GuardLine::Septime | GuardLine::Octave => (-0.14, 0.0),
             GuardLine::Quarte | GuardLine::Sixte => (lerp(0.04, 1.28, sabre_upright), 0.0),
-            GuardLine::Quinte => (0.08, -0.85),
+            GuardLine::Quinte => (0.08, if is_sabre { -0.95 } else { -0.85 }),
         };
-        let max_pitch_up = if is_sabre {
-            MAX_WRIST_PITCH_SABRE
-        } else {
-            MAX_WRIST_PITCH
-        };
+        let max_pitch_up = clamp(blade_params.max_wrist_pitch_up, 0.25, 1.55);
+        let max_pitch_down = clamp(blade_params.max_wrist_pitch_down, 0.25, 1.45);
+        let max_yaw = clamp(blade_params.max_wrist_yaw, 0.25, 1.50);
         // Off-balance wild swinging introduces deterministic tip precision drift
         let jitter_p = if self.precision_jitter > 1e-5 {
             crate::math::deterministic_signed_unit(rng_salt, 0xA1B2_C3D4) * self.precision_jitter
@@ -1050,10 +1048,15 @@ impl FencerState {
         } else {
             0.0
         };
-        let target_pitch = in_pitch * MAX_WRIST_PITCH + line_pitch_bias + jitter_p;
-        let target_yaw = input.wrist_yaw_f64() * MAX_WRIST_YAW + line_yaw_bias + jitter_y;
-        self.wrist_pitch = clamp(target_pitch, -MAX_WRIST_PITCH, max_pitch_up);
-        self.wrist_yaw = clamp(target_yaw, -MAX_WRIST_YAW, MAX_WRIST_YAW);
+        let pitch_cmd_rad = if in_pitch >= 0.0 {
+            in_pitch * max_pitch_up
+        } else {
+            in_pitch * max_pitch_down
+        };
+        let target_pitch = pitch_cmd_rad + line_pitch_bias + jitter_p;
+        let target_yaw = input.wrist_yaw_f64() * max_yaw + line_yaw_bias + jitter_y;
+        self.wrist_pitch = clamp(target_pitch, -max_pitch_down, max_pitch_up);
+        self.wrist_yaw = clamp(target_yaw, -max_yaw, max_yaw);
 
         // 3. Solve full 3D articulated skeleton
         self.solve_skeleton();
@@ -1394,10 +1397,18 @@ impl FencerState {
         // wider mouse swings gently carry the hand/forearm vertically and laterally with the swing.
         let wide_deadzone = 0.28;
         let wide_span = (MAX_WRIST_PITCH - wide_deadzone).max(0.1);
-        let wide_p = self.wrist_pitch.signum()
-            * ((self.wrist_pitch.abs() - wide_deadzone).max(0.0) / wide_span);
-        let wide_y =
-            self.wrist_yaw.signum() * ((self.wrist_yaw.abs() - wide_deadzone).max(0.0) / wide_span);
+        let wide_p = clamp(
+            self.wrist_pitch.signum()
+                * ((self.wrist_pitch.abs() - wide_deadzone).max(0.0) / wide_span),
+            -1.2,
+            1.2,
+        );
+        let wide_y = clamp(
+            self.wrist_yaw.signum()
+                * ((self.wrist_yaw.abs() - wide_deadzone).max(0.0) / wide_span),
+            -1.2,
+            1.2,
+        );
         let follow_scale = (1.0 - inside_retract) * (1.0 - 0.75 * quinte_blend);
         let wide_arm_follow =
             up.scale(wide_p * 0.10 * follow_scale) + right.scale(wide_y * 0.12 * follow_scale);

@@ -173,6 +173,7 @@ async function bootstrap(): Promise<void> {
       t.bladeDamping,
       t.whipCoupling,
     );
+    match.set_wrist_rom(t.maxWristPitchUp, t.maxWristPitchDown, t.maxWristYaw);
   };
 
   const applyBalanceTuning = (t: BalanceTuning) => {
@@ -320,6 +321,7 @@ async function bootstrap(): Promise<void> {
         url.searchParams.set("weapon", weapon);
       }
       window.history.replaceState(null, "", url);
+      ui.syncWeaponRom(weapon);
       input.centerWrist();
       setupArenaPositions();
     },
@@ -415,6 +417,7 @@ async function bootstrap(): Promise<void> {
 
   input.onLineChange = (line) => ui.setActiveLine(line);
   input.onPointerLockChange = (locked) => ui.setPointerLocked(locked);
+  ui.syncWeaponRom(weaponMode);
   attachReplayDropZone(canvas, (json) => {
     if (sandboxMode !== "replay") {
       ui.activateModeTab("replay");

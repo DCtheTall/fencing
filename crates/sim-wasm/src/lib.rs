@@ -180,9 +180,10 @@ impl WasmMatch {
 
     /// Switches active weapon ruleset (`"epee"`, `"foil"`, `"sabre"`) and resets to tick 0.
     pub fn set_weapon(&mut self, weapon: &str) {
-        self.state.weapon = parse_weapon_str(weapon);
-        let seed = self.state.seed as u32;
-        self.reset(seed);
+        self.state.set_weapon(parse_weapon_str(weapon));
+        self.replay = ReplayLog::new(&self.state);
+        self.state.write_bones(&mut self.bones);
+        self.state.write_torso_prisms(&mut self.torso_verts);
     }
 
     /// Returns the active weapon ruleset string (`"epee"`, `"foil"`, `"sabre"`).
@@ -294,9 +295,29 @@ impl WasmMatch {
             ),
             blade_damping: safe(blade_damping, 0.08, 0.95, d.blade_damping),
             whip_coupling: safe(whip_coupling, 0.2, 3.5, d.whip_coupling),
+            max_wrist_pitch_up: self.state.blade_params.max_wrist_pitch_up,
+            max_wrist_pitch_down: self.state.blade_params.max_wrist_pitch_down,
+            max_wrist_yaw: self.state.blade_params.max_wrist_yaw,
             // Structural parameter: preserved here, changed only via `set_blade_segments`.
             segments: self.state.blade_params.segments,
         };
+    }
+
+    /// Updates tunable per-weapon wrist range-of-motion limits (radians) live from the UI.
+    pub fn set_wrist_rom(&mut self, max_pitch_up: f64, max_pitch_down: f64, max_yaw: f64) {
+        let d = BladeParams::for_weapon(self.state.weapon);
+        let safe = |v: f64, lo: f64, hi: f64, fallback: f64| -> f64 {
+            if v.is_finite() {
+                v.clamp(lo, hi)
+            } else {
+                fallback
+            }
+        };
+        self.state.blade_params.max_wrist_pitch_up =
+            safe(max_pitch_up, 0.25, 1.55, d.max_wrist_pitch_up);
+        self.state.blade_params.max_wrist_pitch_down =
+            safe(max_pitch_down, 0.25, 1.45, d.max_wrist_pitch_down);
+        self.state.blade_params.max_wrist_yaw = safe(max_yaw, 0.25, 1.50, d.max_wrist_yaw);
     }
 
     /// Sets the number of elastic blade segments (`1..=32`, default `4`) and restarts the bout

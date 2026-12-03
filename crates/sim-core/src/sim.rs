@@ -187,7 +187,7 @@ impl MatchState {
             weapon,
             seed,
             FormParams::default(),
-            BladeParams::default(),
+            BladeParams::for_weapon(weapon),
             BalanceParams::default(),
             BoutConfig::default(),
         )
@@ -254,7 +254,7 @@ impl MatchState {
     pub fn with_blade_segments(weapon: Weapon, seed: u64, blade_segments: usize) -> Self {
         let blade_params = BladeParams {
             segments: blade_segments,
-            ..BladeParams::default()
+            ..BladeParams::for_weapon(weapon)
         };
         Self::with_params(
             weapon,
@@ -264,6 +264,15 @@ impl MatchState {
             BalanceParams::default(),
             BoutConfig::default(),
         )
+    }
+
+    /// Switches the active weapon ruleset, updates wrist range-of-motion defaults to match
+    /// (`Sabre > Foil > Epee`), and restarts the match from tick 0 with the current seed.
+    pub fn set_weapon(&mut self, weapon: Weapon) {
+        self.weapon = weapon;
+        self.blade_params.apply_weapon_rom(weapon);
+        let seed = self.seed;
+        self.reset(seed);
     }
 
     /// Configured number of elastic blade segments for both fencers.
@@ -718,8 +727,16 @@ impl MatchState {
                 && self.foil_row.owner == crate::rules::foil::RowOwner::P1
                 && self.foil_row.reason == crate::rules::foil::RowReason::ParryRiposte
                 && self.foil_row.phase_timer < 0.120;
-            let sabre_cut_allowed_p1 = blade_ev_this_substep.is_none() && !p1_parried_in_sabre;
-            let sabre_cut_allowed_p2 = blade_ev_this_substep.is_none() && !p2_parried_in_sabre;
+            // Suppress same-substep Sabre hits on a real parry/beat/guard block (or firm blade
+            // contact), while allowing cuts to carry through light grazing blade brushes.
+            let parry_or_guard_this_substep = blade_ev_this_substep
+                .map(|ev| {
+                    matches!(ev.kind, EventKind::BladeBeat | EventKind::GuardBlock)
+                        || (ev.kind == EventKind::BladeContact && ev.intensity >= 0.45)
+                })
+                .unwrap_or(false);
+            let sabre_cut_allowed_p1 = !parry_or_guard_this_substep && !p1_parried_in_sabre;
+            let sabre_cut_allowed_p2 = !parry_or_guard_this_substep && !p2_parried_in_sabre;
             let p1_tip_hit = match self.weapon {
                 Weapon::Epee => detect_tip_hit(SUBSTEP_DT, &f0.blade, &f1.prev_pose, &f1.pose)
                     .filter(|h| is_valid_epee_target(h.zone)),

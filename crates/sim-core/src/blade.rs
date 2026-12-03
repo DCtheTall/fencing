@@ -43,10 +43,20 @@ pub const EPEE_GUARD_RIM_RADIUS: f64 = 0.086;
 pub const BLADE_SEG_RADII: [f64; BLADE_SEGMENTS] = [0.011, 0.0085, 0.0065, 0.0045];
 
 /// Anatomical wrist/forearm aim limits (radians).
+/// Default Épée wrist range-of-motion limit (`~49°`, point-first stiffer blade; legacy reference).
 pub const MAX_WRIST_PITCH: f64 = 0.85;
-/// Extended upward wrist pitch limit for Sabre en-garde (blade held nearly perpendicular to ground).
+/// Default Foil wrist range-of-motion limit (`~57°`, wider than Épée for flicks & angulated parries).
+pub const MAX_WRIST_ROM_FOIL: f64 = 1.00;
+/// Extended upward wrist pitch limit for Sabre en-garde & overhead cuts (`~83°`).
 pub const MAX_WRIST_PITCH_SABRE: f64 = 1.45;
+/// Default Sabre downward wrist pitch limit for low/flank cuts (`~60°`).
+pub const MAX_WRIST_PITCH_DOWN_SABRE: f64 = 1.05;
+/// Legacy/Épée lateral wrist yaw limit (`~49°`).
 pub const MAX_WRIST_YAW: f64 = 0.85;
+/// Default Sabre lateral wrist yaw limit for wide flank/cheek whips & horizontal Quinte (`~74°`).
+pub const MAX_WRIST_YAW_SABRE: f64 = 1.30;
+/// Default Épée wrist range-of-motion limit (`~49°`).
+pub const MAX_WRIST_ROM_EPEE: f64 = 0.85;
 
 /// Progressive per-segment elastic bend limits (forte stiff -> foible flexible; total <= ~58 deg)
 /// and angular velocity clamp keeping 480 Hz integration unconditionally stable without hair-pin folds.
@@ -203,6 +213,12 @@ pub struct BladeParams {
     pub blade_damping: f64,
     /// Inertial whip coupling strength (controls flick bend amplitude).
     pub whip_coupling: f64,
+    /// Tunable upward wrist pitch range-of-motion limit (radians, `0.25..=1.55`).
+    pub max_wrist_pitch_up: f64,
+    /// Tunable downward wrist pitch range-of-motion limit (radians, `0.25..=1.45`).
+    pub max_wrist_pitch_down: f64,
+    /// Tunable lateral wrist yaw range-of-motion limit (radians, `0.25..=1.50`).
+    pub max_wrist_yaw: f64,
     /// Number of elastic blade segments (`1..=MAX_BLADE_SEGMENTS`, default `4`).
     ///
     /// Structural: changing it requires rebuilding the blades (see `MatchState::set_blade_segments`).
@@ -219,12 +235,45 @@ impl Default for BladeParams {
             foible_stiffness_ratio: 0.12,
             blade_damping: 0.30,
             whip_coupling: 1.8,
+            max_wrist_pitch_up: MAX_WRIST_PITCH,
+            max_wrist_pitch_down: MAX_WRIST_PITCH,
+            max_wrist_yaw: MAX_WRIST_YAW,
             segments: DEFAULT_BLADE_SEGMENTS,
         }
     }
 }
 
 impl BladeParams {
+    /// Returns default blade parameters with weapon-calibrated wrist range of motion:
+    /// Sabre (`1.45 / 1.05 / 1.30 rad`) > Foil (`1.00 / 1.00 / 1.00 rad`) > Épée (`0.85 / 0.85 / 0.85 rad`).
+    pub fn for_weapon(weapon: crate::Weapon) -> Self {
+        let mut p = Self::default();
+        p.apply_weapon_rom(weapon);
+        p
+    }
+
+    /// Sets the wrist range-of-motion limits to the canonical defaults for `weapon`
+    /// while preserving all other blade tuning parameters and segment count.
+    pub fn apply_weapon_rom(&mut self, weapon: crate::Weapon) {
+        match weapon {
+            crate::Weapon::Sabre => {
+                self.max_wrist_pitch_up = MAX_WRIST_PITCH_SABRE;
+                self.max_wrist_pitch_down = MAX_WRIST_PITCH_DOWN_SABRE;
+                self.max_wrist_yaw = MAX_WRIST_YAW_SABRE;
+            }
+            crate::Weapon::Foil => {
+                self.max_wrist_pitch_up = MAX_WRIST_ROM_FOIL;
+                self.max_wrist_pitch_down = MAX_WRIST_ROM_FOIL;
+                self.max_wrist_yaw = MAX_WRIST_ROM_FOIL;
+            }
+            crate::Weapon::Epee => {
+                self.max_wrist_pitch_up = MAX_WRIST_ROM_EPEE;
+                self.max_wrist_pitch_down = MAX_WRIST_ROM_EPEE;
+                self.max_wrist_yaw = MAX_WRIST_ROM_EPEE;
+            }
+        }
+    }
+
     pub fn hash_into(&self, h: &mut Fnv1a64) {
         h.write_f64(self.wrist_kp);
         h.write_f64(self.wrist_kd);
@@ -237,6 +286,14 @@ impl BladeParams {
         // hashes remain valid.
         if self.segments != DEFAULT_BLADE_SEGMENTS {
             h.write_u32(self.segments as u32);
+        }
+        if self.max_wrist_pitch_up != MAX_WRIST_PITCH
+            || self.max_wrist_pitch_down != MAX_WRIST_PITCH
+            || self.max_wrist_yaw != MAX_WRIST_YAW
+        {
+            h.write_f64(self.max_wrist_pitch_up);
+            h.write_f64(self.max_wrist_pitch_down);
+            h.write_f64(self.max_wrist_yaw);
         }
     }
 
@@ -490,16 +547,14 @@ impl BladeState {
         dt: f64,
         is_sabre: bool,
     ) {
-        let max_pitch_up = if is_sabre {
-            MAX_WRIST_PITCH_SABRE
-        } else {
-            MAX_WRIST_PITCH
-        };
+        let max_pitch_up = clamp(params.max_wrist_pitch_up, 0.25, 1.55);
+        let max_pitch_down = clamp(params.max_wrist_pitch_down, 0.25, 1.45);
+        let max_yaw = clamp(params.max_wrist_yaw, 0.25, 1.50);
         // Save previous node positions for swept-capsule CCD
         self.prev_nodes = self.nodes;
 
-        let clamped_target_p = clamp(target_pitch, -MAX_WRIST_PITCH, max_pitch_up);
-        let clamped_target_y = clamp(target_yaw, -MAX_WRIST_YAW, MAX_WRIST_YAW);
+        let clamped_target_p = clamp(target_pitch, -max_pitch_down, max_pitch_up);
+        let clamped_target_y = clamp(target_yaw, -max_yaw, max_yaw);
 
         // Decay bind control suppression smoothly (~0.30 s) once blades separate
         self.bind_loss = (self.bind_loss - 2.5 * dt).max(0.0);
@@ -540,19 +595,19 @@ impl BladeState {
             if self.root_omega_pitch > 0.0 {
                 self.root_omega_pitch *= -0.15;
             }
-        } else if self.root_pitch < -MAX_WRIST_PITCH {
-            self.root_pitch = -MAX_WRIST_PITCH;
+        } else if self.root_pitch < -max_pitch_down {
+            self.root_pitch = -max_pitch_down;
             if self.root_omega_pitch < 0.0 {
                 self.root_omega_pitch *= -0.15;
             }
         }
-        if self.root_yaw > MAX_WRIST_YAW {
-            self.root_yaw = MAX_WRIST_YAW;
+        if self.root_yaw > max_yaw {
+            self.root_yaw = max_yaw;
             if self.root_omega_yaw > 0.0 {
                 self.root_omega_yaw *= -0.15;
             }
-        } else if self.root_yaw < -MAX_WRIST_YAW {
-            self.root_yaw = -MAX_WRIST_YAW;
+        } else if self.root_yaw < -max_yaw {
+            self.root_yaw = -max_yaw;
             if self.root_omega_yaw < 0.0 {
                 self.root_omega_yaw *= -0.15;
             }

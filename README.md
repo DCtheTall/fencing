@@ -418,3 +418,33 @@ Each competitive bot tournament round is logged below with format, standings, no
   - Only **2 simultaneous halts across all 18 bouts (`0` across all 3 DE bouts)** and zero self-OOB / zero `Planting` / zero illegal `Fleche` violations across the field.
   - `#1 NeraBot` lost Pool R1 `3–5` to `RazeBot`, then applied Break 1–2 upgrades (2-tier chest parry, outer-measure counter-beat, continuous `sweep_prog` whip cuts, `<= 2.10 m` lunge gate) and zero-regression discipline across Breaks 3–6 to close on a **6-bout winning streak (`50–15`)**, avenging `RazeBot` `15–8` in the Final.
   - Continuous multi-tick wrist sweeps (`v_normal >= 0.95 m/s`), upright-compensated `Quarte`/`Sixte` chest parries, and compact `2–4` tick `Quinte (4)` overhead latches emerged as the defining Phase 7.1.2 Sabre fundamentals.
+
+---
+
+### Round 7 — `sabre_v1` 4-Fencer FIE Sabre Cup (2026-12-03, Phase 7.1.3 Tunable ROM 10-Segment Sabre)
+> [!NOTE]
+> **Phase 7.1.3 Tunable Per-Weapon Wrist ROM:** `sabre_v1` (`python/bots/sabre_v1/`) was run on the **Phase 7.1.3 Sabre engine** introducing tunable per-weapon wrist ROM (`Sabre 1.45/1.05/1.30 rad > Foil 1.00/1.00/1.00 rad > Épée 0.85/0.85/0.85 rad`), smooth monotonic `sabre_upright` blending (`0.0..-0.75`), flatter `Quinte` (`-0.95 rad`), and firm-contact-only same-substep cut suppression. See [python/bots/sabre_v1/README.md](python/bots/sabre_v1/README.md).
+
+- **Format:** 4 isolated pure-Python heuristic `Model="flash"` coach sub-agents (`AxelBot`, `BrynBot`, `CadeBot`, `DaraBot`; same pre-season and per-round adjustment budgets as `foil_v1`/`sabre_v0`, full access to prior Épée, Foil, and `sabre_v0` code/postmortems). 3-round Pool (6 bouts, 5T) → All 4 advance to 15-touch DE Semifinals & Championship Final.
+- **Final 4-Fencer FIE Sabre Pool Seeding (All 4 to DE):**
+
+| Seed | Bot | V/M | Indicator | TS | TR | Result |
+| :---: | :--- | :---: | :---: | :---: | :---: | :--- |
+| #1 | `AxelBot` | 2/3 (0.67) | +4 | 14 | 10 | DE Semifinalist |
+| #2 | **`BrynBot`** | 2/3 (0.67) | -1 | 10 | 11 | **CHAMPION** |
+| #3 | `DaraBot` | 1/3 (0.33) | -1 | 9 | 10 | DE Semifinalist |
+| #4 | `CadeBot` | 1/3 (0.33) | -2 | 10 | 12 | **Runner-Up** |
+
+- **Direct Elimination (15 Touches + FIE Priority):**
+  - **Semifinal 1 (`DE_SF1`):** #1 `AxelBot` 12–15 **#4 `CadeBot`** (`5428` ticks, `0` sim halts, `HASH VERIFIED`)
+  - **Semifinal 2 (`DE_SF2`):** **#2 `BrynBot`** 15–14 #3 `DaraBot` (`5783` ticks, `1` sim halt, `HASH VERIFIED`)
+  - **Championship Final (`DE_FINAL`):** #4 `CadeBot` 2–15 **#2 `BrynBot`** (`4814` ticks, `1` sim halt, `HASH VERIFIED`)
+- **Champion:** **`BrynBot`** (Coach Bryn) | **Runner-Up:** `CadeBot` | **Semifinalists:** `AxelBot`, `DaraBot`
+- **Coach Postmortems:**
+  - [Coach Bryn (`BrynBot` — Champion)](python/bots/sabre_v1/postmortems/bryn_postmortem.md)
+  - [Coach Cade (`CadeBot` — Runner-Up)](python/bots/sabre_v1/postmortems/cade_postmortem.md)
+  - [Coach Axel (`AxelBot` — #1 Seed / Semifinalist)](python/bots/sabre_v1/postmortems/axel_postmortem.md)
+  - [Coach Dara (`DaraBot` — Semifinalist)](python/bots/sabre_v1/postmortems/dara_postmortem.md)
+- **Key Takeaways:**
+  - Only **2 simultaneous halts across all 9 bouts (146 total touches)**, zero `Planting`, zero illegal `Fleche`, and zero self-OOB losses.
+  - `#2 BrynBot` bounced back from a `0–5` Pool R2 shutout against `DaraBot` to beat `#1 AxelBot` (`5–4`), avenge `DaraBot` (`15–14`) in a 29-touch Semifinal, and dismantle `#4 CadeBot` (`15–2`) in the Final after a Break 4 anti-feint `parry_latch` break and distance-gated riposte upgrade.

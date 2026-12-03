@@ -102,6 +102,23 @@ export interface BladeTuning {
   foibleStiffnessRatio: number;
   bladeDamping: number;
   whipCoupling: number;
+  maxWristPitchUp: number;
+  maxWristPitchDown: number;
+  maxWristYaw: number;
+}
+
+export function weaponRomDefaults(weapon: WeaponMode): {
+  maxWristPitchUp: number;
+  maxWristPitchDown: number;
+  maxWristYaw: number;
+} {
+  if (weapon === "sabre") {
+    return { maxWristPitchUp: 1.45, maxWristPitchDown: 1.05, maxWristYaw: 1.30 };
+  }
+  if (weapon === "foil") {
+    return { maxWristPitchUp: 1.00, maxWristPitchDown: 1.00, maxWristYaw: 1.00 };
+  }
+  return { maxWristPitchUp: 0.85, maxWristPitchDown: 0.85, maxWristYaw: 0.85 };
 }
 
 export const DEFAULT_BLADE_TUNING: BladeTuning = {
@@ -113,6 +130,9 @@ export const DEFAULT_BLADE_TUNING: BladeTuning = {
   foibleStiffnessRatio: 0.12,
   bladeDamping: 0.30,
   whipCoupling: 1.8,
+  maxWristPitchUp: 0.85,
+  maxWristPitchDown: 0.85,
+  maxWristYaw: 0.85,
 };
 
 export interface BalanceTuning {
@@ -213,6 +233,10 @@ export class FormSandboxUI {
   private formTuning: FormTuning = { ...DEFAULT_FORM_TUNING };
   private bladeTuning: BladeTuning = { ...DEFAULT_BLADE_TUNING };
   private balanceTuning: BalanceTuning = { ...DEFAULT_BALANCE_TUNING };
+  private bladeSliderEls = new Map<
+    keyof BladeTuning,
+    { input: HTMLInputElement; valSpan: HTMLElement; decimals: number; unit: string }
+  >();
   private segmentsInput!: HTMLInputElement;
   private segmentsVal!: HTMLElement;
 
@@ -605,9 +629,13 @@ export class FormSandboxUI {
         { key: "foibleStiffnessRatio", label: "Foible Ratio", min: 0.05, max: 0.40, step: 0.01, unit: "×" },
         { key: "bladeDamping", label: "Blade Damping", min: 0.10, max: 0.85, step: 0.02, unit: "" },
         { key: "whipCoupling", label: "Flick Whip Gain", min: 0.4, max: 3.0, step: 0.1, unit: "×" },
+        { key: "maxWristPitchUp", label: "Wrist Pitch Up", min: 0.35, max: 1.55, step: 0.05, unit: "rad" },
+        { key: "maxWristPitchDown", label: "Wrist Pitch Down", min: 0.35, max: 1.45, step: 0.05, unit: "rad" },
+        { key: "maxWristYaw", label: "Wrist Yaw ROM", min: 0.35, max: 1.50, step: 0.05, unit: "rad" },
       ],
       this.bladeTuning,
       () => cb.onBladeTuningChange({ ...this.bladeTuning }),
+      this.bladeSliderEls,
     );
 
     // Build Form & Footwork Sliders
@@ -633,6 +661,7 @@ export class FormSandboxUI {
     defs: Array<{ key: keyof T; label: string; min: number; max: number; step: number; unit: string }>,
     target: T,
     onChange: () => void,
+    registry?: Map<keyof T, { input: HTMLInputElement; valSpan: HTMLElement; decimals: number; unit: string }>,
   ): void {
     for (const def of defs) {
       const decimals = def.step < 0.001 ? 4 : def.step < 0.01 ? 3 : 2;
@@ -656,6 +685,10 @@ export class FormSandboxUI {
         onChange();
       });
 
+      if (registry) {
+        registry.set(def.key, { input, valSpan, decimals, unit: def.unit });
+      }
+
       const header = document.createElement("div");
       header.className = "slider-head";
       header.innerHTML = `<span>${def.label}</span>`;
@@ -663,6 +696,20 @@ export class FormSandboxUI {
       row.appendChild(header);
       row.appendChild(input);
       host.appendChild(row);
+    }
+  }
+
+  /** Syncs the Wrist ROM sliders to the canonical weapon defaults without firing callbacks. */
+  public syncWeaponRom(weapon: WeaponMode): void {
+    const rom = weaponRomDefaults(weapon);
+    const keys: Array<keyof typeof rom> = ["maxWristPitchUp", "maxWristPitchDown", "maxWristYaw"];
+    for (const k of keys) {
+      this.bladeTuning[k] = rom[k];
+      const entry = this.bladeSliderEls.get(k);
+      if (entry) {
+        entry.input.value = String(rom[k]);
+        entry.valSpan.textContent = `${rom[k].toFixed(entry.decimals)}${entry.unit ? " " + entry.unit : ""}`;
+      }
     }
   }
 

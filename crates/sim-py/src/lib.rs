@@ -13,9 +13,9 @@ use rayon::prelude::*;
 use serde::Serialize;
 use sim_core::math::splitmix64;
 use sim_core::{
-    write_ego_observation, ArmCmd, BoutConfig, FootworkCmd, GuardLine, InputState, MatchPhase,
-    MatchState, ReplayLog, Weapon, DEFAULT_BLADE_SEGMENTS, MAX_BLADE_SEGMENTS, MIN_BLADE_SEGMENTS,
-    OBS_DIM,
+    write_ego_observation, ArmCmd, BladeParams, BoutConfig, FootworkCmd, GuardLine, InputState,
+    MatchPhase, MatchState, ReplayLog, Weapon, DEFAULT_BLADE_SEGMENTS, MAX_BLADE_SEGMENTS,
+    MIN_BLADE_SEGMENTS, OBS_DIM,
 };
 
 #[inline]
@@ -110,6 +110,7 @@ pub struct ParallelFencingEnv {
     auto_reset: bool,
     record_replays: bool,
     blade_segments: usize,
+    blade_params: BladeParams,
 }
 
 #[pymethods]
@@ -123,8 +124,12 @@ impl ParallelFencingEnv {
         bout_duration_secs = 180.0,
         auto_reset = false,
         record_replays = false,
-        blade_segments = DEFAULT_BLADE_SEGMENTS
+        blade_segments = DEFAULT_BLADE_SEGMENTS,
+        max_wrist_pitch_up = None,
+        max_wrist_pitch_down = None,
+        max_wrist_yaw = None
     ))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         num_envs: usize,
         weapon: &str,
@@ -134,6 +139,9 @@ impl ParallelFencingEnv {
         auto_reset: bool,
         record_replays: bool,
         blade_segments: usize,
+        max_wrist_pitch_up: Option<f64>,
+        max_wrist_pitch_down: Option<f64>,
+        max_wrist_yaw: Option<f64>,
     ) -> PyResult<Self> {
         if num_envs == 0 {
             return Err(PyValueError::new_err("num_envs must be >= 1"));
@@ -153,10 +161,28 @@ impl ParallelFencingEnv {
             },
             ..BoutConfig::default()
         };
+        let mut blade_params = BladeParams::for_weapon(w);
+        blade_params.segments = blade_segments;
+        if let Some(v) = max_wrist_pitch_up {
+            if v.is_finite() {
+                blade_params.max_wrist_pitch_up = v.clamp(0.25, 1.55);
+            }
+        }
+        if let Some(v) = max_wrist_pitch_down {
+            if v.is_finite() {
+                blade_params.max_wrist_pitch_down = v.clamp(0.25, 1.45);
+            }
+        }
+        if let Some(v) = max_wrist_yaw {
+            if v.is_finite() {
+                blade_params.max_wrist_yaw = v.clamp(0.25, 1.50);
+            }
+        }
         let mut slots = Vec::with_capacity(num_envs);
         for i in 0..num_envs {
             let s = env_episode_seed(seed, i, 0);
             let mut st = MatchState::with_blade_segments(w, s, blade_segments);
+            st.blade_params = blade_params;
             st.bout_config = bout_config;
             st.bout_clock_secs = bout_config.bout_duration_secs;
             let replay = ReplayLog::new(&st);
@@ -175,6 +201,7 @@ impl ParallelFencingEnv {
             auto_reset,
             record_replays,
             blade_segments,
+            blade_params,
         })
     }
 
@@ -201,6 +228,7 @@ impl ParallelFencingEnv {
         let weapon = self.weapon;
         let cfg = self.bout_config;
         let blade_segments = self.blade_segments;
+        let blade_params = self.blade_params;
 
         py.detach(|| {
             self.slots
@@ -211,6 +239,7 @@ impl ParallelFencingEnv {
                     slot.episode = slot.episode.wrapping_add(1);
                     let s = env_episode_seed(base_seed, idx, slot.episode);
                     let mut st = MatchState::with_blade_segments(weapon, s, blade_segments);
+                    st.blade_params = blade_params;
                     st.bout_config = cfg;
                     st.bout_clock_secs = cfg.bout_duration_secs;
                     slot.replay = ReplayLog::new(&st);
@@ -264,6 +293,7 @@ impl ParallelFencingEnv {
         let auto_reset = self.auto_reset;
         let record_replays = self.record_replays;
         let blade_segments = self.blade_segments;
+        let blade_params = self.blade_params;
 
         py.detach(|| {
             self.slots
@@ -325,6 +355,7 @@ impl ParallelFencingEnv {
                             slot.episode = slot.episode.wrapping_add(1);
                             let s = env_episode_seed(base_seed, idx, slot.episode);
                             let mut st = MatchState::with_blade_segments(weapon, s, blade_segments);
+                            st.blade_params = blade_params;
                             st.bout_config = cfg;
                             st.bout_clock_secs = cfg.bout_duration_secs;
                             if record_replays {

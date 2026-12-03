@@ -1579,8 +1579,8 @@ mod tests {
                             FootworkCmd::Idle,
                             ArmCmd::Neutral,
                             GuardLine::Quarte,
-                            if weapon == Weapon::Sabre { -0.48 } else { -0.14 },
-                            -0.30,
+                            if weapon == Weapon::Sabre { -0.52 } else { -0.14 },
+                            if weapon == Weapon::Sabre { -0.20 } else { -0.30 },
                         )
                     } else {
                         let g = parry.fencers[1].blade.nodes[0];
@@ -1591,14 +1591,37 @@ mod tests {
                         let dx = (g.x - tgt.x).max(0.25);
                         let dy = tgt.y - g.y;
                         let dz = -(tgt.z - g.z);
-                        let pitch = (dy.atan2(dx) - 0.04).clamp(-0.6, 0.6);
-                        let yaw = dz.atan2(dx).clamp(-0.6, 0.6);
-                        let fw = if dx > 1.25 {
+                        let pitch_rad = dy.atan2(dx) - 0.04;
+                        let pitch_scale = if pitch_rad >= 0.0 {
+                            parry.blade_params.max_wrist_pitch_up
+                        } else {
+                            parry.blade_params.max_wrist_pitch_down
+                        };
+                        let pitch = if weapon == Weapon::Sabre && t < 24 {
+                            0.25
+                        } else if weapon == Weapon::Sabre {
+                            -0.22
+                        } else {
+                            (pitch_rad / pitch_scale).clamp(-0.6, 0.6)
+                        };
+                        let yaw = (dz.atan2(dx) / parry.blade_params.max_wrist_yaw).clamp(-0.6, 0.6);
+                        let fw = if weapon == Weapon::Sabre {
+                            if t < 34 {
+                                FootworkCmd::Lunge
+                            } else {
+                                FootworkCmd::Advance
+                            }
+                        } else if dx > 1.15 {
                             FootworkCmd::Advance
                         } else {
                             FootworkCmd::Idle
                         };
-                        InputState::new(fw, ArmCmd::Extend, GuardLine::Quarte, pitch, yaw)
+                        let riposte_line = if weapon == Weapon::Sabre {
+                            GuardLine::Sixte
+                        } else {
+                            GuardLine::Quarte
+                        };
+                        InputState::new(fw, ArmCmd::Extend, riposte_line, pitch, yaw)
                     };
 
                     parry.step(p1_in, p2_in);
@@ -2001,7 +2024,7 @@ mod tests {
                         0.85,
                         0.04,
                     )
-                } else if t < 28 {
+                } else if t < 30 {
                     InputState::new(
                         FootworkCmd::Idle,
                         ArmCmd::Extend,
@@ -2018,9 +2041,9 @@ mod tests {
                         0.30,
                     )
                 };
-                // P2 stays low in Octave while P1 winds up (t < 18), then snaps up Quinte (5)
-                // (t = 18..28) to block P1's downward head cut, then immediately ripostes (t >= 28)!
-                let p2_in = if t < 18 {
+                // P2 stays low in Octave while P1 winds up (t < 15), then snaps up Quinte (5)
+                // (t = 15..30) to block P1's downward head cut, then immediately ripostes (t >= 30)!
+                let p2_in = if t < 15 {
                     InputState::new(
                         FootworkCmd::Idle,
                         ArmCmd::Neutral,
@@ -2028,7 +2051,7 @@ mod tests {
                         -0.45,
                         0.35,
                     )
-                } else if t < 28 {
+                } else if t < 30 {
                     InputState::new(
                         FootworkCmd::Idle,
                         ArmCmd::Neutral,
@@ -2038,11 +2061,11 @@ mod tests {
                     )
                 } else {
                     InputState::new(
-                        FootworkCmd::Advance,
+                        FootworkCmd::Lunge,
                         ArmCmd::Extend,
                         GuardLine::Quarte,
-                        -0.08,
-                        0.04,
+                        -0.14,
+                        0.0,
                     )
                 };
                 block.step(p1_in, p2_in);
@@ -2274,5 +2297,87 @@ mod tests {
             side_bend > up_bend * 1.20 && side_bend > down_bend * 1.20,
             "Sabre blade must bend sideways significantly more than up or down (side={side_bend:.4}, up={up_bend:.4}, down={down_bend:.4})"
         );
+    }
+
+    #[test]
+    fn per_weapon_tunable_wrist_rom_sabre_exceeds_foil_exceeds_epee() {
+        let sabre_bp = BladeParams::for_weapon(Weapon::Sabre);
+        let foil_bp = BladeParams::for_weapon(Weapon::Foil);
+        let epee_bp = BladeParams::for_weapon(Weapon::Epee);
+
+        assert!(sabre_bp.max_wrist_pitch_up > foil_bp.max_wrist_pitch_up);
+        assert!(foil_bp.max_wrist_pitch_up > epee_bp.max_wrist_pitch_up);
+        assert!(sabre_bp.max_wrist_pitch_down > foil_bp.max_wrist_pitch_down);
+        assert!(foil_bp.max_wrist_pitch_down > epee_bp.max_wrist_pitch_down);
+        assert!(sabre_bp.max_wrist_yaw > foil_bp.max_wrist_yaw);
+        assert!(foil_bp.max_wrist_yaw > epee_bp.max_wrist_yaw);
+
+        // Extended full upward pitch and full lateral yaw: Sabre > Foil > Epee
+        let measure_extended = |weapon: Weapon, pitch: f64, yaw: f64| -> (f64, f64) {
+            let mut m = MatchState::with_blade_segments(weapon, 9911, 10);
+            let inp = InputState::new(FootworkCmd::Idle, ArmCmd::Extend, GuardLine::Sixte, pitch, yaw);
+            for _ in 0..45 {
+                m.step(inp, InputState::default());
+            }
+            (m.fencers[0].blade.root_pitch, m.fencers[0].blade.root_yaw)
+        };
+
+        let (sabre_up, _) = measure_extended(Weapon::Sabre, 1.0, 0.0);
+        let (foil_up, _) = measure_extended(Weapon::Foil, 1.0, 0.0);
+        let (epee_up, _) = measure_extended(Weapon::Epee, 1.0, 0.0);
+        assert!(
+            sabre_up > 1.30 && sabre_up > foil_up + 0.30 && foil_up > epee_up + 0.10,
+            "Extended upward pitch must satisfy Sabre ({sabre_up:.3}) > Foil ({foil_up:.3}) > Epee ({epee_up:.3})"
+        );
+
+        let (_, sabre_yaw) = measure_extended(Weapon::Sabre, 0.0, 1.0);
+        let (_, foil_yaw) = measure_extended(Weapon::Foil, 0.0, 1.0);
+        let (_, epee_yaw) = measure_extended(Weapon::Epee, 0.0, 1.0);
+        assert!(
+            sabre_yaw > 1.15 && sabre_yaw > foil_yaw + 0.20 && foil_yaw > epee_yaw + 0.10,
+            "Lateral yaw must satisfy Sabre ({sabre_yaw:.3}) > Foil ({foil_yaw:.3}) > Epee ({epee_yaw:.3})"
+        );
+
+        // Custom tunable ROM cap is respected
+        let mut custom = MatchState::with_blade_segments(Weapon::Sabre, 9912, 10);
+        custom.blade_params.max_wrist_pitch_up = 0.50;
+        custom.blade_params.max_wrist_yaw = 0.50;
+        for _ in 0..45 {
+            custom.step(
+                InputState::new(FootworkCmd::Idle, ArmCmd::Extend, GuardLine::Sixte, 1.0, 1.0),
+                InputState::default(),
+            );
+        }
+        assert!(
+            custom.fencers[0].blade.root_pitch <= 0.505 && custom.fencers[0].blade.root_yaw <= 0.505,
+            "Custom ROM clamp must cap root_pitch ({:.3}) and root_yaw ({:.3}) at 0.50 rad",
+            custom.fencers[0].blade.root_pitch,
+            custom.fencers[0].blade.root_yaw
+        );
+
+        // set_weapon automatically updates canonical ROM
+        let mut switched = MatchState::new(Weapon::Epee, 9913);
+        assert_eq!(switched.blade_params.max_wrist_yaw, epee_bp.max_wrist_yaw);
+        switched.set_weapon(Weapon::Sabre);
+        assert_eq!(switched.blade_params.max_wrist_yaw, sabre_bp.max_wrist_yaw);
+        assert_eq!(switched.blade_params.max_wrist_pitch_up, sabre_bp.max_wrist_pitch_up);
+
+        // Smooth monotonic Sabre neutral Quarte pitch sweep (no abrupt cliff)
+        let mut prev_pitch = f64::INFINITY;
+        for &cmd in &[0.0, -0.25, -0.50, -0.75, -1.0] {
+            let mut m = MatchState::with_blade_segments(Weapon::Sabre, 9914, 10);
+            for _ in 0..15 {
+                m.step(
+                    InputState::new(FootworkCmd::Idle, ArmCmd::Neutral, GuardLine::Quarte, cmd, 0.0),
+                    InputState::default(),
+                );
+            }
+            let cur = m.fencers[0].wrist_pitch;
+            assert!(
+                cur < prev_pitch - 0.15,
+                "Sabre neutral Quarte wrist_pitch must decrease smoothly: cmd={cmd:.2} cur={cur:.3} prev={prev_pitch:.3}"
+            );
+            prev_pitch = cur;
+        }
     }
 }
