@@ -8,8 +8,8 @@ use crate::collision::{
     EventKind, SimEvent, TargetZone, BELL_GUARD_DEPTH, SABRE_FINGER_GUARD_RADIUS,
 };
 use crate::fencer::{
-    BalanceParams, BoneInstance, FencerState, FormParams, PrismVertex, EN_GARDE_X,
-    PISTE_HALF_LENGTH,
+    BalanceParams, BoneInstance, FencerState, FormParams, PrismVertex, EN_GARDE_REAR_OFFSET,
+    EN_GARDE_X, PISTE_HALF_LENGTH,
 };
 use crate::input::{FootworkCmd, InputState};
 use crate::math::{clamp, splitmix64, Fnv1a64, Vec3};
@@ -303,13 +303,15 @@ impl MatchState {
         }
     }
 
-    /// Resets both fencers to en-garde centered around `mid_x`, clamped safely inside piste bounds.
+    /// Resets both fencers to en-garde centered around `mid_x`, clamped safely inside piste bounds
+    /// so both fencers always start with both feet on the piste.
     pub fn reset_en_garde_at(&mut self, mid_x: f64) {
         let half_sep = 1.15;
+        let rear_foot_margin = EN_GARDE_REAR_OFFSET.abs() + 0.18;
         let safe_mid = clamp(
             mid_x,
-            -PISTE_HALF_LENGTH + half_sep + 0.5,
-            PISTE_HALF_LENGTH - half_sep - 0.5,
+            -PISTE_HALF_LENGTH + half_sep + rear_foot_margin,
+            PISTE_HALF_LENGTH - half_sep - rear_foot_margin,
         );
         let n = self.blade_segments();
         self.fencers[0] = FencerState::with_blade_segments(1.0, safe_mid - half_sep, n);
@@ -532,7 +534,16 @@ impl MatchState {
                 p2_scored,
             } => {
                 if remaining_ticks <= 1 {
-                    self.reset_en_garde_center();
+                    let is_foil_off_target = self.weapon == Weapon::Foil
+                        && !p1_scored
+                        && !p2_scored
+                        && (self.off_target_lights[0] || self.off_target_lights[1]);
+                    if is_foil_off_target {
+                        let halt_mid_x = 0.5 * (self.fencers[0].root_x + self.fencers[1].root_x);
+                        self.reset_en_garde_at(halt_mid_x);
+                    } else {
+                        self.reset_en_garde_center();
+                    }
                 } else {
                     self.phase = MatchPhase::TouchScored {
                         remaining_ticks: remaining_ticks - 1,

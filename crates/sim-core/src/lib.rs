@@ -2469,4 +2469,93 @@ mod tests {
     fn foil_tip_cannot_penetrate_bell_guard_or_score_on_guard() {
         assert_point_weapon_tip_blocked_by_bell_guard(Weapon::Foil);
     }
+
+    #[test]
+    fn foil_off_target_en_garde_centers_at_touch_and_clamps_feet_on_piste() {
+        let idle = InputState::default();
+
+        // 1. Off-target in Foil away from center (+2.8 m): resumes en garde centered at +2.8 m.
+        let mut m = MatchState::new(Weapon::Foil, 101);
+        m.place_fencer(0, 2.0);
+        m.place_fencer(1, 3.6);
+        m.off_target_lights = [true, false];
+        m.phase = MatchPhase::TouchScored {
+            remaining_ticks: 1,
+            p1_scored: false,
+            p2_scored: false,
+        };
+        m.step(idle, idle);
+        assert_eq!(m.phase, MatchPhase::Fence);
+        let mid_after = 0.5 * (m.fencers[0].root_x + m.fencers[1].root_x);
+        assert!(
+            (mid_after - 2.8).abs() < 1e-6,
+            "Foil off-target must resume en garde centered where the touch occurred (got mid={mid_after:.4})"
+        );
+        for f in &m.fencers {
+            assert!(f.front_foot_x.abs() <= fencer::PISTE_HALF_LENGTH);
+            assert!(f.rear_foot_x.abs() <= fencer::PISTE_HALF_LENGTH);
+        }
+
+        // 2. Off-target near right end-line (+6.0 m): clamped so P2's rear foot stays strictly on piste.
+        m.place_fencer(0, 5.4);
+        m.place_fencer(1, 6.6);
+        m.off_target_lights = [false, true];
+        m.phase = MatchPhase::TouchScored {
+            remaining_ticks: 1,
+            p1_scored: false,
+            p2_scored: false,
+        };
+        m.step(idle, idle);
+        assert_eq!(m.phase, MatchPhase::Fence);
+        assert!(
+            0.5 * (m.fencers[0].root_x + m.fencers[1].root_x) > 4.0,
+            "clamped off-target restart should stay near the right end of the piste"
+        );
+        for f in &m.fencers {
+            assert!(
+                f.front_foot_x.abs() <= fencer::PISTE_HALF_LENGTH,
+                "front_foot_x={} must be inside piste",
+                f.front_foot_x
+            );
+            assert!(
+                f.rear_foot_x.abs() <= fencer::PISTE_HALF_LENGTH,
+                "rear_foot_x={} must be inside piste",
+                f.rear_foot_x
+            );
+        }
+
+        // 3. Off-target near left end-line (-6.0 m): clamped so P1's rear foot stays strictly on piste.
+        m.place_fencer(0, -6.6);
+        m.place_fencer(1, -5.4);
+        m.off_target_lights = [true, false];
+        m.phase = MatchPhase::TouchScored {
+            remaining_ticks: 1,
+            p1_scored: false,
+            p2_scored: false,
+        };
+        m.step(idle, idle);
+        assert_eq!(m.phase, MatchPhase::Fence);
+        assert!(
+            0.5 * (m.fencers[0].root_x + m.fencers[1].root_x) < -4.0,
+            "clamped off-target restart should stay near the left end of the piste"
+        );
+        for f in &m.fencers {
+            assert!(f.front_foot_x.abs() <= fencer::PISTE_HALF_LENGTH);
+            assert!(f.rear_foot_x.abs() <= fencer::PISTE_HALF_LENGTH);
+        }
+
+        // 4. Valid Foil scoring touch still resets to regulation center en-garde lines (±2.0 m).
+        m.place_fencer(0, 2.0);
+        m.place_fencer(1, 3.6);
+        m.scoring_lights = [true, false];
+        m.off_target_lights = [false, false];
+        m.phase = MatchPhase::TouchScored {
+            remaining_ticks: 1,
+            p1_scored: true,
+            p2_scored: false,
+        };
+        m.step(idle, idle);
+        assert!((m.fencers[0].root_x - (-fencer::EN_GARDE_X)).abs() < 1e-6);
+        assert!((m.fencers[1].root_x - fencer::EN_GARDE_X).abs() < 1e-6);
+    }
 }
