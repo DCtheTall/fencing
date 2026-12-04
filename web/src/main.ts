@@ -133,15 +133,58 @@ async function bootstrap(): Promise<void> {
   let paused = false;
   let accumulator = 0;
   const activeMarkers: ContactMarker[] = [];
+  const MIN_BLADE_SPARK_MOVE_DIST = 0.10; // meters: prolonged contact only re-sparks after moving >= 10 cm
+  const PROLONGED_CONTACT_TICK_GAP = 4; // ticks (~67 ms): contacts within this gap are treated as prolonged
+  let lastBladeContactTick = -999;
+  let lastBladeSparkPos: [number, number, number] | null = null;
+  let lastCorpsTick = -999;
+  let sparkPrngState = (Date.now() ^ 0x9e3779b9) >>> 0;
+  const nextSparkSeed = (): number => {
+    let x = sparkPrngState || 0x12345678;
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    sparkPrngState = x >>> 0;
+    return sparkPrngState;
+  };
 
   const pushTickMarker = (snap: HudSnapshot) => {
     if (snap.tickEvent) {
+      const ev = snap.tickEvent;
+      const isBladeClash =
+        ev.kind === "Blade Contact" || ev.kind === "Blade Beat" || ev.kind === "Guard Block";
+      if (isBladeClash) {
+        const isProlonged =
+          lastBladeSparkPos !== null &&
+          snap.tick >= lastBladeContactTick &&
+          snap.tick - lastBladeContactTick <= PROLONGED_CONTACT_TICK_GAP;
+        lastBladeContactTick = snap.tick;
+        if (isProlonged && lastBladeSparkPos !== null) {
+          const moved = Math.hypot(
+            ev.x - lastBladeSparkPos[0],
+            ev.y - lastBladeSparkPos[1],
+            ev.z - lastBladeSparkPos[2],
+          );
+          if (moved < MIN_BLADE_SPARK_MOVE_DIST) {
+            return;
+          }
+        }
+        lastBladeSparkPos = [ev.x, ev.y, ev.z];
+      } else if (ev.kind === "Corps-a-Corps Halt") {
+        const isRepeat = snap.tick >= lastCorpsTick && snap.tick - lastCorpsTick <= 6;
+        lastCorpsTick = snap.tick;
+        if (isRepeat) {
+          return;
+        }
+      }
       activeMarkers.push({
-        x: snap.tickEvent.x,
-        y: snap.tickEvent.y,
-        z: snap.tickEvent.z,
+        x: ev.x,
+        y: ev.y,
+        z: ev.z,
         alpha: 1.0,
-        kind: snap.tickEvent.kind,
+        seed: nextSparkSeed(),
+        team: ev.p2U > ev.p1U ? 1 : 0,
+        kind: ev.kind,
       });
       if (activeMarkers.length > 24) {
         activeMarkers.shift();
@@ -235,18 +278,7 @@ async function bootstrap(): Promise<void> {
     }
 
     const snap = match.hud_snapshot() as HudSnapshot;
-    if (snap.tickEvent) {
-      activeMarkers.push({
-        x: snap.tickEvent.x,
-        y: snap.tickEvent.y,
-        z: snap.tickEvent.z,
-        alpha: 1.0,
-        kind: snap.tickEvent.kind,
-      });
-      if (activeMarkers.length > 24) {
-        activeMarkers.shift();
-      }
-    }
+    pushTickMarker(snap);
   };
 
   const exportReplay = () => {
@@ -456,7 +488,9 @@ async function bootstrap(): Promise<void> {
         pushTickMarker(match.hud_snapshot() as HudSnapshot);
       }
       for (let i = activeMarkers.length - 1; i >= 0; i--) {
-        activeMarkers[i].alpha -= dt * 2.2;
+        const k = activeMarkers[i].kind;
+        const decay = k === "Tip Hit" || k === "Corps-a-Corps Halt" ? 2.8 : 4.2;
+        activeMarkers[i].alpha -= dt * decay;
         if (activeMarkers[i].alpha <= 0) {
           activeMarkers.splice(i, 1);
         }
@@ -468,7 +502,9 @@ async function bootstrap(): Promise<void> {
         accumulator -= FIXED_DT;
       }
       for (let i = activeMarkers.length - 1; i >= 0; i--) {
-        activeMarkers[i].alpha -= dt * 2.2;
+        const k = activeMarkers[i].kind;
+        const decay = k === "Tip Hit" || k === "Corps-a-Corps Halt" ? 2.8 : 4.2;
+        activeMarkers[i].alpha -= dt * decay;
         if (activeMarkers[i].alpha <= 0) {
           activeMarkers.splice(i, 1);
         }

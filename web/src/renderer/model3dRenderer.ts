@@ -359,6 +359,8 @@ export class Model3DRenderer {
   private sabreSlots: [DrawSlot, DrawSlot] | null = null;
   private activeWeapon: "epee" | "foil" | "sabre" = "epee";
   private skinnedBladeSegCounts: Record<"epee" | "foil" | "sabre", number> = { epee: -1, foil: -1, sabre: -1 };
+  private weaponTipX: Record<"epee" | "foil" | "sabre", number> = { epee: 0.88, foil: 0.88, sabre: 0.88 };
+  public lastBladeTips: [Vec3 | null, Vec3 | null] = [null, null];
 
   private celColorTex: GPUTexture | null = null;
   private celNormDepthTex: GPUTexture | null = null;
@@ -927,8 +929,10 @@ export class Model3DRenderer {
     // Exact front-of-guard cutoff per weapon so the entire bell guard dome + pistol grip stay 100% rigid
     const rigidGuardEndX = weaponKey === "foil" ? 0.088 : weaponKey === "sabre" ? 0.056 : 0.078;
 
+    let maxX = 0.0;
     for (let v = 0; v < vertCount; v++) {
       const x = pos[v * 3 + 0];
+      if (x > maxX) maxX = x;
       const y = pos[v * 3 + 1];
       const z = pos[v * 3 + 2];
       const o = v * 4;
@@ -957,6 +961,10 @@ export class Model3DRenderer {
       }
     }
 
+    if (maxX > 0.2) {
+      this.weaponTipX[weaponKey] = maxX;
+    }
+
     this.device.queue.writeBuffer(wa.jointBuffer, 0, joints.buffer as ArrayBuffer, 0, joints.byteLength);
     this.device.queue.writeBuffer(wa.weightBuffer, 0, weights.buffer as ArrayBuffer, 0, weights.byteLength);
   }
@@ -965,7 +973,7 @@ export class Model3DRenderer {
     pose: ExtractedPose,
     handPos: Vec3,
     out: Float32Array,
-  ): void {
+  ): Vec3 {
     const nodes = pose.bladeNodes;
     const segCount = Math.max(1, Math.min(MAX_JOINTS - 1, nodes.length - 1));
     const bladeLen = 0.88;
@@ -1006,6 +1014,8 @@ export class Model3DRenderer {
 
     // Keep blade base pinned cleanly to guardOrigin while following exact physics flex offsets
     const guardShift = sub(guardOrigin, nodes[0]);
+    const tipX = this.weaponTipX[this.activeWeapon];
+    let tipWorld: Vec3 = add(nodes[segCount], guardShift);
 
     for (let s = 0; s < segCount; s++) {
       const p0 = add(nodes[s], guardShift);
@@ -1019,7 +1029,12 @@ export class Model3DRenderer {
         (p0[2] + p1[2]) * 0.5,
       ];
       writeFrameDeltaMatrix(out, (1 + s) * 16, pRestMid, weaponRestBasis, pLiveMid, segLiveBasis);
+      if (s === segCount - 1) {
+        // Exact world-space position of the rendered 3D blade mesh tip
+        tipWorld = add(pLiveMid, scale(segDir, tipX - pRestMid[0]));
+      }
     }
+    return tipWorld;
   }
 
   private ensureCelTargets(width: number, height: number): void {
@@ -1191,10 +1206,11 @@ export class Model3DRenderer {
     pass.setVertexBuffer(4, wa.weightBuffer);
     pass.setIndexBuffer(wa.indexBuffer, "uint32");
 
+    this.lastBladeTips = [null, null];
     for (let idx = 0; idx < poses.length; idx++) {
       const { pose, team } = poses[idx];
       const slot = wSlots[team];
-      this.solveWeaponJoints(pose, solvedHands[idx], slot.jointScratch);
+      this.lastBladeTips[team] = this.solveWeaponJoints(pose, solvedHands[idx], slot.jointScratch);
       this.device.queue.writeBuffer(slot.jointStorageBuffer, 0, slot.jointScratch.buffer as ArrayBuffer, 0, MAX_JOINTS * 64);
 
       const u = slot.objScratch;
