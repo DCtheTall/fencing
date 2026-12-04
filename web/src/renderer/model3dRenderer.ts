@@ -229,6 +229,7 @@ interface GpuGlbAsset {
   parsed: ParsedGlbMesh;
   posBuffer: GPUBuffer;
   normBuffer: GPUBuffer;
+  celNormBuffer: GPUBuffer;
   uvBuffer: GPUBuffer;
   jointBuffer: GPUBuffer;
   weightBuffer: GPUBuffer;
@@ -328,6 +329,125 @@ function extractFencerPose(bones: Float32Array, baseIdx: number, endIdx: number)
     bladeDir,
     bladeNodes,
   };
+}
+
+/**
+ * Computes welded, Laplacian-smoothed vertex normals for clean anime/cel shading.
+ * Welds coincident vertices across UV seams (0.5 mm quantization) so shadow bands
+ * and 1px crease lines flow smoothly across fabric wrinkles without seam cracks.
+ */
+function computeSmoothedNormals(
+  positions: Float32Array,
+  normals: Float32Array,
+  indices: Uint32Array,
+  iterations: number,
+): Float32Array {
+  const vertCount = positions.length / 3;
+  const weldOf = new Int32Array(vertCount);
+  const keyToWeld = new Map<string, number>();
+  let weldCount = 0;
+
+  for (let v = 0; v < vertCount; v++) {
+    const qx = Math.round(positions[v * 3 + 0] * 2000);
+    const qy = Math.round(positions[v * 3 + 1] * 2000);
+    const qz = Math.round(positions[v * 3 + 2] * 2000);
+    const key = `${qx},${qy},${qz}`;
+    let w = keyToWeld.get(key);
+    if (w === undefined) {
+      w = weldCount++;
+      keyToWeld.set(key, w);
+    }
+    weldOf[v] = w;
+  }
+
+  // Average initial normals per welded position
+  let cur = new Float32Array(weldCount * 3);
+  for (let v = 0; v < vertCount; v++) {
+    const w3 = weldOf[v] * 3;
+    cur[w3 + 0] += normals[v * 3 + 0];
+    cur[w3 + 1] += normals[v * 3 + 1];
+    cur[w3 + 2] += normals[v * 3 + 2];
+  }
+  for (let w = 0; w < weldCount; w++) {
+    const o = w * 3;
+    const l = Math.hypot(cur[o], cur[o + 1], cur[o + 2]);
+    if (l > 1e-6) {
+      cur[o] /= l;
+      cur[o + 1] /= l;
+      cur[o + 2] /= l;
+    } else {
+      cur[o + 1] = 1.0;
+    }
+  }
+
+  // Iterative Laplacian normal smoothing over triangle edges
+  let next = new Float32Array(weldCount * 3);
+  const sum = new Float32Array(weldCount * 3);
+  const cnt = new Uint32Array(weldCount);
+
+  for (let iter = 0; iter < iterations; iter++) {
+    sum.fill(0);
+    cnt.fill(0);
+    for (let t = 0; t + 2 < indices.length; t += 3) {
+      const a = weldOf[indices[t]];
+      const b = weldOf[indices[t + 1]];
+      const c = weldOf[indices[t + 2]];
+      const a3 = a * 3;
+      const b3 = b * 3;
+      const c3 = c * 3;
+
+      sum[a3] += cur[b3] + cur[c3];
+      sum[a3 + 1] += cur[b3 + 1] + cur[c3 + 1];
+      sum[a3 + 2] += cur[b3 + 2] + cur[c3 + 2];
+      cnt[a] += 2;
+
+      sum[b3] += cur[a3] + cur[c3];
+      sum[b3 + 1] += cur[a3 + 1] + cur[c3 + 1];
+      sum[b3 + 2] += cur[a3 + 2] + cur[c3 + 2];
+      cnt[b] += 2;
+
+      sum[c3] += cur[a3] + cur[b3];
+      sum[c3 + 1] += cur[a3 + 1] + cur[b3 + 1];
+      sum[c3 + 2] += cur[a3 + 2] + cur[b3 + 2];
+      cnt[c] += 2;
+    }
+
+    for (let w = 0; w < weldCount; w++) {
+      const o = w * 3;
+      const cCount = cnt[w];
+      let nx = cur[o];
+      let ny = cur[o + 1];
+      let nz = cur[o + 2];
+      if (cCount > 0) {
+        const inv = 1.0 / cCount;
+        nx = nx * 0.25 + sum[o] * inv * 0.75;
+        ny = ny * 0.25 + sum[o + 1] * inv * 0.75;
+        nz = nz * 0.25 + sum[o + 2] * inv * 0.75;
+      }
+      const l = Math.hypot(nx, ny, nz);
+      if (l > 1e-6) {
+        next[o] = nx / l;
+        next[o + 1] = ny / l;
+        next[o + 2] = nz / l;
+      } else {
+        next[o] = cur[o];
+        next[o + 1] = cur[o + 1];
+        next[o + 2] = cur[o + 2];
+      }
+    }
+    const tmp = cur;
+    cur = next;
+    next = tmp;
+  }
+
+  const out = new Float32Array(normals.length);
+  for (let v = 0; v < vertCount; v++) {
+    const w3 = weldOf[v] * 3;
+    out[v * 3 + 0] = cur[w3 + 0];
+    out[v * 3 + 1] = cur[w3 + 1];
+    out[v * 3 + 2] = cur[w3 + 2];
+  }
+  return out;
 }
 
 export class Model3DRenderer {
@@ -550,7 +670,7 @@ export class Model3DRenderer {
       this.loadImageTexture("/models/fencer_foil_tex.jpg?v=1"),
       this.loadImageTexture("/models/fencer_sabre_tex.jpg?v=1"),
     ]);
-    this.fencerAsset = this.uploadGlb(fencerParsed);
+    this.fencerAsset = this.uploadGlb(fencerParsed, 28);
     this.epeeAsset = this.uploadGlb(epeeParsed);
     this.foilAsset = this.uploadGlb(foilParsed);
     this.sabreAsset = this.uploadGlb(sabreParsed);
@@ -581,7 +701,7 @@ export class Model3DRenderer {
     this.ready = true;
   }
 
-  private uploadGlb(parsed: ParsedGlbMesh): GpuGlbAsset {
+  private uploadGlb(parsed: ParsedGlbMesh, celSmoothIterations = 0): GpuGlbAsset {
     const mkBuf = (data: ArrayBufferView, usage: GPUBufferUsageFlags) => {
       const byteLength = Math.ceil(data.byteLength / 4) * 4;
       const buf = this.device.createBuffer({ size: Math.max(16, byteLength), usage });
@@ -591,6 +711,13 @@ export class Model3DRenderer {
 
     const posBuffer = mkBuf(parsed.positions, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
     const normBuffer = mkBuf(parsed.normals, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
+    const celNormBuffer =
+      celSmoothIterations > 0
+        ? mkBuf(
+            computeSmoothedNormals(parsed.positions, parsed.normals, parsed.indices, celSmoothIterations),
+            GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+          )
+        : normBuffer;
     const uvBuffer = mkBuf(parsed.uvs, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
     const jointBuffer = mkBuf(parsed.joints, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
     const weightBuffer = mkBuf(parsed.weights, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
@@ -630,6 +757,7 @@ export class Model3DRenderer {
       parsed,
       posBuffer,
       normBuffer,
+      celNormBuffer,
       uvBuffer,
       jointBuffer,
       weightBuffer,
@@ -1080,6 +1208,7 @@ export class Model3DRenderer {
     viewProj: Float32Array,
     bones: Float32Array,
     boneCount: number,
+    useCelNormals = false,
   ): void {
     if (
       !this.ready ||
@@ -1143,7 +1272,7 @@ export class Model3DRenderer {
     // 1. Draw Skinned Fencers
     const fa = this.fencerAsset;
     pass.setVertexBuffer(0, fa.posBuffer);
-    pass.setVertexBuffer(1, fa.normBuffer);
+    pass.setVertexBuffer(1, useCelNormals ? fa.celNormBuffer : fa.normBuffer);
     pass.setVertexBuffer(2, fa.uvBuffer);
     pass.setVertexBuffer(3, fa.jointBuffer);
     pass.setVertexBuffer(4, fa.weightBuffer);
@@ -1305,7 +1434,7 @@ export class Model3DRenderer {
         depthStoreOp: "store",
       },
     });
-    this.drawGeometry(celPass, this.celPipeline, this.cameraBindGroup, viewProj, bones, boneCount);
+    this.drawGeometry(celPass, this.celPipeline, this.cameraBindGroup, viewProj, bones, boneCount, true);
     celPass.end();
   }
 
