@@ -50,7 +50,10 @@ impl ArmCmd {
     }
 }
 
-/// Five canonical fencing guard lines (4/6/7/8 + Sabre overhead 5 / Quinte).
+/// Eight canonical classical FIE fencing guard/parry lines (1–8).
+///
+/// Discriminants 0–4 are preserved for backward compatibility with existing replays and bots:
+/// `0=Quarte(4), 1=Sixte(6), 2=Septime(7), 3=Octave(8), 4=Quinte(5), 5=Prime(1), 6=Seconde(2), 7=Tierce(3)`.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GuardLine {
@@ -61,6 +64,12 @@ pub enum GuardLine {
     Octave = 3,
     /// High overhead horizontal parry protecting the head/mask (Sabre 5-line).
     Quinte = 4,
+    /// Pronated high-inside hand with downward sweeping blade (Line 1).
+    Prime = 5,
+    /// Pronated low-outside flank/belly parry (Line 2).
+    Seconde = 6,
+    /// Pronated high-outside guard/parry (Line 3, classical Sabre en-garde).
+    Tierce = 7,
 }
 
 impl GuardLine {
@@ -72,6 +81,9 @@ impl GuardLine {
             2 => Self::Septime,
             3 => Self::Octave,
             4 => Self::Quinte,
+            5 => Self::Prime,
+            6 => Self::Seconde,
+            7 => Self::Tierce,
             _ => Self::Sixte,
         }
     }
@@ -79,11 +91,14 @@ impl GuardLine {
     #[inline]
     pub const fn label(self) -> &'static str {
         match self {
+            Self::Prime => "Prime (1)",
+            Self::Seconde => "Seconde (2)",
+            Self::Tierce => "Tierce (3)",
             Self::Quarte => "Quarte (4)",
+            Self::Quinte => "Quinte (5)",
             Self::Sixte => "Sixte (6)",
             Self::Septime => "Septime (7)",
             Self::Octave => "Octave (8)",
-            Self::Quinte => "Quinte (5)",
         }
     }
 }

@@ -1007,7 +1007,10 @@ impl FencerState {
 
         let in_pitch = input.wrist_pitch_f64();
         let sabre_upright = if is_sabre
-            && matches!(self.guard_line, GuardLine::Quarte | GuardLine::Sixte)
+            && matches!(
+                self.guard_line,
+                GuardLine::Quarte | GuardLine::Sixte | GuardLine::Tierce
+            )
         {
             let ext_factor = clamp((0.82 - self.arm_extension) / 0.32, 0.0, 1.0);
             // Smooth monotonic blend from upright en-garde (in_pitch = 0.0) down to horizontal/low
@@ -1030,9 +1033,12 @@ impl FencerState {
         // perpendicular to the ground, ~73°) and drops horizontal when extending (e.g. Point-in-Line)
         // or actively swinging downward into a cut. Quinte (5) holds the blade horizontally overhead.
         let (line_pitch_bias, line_yaw_bias) = match self.guard_line {
-            GuardLine::Septime | GuardLine::Octave => (-0.14, 0.0),
+            GuardLine::Prime => (-0.78, -0.18),
+            GuardLine::Seconde => (-0.48, 0.16),
+            GuardLine::Tierce => (lerp(0.06, 1.28, sabre_upright), 0.08),
             GuardLine::Quarte | GuardLine::Sixte => (lerp(0.04, 1.28, sabre_upright), 0.0),
             GuardLine::Quinte => (0.08, if is_sabre { -0.95 } else { -0.85 }),
+            GuardLine::Septime | GuardLine::Octave => (-0.14, 0.0),
         };
         let max_pitch_up = clamp(blade_params.max_wrist_pitch_up, 0.25, 1.55);
         let max_pitch_down = clamp(blade_params.max_wrist_pitch_down, 0.25, 1.45);
@@ -1637,11 +1643,14 @@ impl FencerState {
 #[inline]
 pub fn guard_line_offsets(line: GuardLine) -> (f64, f64) {
     match line {
+        GuardLine::Prime => (0.14, -0.22),    // Pronated high-inside sweeping down (1)
+        GuardLine::Seconde => (-0.26, 0.22),  // Pronated low-outside flank/belly (2)
+        GuardLine::Tierce => (0.04, 0.20),    // Pronated high-outside / Sabre en-garde (3)
         GuardLine::Quarte => (0.02, -0.15),   // High inside (4)
+        GuardLine::Quinte => (0.36, 0.12),    // High overhead head parry (5) clearing forehead/Mask
         GuardLine::Sixte => (0.02, 0.16),     // High outside (6)
         GuardLine::Septime => (-0.34, -0.16), // Low inside (7)
         GuardLine::Octave => (-0.34, 0.18),   // Low outside (8)
-        GuardLine::Quinte => (0.36, 0.12),    // High overhead head parry (5) clearing forehead/Mask
     }
 }
 

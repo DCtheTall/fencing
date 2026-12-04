@@ -19,7 +19,21 @@ export const GUARD_LINE = {
   SEPTIME: 2,
   OCTAVE: 3,
   QUINTE: 4,
+  PRIME: 5,
+  SECONDE: 6,
+  TIERCE: 7,
 } as const;
+
+const GUARD_LINE_CYCLE: readonly number[] = [
+  GUARD_LINE.PRIME,
+  GUARD_LINE.SECONDE,
+  GUARD_LINE.TIERCE,
+  GUARD_LINE.QUARTE,
+  GUARD_LINE.QUINTE,
+  GUARD_LINE.SIXTE,
+  GUARD_LINE.SEPTIME,
+  GUARD_LINE.OCTAVE,
+];
 
 export interface FencerInput {
   footwork: number;
@@ -62,14 +76,18 @@ export class SandboxInputController {
       this.keys.add(e.code);
 
       const prevLine = this.activeLine;
-      if (e.code === "Digit1") this.activeLine = GUARD_LINE.QUARTE;
-      else if (e.code === "Digit2") this.activeLine = GUARD_LINE.SIXTE;
-      else if (e.code === "Digit3") this.activeLine = GUARD_LINE.SEPTIME;
-      else if (e.code === "Digit4") this.activeLine = GUARD_LINE.OCTAVE;
+      if (e.code === "Digit1") this.activeLine = GUARD_LINE.PRIME;
+      else if (e.code === "Digit2") this.activeLine = GUARD_LINE.SECONDE;
+      else if (e.code === "Digit3") this.activeLine = GUARD_LINE.TIERCE;
+      else if (e.code === "Digit4") this.activeLine = GUARD_LINE.QUARTE;
       else if (e.code === "Digit5") this.activeLine = GUARD_LINE.QUINTE;
+      else if (e.code === "Digit6") this.activeLine = GUARD_LINE.SIXTE;
+      else if (e.code === "Digit7") this.activeLine = GUARD_LINE.SEPTIME;
+      else if (e.code === "Digit8") this.activeLine = GUARD_LINE.OCTAVE;
       else if (e.code === "Tab") {
         e.preventDefault();
-        this.activeLine = (this.activeLine + 1) % 5;
+        const idx = GUARD_LINE_CYCLE.indexOf(this.activeLine);
+        this.activeLine = GUARD_LINE_CYCLE[(idx + 1) % GUARD_LINE_CYCLE.length];
       } else if (e.code === "KeyC" && !e.repeat) {
         this.centerWrist();
       } else if (e.code === "KeyR" && !e.repeat) {
