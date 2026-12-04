@@ -28,6 +28,7 @@ struct VertexOut {
   @location(0) worldPos: vec3<f32>,
   @location(1) worldNormal: vec3<f32>,
   @location(2) uv: vec2<f32>,
+  @location(3) localX: f32,
 };
 
 @vertex
@@ -57,12 +58,23 @@ fn vs_main(v: VertexIn) -> VertexOut {
   out.worldPos = worldPos4.xyz;
   out.worldNormal = worldNorm;
   out.uv = v.uv;
+  out.localX = v.position.x;
   return out;
 }
 
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
-  let albedo = textureSample(baseColorTex, baseColorSampler, in.uv).rgb * obj.tint.rgb;
+  var albedo = textureSample(baseColorTex, baseColorSampler, in.uv).rgb * obj.tint.rgb;
+  if (abs(obj.flags.w) > 0.5 && in.localX > 0.72) {
+    // Color the Foil white tip tape (last ~16 cm, FIE t.52) blue for P1 or red for P2
+    let tapeCol = select(
+      vec3<f32>(0.92, 0.22, 0.20), // P2 Red
+      vec3<f32>(0.16, 0.54, 0.96), // P1 Blue
+      obj.flags.w > 0.0,
+    );
+    let texLuma = dot(albedo, vec3<f32>(0.299, 0.587, 0.114));
+    albedo = tapeCol * (0.65 + 0.45 * texLuma);
+  }
   let n = normalize(in.worldNormal);
   let v = normalize(camera.eyePos.xyz - in.worldPos);
 

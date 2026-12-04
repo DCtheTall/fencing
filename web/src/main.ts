@@ -79,6 +79,7 @@ async function bootstrap(): Promise<void> {
   let targetDistance = 2.1;
   let bladeSegments = resolveBladeSegmentsFlag();
   let weaponMode: WeaponMode = resolveWeaponFlag();
+  renderer.setWeapon(weaponMode);
 
   const setupArenaPositions = () => {
     // Loading a replay adopts its recorded segment count & weapon; restore the user's choice afterwards.
@@ -314,6 +315,7 @@ async function bootstrap(): Promise<void> {
     },
     onWeaponChange: (weapon) => {
       weaponMode = weapon;
+      renderer.setWeapon(weapon);
       const url = new URL(window.location.href);
       if (weapon === "epee") {
         url.searchParams.delete("weapon");

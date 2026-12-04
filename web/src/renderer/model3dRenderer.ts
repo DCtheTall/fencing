@@ -33,6 +33,34 @@ function norm(a: Vec3, fallback: Vec3 = [0, 1, 0]): Vec3 {
   return [a[0] / l, a[1] / l, a[2] / l];
 }
 
+/**
+ * Computes the Sabre back-of-blade (+by) reference hint so the finger guard / knuckle-bow (-by):
+ * - faces forward in upright en-garde and downward on horizontal cuts, and
+ * - rotates smoothly UP (+Y) in overhead Parry 5 (Quinte) when the wrist rises above the shoulder.
+ */
+function computeSabreBackHint(pose: ExtractedPose, rForeLiveDir: Vec3): Vec3 {
+  const normalHint = norm(add(scale(rForeLiveDir, -0.85), scale([0, 1, 0], 0.35)), [0, 1, 0]);
+  const wristAboveShoulder = pose.swordWrist[1] - pose.swordShoulder[1];
+  const quinteBlend = Math.max(0, Math.min(1, (wristAboveShoulder - 0.06) / 0.14));
+  if (quinteBlend <= 0.001) return normalHint;
+  // In Quinte (+by = [0, -1, 0]), -by (finger guard & curled knuckles) faces straight UP (+Y)!
+  return norm(
+    add(scale(normalHint, 1.0 - quinteBlend), scale([0, -1, 0], quinteBlend)),
+    [0, -1, 0],
+  );
+}
+
+/** Clamps unit direction `dir` to stay within `maxAngleRad` of `refDir` (prevents unnatural wrist bends). */
+function clampDirToCone(dir: Vec3, refDir: Vec3, maxAngleRad: number): Vec3 {
+  const d = norm(dir, refDir);
+  const r = norm(refDir, [1, 0, 0]);
+  const c = d[0] * r[0] + d[1] * r[1] + d[2] * r[2];
+  const minCos = Math.cos(maxAngleRad);
+  if (c >= minCos) return d;
+  const perp = norm(sub(d, scale(r, c)), [0, 1, 0]);
+  return norm(add(scale(r, minCos), scale(perp, Math.sin(maxAngleRad))), r);
+}
+
 /** Builds a right-handed 3x3 basis [X=dir, Y=up, Z=right] from primary direction and hint up. */
 function makeBasis(primary: Vec3, hintUp: Vec3): [Vec3, Vec3, Vec3] {
   const x = norm(primary, [1, 0, 0]);
@@ -243,9 +271,14 @@ export class Model3DRenderer {
 
   private fencerAsset: GpuGlbAsset | null = null;
   private epeeAsset: GpuGlbAsset | null = null;
+  private foilAsset: GpuGlbAsset | null = null;
+  private sabreAsset: GpuGlbAsset | null = null;
   private fencerSlots: [DrawSlot, DrawSlot] | null = null;
-  private weaponSlots: [DrawSlot, DrawSlot] | null = null;
-  private skinnedBladeSegCount = -1;
+  private epeeSlots: [DrawSlot, DrawSlot] | null = null;
+  private foilSlots: [DrawSlot, DrawSlot] | null = null;
+  private sabreSlots: [DrawSlot, DrawSlot] | null = null;
+  private activeWeapon: "epee" | "foil" | "sabre" = "epee";
+  private skinnedBladeSegCounts: Record<"epee" | "foil" | "sabre", number> = { epee: -1, foil: -1, sabre: -1 };
 
   private celColorTex: GPUTexture | null = null;
   private celNormDepthTex: GPUTexture | null = null;
@@ -351,20 +384,36 @@ export class Model3DRenderer {
     });
   }
 
+  public setWeapon(weapon: "epee" | "foil" | "sabre"): void {
+    this.activeWeapon = weapon;
+  }
+
   public async loadAssets(): Promise<void> {
-    const [fencerParsed, epeeParsed] = await Promise.all([
+    const [fencerParsed, epeeParsed, foilParsed, sabreParsed] = await Promise.all([
       loadGlb("/models/fencer_epee.glb?v=6"),
       loadGlb("/models/weapon_epee.glb?v=3"),
+      loadGlb("/models/weapon_foil.glb?v=6"),
+      loadGlb("/models/weapon_sabre.glb?v=2"),
     ]);
     this.fencerAsset = this.uploadGlb(fencerParsed);
     this.epeeAsset = this.uploadGlb(epeeParsed);
+    this.foilAsset = this.uploadGlb(foilParsed);
+    this.sabreAsset = this.uploadGlb(sabreParsed);
     this.fencerSlots = [
       this.createDrawSlot(this.fencerAsset.texture),
       this.createDrawSlot(this.fencerAsset.texture),
     ];
-    this.weaponSlots = [
+    this.epeeSlots = [
       this.createDrawSlot(this.epeeAsset.texture),
       this.createDrawSlot(this.epeeAsset.texture),
+    ];
+    this.foilSlots = [
+      this.createDrawSlot(this.foilAsset.texture),
+      this.createDrawSlot(this.foilAsset.texture),
+    ];
+    this.sabreSlots = [
+      this.createDrawSlot(this.sabreAsset.texture),
+      this.createDrawSlot(this.sabreAsset.texture),
     ];
     this.ready = true;
   }
@@ -536,10 +585,32 @@ export class Model3DRenderer {
     const rArmLive = makeBasis(rUpperLiveDir, rArmUpLive);
     const rForeRest = makeBasis(sub(rHandRestPos, rForeRestPos), restUp);
     const rForeLive = makeBasis(rForeLiveDir, rArmUpLive);
-    // Handshake orientation for pistol grip: rest thumb side (+Z) maps to world UP (+Y)
-    // so the thinner upper prong sits between thumb and index finger and lower fingers wrap the pistol handle.
-    const rHandRest = makeBasis([-1, 0, 0], restFwd);
-    const rHandLive = makeBasis(pose.bladeDir, [0, 1, 0]);
+    // Right hand orientation with anatomical wrist cone clamp (~42 deg from forearm) so the 3D wrist
+    // never twists unnaturally even if the blade whips to an extreme angle:
+    // - Épée / Foil (pistol grip): fingertips (-X) follow clamped bladeDir, thumb (+Z) up.
+    // - Sabre (coffee-mug grip): using `-0.85 * rForeLiveDir + 0.35 * Y` as back-of-blade (+by) hint
+    //   keeps knuckles/knuckle-bow (-by) pointing forward in en-garde, down on horizontal cuts, AND
+    //   straight UP in line with the raised forearm in overhead Parry 5 (Quinte)!
+    const sabreBackHint = computeSabreBackHint(pose, rForeLiveDir);
+    const rHandRest =
+      this.activeWeapon === "sabre"
+        ? makeBasis(restFwd, [1, 0, 0])
+        : makeBasis([-1, 0, 0], restFwd);
+    let rHandLive: [Vec3, Vec3, Vec3];
+    if (this.activeWeapon === "sabre") {
+      const [sbx, sby] = makeBasis(pose.bladeDir, sabreBackHint);
+      const clampedKnuckles = clampDirToCone(scale(sby, -1), rForeLiveDir, 0.72);
+      const clampedBack = scale(clampedKnuckles, -1);
+      // Keep thumb axis orthogonal to clamped knuckles and within natural radial/ulnar deviation
+      const thumbOrtho = norm(
+        sub(sbx, scale(clampedKnuckles, sbx[0] * clampedKnuckles[0] + sbx[1] * clampedKnuckles[1] + sbx[2] * clampedKnuckles[2])),
+        [0, 1, 0],
+      );
+      rHandLive = makeBasis(thumbOrtho, clampedBack);
+    } else {
+      const clampedBladeDir = clampDirToCone(pose.bladeDir, rForeLiveDir, 0.72);
+      rHandLive = makeBasis(clampedBladeDir, [0, 1, 0]);
+    }
 
     const rForeLivePos = add(rArmLivePos, scale(rUpperLiveDir, dist(rArmRestPos, rForeRestPos)));
     const rHandLivePos = add(rForeLivePos, scale(rForeLiveDir, dist(rForeRestPos, rHandRestPos)));
@@ -657,7 +728,22 @@ export class Model3DRenderer {
       }
     }
 
-    return rHandLivePos;
+    // Exact live world position of the gloved palm center (7.3 cm past wrist, 1.5 cm into palm in rest pose)
+    // so the weapon pivots around the palm center and NEVER separates from the hand even when the wrist clamps!
+    const rPalmRestPos: Vec3 = [
+      rHandRestPos[0] - 0.073,
+      rHandRestPos[1] - 0.015,
+      rHandRestPos[2],
+    ];
+    const rPalmCenterLive = transformPointByFrameDelta(
+      rPalmRestPos,
+      rHandRestPos,
+      rHandRest,
+      rHandLivePos,
+      rHandLive,
+    );
+
+    return rPalmCenterLive;
   }
 
   /**
@@ -666,26 +752,30 @@ export class Model3DRenderer {
    * - Joints 1..segCount: the `segCount` elastic physics blade segments from `sim-core`
    * Re-runs automatically whenever the physics blade-segments flag changes.
    */
-  private ensureWeaponBladeWeights(ea: GpuGlbAsset, segCount: number): void {
+  private ensureWeaponBladeWeights(weaponKey: "epee" | "foil" | "sabre", wa: GpuGlbAsset, segCount: number): void {
     const clampedSegs = Math.max(1, Math.min(MAX_JOINTS - 1, segCount));
-    if (this.skinnedBladeSegCount === clampedSegs) return;
-    this.skinnedBladeSegCount = clampedSegs;
+    if (this.skinnedBladeSegCounts[weaponKey] === clampedSegs) return;
+    this.skinnedBladeSegCounts[weaponKey] = clampedSegs;
 
-    const pos = ea.parsed.positions;
+    const pos = wa.parsed.positions;
     const vertCount = pos.length / 3;
     const joints = new Uint16Array(vertCount * 4);
     const weights = new Float32Array(vertCount * 4);
     const bladeLen = 0.88;
+    // Exact front-of-guard cutoff per weapon so the entire bell guard dome + pistol grip stay 100% rigid
+    const rigidGuardEndX = weaponKey === "foil" ? 0.088 : weaponKey === "sabre" ? 0.056 : 0.078;
 
     for (let v = 0; v < vertCount; v++) {
       const x = pos[v * 3 + 0];
+      const y = pos[v * 3 + 1];
+      const z = pos[v * 3 + 2];
       const o = v * 4;
-      if (x <= 0.01) {
-        // Bell guard & Visconti pistol grip: rigidly bound to joint 0
+      if (x <= rigidGuardEndX || Math.hypot(y, z) > 0.026) {
+        // Entire bell guard dome & grip: 100% rigidly bound to joint 0 (zero warping or splitting)
         joints[o] = 0;
         weights[o] = 1.0;
       } else {
-        // Smoothly interpolate across adjacent elastic blade segment joints 1..clampedSegs
+        // Smoothly interpolate blade vertices across adjacent elastic segment joints 1..clampedSegs
         const u = Math.min(1.0, Math.max(0.0, x / bladeLen)) * clampedSegs - 0.5;
         if (u <= 0.0) {
           const w1 = Math.min(1.0, Math.max(0.0, u + 0.5));
@@ -705,8 +795,8 @@ export class Model3DRenderer {
       }
     }
 
-    this.device.queue.writeBuffer(ea.jointBuffer, 0, joints.buffer as ArrayBuffer, 0, joints.byteLength);
-    this.device.queue.writeBuffer(ea.weightBuffer, 0, weights.buffer as ArrayBuffer, 0, weights.byteLength);
+    this.device.queue.writeBuffer(wa.jointBuffer, 0, joints.buffer as ArrayBuffer, 0, joints.byteLength);
+    this.device.queue.writeBuffer(wa.weightBuffer, 0, weights.buffer as ArrayBuffer, 0, weights.byteLength);
   }
 
   private solveWeaponJoints(
@@ -719,18 +809,38 @@ export class Model3DRenderer {
     const bladeLen = 0.88;
     const segLen = bladeLen / segCount;
 
+    const rForeLiveDir = norm(sub(pose.swordWrist, pose.swordElbow), [1, 0, 0]);
+    const weaponUpHint: Vec3 =
+      this.activeWeapon === "sabre"
+        ? computeSabreBackHint(pose, rForeLiveDir)
+        : [0, 1, 0];
+
     const weaponRestBasis = makeBasis([1, 0, 0], [0, 1, 0]);
-    const guardLiveBasis = makeBasis(pose.bladeDir, [0, 1, 0]);
+    const guardLiveBasis = makeBasis(pose.bladeDir, weaponUpHint);
     const [bx, by, bz] = guardLiveBasis;
 
-    // Seat bell guard 12.8 cm ahead of wrist joint (hand shifted forward & slightly down on handle)
-    // so thumb/index pinch the thin upper prong and curled fingers wrap snugly around the lower handle.
+    // Per-weapon guard anchor relative to the live palm center so the handle/blade pivots directly
+    // inside the palm and NEVER separates from the hand even when the wrist hits its clamp!
+    let fwdBx = 0.055;
+    let upBy = 0.004;
+    let latBz = -0.013;
+    if (this.activeWeapon === "foil") {
+      fwdBx = 0.055;
+      upBy = -0.012;
+      latBz = 0.001;
+    } else if (this.activeWeapon === "sabre") {
+      // Sabre handle midpoint sits at x = -0.115, y = -0.010, z = -0.032 in weapon space,
+      // so placing guardOrigin at (+0.115, +0.010, +0.032) locks the handle midpoint onto palmCenter!
+      fwdBx = 0.115;
+      upBy = 0.010;
+      latBz = 0.032;
+    }
     const guardOrigin = add(
-      add(handPos, scale(bx, 0.128)),
-      add(scale(by, 0.004), scale(bz, -0.028)),
+      add(handPos, scale(bx, fwdBx)),
+      add(scale(by, upBy), scale(bz, latBz)),
     );
 
-    // Joint 0: Rigid bell guard + Visconti pistol grip
+    // Joint 0: Rigid bell guard + grip
     writeFrameDeltaMatrix(out, 0, [0, 0, 0], weaponRestBasis, guardOrigin, guardLiveBasis);
 
     // Keep blade base pinned cleanly to guardOrigin while following exact physics flex offsets
@@ -740,7 +850,7 @@ export class Model3DRenderer {
       const p0 = add(nodes[s], guardShift);
       const p1 = add(nodes[s + 1], guardShift);
       const segDir = norm(sub(p1, p0), pose.bladeDir);
-      const segLiveBasis = makeBasis(segDir, [0, 1, 0]);
+      const segLiveBasis = makeBasis(segDir, weaponUpHint);
       const pRestMid: Vec3 = [(s + 0.5) * segLen, 0, 0];
       const pLiveMid: Vec3 = [
         (p0[0] + p1[0]) * 0.5,
@@ -794,7 +904,17 @@ export class Model3DRenderer {
     bones: Float32Array,
     boneCount: number,
   ): void {
-    if (!this.ready || !this.fencerAsset || !this.epeeAsset || !this.fencerSlots || !this.weaponSlots) {
+    if (
+      !this.ready ||
+      !this.fencerAsset ||
+      !this.epeeAsset ||
+      !this.foilAsset ||
+      !this.sabreAsset ||
+      !this.fencerSlots ||
+      !this.epeeSlots ||
+      !this.foilSlots ||
+      !this.sabreSlots
+    ) {
       return;
     }
 
@@ -861,22 +981,34 @@ export class Model3DRenderer {
       pass.drawIndexed(fa.indexCount);
     }
 
-    // 2. Draw Elastic Skinned 3D Épée Weapons (each blade segment pinned to sim-core physics nodes)
-    const ea = this.epeeAsset;
+    // 2. Draw Elastic Skinned 3D Weapon (Épée, Foil, or Sabre; each blade segment pinned to sim-core physics nodes)
+    const weaponKey: "epee" | "foil" | "sabre" = this.activeWeapon;
+    const wa =
+      weaponKey === "foil"
+        ? this.foilAsset
+        : weaponKey === "sabre"
+          ? this.sabreAsset
+          : this.epeeAsset;
+    const wSlots =
+      weaponKey === "foil"
+        ? this.foilSlots
+        : weaponKey === "sabre"
+          ? this.sabreSlots
+          : this.epeeSlots;
     if (poses.length > 0) {
       const segCount = Math.max(1, poses[0].pose.bladeNodes.length - 1);
-      this.ensureWeaponBladeWeights(ea, segCount);
+      this.ensureWeaponBladeWeights(weaponKey, wa, segCount);
     }
-    pass.setVertexBuffer(0, ea.posBuffer);
-    pass.setVertexBuffer(1, ea.normBuffer);
-    pass.setVertexBuffer(2, ea.uvBuffer);
-    pass.setVertexBuffer(3, ea.jointBuffer);
-    pass.setVertexBuffer(4, ea.weightBuffer);
-    pass.setIndexBuffer(ea.indexBuffer, "uint32");
+    pass.setVertexBuffer(0, wa.posBuffer);
+    pass.setVertexBuffer(1, wa.normBuffer);
+    pass.setVertexBuffer(2, wa.uvBuffer);
+    pass.setVertexBuffer(3, wa.jointBuffer);
+    pass.setVertexBuffer(4, wa.weightBuffer);
+    pass.setIndexBuffer(wa.indexBuffer, "uint32");
 
     for (let idx = 0; idx < poses.length; idx++) {
       const { pose, team } = poses[idx];
-      const slot = this.weaponSlots[team];
+      const slot = wSlots[team];
       this.solveWeaponJoints(pose, solvedHands[idx], slot.jointScratch);
       this.device.queue.writeBuffer(slot.jointStorageBuffer, 0, slot.jointScratch.buffer as ArrayBuffer, 0, MAX_JOINTS * 64);
 
@@ -887,10 +1019,11 @@ export class Model3DRenderer {
       u[20] = 1.0; // useSkin = true (elastic N-segment blade!)
       u[21] = 0.30; // rimStrength
       u[22] = 0.85; // metallicHint (steel)
+      u[23] = weaponKey === "foil" ? (team === 0 ? 1.0 : -1.0) : 0.0; // Foil tip tape color (+1 P1 blue, -1 P2 red)
       this.device.queue.writeBuffer(slot.objUniformBuffer, 0, u.buffer as ArrayBuffer, 0, OBJ_UNIFORM_BYTES);
 
       pass.setBindGroup(1, slot.bindGroup);
-      pass.drawIndexed(ea.indexCount);
+      pass.drawIndexed(wa.indexCount);
     }
   }
 

@@ -439,6 +439,10 @@ export class WireframeRenderer {
     this.activeStyle = style;
   }
 
+  public setWeapon(weapon: "epee" | "foil" | "sabre"): void {
+    this.model3d.setWeapon(weapon);
+  }
+
   private createDepthTexture(w: number, h: number): GPUTexture {
     return this.device.createTexture({
       size: [w, h],

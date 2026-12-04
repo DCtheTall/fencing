@@ -28,6 +28,7 @@ struct VertexOut {
   @location(0) worldPos: vec3<f32>,
   @location(1) worldNormal: vec3<f32>,
   @location(2) uv: vec2<f32>,
+  @location(3) localX: f32,
 };
 
 struct GBufferOut {
@@ -62,6 +63,7 @@ fn vs_main(v: VertexIn) -> VertexOut {
   out.worldPos = worldPos4.xyz;
   out.worldNormal = worldNorm;
   out.uv = v.uv;
+  out.localX = v.position.x;
   return out;
 }
 
@@ -95,7 +97,15 @@ fn flattenAlbedo(raw: vec3<f32>, isSteel: f32) -> vec3<f32> {
 @fragment
 fn fs_main(in: VertexOut) -> GBufferOut {
   let rawTex = textureSample(baseColorTex, baseColorSampler, in.uv).rgb;
-  let flatBase = flattenAlbedo(rawTex, obj.flags.z) * obj.tint.rgb;
+  var flatBase = flattenAlbedo(rawTex, obj.flags.z) * obj.tint.rgb;
+  if (abs(obj.flags.w) > 0.5 && in.localX > 0.72) {
+    // Color the Foil tip tape crisp cel blue (P1) or red (P2)
+    flatBase = select(
+      vec3<f32>(0.92, 0.24, 0.22), // P2 Red
+      vec3<f32>(0.18, 0.58, 0.96), // P1 Blue
+      obj.flags.w > 0.0,
+    );
+  }
   // Slightly soften contrast before applying 2-tone cel shading
   let softened = clamp((flatBase - vec3<f32>(0.5)) * 0.86 + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
   let n = normalize(in.worldNormal);
