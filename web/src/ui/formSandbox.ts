@@ -169,6 +169,7 @@ export interface SandboxCallbacks {
   onReplayTogglePlay: () => boolean;
   onReplayStepDelta: (delta: number) => void;
   onReplaySpeedChange: (speed: number) => void;
+  onReplayRecordVideo: () => void;
   onTriggerFootwork: (cmd: number) => void;
   onSetLine: (line: number) => void;
   onSetArm: (arm: number | null) => void;
@@ -203,6 +204,7 @@ export class FormSandboxUI {
   private postureControlsSec: HTMLElement;
   private bladeControlsSec: HTMLElement;
   private replayPlayBtn: HTMLButtonElement;
+  private replayRecordBtn: HTMLButtonElement;
   private replayScrub: HTMLInputElement;
   private replayTickLabel: HTMLElement;
   private replayHashBadge: HTMLElement;
@@ -343,6 +345,9 @@ export class FormSandboxUI {
             <button data-rspeed="0.5">0.5x</button>
             <button data-rspeed="1" class="active">1.0x</button>
             <button data-rspeed="2">2.0x</button>
+          </div>
+          <div class="btn-row" style="margin-top:6px">
+            <button id="btn-replay-record">Record Video</button>
           </div>
         </div>
 
@@ -486,6 +491,7 @@ export class FormSandboxUI {
     this.postureControlsSec = container.querySelector("#posture-controls-sec") as HTMLElement;
     this.bladeControlsSec = container.querySelector("#blade-controls-sec") as HTMLElement;
     this.replayPlayBtn = container.querySelector("#btn-replay-play") as HTMLButtonElement;
+    this.replayRecordBtn = container.querySelector("#btn-replay-record") as HTMLButtonElement;
     this.replayScrub = container.querySelector("#replay-scrubber") as HTMLInputElement;
     this.replayTickLabel = container.querySelector("#replay-tick-val") as HTMLElement;
     this.replayHashBadge = container.querySelector("#replay-hash-badge") as HTMLElement;
@@ -543,6 +549,7 @@ export class FormSandboxUI {
     });
     container.querySelector("#btn-replay-prev")?.addEventListener("click", () => cb.onReplayStepDelta(-1));
     container.querySelector("#btn-replay-next")?.addEventListener("click", () => cb.onReplayStepDelta(1));
+    this.replayRecordBtn.addEventListener("click", () => cb.onReplayRecordVideo());
 
     wireGroup("#cam-btns", (b) => cb.onCameraChange(b.dataset.cam as CameraMode));
     wireGroup("#wire-btns", (b) => cb.onWireframeStyleChange(b.dataset.wire as WireframeStyle));
@@ -762,6 +769,11 @@ export class FormSandboxUI {
 
   public setReplayPlaying(playing: boolean): void {
     this.replayPlayBtn.textContent = playing ? "Pause" : "Play";
+  }
+
+  public setReplayRecording(recording: boolean): void {
+    this.replayRecordBtn.textContent = recording ? "Stop Recording..." : "Record Video";
+    this.replayRecordBtn.classList.toggle("active", recording);
   }
 
   public activateModeTab(mode: SandboxMode): void {

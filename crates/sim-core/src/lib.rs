@@ -2558,4 +2558,43 @@ mod tests {
         assert!((m.fencers[0].root_x - (-fencer::EN_GARDE_X)).abs() < 1e-6);
         assert!((m.fencers[1].root_x - fencer::EN_GARDE_X).abs() < 1e-6);
     }
+
+    #[test]
+    fn biological_wrist_cone_clamps_real_world_blade_direction_all_weapons() {
+        for weapon in [Weapon::Epee, Weapon::Foil, Weapon::Sabre] {
+            let max_up_cone = match weapon {
+                Weapon::Sabre => 1.455,
+                Weapon::Foil => 1.155,
+                Weapon::Epee => 1.125,
+            };
+            let max_down_cone = 1.185;
+            for (p_in, y_in) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+                let mut m = MatchState::with_blade_segments(weapon, 777, 10);
+                let inp = InputState::new(
+                    FootworkCmd::Idle,
+                    ArmCmd::Extend,
+                    GuardLine::Sixte,
+                    p_in,
+                    y_in,
+                );
+                for _ in 0..45 {
+                    m.step(inp, InputState::default());
+                }
+                let b = &m.fencers[0].blade;
+                let cos_theta = (b.root_pitch.cos() * b.root_yaw.cos()).clamp(-1.0, 1.0);
+                let theta = cos_theta.acos();
+                let limit = if b.root_pitch >= 0.0 {
+                    max_up_cone
+                } else {
+                    max_down_cone
+                };
+                assert!(
+                    theta <= limit + 1e-3,
+                    "{weapon:?} diagonal ({p_in}, {y_in}) exceeded biological 3D cone: theta={theta:.3} > {limit:.3} (pitch={:.3}, yaw={:.3})",
+                    b.root_pitch,
+                    b.root_yaw
+                );
+            }
+        }
+    }
 }

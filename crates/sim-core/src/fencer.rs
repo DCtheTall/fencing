@@ -1,7 +1,7 @@
 //! Articulated 3D fencer skeleton, fencing forms, variable-stride footwork state machine,
 //! analytic 2-bone IK, and zero-copy `BoneInstance` export.
 
-use crate::blade::{BladeParams, BladeState, MAX_WRIST_PITCH};
+use crate::blade::{clamp_wrist_ellipse, BladeParams, BladeState, MAX_WRIST_PITCH};
 use crate::input::{ArmCmd, FootworkCmd, GuardLine, InputState};
 use crate::math::{clamp, lerp, sin_cos_det, smoothstep, solve_two_bone_ik, Fnv1a64, Vec3};
 
@@ -1040,9 +1040,9 @@ impl FencerState {
             GuardLine::Quinte => (0.08, if is_sabre { -0.95 } else { -0.85 }),
             GuardLine::Septime | GuardLine::Octave => (-0.14, 0.0),
         };
-        let max_pitch_up = clamp(blade_params.max_wrist_pitch_up, 0.25, 1.55);
-        let max_pitch_down = clamp(blade_params.max_wrist_pitch_down, 0.25, 1.45);
-        let max_yaw = clamp(blade_params.max_wrist_yaw, 0.25, 1.50);
+        let max_pitch_up = clamp(blade_params.max_wrist_pitch_up, 0.25, 1.45);
+        let max_pitch_down = clamp(blade_params.max_wrist_pitch_down, 0.25, 1.05);
+        let max_yaw = clamp(blade_params.max_wrist_yaw, 0.25, 1.30);
         // Off-balance wild swinging introduces deterministic tip precision drift
         let jitter_p = if self.precision_jitter > 1e-5 {
             crate::math::deterministic_signed_unit(rng_salt, 0xA1B2_C3D4) * self.precision_jitter
@@ -1061,8 +1061,15 @@ impl FencerState {
         };
         let target_pitch = pitch_cmd_rad + line_pitch_bias + jitter_p;
         let target_yaw = input.wrist_yaw_f64() * max_yaw + line_yaw_bias + jitter_y;
-        self.wrist_pitch = clamp(target_pitch, -max_pitch_down, max_pitch_up);
-        self.wrist_yaw = clamp(target_yaw, -max_yaw, max_yaw);
+        let (clamped_p, clamped_y) = clamp_wrist_ellipse(
+            target_pitch,
+            target_yaw,
+            max_pitch_up,
+            max_pitch_down,
+            max_yaw,
+        );
+        self.wrist_pitch = clamped_p;
+        self.wrist_yaw = clamped_y;
 
         // 3. Solve full 3D articulated skeleton
         self.solve_skeleton();

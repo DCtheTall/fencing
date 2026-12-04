@@ -269,9 +269,9 @@ function makeBasis(primary: Vec3, hintUp: Vec3): [Vec3, Vec3, Vec3] {
 }
 
 /**
- * Writes the rigid transform M that maps rest frame (pRest, basisRest) -> live frame (pLive, basisLive)
- * into `out` at `offset` (16 floats, column-major).
- * M(v) = pLive + R_live * R_rest^T * (v - pRest)
+ * Writes the transform M that maps rest frame (pRest, basisRest) -> live frame (pLive, basisLive)
+ * into `out` at `offset` (16 floats, column-major), with optional `axialScale` along the primary
+ * bone axis (`lx0`) to bridge minor GLB-vs-physics bone length differences cleanly.
  */
 function writeFrameDeltaMatrix(
   out: Float32Array,
@@ -280,9 +280,11 @@ function writeFrameDeltaMatrix(
   bRest: [Vec3, Vec3, Vec3],
   pLive: Vec3,
   bLive: [Vec3, Vec3, Vec3],
+  axialScale = 1.0,
 ): void {
   const [rx0, ry0, rz0] = bRest;
-  const [lx0, ly0, lz0] = bLive;
+  const [lx0Raw, ly0, lz0] = bLive;
+  const lx0 = axialScale === 1.0 ? lx0Raw : scale(lx0Raw, axialScale);
   // R = L * R0^T where columns of L are [lx0, ly0, lz0] and rows of R0^T are [rx0, ry0, rz0]
   // R[row][col] = lx0[row]*rx0[col] + ly0[row]*ry0[col] + lz0[row]*rz0[col]
   const r00 = lx0[0] * rx0[0] + ly0[0] * ry0[0] + lz0[0] * rz0[0];
@@ -990,9 +992,12 @@ export class Model3DRenderer {
     const headLivePos = add(neckLivePos, scale(neckDirLive, dist(neckRestPos, headRestPos)));
 
     // --- Sword Arm (RIGHT arm in Mixamo, rest dir -X, elbow flex hinge = cross(upper, fore) -> +Y in rest) ---
-    const rUpperLiveDir = norm(sub(pose.swordElbow, pose.swordShoulder), opponentDir);
-    const rForeLiveDir = norm(sub(pose.swordWrist, pose.swordElbow), rUpperLiveDir);
-    const rHingeRaw = cross(rUpperLiveDir, rForeLiveDir);
+    // Pin the 3D weapon's bell guard to the EXACT real-world `sim-core` `pose.bladeNodes[0]` so
+    // world 3D coordinates and graphics 3D coordinates match 1:1 throughout the entire range of motion!
+    const rForeLivePos = add(pose.swordElbow, scale(sub(rArmLivePos, pose.swordShoulder), 0.5));
+    const rUpperLiveDir = norm(sub(rForeLivePos, rArmLivePos), opponentDir);
+    const rForeApproxDir = norm(sub(pose.swordWrist, rForeLivePos), rUpperLiveDir);
+    const rHingeRaw = cross(rUpperLiveDir, rForeApproxDir);
     const rHingeLen = Math.hypot(rHingeRaw[0], rHingeRaw[1], rHingeRaw[2]);
     const rArmUpLive =
       rHingeLen > 0.12
@@ -1008,20 +1013,57 @@ export class Model3DRenderer {
     // deviation clamps across all 3 weapons (obstructs smoothly at limits without 180-deg flips).
     const rHandRest = makeBasis([-1, 0, 0], restFwd);
     const {
-      foreLive: rForeLive,
+      foreLive: rForeLiveRaw,
       handLive: rHandLive,
       roll: solvedRoll,
     } = solveAnatomicalWrist(
       this.activeWeapon,
       pose,
-      rForeLiveDir,
+      rForeApproxDir,
       rArmUpLive,
       this.prevWristRoll[team],
     );
     this.prevWristRoll[team] = solvedRoll;
 
-    const rForeLivePos = add(rArmLivePos, scale(rUpperLiveDir, dist(rArmRestPos, rForeRestPos)));
-    const rHandLivePos = add(rForeLivePos, scale(rForeLiveDir, dist(rForeRestPos, rHandRestPos)));
+    // Exact real-world weapon guard basis at `pose.bladeNodes[0]` (blade centerline = exact `pose.bladeDir`,
+    // roll around blade axis = flip-free biological roll from `rHandLive`).
+    const [hx, hy] = rHandLive;
+    const weaponRollHint = this.activeWeapon === "sabre" ? scale(hx, -1) : hy;
+    const [wbx, wby, wbz] = makeBasis(pose.bladeDir, weaponRollHint);
+
+    let fwdBx = 0.055;
+    let upBy = 0.004;
+    let latBz = -0.013;
+    if (this.activeWeapon === "foil") {
+      fwdBx = 0.055;
+      upBy = -0.012;
+      latBz = 0.001;
+    } else if (this.activeWeapon === "sabre") {
+      fwdBx = 0.072;
+      upBy = 0.008;
+      latBz = 0.026;
+    }
+    const guardWorld = pose.bladeNodes[0];
+    // Seat the gloved palm center directly on the handle behind the exact real-world guard position
+    const palmTarget = sub(
+      sub(guardWorld, scale(wbx, fwdBx)),
+      add(scale(wby, upBy), scale(wbz, latBz)),
+    );
+    // Invert rest palm offset `[-0.073, -0.015, 0]` (`+0.073 * hx - 0.015 * hz`) to get exact wrist position
+    const rHandLivePos = add(
+      sub(palmTarget, scale(rHandLive[0], 0.073)),
+      scale(rHandLive[2], 0.015),
+    );
+    const rForeLiveDir = norm(sub(rHandLivePos, rForeLivePos), rForeApproxDir);
+    const rForeLive = makeBasis(rForeLiveDir, rForeLiveRaw[1]);
+    const rUpperScale = Math.max(
+      0.80,
+      Math.min(1.25, dist(rArmLivePos, rForeLivePos) / Math.max(1e-4, dist(rArmRestPos, rForeRestPos))),
+    );
+    const rForeScale = Math.max(
+      0.80,
+      Math.min(1.25, dist(rForeLivePos, rHandLivePos) / Math.max(1e-4, dist(rForeRestPos, rHandRestPos))),
+    );
 
     // --- Off Arm (LEFT arm in Mixamo, rest dir +X, elbow flex hinge = cross(fore, upper) -> +Y in rest) ---
     const lUpperLiveDir = norm(sub(pose.offElbow, pose.offShoulder), scale(opponentDir, -1));
@@ -1108,9 +1150,9 @@ export class Model3DRenderer {
       } else if (name === "mixamorig:Head" || name === "mixamorig:HeadTop_End") {
         writeFrameDeltaMatrix(out, off, headRestPos, torsoBasisRest, headLivePos, headBasisLive);
       } else if (name === "mixamorig:RightArm") {
-        writeFrameDeltaMatrix(out, off, rArmRestPos, rArmRest, rArmLivePos, rArmLive);
+        writeFrameDeltaMatrix(out, off, rArmRestPos, rArmRest, rArmLivePos, rArmLive, rUpperScale);
       } else if (name === "mixamorig:RightForeArm") {
-        writeFrameDeltaMatrix(out, off, rForeRestPos, rForeRest, rForeLivePos, rForeLive);
+        writeFrameDeltaMatrix(out, off, rForeRestPos, rForeRest, rForeLivePos, rForeLive, rForeScale);
       } else if (name.startsWith("mixamorig:RightHand")) {
         writeFrameDeltaMatrix(out, off, rHandRestPos, rHandRest, rHandLivePos, rHandLive);
       } else if (name === "mixamorig:LeftArm") {
@@ -1225,51 +1267,24 @@ export class Model3DRenderer {
 
     const weaponRestBasis = makeBasis([1, 0, 0], [0, 1, 0]);
 
-    // Derive the sword's live orientation directly from the biologically clamped hand basis
-    // so the grip, guard, and blade stay strictly within biological wrist limits and never
-    // twist out of the gloved hand or flip 180 degrees:
-    // - Sabre (coffee-mug grip): blade (+bx) = thumb (hy), back-of-blade (+by) = -knuckles (-hx)
-    // - Épée / Foil (pistol grip): blade (+bx) = fingertips (hx), thumb (+by) = thumb (hy)
-    const [hx, hy, hz] = hand.handBasis;
-    const guardLiveBasis: [Vec3, Vec3, Vec3] =
-      this.activeWeapon === "sabre" ? [hy, scale(hx, -1), hz] : [hx, hy, hz];
-    const [bx, by, bz] = guardLiveBasis;
-    const rawGuardBasis = makeBasis(pose.bladeDir, by);
+    // Pin the 3D weapon directly to the EXACT real-world `sim-core` blade coordinates (`nodes[0..segCount]`)
+    // and direction (`pose.bladeDir`), using only the flip-free biological roll hint from `hand.handBasis`
+    // so graphics 3D coordinates and world 3D physics coordinates match 1:1 throughout the entire ROM.
+    const [hx, hy] = hand.handBasis;
+    const weaponRollHint = this.activeWeapon === "sabre" ? scale(hx, -1) : hy;
+    const guardLiveBasis = makeBasis(pose.bladeDir, weaponRollHint);
+    const [bx, by] = guardLiveBasis;
+    const guardOrigin = nodes[0];
 
-    // Per-weapon guard anchor relative to the live palm center so the handle/blade pivots directly
-    // inside the palm and NEVER separates from the hand even when the wrist hits its clamp!
-    let fwdBx = 0.055;
-    let upBy = 0.004;
-    let latBz = -0.013;
-    if (this.activeWeapon === "foil") {
-      fwdBx = 0.055;
-      upBy = -0.012;
-      latBz = 0.001;
-    } else if (this.activeWeapon === "sabre") {
-      // Scaled Sabre handle: seat curled hand snugger/closer to the guard inside the knuckle-bow
-      fwdBx = 0.072;
-      upBy = 0.008;
-      latBz = 0.026;
-    }
-    const guardOrigin = add(
-      add(hand.palmPos, scale(bx, fwdBx)),
-      add(scale(by, upBy), scale(bz, latBz)),
-    );
-
-    // Joint 0: Rigid bell guard + grip
+    // Joint 0: Rigid bell guard + grip pinned exactly at real-world `nodes[0]`
     writeFrameDeltaMatrix(out, 0, [0, 0, 0], weaponRestBasis, guardOrigin, guardLiveBasis);
 
-    // Transform elastic physics blade nodes from rawGuardBasis -> clamped guardLiveBasis
-    // so elastic flex/whip is preserved while the whole sword obeys biological wrist limits.
-    const mapBladeNode = (node: Vec3): Vec3 =>
-      transformPointByFrameDelta(node, nodes[0], rawGuardBasis, guardOrigin, guardLiveBasis);
-
     const tipX = this.weaponTipX[this.activeWeapon];
-    let tipWorld: Vec3 = mapBladeNode(nodes[segCount]);
+    let tipWorld: Vec3 = nodes[segCount];
 
     for (let s = 0; s < segCount; s++) {
-      const p0 = mapBladeNode(nodes[s]);
-      const p1 = mapBladeNode(nodes[s + 1]);
+      const p0 = nodes[s];
+      const p1 = nodes[s + 1];
       const segDir = norm(sub(p1, p0), bx);
       const segLiveBasis = makeBasis(segDir, by);
       const pRestMid: Vec3 = [(s + 0.5) * segLen, 0, 0];

@@ -58,6 +58,47 @@ pub const MAX_WRIST_YAW_SABRE: f64 = 1.30;
 /// Default Épée wrist range-of-motion limit (`~49°`).
 pub const MAX_WRIST_ROM_EPEE: f64 = 0.85;
 
+/// Biological 3D wrist ROM clamp: enforces per-axis limits `[-max_pitch_down, +max_pitch_up]`
+/// and `[-max_yaw, +max_yaw]`, AND clamps the true 3D angle `theta = acos(cos(pitch) * cos(yaw))`
+/// to the biological wrist cone so combined diagonal pitch+yaw cannot exceed anatomical limits
+/// in real-world physics coordinates.
+#[inline]
+pub fn clamp_wrist_ellipse(
+    pitch: f64,
+    yaw: f64,
+    max_pitch_up: f64,
+    max_pitch_down: f64,
+    max_yaw: f64,
+) -> (f64, f64) {
+    let mut p = clamp(pitch, -max_pitch_down, max_pitch_up);
+    let mut y = clamp(yaw, -max_yaw, max_yaw);
+    // Biological 3D cone ceiling: upward pitch allows up to max_pitch_up (e.g. Sabre 83°),
+    // downward/neutral pitch caps combined 3D diagonal angle at max(1.12, max_pitch_down + 0.13) (~64–68°).
+    let max_cone = if p >= 0.0 {
+        max_pitch_up.max(max_yaw).max(1.12).min(1.45)
+    } else {
+        (max_pitch_down + 0.13).clamp(1.12, 1.18)
+    };
+    let cos_theta = sin_cos_det(p).1 * sin_cos_det(y).1;
+    let min_cos = sin_cos_det(max_cone).1;
+    if cos_theta < min_cos {
+        // Deterministic 20-iteration bisection (pure IEEE-754 + sin_cos_det, zero libm calls)
+        let mut lo = 0.0_f64;
+        let mut hi = 1.0_f64;
+        for _ in 0..20 {
+            let mid = 0.5 * (lo + hi);
+            if sin_cos_det(p * mid).1 * sin_cos_det(y * mid).1 >= min_cos {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        p *= lo;
+        y *= lo;
+    }
+    (p, y)
+}
+
 /// Progressive per-segment elastic bend limits (forte stiff -> foible flexible; total <= ~58 deg)
 /// and angular velocity clamp keeping 480 Hz integration unconditionally stable without hair-pin folds.
 const MAX_SEG_BEND: [f64; BLADE_SEGMENTS] = [0.14, 0.22, 0.30, 0.36];
@@ -547,14 +588,19 @@ impl BladeState {
         dt: f64,
         is_sabre: bool,
     ) {
-        let max_pitch_up = clamp(params.max_wrist_pitch_up, 0.25, 1.55);
-        let max_pitch_down = clamp(params.max_wrist_pitch_down, 0.25, 1.45);
-        let max_yaw = clamp(params.max_wrist_yaw, 0.25, 1.50);
+        let max_pitch_up = clamp(params.max_wrist_pitch_up, 0.25, 1.45);
+        let max_pitch_down = clamp(params.max_wrist_pitch_down, 0.25, 1.05);
+        let max_yaw = clamp(params.max_wrist_yaw, 0.25, 1.30);
         // Save previous node positions for swept-capsule CCD
         self.prev_nodes = self.nodes;
 
-        let clamped_target_p = clamp(target_pitch, -max_pitch_down, max_pitch_up);
-        let clamped_target_y = clamp(target_yaw, -max_yaw, max_yaw);
+        let (clamped_target_p, clamped_target_y) = clamp_wrist_ellipse(
+            target_pitch,
+            target_yaw,
+            max_pitch_up,
+            max_pitch_down,
+            max_yaw,
+        );
 
         // Decay bind control suppression smoothly (~0.30 s) once blades separate
         self.bind_loss = (self.bind_loss - 2.5 * dt).max(0.0);
@@ -589,27 +635,24 @@ impl BladeState {
         self.root_pitch += self.root_omega_pitch * dt;
         self.root_yaw += self.root_omega_yaw * dt;
 
-        // Soft anatomical wrist stops
-        if self.root_pitch > max_pitch_up {
-            self.root_pitch = max_pitch_up;
-            if self.root_omega_pitch > 0.0 {
-                self.root_omega_pitch *= -0.15;
-            }
-        } else if self.root_pitch < -max_pitch_down {
-            self.root_pitch = -max_pitch_down;
-            if self.root_omega_pitch < 0.0 {
-                self.root_omega_pitch *= -0.15;
-            }
-        }
-        if self.root_yaw > max_yaw {
-            self.root_yaw = max_yaw;
-            if self.root_omega_yaw > 0.0 {
-                self.root_omega_yaw *= -0.15;
-            }
-        } else if self.root_yaw < -max_yaw {
-            self.root_yaw = -max_yaw;
-            if self.root_omega_yaw < 0.0 {
-                self.root_omega_yaw *= -0.15;
+        // Soft anatomical wrist stops (per-axis + biological 3D cone in real-world coordinates)
+        let (stop_p, stop_y) = clamp_wrist_ellipse(
+            self.root_pitch,
+            self.root_yaw,
+            max_pitch_up,
+            max_pitch_down,
+            max_yaw,
+        );
+        let dp = self.root_pitch - stop_p;
+        let dy = self.root_yaw - stop_y;
+        let d2 = dp * dp + dy * dy;
+        if d2 > 1e-12 {
+            self.root_pitch = stop_p;
+            self.root_yaw = stop_y;
+            let vn = (self.root_omega_pitch * dp + self.root_omega_yaw * dy) / d2;
+            if vn > 0.0 {
+                self.root_omega_pitch -= 1.15 * vn * dp;
+                self.root_omega_yaw -= 1.15 * vn * dy;
             }
         }
 

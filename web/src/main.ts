@@ -292,9 +292,90 @@ async function bootstrap(): Promise<void> {
     URL.revokeObjectURL(url);
   };
 
-  const loadReplayJson = (json: string) => {
+  let lastReplayBaseName = "replay";
+  let activeRecorder: MediaRecorder | null = null;
+  let stopRecordTimer: number | null = null;
+
+  const stopReplayRecording = () => {
+    if (stopRecordTimer !== null) {
+      window.clearTimeout(stopRecordTimer);
+      stopRecordTimer = null;
+    }
+    if (activeRecorder && activeRecorder.state !== "inactive") {
+      activeRecorder.stop();
+    }
+  };
+
+  const toggleReplayRecording = () => {
+    if (activeRecorder && activeRecorder.state !== "inactive") {
+      stopReplayRecording();
+      return;
+    }
+    if (!theater.loaded || theater.totalTicks <= 0 || typeof MediaRecorder === "undefined") {
+      return;
+    }
+    const stream = canvas.captureStream(60);
+    const mimeCandidates = [
+      "video/webm;codecs=vp9",
+      "video/webm;codecs=vp8",
+      "video/webm",
+    ];
+    const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
+    const recorder = new MediaRecorder(
+      stream,
+      mimeType ? { mimeType, videoBitsPerSecond: 8_000_000 } : { videoBitsPerSecond: 8_000_000 },
+    );
+    const chunks: Blob[] = [];
+    const downloadName = `${lastReplayBaseName}_3d.webm`;
+
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) {
+        chunks.push(ev.data);
+      }
+    };
+    recorder.onstop = () => {
+      for (const track of stream.getTracks()) track.stop();
+      activeRecorder = null;
+      ui.setReplayRecording(false);
+      if (chunks.length > 0) {
+        const blob = new Blob(chunks, { type: mimeType || "video/webm" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = downloadName;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+      }
+    };
+
+    // Restart cleanly from tick 0 at 1.0x speed so the recording captures the entire bout
+    const t0 = theater.seek(0);
+    match.seek_replay(t0);
+    activeMarkers.length = 0;
+    theater.speed = 1.0;
+    theater.playing = true;
+    ui.setReplayTick(t0, theater.totalTicks);
+    ui.setReplayPlaying(true);
+    ui.setReplayRecording(true);
+
+    activeRecorder = recorder;
+    recorder.start(250);
+  };
+
+  const loadReplayJson = (json: string, fileName?: string) => {
     try {
+      stopReplayRecording();
       const summary = match.load_replay_json(json) as ReplayLoadSummary;
+      if (summary.weapon === "epee" || summary.weapon === "foil" || summary.weapon === "sabre") {
+        weaponMode = summary.weapon;
+        renderer.setWeapon(summary.weapon);
+        ui.syncWeaponRom(summary.weapon);
+      }
+      if (fileName) {
+        lastReplayBaseName = fileName.replace(/\.replay\.json$/i, "").replace(/\.json$/i, "");
+      } else {
+        lastReplayBaseName = `${weaponMode}_replay`;
+      }
       theater.loadSummary(summary);
       ui.setReplayLoaded(summary);
       activeMarkers.length = 0;
@@ -305,6 +386,9 @@ async function bootstrap(): Promise<void> {
 
   const ui = new FormSandboxUI(hudRoot, {
     onModeChange: (mode) => {
+      if (mode !== "replay") {
+        stopReplayRecording();
+      }
       sandboxMode = mode;
       if (mode === "form" || mode === "replay") {
         if (document.pointerLockElement === canvas) {
@@ -372,8 +456,8 @@ async function bootstrap(): Promise<void> {
       const json = match.export_replay_json();
       loadReplayJson(json);
     },
-    onReplayFileText: (json) => {
-      loadReplayJson(json);
+    onReplayFileText: (json, name) => {
+      loadReplayJson(json, name);
     },
     onReplaySeek: (tick) => {
       const t = theater.seek(tick);
@@ -400,6 +484,7 @@ async function bootstrap(): Promise<void> {
     onReplaySpeedChange: (speed) => {
       theater.speed = speed;
     },
+    onReplayRecordVideo: toggleReplayRecording,
     onTriggerFootwork: (cmd) => input.triggerFootworkOnce(cmd),
     onSetLine: (line) => {
       input.activeLine = line;
@@ -452,11 +537,11 @@ async function bootstrap(): Promise<void> {
   input.onLineChange = (line) => ui.setActiveLine(line);
   input.onPointerLockChange = (locked) => ui.setPointerLocked(locked);
   ui.syncWeaponRom(weaponMode);
-  attachReplayDropZone(canvas, (json) => {
+  attachReplayDropZone(canvas, (json, name) => {
     if (sandboxMode !== "replay") {
       ui.activateModeTab("replay");
     }
-    loadReplayJson(json);
+    loadReplayJson(json, name);
   });
 
   const resizeCanvas = () => {
@@ -486,6 +571,15 @@ async function bootstrap(): Promise<void> {
         ui.setReplayTick(nextTick, theater.totalTicks);
         ui.setReplayPlaying(theater.playing);
         pushTickMarker(match.hud_snapshot() as HudSnapshot);
+        if (
+          activeRecorder &&
+          activeRecorder.state === "recording" &&
+          !theater.playing &&
+          nextTick >= theater.totalTicks &&
+          stopRecordTimer === null
+        ) {
+          stopRecordTimer = window.setTimeout(() => stopReplayRecording(), 350);
+        }
       }
       for (let i = activeMarkers.length - 1; i >= 0; i--) {
         const k = activeMarkers[i].kind;
