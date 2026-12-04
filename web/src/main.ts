@@ -1,7 +1,6 @@
 import "./style.css";
 import initWasm, { WasmMatch } from "./wasm-pkg/sim_wasm";
 import { ArenaCamera } from "./renderer/camera";
-import { Canvas2DRenderer } from "./renderer/canvas2dRenderer";
 import { WireframeRenderer, type ContactMarker } from "./renderer/wireframePipeline";
 import { ARM, FOOTWORK, GUARD_LINE, SandboxInputController } from "./input/controller";
 import {
@@ -19,7 +18,6 @@ import {
   type SandboxMode,
   type SparringOpponent,
   type TargetBladeMode,
-  type ViewMode,
   type WeaponMode,
   DEFAULT_BLADE_SEGMENTS,
   MAX_BLADE_SEGMENTS,
@@ -32,12 +30,6 @@ function resolveWeaponFlag(): WeaponMode {
   if (raw === "foil") return "foil";
   if (raw === "sabre") return "sabre";
   return "epee";
-}
-
-function resolveViewFlag(): ViewMode {
-  const params = new URLSearchParams(window.location.search);
-  const raw = (params.get("view") ?? "2d").toLowerCase();
-  return raw === "3d" ? "3d" : "2d";
 }
 
 /**
@@ -60,35 +52,18 @@ function resolveBladeSegmentsFlag(): number {
 
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById("gpu-canvas") as HTMLCanvasElement;
-  const canvas2d = document.getElementById("canvas-2d") as HTMLCanvasElement;
   const hudRoot = document.getElementById("hud-overlay") as HTMLElement;
 
-  let renderer: WireframeRenderer | null = null;
+  let renderer: WireframeRenderer;
   let wasmExports: Awaited<ReturnType<typeof initWasm>>;
   try {
     wasmExports = await initWasm();
+    renderer = await WireframeRenderer.create(canvas);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    hudRoot.innerHTML = `<div class="error-banner"><h2>WASM Initialization Error</h2><p>${message}</p></div>`;
+    hudRoot.innerHTML = `<div class="error-banner"><h2>WebGPU / WASM Initialization Error</h2><p>${message}</p></div>`;
     return;
   }
-
-  try {
-    renderer = await WireframeRenderer.create(canvas);
-  } catch {
-    renderer = null;
-  }
-
-  const canvas2dRenderer = new Canvas2DRenderer(canvas2d);
-  canvas2dRenderer.anatomyDebugMode =
-    new URLSearchParams(window.location.search).get("debug") === "anatomy";
-  void canvas2dRenderer.loadSpecAssets();
-  let viewMode: ViewMode = renderer ? resolveViewFlag() : "2d";
-  const applyViewVisibility = () => {
-    canvas2d.style.display = viewMode === "2d" ? "block" : "none";
-    canvas.style.opacity = viewMode === "3d" ? "1" : "0";
-  };
-  applyViewVisibility();
 
   const match = new WasmMatch(42);
   const camera = new ArenaCamera();
@@ -315,25 +290,13 @@ async function bootstrap(): Promise<void> {
         setupArenaPositions();
       }
     },
-    onViewModeChange: (nextView) => {
-      if (nextView === "3d" && !renderer) return;
-      viewMode = nextView;
-      applyViewVisibility();
-      const url = new URL(window.location.href);
-      if (viewMode === "2d") {
-        url.searchParams.delete("view");
-      } else {
-        url.searchParams.set("view", viewMode);
-      }
-      window.history.replaceState(null, "", url);
-    },
     onCameraChange: (mode) => {
       if (mode === "orbit" && document.pointerLockElement === canvas) {
         document.exitPointerLock?.();
       }
       camera.setMode(mode);
     },
-    onWireframeStyleChange: (style) => renderer?.setWireframeStyle(style),
+    onWireframeStyleChange: (style) => renderer.setWireframeStyle(style),
     onSpeedChange: (speed) => {
       playbackSpeed = speed;
     },
@@ -430,7 +393,7 @@ async function bootstrap(): Promise<void> {
       setupArenaPositions();
     },
     onDepthPrepassToggle: (enabled) => {
-      if (renderer) renderer.enableDepthPrepass = enabled;
+      renderer.enableDepthPrepass = enabled;
     },
     onFormTuningChange: applyFormTuning,
     onBladeTuningChange: applyBladeTuning,
@@ -450,7 +413,7 @@ async function bootstrap(): Promise<void> {
         setupArenaPositions();
       }
     },
-  }, bladeSegments, weaponMode, viewMode, renderer !== null);
+  }, bladeSegments, weaponMode);
 
   input.onLineChange = (line) => ui.setActiveLine(line);
   input.onPointerLockChange = (locked) => ui.setPointerLocked(locked);
@@ -469,9 +432,8 @@ async function bootstrap(): Promise<void> {
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
-      renderer?.resize(w, h);
+      renderer.resize(w, h);
     }
-    canvas2dRenderer.resize(w, h);
   };
   resizeCanvas();
   window.addEventListener("resize", resizeCanvas);
@@ -535,19 +497,7 @@ async function bootstrap(): Promise<void> {
 
     const aspect = canvas.width / Math.max(1, canvas.height);
     const viewProj = camera.computeViewProj(aspect);
-    if (viewMode === "2d" || !renderer) {
-      const activeWeapon = match.weapon() as WeaponMode;
-      canvas2dRenderer.render(
-        viewProj,
-        boneView,
-        boneCount,
-        match.blade_segments(),
-        activeWeapon,
-        activeMarkers,
-      );
-    } else {
-      renderer.render(viewProj, boneView, boneCount, torsoView, torsoCount, activeMarkers);
-    }
+    renderer.render(viewProj, boneView, boneCount, torsoView, torsoCount, activeMarkers);
 
     requestAnimationFrame(frame);
   };

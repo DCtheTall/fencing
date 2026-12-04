@@ -5,7 +5,6 @@ import { ARM, FOOTWORK, GUARD_LINE } from "../input/controller";
 
 export type SandboxMode = "playground" | "replay" | "posture" | "blade" | "form";
 export type WeaponMode = "epee" | "foil" | "sabre";
-export type ViewMode = "2d" | "3d";
 export type TargetBladeMode = "solo" | "static" | "oscillating";
 export type PostureDummyMode = "stationary" | "advancing" | "solo";
 export type SparringOpponent = 0 | 1 | 2; // 0=IdleDummy, 1=ReactiveGuard, 2=AggressiveLunger
@@ -154,7 +153,6 @@ export const DEFAULT_BALANCE_TUNING: BalanceTuning = {
 
 export interface SandboxCallbacks {
   onModeChange: (mode: SandboxMode) => void;
-  onViewModeChange: (view: ViewMode) => void;
   onCameraChange: (mode: CameraMode) => void;
   onWireframeStyleChange: (style: WireframeStyle) => void;
   onSpeedChange: (speed: number) => void;
@@ -247,8 +245,6 @@ export class FormSandboxUI {
     cb: SandboxCallbacks,
     initialBladeSegments: number = DEFAULT_BLADE_SEGMENTS,
     initialWeapon: WeaponMode = "epee",
-    initialViewMode: ViewMode = "2d",
-    webGpuAvailable: boolean = true,
   ) {
     container.innerHTML = `
       <div id="scoreboard-bar" class="scoreboard-bar">
@@ -270,10 +266,6 @@ export class FormSandboxUI {
         <div class="panel-header">
           <span class="badge">PHASE 8</span>
           <h1>Playground &amp; Replay</h1>
-        </div>
-        <div class="btn-row" id="view-btns" style="margin-bottom:6px">
-          <button data-view="2d" class="${initialViewMode === "2d" ? "active" : ""}">2D Sprite Rig</button>
-          <button data-view="3d" class="${initialViewMode === "3d" ? "active" : ""}" ${webGpuAvailable ? "" : "disabled title='WebGPU unavailable'"}>3D Wireframe</button>
         </div>
         <div class="btn-row" id="mode-btns" style="margin-bottom:8px">
           <button data-mode="playground" class="active">Bout</button>
@@ -510,11 +502,6 @@ export class FormSandboxUI {
         });
       }
     };
-
-    wireGroup("#view-btns", (b) => {
-      if (b.disabled) return;
-      cb.onViewModeChange(b.dataset.view as ViewMode);
-    });
 
     wireGroup("#mode-btns", (b) => {
       const mode = b.dataset.mode as SandboxMode;
