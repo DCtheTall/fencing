@@ -1,4 +1,6 @@
 import skinnedShaderCode from "./shaders/skinnedMesh.wgsl?raw";
+import skinnedCelShaderCode from "./shaders/skinnedCel.wgsl?raw";
+import celOutlineShaderCode from "./shaders/celOutline.wgsl?raw";
 import { loadGlb, type ParsedGlbMesh } from "./glbLoader";
 
 const MAX_JOINTS = 96;
@@ -230,6 +232,9 @@ function extractFencerPose(bones: Float32Array, baseIdx: number, endIdx: number)
 export class Model3DRenderer {
   private device: GPUDevice;
   private pipeline: GPURenderPipeline;
+  private celPipeline: GPURenderPipeline;
+  private outlinePipeline: GPURenderPipeline;
+  private outlineBindGroupLayout: GPUBindGroupLayout;
   private cameraBuffer: GPUBuffer;
   private cameraBindGroup: GPUBindGroup;
   private cameraScratch = new Float32Array(20);
@@ -241,6 +246,14 @@ export class Model3DRenderer {
   private fencerSlots: [DrawSlot, DrawSlot] | null = null;
   private weaponSlots: [DrawSlot, DrawSlot] | null = null;
   private skinnedBladeSegCount = -1;
+
+  private celColorTex: GPUTexture | null = null;
+  private celNormDepthTex: GPUTexture | null = null;
+  private celDepthTex: GPUTexture | null = null;
+  private outlineBindGroup: GPUBindGroup | null = null;
+  private celWidth = 0;
+  private celHeight = 0;
+
   public ready = false;
 
   constructor(device: GPUDevice, format: GPUTextureFormat) {
@@ -277,33 +290,64 @@ export class Model3DRenderer {
       ],
     });
 
+    const skinnedVertexBuffers: GPUVertexBufferLayout[] = [
+      { arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] },
+      { arrayStride: 12, attributes: [{ shaderLocation: 1, offset: 0, format: "float32x3" }] },
+      { arrayStride: 8, attributes: [{ shaderLocation: 2, offset: 0, format: "float32x2" }] },
+      { arrayStride: 8, attributes: [{ shaderLocation: 3, offset: 0, format: "uint16x4" }] },
+      { arrayStride: 16, attributes: [{ shaderLocation: 4, offset: 0, format: "float32x4" }] },
+    ];
+    const meshPipelineLayout = device.createPipelineLayout({
+      bindGroupLayouts: [cameraBindGroupLayout, this.objBindGroupLayout],
+    });
+
     const shader = device.createShaderModule({ code: skinnedShaderCode });
     this.pipeline = device.createRenderPipeline({
-      layout: device.createPipelineLayout({
-        bindGroupLayouts: [cameraBindGroupLayout, this.objBindGroupLayout],
-      }),
-      vertex: {
-        module: shader,
-        entryPoint: "vs_main",
-        buffers: [
-          { arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] },
-          { arrayStride: 12, attributes: [{ shaderLocation: 1, offset: 0, format: "float32x3" }] },
-          { arrayStride: 8, attributes: [{ shaderLocation: 2, offset: 0, format: "float32x2" }] },
-          { arrayStride: 8, attributes: [{ shaderLocation: 3, offset: 0, format: "uint16x4" }] },
-          { arrayStride: 16, attributes: [{ shaderLocation: 4, offset: 0, format: "float32x4" }] },
-        ],
-      },
+      layout: meshPipelineLayout,
+      vertex: { module: shader, entryPoint: "vs_main", buffers: skinnedVertexBuffers },
+      fragment: { module: shader, entryPoint: "fs_main", targets: [{ format }] },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
+    });
+
+    const celShader = device.createShaderModule({ code: skinnedCelShaderCode });
+    this.celPipeline = device.createRenderPipeline({
+      layout: meshPipelineLayout,
+      vertex: { module: celShader, entryPoint: "vs_main", buffers: skinnedVertexBuffers },
       fragment: {
-        module: shader,
+        module: celShader,
         entryPoint: "fs_main",
-        targets: [{ format }],
+        targets: [{ format: "rgba8unorm" }, { format: "rgba16float" }],
       },
       primitive: { topology: "triangle-list", cullMode: "none" },
-      depthStencil: {
-        format: "depth24plus",
-        depthWriteEnabled: true,
-        depthCompare: "less",
+      depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
+    });
+
+    this.outlineBindGroupLayout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } },
+      ],
+    });
+    const outlineShader = device.createShaderModule({ code: celOutlineShaderCode });
+    this.outlinePipeline = device.createRenderPipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [this.outlineBindGroupLayout] }),
+      vertex: { module: outlineShader, entryPoint: "vs_main" },
+      fragment: {
+        module: outlineShader,
+        entryPoint: "fs_main",
+        targets: [
+          {
+            format,
+            blend: {
+              color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha", operation: "add" },
+              alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
+            },
+          },
+        ],
       },
+      primitive: { topology: "triangle-list" },
+      depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "always" },
     });
   }
 
@@ -349,6 +393,7 @@ export class Model3DRenderer {
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
       });
       this.device.queue.copyExternalImageToTexture({ source: img }, { texture }, [img.width, img.height]);
+      img.close();
     } else {
       texture = this.device.createTexture({
         size: { width: 1, height: 1 },
@@ -706,8 +751,45 @@ export class Model3DRenderer {
     }
   }
 
-  public draw(
+  private ensureCelTargets(width: number, height: number): void {
+    const w = Math.max(1, Math.floor(width));
+    const h = Math.max(1, Math.floor(height));
+    if (this.celWidth === w && this.celHeight === h && this.celColorTex && this.celNormDepthTex && this.celDepthTex) {
+      return;
+    }
+    this.celColorTex?.destroy();
+    this.celNormDepthTex?.destroy();
+    this.celDepthTex?.destroy();
+
+    this.celWidth = w;
+    this.celHeight = h;
+    this.celColorTex = this.device.createTexture({
+      size: [w, h],
+      format: "rgba8unorm",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.celNormDepthTex = this.device.createTexture({
+      size: [w, h],
+      format: "rgba16float",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.celDepthTex = this.device.createTexture({
+      size: [w, h],
+      format: "depth24plus",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    this.outlineBindGroup = this.device.createBindGroup({
+      layout: this.outlineBindGroupLayout,
+      entries: [
+        { binding: 0, resource: this.celColorTex.createView() },
+        { binding: 1, resource: this.celNormDepthTex.createView() },
+      ],
+    });
+  }
+
+  private drawGeometry(
     pass: GPURenderPassEncoder,
+    pipeline: GPURenderPipeline,
     viewProj: Float32Array,
     bones: Float32Array,
     boneCount: number,
@@ -741,7 +823,7 @@ export class Model3DRenderer {
       if (p2) poses.push({ pose: p2, team: 1 });
     }
 
-    pass.setPipeline(this.pipeline);
+    pass.setPipeline(pipeline);
     pass.setBindGroup(0, this.cameraBindGroup);
 
     // 1. Draw Skinned Fencers
@@ -810,5 +892,59 @@ export class Model3DRenderer {
       pass.setBindGroup(1, slot.bindGroup);
       pass.drawIndexed(ea.indexCount);
     }
+  }
+
+  public draw(
+    pass: GPURenderPassEncoder,
+    viewProj: Float32Array,
+    bones: Float32Array,
+    boneCount: number,
+  ): void {
+    this.drawGeometry(pass, this.pipeline, viewProj, bones, boneCount);
+  }
+
+  public renderCelGbuffer(
+    encoder: GPUCommandEncoder,
+    width: number,
+    height: number,
+    viewProj: Float32Array,
+    bones: Float32Array,
+    boneCount: number,
+  ): void {
+    if (!this.ready) return;
+    this.ensureCelTargets(width, height);
+    if (!this.celColorTex || !this.celNormDepthTex || !this.celDepthTex) return;
+
+    const celPass = encoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: this.celColorTex.createView(),
+          clearValue: { r: 0, g: 0, b: 0, a: 0 },
+          loadOp: "clear",
+          storeOp: "store",
+        },
+        {
+          view: this.celNormDepthTex.createView(),
+          clearValue: { r: 0, g: 0, b: 0, a: 100.0 },
+          loadOp: "clear",
+          storeOp: "store",
+        },
+      ],
+      depthStencilAttachment: {
+        view: this.celDepthTex.createView(),
+        depthClearValue: 1.0,
+        depthLoadOp: "clear",
+        depthStoreOp: "store",
+      },
+    });
+    this.drawGeometry(celPass, this.celPipeline, viewProj, bones, boneCount);
+    celPass.end();
+  }
+
+  public drawCelComposite(pass: GPURenderPassEncoder): void {
+    if (!this.ready || !this.outlineBindGroup) return;
+    pass.setPipeline(this.outlinePipeline);
+    pass.setBindGroup(0, this.outlineBindGroup);
+    pass.draw(3);
   }
 }

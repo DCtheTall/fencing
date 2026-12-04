@@ -423,6 +423,7 @@ export class FormSandboxUI {
           <div class="section-title">Render Geometry</div>
           <div class="btn-row" id="wire-btns">
             <button data-wire="model3d" class="active">3D Model</button>
+            <button data-wire="cel3d">Cel Shaded</button>
             <button data-wire="octaTaper">Octa Taper</button>
             <button data-wire="cylinder12">Cylinder 12</button>
             <button data-wire="hexPrism">Hex Prism</button>

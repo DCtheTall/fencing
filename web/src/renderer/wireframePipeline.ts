@@ -25,8 +25,8 @@ export interface ContactMarker {
     | "Tip Hit";
 }
 
-export type WireframeStyle = "cylinder12" | "octaTaper" | "hexPrism" | "doubleRing" | "model3d";
-type WireframeMeshKey = Exclude<WireframeStyle, "model3d">;
+export type WireframeStyle = "cylinder12" | "octaTaper" | "hexPrism" | "doubleRing" | "model3d" | "cel3d";
+type WireframeMeshKey = Exclude<WireframeStyle, "model3d" | "cel3d">;
 
 export interface CylinderMesh {
   vertices: Float32Array;
@@ -562,6 +562,13 @@ export class WireframeRenderer {
     }
 
     const encoder = this.device.createCommandEncoder();
+
+    // If Cel Shaded 3D mode is active and assets are loaded, render offscreen MRT G-buffer first
+    const useCel3d = this.activeStyle === "cel3d" && this.model3d.ready;
+    if (useCel3d && clampedBones > 0) {
+      this.model3d.renderCelGbuffer(encoder, this.width, this.height, viewProj, boneFloatView, clampedBones);
+    }
+
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
@@ -585,14 +592,18 @@ export class WireframeRenderer {
     pass.setVertexBuffer(0, this.pisteVertexBuffer);
     pass.draw(this.pisteVertexCount);
 
-    // 2-4. Render either 3D skinned fencers + Épée models or wireframe rigs
-    if (this.activeStyle === "model3d" && this.model3d.ready) {
+    // 2-4. Render either 3D Cel Shaded (3-tone + 1px/3px outlines), standard 3D Model, or wireframe rigs
+    if (useCel3d) {
+      if (clampedBones > 0) {
+        this.model3d.drawCelComposite(pass);
+      }
+    } else if (this.activeStyle === "model3d" && this.model3d.ready) {
       if (clampedBones > 0) {
         this.model3d.draw(pass, viewProj, boneFloatView, clampedBones);
       }
     } else {
       const wireKey: WireframeMeshKey =
-        this.activeStyle === "model3d" ? "octaTaper" : this.activeStyle;
+        this.activeStyle === "model3d" || this.activeStyle === "cel3d" ? "octaTaper" : this.activeStyle;
 
       // 2. Depth prepass (both limbs & trapezoidal torso prisms first so all occlusions are exact)
       if (this.enableDepthPrepass) {
