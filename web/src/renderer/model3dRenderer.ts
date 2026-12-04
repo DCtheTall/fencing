@@ -38,23 +38,6 @@ function norm(a: Vec3, fallback: Vec3 = [0, 1, 0]): Vec3 {
 }
 
 /**
- * Computes the Sabre back-of-blade (+by) reference hint so the finger guard / knuckle-bow (-by):
- * - faces forward in upright en-garde and downward on horizontal cuts, and
- * - rotates smoothly UP (+Y) in overhead Parry 5 (Quinte) when the wrist rises above the shoulder.
- */
-function computeSabreBackHint(pose: ExtractedPose, rForeLiveDir: Vec3): Vec3 {
-  const normalHint = norm(add(scale(rForeLiveDir, -0.85), scale([0, 1, 0], 0.35)), [0, 1, 0]);
-  const wristAboveShoulder = pose.swordWrist[1] - pose.swordShoulder[1];
-  const quinteBlend = Math.max(0, Math.min(1, (wristAboveShoulder - 0.06) / 0.14));
-  if (quinteBlend <= 0.001) return normalHint;
-  // In Quinte (+by = [0, -1, 0]), -by (finger guard & curled knuckles) faces straight UP (+Y)!
-  return norm(
-    add(scale(normalHint, 1.0 - quinteBlend), scale([0, -1, 0], quinteBlend)),
-    [0, -1, 0],
-  );
-}
-
-/**
  * Computes the Épée/Foil thumb-up (+by) reference hint:
  * - Normal lines: thumb up ([0, 1, 0]), back of hand outward.
  * - Line 5 (Quinte, wrist raised > +0.19m above shoulder): smoothly pronates 90 deg so the
@@ -72,15 +55,153 @@ function computePointWeaponUpHint(pose: ExtractedPose): Vec3 {
   );
 }
 
-/** Clamps unit direction `dir` to stay within `maxAngleRad` of `refDir` (prevents unnatural wrist bends). */
-function clampDirToCone(dir: Vec3, refDir: Vec3, maxAngleRad: number): Vec3 {
-  const d = norm(dir, refDir);
-  const r = norm(refDir, [1, 0, 0]);
-  const c = d[0] * r[0] + d[1] * r[1] + d[2] * r[2];
-  const minCos = Math.cos(maxAngleRad);
-  if (c >= minCos) return d;
-  const perp = norm(sub(d, scale(r, c)), [0, 1, 0]);
-  return norm(add(scale(r, minCos), scale(perp, Math.sin(maxAngleRad))), r);
+/** Wraps an angle delta into `(-PI, PI]` for continuous roll unwrapping (prevents 180-deg branch flips). */
+function wrapPi(angle: number): number {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a <= -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+/**
+ * Biologically clamps sword-arm wrist pronation/supination, flexion/extension, and
+ * radial/ulnar deviation for all 3 weapons (Épée, Foil, Sabre), distributing 55% of
+ * forearm axial twist to `RightForeArm` (realistic radius-over-ulna rotation) so the
+ * wrist mesh never candy-wrapper pinches or flips 180 degrees at joint stops.
+ *
+ * Forearm neutral basis (`rForeLive` before roll):
+ * - `fx` = distal (forearm -> wrist)
+ * - `fy` = dorsal (back of hand outward)
+ * - `-fz` = radial (thumb up in neutral en-garde)
+ */
+function solveAnatomicalWrist(
+  weapon: "epee" | "foil" | "sabre",
+  pose: ExtractedPose,
+  rForeLiveDir: Vec3,
+  rArmUpLive: Vec3,
+  prevRoll: number,
+): { foreLive: [Vec3, Vec3, Vec3]; handLive: [Vec3, Vec3, Vec3]; roll: number } {
+  const [fx, foreDorsal, foreUlnar] = makeBasis(rForeLiveDir, rArmUpLive);
+  const foreRadial = scale(foreUlnar, -1);
+
+  const MAX_PRONATION = 1.45;  // -83 deg (covers full Parry 5 / Quinte pronation)
+  const MAX_SUPINATION = 1.35; // +77 deg (covers full Sixte / Quarte supination)
+
+  let targetRoll = 0.0;
+  if (weapon === "sabre") {
+    // Project bladeDir onto the plane perpendicular to the forearm to determine natural cut/parry roll.
+    // Smoothly fade toward neutral (0) when pointing straight along the forearm (thrust/point-in-line)
+    // so crossing the forearm axis never triggers an atan2 180-deg singularity.
+    const bRad =
+      pose.bladeDir[0] * foreRadial[0] +
+      pose.bladeDir[1] * foreRadial[1] +
+      pose.bladeDir[2] * foreRadial[2];
+    const bDors =
+      pose.bladeDir[0] * foreDorsal[0] +
+      pose.bladeDir[1] * foreDorsal[1] +
+      pose.bladeDir[2] * foreDorsal[2];
+    const perpLen = Math.hypot(bRad, bDors);
+    const rollWeight = Math.max(0, Math.min(1, (perpLen - 0.14) / 0.32));
+    const rawBladeRoll = perpLen > 1e-4 ? Math.atan2(bDors, bRad) : 0.0;
+    // Unwrap relative to prevRoll BEFORE weighting/clamping so crossing +/-180 deg behind the wrist
+    // smoothly obstructs at the biological pronation/supination stop instead of flipping 180 deg!
+    const continuousBladeRoll = prevRoll + wrapPi(rawBladeRoll - prevRoll);
+    targetRoll = continuousBladeRoll * rollWeight;
+
+    // In overhead Parry 5 (Quinte), smoothly bias roll toward full pronation (finger-guard UP)
+    const wristAboveShoulder = pose.swordWrist[1] - pose.swordShoulder[1];
+    const quinteBlend = Math.max(0, Math.min(1, (wristAboveShoulder - 0.06) / 0.14));
+    if (quinteBlend > 0.001) {
+      targetRoll = targetRoll * (1.0 - quinteBlend) + -MAX_PRONATION * quinteBlend;
+    }
+  } else {
+    const pointUpHint = computePointWeaponUpHint(pose);
+    const radDot =
+      pointUpHint[0] * foreRadial[0] +
+      pointUpHint[1] * foreRadial[1] +
+      pointUpHint[2] * foreRadial[2];
+    const dorsDot =
+      pointUpHint[0] * foreDorsal[0] +
+      pointUpHint[1] * foreDorsal[1] +
+      pointUpHint[2] * foreDorsal[2];
+    const perpLen = Math.hypot(radDot, dorsDot);
+    const rawRoll = perpLen > 1e-4 ? Math.atan2(dorsDot, radDot) : 0.0;
+    targetRoll = prevRoll + wrapPi(rawRoll - prevRoll);
+  }
+
+  // Strictly obstruct at biological pronation/supination limits (never wrap to opposite side)
+  const clampedRoll = Math.max(-MAX_PRONATION, Math.min(MAX_SUPINATION, targetRoll));
+
+  // Distribute 55% of pronation/supination twist onto the forearm bone to eliminate wrist pinching
+  const foreRoll = clampedRoll * 0.55;
+  const cf = Math.cos(foreRoll);
+  const sf = Math.sin(foreRoll);
+  const foreDorsalRolled = norm(
+    sub(scale(foreDorsal, cf), scale(foreRadial, sf)),
+    foreDorsal,
+  );
+  const foreLive = makeBasis(fx, foreDorsalRolled);
+
+  // Full clamped roll frame for the wrist joint's anatomical flexion/deviation axes
+  const cr = Math.cos(clampedRoll);
+  const sr = Math.sin(clampedRoll);
+  const wRadial = norm(add(scale(foreRadial, cr), scale(foreDorsal, sr)), foreRadial);
+  const wDorsal = norm(sub(scale(foreDorsal, cr), scale(foreRadial, sr)), foreDorsal);
+
+  // 2. Anatomical wrist swing: radial/ulnar deviation + flexion/extension
+  const bFwd =
+    pose.bladeDir[0] * fx[0] +
+    pose.bladeDir[1] * fx[1] +
+    pose.bladeDir[2] * fx[2];
+  const bWrad =
+    pose.bladeDir[0] * wRadial[0] +
+    pose.bladeDir[1] * wRadial[1] +
+    pose.bladeDir[2] * wRadial[2];
+  const bWdors =
+    pose.bladeDir[0] * wDorsal[0] +
+    pose.bladeDir[1] * wDorsal[1] +
+    pose.bladeDir[2] * wDorsal[2];
+
+  let dev: number;
+  let flex: number;
+  const MAX_RADIAL_DEV = 0.44; // +25 deg (thumb-ward)
+  const MAX_ULNAR_DEV = weapon === "sabre" ? 0.96 : 0.66; // -55 deg Sabre grip extension / -38 deg pistol grip
+  const MAX_EXTENSION = 1.05;  // +60 deg (dorsal)
+  const MAX_FLEXION = 1.05;    // -60 deg (palmar)
+
+  if (weapon === "sabre") {
+    // Sabre coffee-mug grip: neutral blade points along +wRadial (90 deg to forearm).
+    // Tilting blade forward (+bFwd) = ulnar deviation (dev < 0); tilting back (-bFwd) = radial (dev > 0).
+    dev = -Math.atan2(bFwd, Math.max(0.10, bWrad));
+    flex = Math.atan2(bWdors, Math.max(0.20, Math.hypot(bFwd, Math.max(0, bWrad)))) * 0.65;
+  } else {
+    // Pistol grip (Épée / Foil): neutral blade points along +fx (forearm axis).
+    const safeFwd = Math.max(0.15, bFwd);
+    dev = Math.atan2(bWrad, safeFwd);   // + radial (thumb), - ulnar (pinky)
+    flex = Math.atan2(bWdors, safeFwd); // + extension (dorsal), - flexion (palmar)
+  }
+
+  // Elliptical anatomical envelope clamp so diagonal bends cannot exceed biological limits
+  const devLimit = dev >= 0 ? MAX_RADIAL_DEV : MAX_ULNAR_DEV;
+  const flexLimit = flex >= 0 ? MAX_EXTENSION : MAX_FLEXION;
+  const uDev = dev / devLimit;
+  const uFlex = flex / flexLimit;
+  const normR = Math.hypot(uDev, uFlex);
+  if (normR > 1.0) {
+    dev /= normR;
+    flex /= normR;
+  }
+
+  const clampedFwd = norm(
+    add(add(fx, scale(wRadial, Math.tan(dev))), scale(wDorsal, Math.tan(flex))),
+    fx,
+  );
+  const radialDotFwd =
+    wRadial[0] * clampedFwd[0] + wRadial[1] * clampedFwd[1] + wRadial[2] * clampedFwd[2];
+  const clampedRadial = norm(sub(wRadial, scale(clampedFwd, radialDotFwd)), wRadial);
+  const handLive = makeBasis(clampedFwd, clampedRadial);
+
+  return { foreLive, handLive, roll: clampedRoll };
 }
 
 /** Writes a column-major WebGPU [0, 1] orthographic directional light ViewProj matrix into `out` at `offset`. */
@@ -481,6 +602,7 @@ export class Model3DRenderer {
   private skinnedBladeSegCounts: Record<"epee" | "foil" | "sabre", number> = { epee: -1, foil: -1, sabre: -1 };
   private weaponTipX: Record<"epee" | "foil" | "sabre", number> = { epee: 0.88, foil: 0.88, sabre: 0.88 };
   public lastBladeTips: [Vec3 | null, Vec3 | null] = [null, null];
+  private prevWristRoll: [number, number] = [0, 0];
 
   private celColorTex: GPUTexture | null = null;
   private celNormDepthTex: GPUTexture | null = null;
@@ -803,7 +925,12 @@ export class Model3DRenderer {
     };
   }
 
-  private solveFencerJoints(asset: GpuGlbAsset, pose: ExtractedPose, out: Float32Array): Vec3 {
+  private solveFencerJoints(
+    asset: GpuGlbAsset,
+    pose: ExtractedPose,
+    team: 0 | 1,
+    out: Float32Array,
+  ): { palmPos: Vec3; handBasis: [Vec3, Vec3, Vec3] } {
     const getRest = (name: string): Vec3 => {
       const idx = asset.jointIndexByName.get(name);
       return idx !== undefined ? asset.restPos[idx] : [0, 0, 0];
@@ -875,34 +1002,23 @@ export class Model3DRenderer {
     const rArmRest = makeBasis(sub(rForeRestPos, rArmRestPos), restUp);
     const rArmLive = makeBasis(rUpperLiveDir, rArmUpLive);
     const rForeRest = makeBasis(sub(rHandRestPos, rForeRestPos), restUp);
-    const rForeLive = makeBasis(rForeLiveDir, rArmUpLive);
-    // Right hand orientation with anatomical wrist cone clamp (~42 deg from forearm) so the 3D wrist
-    // never twists unnaturally even if the blade whips to an extreme angle:
-    // - Épée / Foil (pistol grip): fingertips (-X) follow clamped bladeDir, thumb (+Z) up.
-    // - Sabre (coffee-mug grip): using `-0.85 * rForeLiveDir + 0.35 * Y` as back-of-blade (+by) hint
-    //   keeps knuckles/knuckle-bow (-by) pointing forward in en-garde, down on horizontal cuts, AND
-    //   straight UP in line with the raised forearm in overhead Parry 5 (Quinte)!
-    const sabreBackHint = computeSabreBackHint(pose, rForeLiveDir);
-    const rHandRest =
-      this.activeWeapon === "sabre"
-        ? makeBasis(restFwd, [1, 0, 0])
-        : makeBasis([-1, 0, 0], restFwd);
-    let rHandLive: [Vec3, Vec3, Vec3];
-    if (this.activeWeapon === "sabre") {
-      const [sbx, sby] = makeBasis(pose.bladeDir, sabreBackHint);
-      const clampedKnuckles = clampDirToCone(scale(sby, -1), rForeLiveDir, 0.72);
-      const clampedBack = scale(clampedKnuckles, -1);
-      // Keep thumb axis orthogonal to clamped knuckles and within natural radial/ulnar deviation
-      const thumbOrtho = norm(
-        sub(sbx, scale(clampedKnuckles, sbx[0] * clampedKnuckles[0] + sbx[1] * clampedKnuckles[1] + sbx[2] * clampedKnuckles[2])),
-        [0, 1, 0],
-      );
-      rHandLive = makeBasis(thumbOrtho, clampedBack);
-    } else {
-      const clampedBladeDir = clampDirToCone(pose.bladeDir, rForeLiveDir, 0.72);
-      const pointUpHint = computePointWeaponUpHint(pose);
-      rHandLive = makeBasis(clampedBladeDir, pointUpHint);
-    }
+
+    // Unified right-hand rest basis (fingertips = -X, thumb/radial = +Z, dorsal = +Y)
+    // with continuous biological pronation/supination, flexion/extension, and radial/ulnar
+    // deviation clamps across all 3 weapons (obstructs smoothly at limits without 180-deg flips).
+    const rHandRest = makeBasis([-1, 0, 0], restFwd);
+    const {
+      foreLive: rForeLive,
+      handLive: rHandLive,
+      roll: solvedRoll,
+    } = solveAnatomicalWrist(
+      this.activeWeapon,
+      pose,
+      rForeLiveDir,
+      rArmUpLive,
+      this.prevWristRoll[team],
+    );
+    this.prevWristRoll[team] = solvedRoll;
 
     const rForeLivePos = add(rArmLivePos, scale(rUpperLiveDir, dist(rArmRestPos, rForeRestPos)));
     const rHandLivePos = add(rForeLivePos, scale(rForeLiveDir, dist(rForeRestPos, rHandRestPos)));
@@ -1035,7 +1151,7 @@ export class Model3DRenderer {
       rHandLive,
     );
 
-    return rPalmCenterLive;
+    return { palmPos: rPalmCenterLive, handBasis: rHandLive };
   }
 
   /**
@@ -1099,7 +1215,7 @@ export class Model3DRenderer {
 
   private solveWeaponJoints(
     pose: ExtractedPose,
-    handPos: Vec3,
+    hand: { palmPos: Vec3; handBasis: [Vec3, Vec3, Vec3] },
     out: Float32Array,
   ): Vec3 {
     const nodes = pose.bladeNodes;
@@ -1107,15 +1223,18 @@ export class Model3DRenderer {
     const bladeLen = 0.88;
     const segLen = bladeLen / segCount;
 
-    const rForeLiveDir = norm(sub(pose.swordWrist, pose.swordElbow), [1, 0, 0]);
-    const weaponUpHint: Vec3 =
-      this.activeWeapon === "sabre"
-        ? computeSabreBackHint(pose, rForeLiveDir)
-        : computePointWeaponUpHint(pose);
-
     const weaponRestBasis = makeBasis([1, 0, 0], [0, 1, 0]);
-    const guardLiveBasis = makeBasis(pose.bladeDir, weaponUpHint);
+
+    // Derive the sword's live orientation directly from the biologically clamped hand basis
+    // so the grip, guard, and blade stay strictly within biological wrist limits and never
+    // twist out of the gloved hand or flip 180 degrees:
+    // - Sabre (coffee-mug grip): blade (+bx) = thumb (hy), back-of-blade (+by) = -knuckles (-hx)
+    // - Épée / Foil (pistol grip): blade (+bx) = fingertips (hx), thumb (+by) = thumb (hy)
+    const [hx, hy, hz] = hand.handBasis;
+    const guardLiveBasis: [Vec3, Vec3, Vec3] =
+      this.activeWeapon === "sabre" ? [hy, scale(hx, -1), hz] : [hx, hy, hz];
     const [bx, by, bz] = guardLiveBasis;
+    const rawGuardBasis = makeBasis(pose.bladeDir, by);
 
     // Per-weapon guard anchor relative to the live palm center so the handle/blade pivots directly
     // inside the palm and NEVER separates from the hand even when the wrist hits its clamp!
@@ -1133,23 +1252,26 @@ export class Model3DRenderer {
       latBz = 0.026;
     }
     const guardOrigin = add(
-      add(handPos, scale(bx, fwdBx)),
+      add(hand.palmPos, scale(bx, fwdBx)),
       add(scale(by, upBy), scale(bz, latBz)),
     );
 
     // Joint 0: Rigid bell guard + grip
     writeFrameDeltaMatrix(out, 0, [0, 0, 0], weaponRestBasis, guardOrigin, guardLiveBasis);
 
-    // Keep blade base pinned cleanly to guardOrigin while following exact physics flex offsets
-    const guardShift = sub(guardOrigin, nodes[0]);
+    // Transform elastic physics blade nodes from rawGuardBasis -> clamped guardLiveBasis
+    // so elastic flex/whip is preserved while the whole sword obeys biological wrist limits.
+    const mapBladeNode = (node: Vec3): Vec3 =>
+      transformPointByFrameDelta(node, nodes[0], rawGuardBasis, guardOrigin, guardLiveBasis);
+
     const tipX = this.weaponTipX[this.activeWeapon];
-    let tipWorld: Vec3 = add(nodes[segCount], guardShift);
+    let tipWorld: Vec3 = mapBladeNode(nodes[segCount]);
 
     for (let s = 0; s < segCount; s++) {
-      const p0 = add(nodes[s], guardShift);
-      const p1 = add(nodes[s + 1], guardShift);
-      const segDir = norm(sub(p1, p0), pose.bladeDir);
-      const segLiveBasis = makeBasis(segDir, weaponUpHint);
+      const p0 = mapBladeNode(nodes[s]);
+      const p1 = mapBladeNode(nodes[s + 1]);
+      const segDir = norm(sub(p1, p0), bx);
+      const segLiveBasis = makeBasis(segDir, by);
       const pRestMid: Vec3 = [(s + 0.5) * segLen, 0, 0];
       const pLiveMid: Vec3 = [
         (p0[0] + p1[0]) * 0.5,
@@ -1284,11 +1406,11 @@ export class Model3DRenderer {
         : this.activeWeapon === "sabre"
           ? this.sabreFencerSlots
           : this.fencerSlots;
-    const solvedHands: Vec3[] = [];
+    const solvedHands: Array<{ palmPos: Vec3; handBasis: [Vec3, Vec3, Vec3] }> = [];
     for (const { pose, team } of poses) {
       const slot = activeFencerSlots[team];
-      const handPos = this.solveFencerJoints(fa, pose, slot.jointScratch);
-      solvedHands.push(handPos);
+      const solvedHand = this.solveFencerJoints(fa, pose, team === 1 ? 1 : 0, slot.jointScratch);
+      solvedHands.push(solvedHand);
       this.device.queue.writeBuffer(slot.jointStorageBuffer, 0, slot.jointScratch.buffer as ArrayBuffer, 0, MAX_JOINTS * 64);
 
       // Identity model matrix (skinning matrices already output world coordinates)
