@@ -6,6 +6,72 @@ use crate::fencer::{FencerState, SkeletonPose};
 use crate::input::GuardLine;
 use crate::math::{clamp, Fnv1a64, Vec3};
 
+/// Bell-guard cup forward depth along the blade forte (meters), matching `BladeState::write_bones`.
+pub const BELL_GUARD_DEPTH: f64 = 0.045;
+
+/// Computes the swept 3D capsule endpoints `((prev_back, prev_front), (curr_back, curr_front))`
+/// of a fencer's circular bell-guard cup extending forward by `guard_depth` from `nodes[0]`.
+pub fn bell_guard_segments(
+    blade: &BladeState,
+    facing: f64,
+    guard_depth: f64,
+) -> ((Vec3, Vec3), (Vec3, Vec3)) {
+    let fallback = Vec3::new(facing, 0.0, 0.0);
+    let prev_a = blade.prev_nodes[0];
+    let curr_a = blade.nodes[0];
+    if guard_depth <= 1e-6 {
+        return ((prev_a, prev_a), (curr_a, curr_a));
+    }
+    let prev_dir = (blade.prev_nodes[1] - blade.prev_nodes[0]).normalize_or(fallback);
+    let curr_dir = (blade.nodes[1] - blade.nodes[0]).normalize_or(fallback);
+    let prev_b = prev_a + prev_dir.scale(guard_depth);
+    let curr_b = curr_a + curr_dir.scale(guard_depth);
+    ((prev_a, prev_b), (curr_a, curr_b))
+}
+
+/// Returns `true` if `attacker_blade`'s tip segment or swept tip trajectory intersects
+/// `defender_blade`'s bell-guard cup during this sub-step.
+pub fn tip_blocked_by_bell_guard(
+    attacker_blade: &BladeState,
+    defender_blade: &BladeState,
+    defender_facing: f64,
+    guard_radius: f64,
+) -> bool {
+    let ((g_prev_a, g_prev_b), (g_curr_a, g_curr_b)) =
+        bell_guard_segments(defender_blade, defender_facing, BELL_GUARD_DEPTH);
+    let tip_node = attacker_blade.segments;
+    let tip_seg = tip_node - 1;
+    let tip_r = 0.014;
+    let r_sum = guard_radius + tip_r;
+
+    // 1. Swept tip segment against swept bell-guard cup
+    if let Some(hit) = swept_segment_capsule_ccd(
+        attacker_blade.prev_nodes[tip_seg],
+        attacker_blade.prev_nodes[tip_node],
+        attacker_blade.nodes[tip_seg],
+        attacker_blade.nodes[tip_node],
+        g_prev_a,
+        g_prev_b,
+        g_curr_a,
+        g_curr_b,
+        r_sum,
+    ) {
+        if hit.u_a >= attacker_blade.tip_button_u() * 0.75 {
+            return true;
+        }
+    }
+
+    // 2. Swept tip point trajectory (prev_tip -> curr_tip) against bell-guard cup
+    //    (catches high-speed axial tunneling in a single sub-step)
+    let (_, _, _, _, dist_sq) = closest_points_segments(
+        attacker_blade.prev_nodes[tip_node],
+        attacker_blade.nodes[tip_node],
+        g_curr_a,
+        g_curr_b,
+    );
+    dist_sq <= r_sum * r_sum
+}
+
 /// Sabre knuckle-bow / finger-guard capsule radius (meters).
 pub const SABRE_FINGER_GUARD_RADIUS: f64 = 0.044;
 
@@ -26,11 +92,8 @@ pub fn sabre_finger_guard_segment(
     let up = Vec3::Y;
     let raw_shield = match guard_line {
         GuardLine::Sixte => right,
-        GuardLine::Tierce => (right + up.scale(0.25)).normalize_or(right),
         GuardLine::Quarte => -right,
-        GuardLine::Prime => (-right + up.scale(0.35)).normalize_or(-right),
         GuardLine::Octave => (right + up.scale(-0.45)).normalize_or(right),
-        GuardLine::Seconde => (right + up.scale(-0.55)).normalize_or(right),
         GuardLine::Septime => (-right + up.scale(-0.45)).normalize_or(-right),
         GuardLine::Quinte => (up + right.scale(0.25)).normalize_or(up),
     };
@@ -385,7 +448,7 @@ pub fn resolve_blade_collisions(
     balance_b: f64,
     blade_b: &mut BladeState,
 ) -> Option<SimEvent> {
-    resolve_blade_collisions_with_guard_radius(
+    resolve_blade_collisions_with_guard(
         tick,
         dt,
         facing_a,
@@ -397,6 +460,7 @@ pub fn resolve_blade_collisions(
         balance_b,
         blade_b,
         GUARD_RADIUS,
+        BELL_GUARD_DEPTH,
     )
 }
 
@@ -413,6 +477,37 @@ pub fn resolve_blade_collisions_with_guard_radius(
     balance_b: f64,
     blade_b: &mut BladeState,
     guard_radius: f64,
+) -> Option<SimEvent> {
+    resolve_blade_collisions_with_guard(
+        tick,
+        dt,
+        facing_a,
+        wrist_a,
+        balance_a,
+        blade_a,
+        facing_b,
+        wrist_b,
+        balance_b,
+        blade_b,
+        guard_radius,
+        BELL_GUARD_DEPTH,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_blade_collisions_with_guard(
+    tick: u32,
+    dt: f64,
+    facing_a: f64,
+    wrist_a: Vec3,
+    balance_a: f64,
+    blade_a: &mut BladeState,
+    facing_b: f64,
+    wrist_b: Vec3,
+    balance_b: f64,
+    blade_b: &mut BladeState,
+    guard_radius: f64,
+    guard_depth: f64,
 ) -> Option<SimEvent> {
     let mut strongest_event: Option<SimEvent> = None;
 
@@ -580,11 +675,15 @@ pub fn resolve_blade_collisions_with_guard_radius(
         }
     }
 
-    // 2. Blade-on-Bell-Guard blocking (prevent blade from clipping through opponent's bell guard)
+    // 2. Blade-on-Bell-Guard blocking (prevent blade & axial thrusts from clipping through opponent's bell guard)
+    let (guard_a_prev, guard_a_curr) = bell_guard_segments(blade_a, facing_a, guard_depth);
+    let (guard_b_prev, guard_b_curr) = bell_guard_segments(blade_b, facing_b, guard_depth);
+
     let mut check_guard = |blade: &mut BladeState,
                            blade_facing: f64,
-                           opp_guard_prev: Vec3,
-                           opp_guard_curr: Vec3,
+                           blade_wrist: Vec3,
+                           opp_guard_prev: (Vec3, Vec3),
+                           opp_guard_curr: (Vec3, Vec3),
                            is_p1_blade: bool| {
         let n = blade.segments;
         let mut primary_guard_hit: Option<(usize, SweptSegmentHit)> = None;
@@ -595,10 +694,10 @@ pub fn resolve_blade_collisions_with_guard_radius(
                 blade.prev_nodes[s + 1],
                 blade.nodes[s],
                 blade.nodes[s + 1],
-                opp_guard_prev,
-                opp_guard_prev,
-                opp_guard_curr,
-                opp_guard_curr,
+                opp_guard_prev.0,
+                opp_guard_prev.1,
+                opp_guard_curr.0,
+                opp_guard_curr.1,
                 r_sum,
             ) {
                 let is_better = primary_guard_hit
@@ -617,48 +716,73 @@ pub fn resolve_blade_collisions_with_guard_radius(
             let closing = vel.dot(hit.normal).max(0.0);
             let inv_m = blade.effective_inv_mass(s, hit.u_a);
             let restitution = if closing > 1.5 { 0.15 } else { 0.0 };
-            let slop = 0.0025;
+            let slop = 0.002;
             let pen_eff = (hit.penetration - slop).max(0.0);
-            let bias = (pen_eff / dt) * 0.18;
-            let j_mag = clamp(((1.0 + restitution) * closing + bias) / inv_m, 0.0, 4.0);
+            let bias = (pen_eff / dt) * 0.24;
+            let j_mag = clamp(((1.0 + restitution) * closing + bias) / inv_m, 0.0, 5.0);
             if closing <= 1.2 {
-                blade.damp_on_jacket_contact(s, 0.86);
+                blade.damp_on_jacket_contact(s, 0.84);
             }
+
+            // Apply angular deflection impulse for glancing contacts...
             if j_mag > 1e-5 {
                 blade.apply_contact_impulse(blade_facing, s, hit.u_a, -hit.normal.scale(j_mag));
-                let u_norm = ((s as f64) + hit.u_a) / (n as f64);
-                let ev = SimEvent {
-                    tick,
-                    kind: EventKind::GuardBlock,
-                    pos: hit.point_a,
-                    intensity: closing + j_mag * 2.0,
-                    p1_u: if is_p1_blade { u_norm } else { 0.0 },
-                    p2_u: if is_p1_blade { 0.0 } else { u_norm },
+            }
+
+            // ...AND axial linear pushback + direct positional clamp when the tip thrusts into
+            // the bell guard (axial normals produce zero angular bend torque, while lateral forte
+            // binds with low u_a must still slide cleanly).
+            let seg_dir = (blade.nodes[s + 1] - blade.nodes[s])
+                .normalize_or(Vec3::new(blade_facing, 0.0, 0.0));
+            let axial_align = hit.normal.dot(seg_dir).abs();
+            let is_tip_hit_on_guard = guard_depth > 1e-6
+                && s + 1 == n
+                && hit.u_a >= blade.tip_button_u() * 0.75
+                && axial_align > 0.20;
+            if axial_align > 0.45 || is_tip_hit_on_guard {
+                let push_dir = if hit.normal.dot(seg_dir) >= 0.0 {
+                    -hit.normal
+                } else {
+                    -seg_dir
                 };
-                if strongest_event
-                    .map(|prev| ev.intensity > prev.intensity)
-                    .unwrap_or(true)
-                {
-                    strongest_event = Some(ev);
+                let axial_j = clamp(
+                    (closing * 1.4 + (pen_eff / dt) * 0.35) * (0.45 + 0.55 * axial_align),
+                    0.0,
+                    6.0,
+                );
+                if axial_j > 1e-5 {
+                    blade.apply_arm_linear_impulse(push_dir.scale(axial_j));
                 }
+                if pen_eff > 0.0 {
+                    blade.arm_deflection = blade.arm_deflection + push_dir.scale(pen_eff * 1.15);
+                    let defl_len = blade.arm_deflection.length();
+                    if defl_len > 0.36 {
+                        blade.arm_deflection = blade.arm_deflection.scale(0.36 / defl_len);
+                    }
+                    blade.rebuild_nodes(blade_facing, blade_wrist + blade.arm_deflection);
+                }
+            }
+
+            let u_norm = ((s as f64) + hit.u_a) / (n as f64);
+            let ev = SimEvent {
+                tick,
+                kind: EventKind::GuardBlock,
+                pos: hit.point_a,
+                intensity: closing + j_mag * 2.0 + pen_eff * 30.0,
+                p1_u: if is_p1_blade { u_norm.max(0.05) } else { 0.0 },
+                p2_u: if is_p1_blade { 0.0 } else { u_norm.max(0.05) },
+            };
+            if strongest_event
+                .map(|prev| ev.intensity > prev.intensity)
+                .unwrap_or(true)
+            {
+                strongest_event = Some(ev);
             }
         }
     };
 
-    check_guard(
-        blade_a,
-        facing_a,
-        blade_b.prev_nodes[0],
-        blade_b.nodes[0],
-        true,
-    );
-    check_guard(
-        blade_b,
-        facing_b,
-        blade_a.prev_nodes[0],
-        blade_a.nodes[0],
-        false,
-    );
+    check_guard(blade_a, facing_a, wrist_a, guard_b_prev, guard_b_curr, true);
+    check_guard(blade_b, facing_b, wrist_b, guard_a_prev, guard_a_curr, false);
 
     // Rebuild world nodes immediately if any contact impulse modified angular or arm-deflection state
     if strongest_event.is_some() {

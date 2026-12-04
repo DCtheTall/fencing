@@ -104,11 +104,11 @@ fn fs_main(in: VertexOut) -> GBufferOut {
   let keyDir = normalize(vec3<f32>(0.35, 0.78, 0.52));
   let ndl = dot(n, keyDir);
 
-  // Strict 2-tone cel shading: Lit / Shadow
+  // Strict 2-tone cel shading: only deepest shadows drop to a clean midtone; lighter shadows stay lit
   let tone = select(
-    vec3<f32>(0.62, 0.66, 0.75), // Soft cool cel shadow
+    vec3<f32>(0.76, 0.79, 0.85), // Midtone shadow (darkest band)
     vec3<f32>(1.00, 1.00, 0.99), // Clean lit tone
-    ndl > 0.20,
+    ndl > -0.10,
   );
 
   let celColor = clamp(softened * tone, vec3<f32>(0.0), vec3<f32>(1.0));

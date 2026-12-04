@@ -2380,4 +2380,93 @@ mod tests {
             prev_pitch = cur;
         }
     }
+
+    fn assert_point_weapon_tip_blocked_by_bell_guard(weapon: Weapon) {
+        let mut m = MatchState::with_blade_segments(weapon, 9920 + weapon as u64, 8);
+        let guard_r = if weapon == Weapon::Epee {
+            blade::EPEE_GUARD_RIM_RADIUS
+        } else {
+            blade::GUARD_RADIUS
+        };
+
+        // Position P1 (Quarte) and P2 (Sixte) on the same lateral line at en-garde measure so P1's
+        // extended advance drives dead-center into P2's bell guard cup. P2 angles their blade outward
+        // (+0.55 yaw) so P1's tip hits P2's bell guard head-on rather than engaging P2's blade first.
+        m.place_fencer(0, -1.18);
+        m.place_fencer(1, 1.18);
+
+        let p2_guard_in = InputState::new(FootworkCmd::Idle, ArmCmd::Extend, GuardLine::Sixte, 0.0, 0.65);
+        for _ in 0..15 {
+            m.step(
+                InputState::new(FootworkCmd::Idle, ArmCmd::Neutral, GuardLine::Quarte, 0.0, 0.0),
+                p2_guard_in,
+            );
+        }
+
+        let mut guard_blocks = 0u32;
+        let mut max_penetration_past_guard = f64::NEG_INFINITY;
+
+        // Drive P1 straight into P2's bell guard via full arm extension + forward advance,
+        // closed-loop steering P1's tip directly onto P2's bell guard center.
+        let mut aim_pitch = 0.0f64;
+        let mut aim_yaw = 0.0f64;
+        for tick in 0..60 {
+            let p1_foot = if tick < 22 {
+                FootworkCmd::Advance
+            } else {
+                FootworkCmd::Idle
+            };
+            let p1_tip = m.fencers[0].blade.tip();
+            let p2_guard = m.fencers[1].blade.nodes[0];
+            let err = p2_guard - p1_tip;
+            aim_pitch = (aim_pitch + err.y * 1.4).clamp(-1.0, 1.0);
+            aim_yaw = (aim_yaw + err.z * 1.4).clamp(-1.0, 1.0);
+
+            let p1_in = InputState::new(p1_foot, ArmCmd::Extend, GuardLine::Quarte, aim_pitch, aim_yaw);
+            m.step(p1_in, p2_guard_in);
+            if let Some(ev) = m.tick_event {
+                if ev.kind == EventKind::GuardBlock {
+                    guard_blocks += 1;
+                }
+            }
+
+            // Verify P1's blade tip never passes behind P2's bell guard cup when radially aligned with the guard
+            let tip = m.fencers[0].blade.tip();
+            let g_back = m.fencers[1].blade.nodes[0];
+            let radial = ((tip.y - g_back.y).powi(2) + (tip.z - g_back.z).powi(2)).sqrt();
+            if radial < guard_r * 0.90 {
+                max_penetration_past_guard = max_penetration_past_guard.max(tip.x - g_back.x);
+            }
+
+            assert_eq!(
+                m.scores,
+                [0, 0],
+                "{weapon:?}: hitting the opponent's bell guard must never score a touch (tick={tick})"
+            );
+            assert_eq!(
+                m.phase,
+                MatchPhase::Fence,
+                "{weapon:?}: hitting the opponent's bell guard must never halt the bout or trigger off-target (tick={tick}, radial={radial:.4}, guard_blocks={guard_blocks})"
+            );
+        }
+
+        assert!(
+            guard_blocks > 0,
+            "{weapon:?}: straight thrust into opponent's bell guard must register GuardBlock events"
+        );
+        assert!(
+            max_penetration_past_guard <= 0.015,
+            "{weapon:?}: tip must not pass through the bell guard into the hand (max tip.x - guard.x = {max_penetration_past_guard:.4} m)"
+        );
+    }
+
+    #[test]
+    fn epee_tip_cannot_penetrate_bell_guard_or_score_on_guard() {
+        assert_point_weapon_tip_blocked_by_bell_guard(Weapon::Epee);
+    }
+
+    #[test]
+    fn foil_tip_cannot_penetrate_bell_guard_or_score_on_guard() {
+        assert_point_weapon_tip_blocked_by_bell_guard(Weapon::Foil);
+    }
 }

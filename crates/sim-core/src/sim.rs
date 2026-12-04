@@ -3,9 +3,9 @@
 use crate::blade::{clamp_blade_segments, BladeParams, EPEE_GUARD_RIM_RADIUS, GUARD_RADIUS};
 use crate::collision::{
     detect_sabre_cut, detect_tip_hit, resolve_blade_body_collisions,
-    resolve_blade_collisions_with_guard_radius, resolve_body_collision,
-    resolve_sabre_finger_guard_collisions, sabre_finger_guard_segment, EventKind, SimEvent,
-    TargetZone, SABRE_FINGER_GUARD_RADIUS,
+    resolve_blade_collisions_with_guard, resolve_body_collision,
+    resolve_sabre_finger_guard_collisions, sabre_finger_guard_segment, tip_blocked_by_bell_guard,
+    EventKind, SimEvent, TargetZone, BELL_GUARD_DEPTH, SABRE_FINGER_GUARD_RADIUS,
 };
 use crate::fencer::{
     BalanceParams, BoneInstance, FencerState, FormParams, PrismVertex, EN_GARDE_X,
@@ -650,7 +650,8 @@ impl MatchState {
             } else {
                 GUARD_RADIUS
             };
-            if let Some(ev) = resolve_blade_collisions_with_guard_radius(
+            let guard_depth = if is_sabre { 0.0 } else { BELL_GUARD_DEPTH };
+            if let Some(ev) = resolve_blade_collisions_with_guard(
                 self.tick,
                 SUBSTEP_DT,
                 f0.facing,
@@ -662,6 +663,7 @@ impl MatchState {
                 f1.parry_mult,
                 &mut f1.blade,
                 guard_radius,
+                guard_depth,
             ) {
                 f0.pose.blade_tip = f0.blade.tip();
                 f1.pose.blade_tip = f1.blade.tip();
@@ -735,35 +737,86 @@ impl MatchState {
                         || (ev.kind == EventKind::BladeContact && ev.intensity >= 0.45)
                 })
                 .unwrap_or(false);
+            // Suppress tip hits whenever the attacking tip struck or was blocked by the defender's bell guard
+            // (prevents bell-guard contacts from grounding through into the defender's hand/wrist).
+            let p1_guard_blocked = tip_blocked_by_bell_guard(
+                &f0.blade,
+                &f1.blade,
+                f1.facing,
+                guard_radius,
+            ) || blade_ev_this_substep
+                .map(|ev| ev.kind == EventKind::GuardBlock && ev.p1_u > 0.0)
+                .unwrap_or(false);
+            let p2_guard_blocked = tip_blocked_by_bell_guard(
+                &f1.blade,
+                &f0.blade,
+                f0.facing,
+                guard_radius,
+            ) || blade_ev_this_substep
+                .map(|ev| ev.kind == EventKind::GuardBlock && ev.p2_u > 0.0)
+                .unwrap_or(false);
+
             let sabre_cut_allowed_p1 = !parry_or_guard_this_substep && !p1_parried_in_sabre;
             let sabre_cut_allowed_p2 = !parry_or_guard_this_substep && !p2_parried_in_sabre;
             let p1_tip_hit = match self.weapon {
-                Weapon::Epee => detect_tip_hit(SUBSTEP_DT, &f0.blade, &f1.prev_pose, &f1.pose)
-                    .filter(|h| is_valid_epee_target(h.zone)),
-                Weapon::Foil => detect_tip_hit(SUBSTEP_DT, &f0.blade, &f1.prev_pose, &f1.pose),
+                Weapon::Epee => {
+                    if p1_guard_blocked {
+                        None
+                    } else {
+                        detect_tip_hit(SUBSTEP_DT, &f0.blade, &f1.prev_pose, &f1.pose)
+                            .filter(|h| is_valid_epee_target(h.zone))
+                    }
+                }
+                Weapon::Foil => {
+                    if p1_guard_blocked {
+                        None
+                    } else {
+                        detect_tip_hit(SUBSTEP_DT, &f0.blade, &f1.prev_pose, &f1.pose)
+                    }
+                }
                 Weapon::Sabre => {
                     if sabre_cut_allowed_p1 {
-                        detect_tip_hit(SUBSTEP_DT, &f0.blade, &f1.prev_pose, &f1.pose)
-                            .filter(|h| is_valid_sabre_target(h.zone))
-                            .or_else(|| {
-                                detect_sabre_cut(SUBSTEP_DT, &f0.blade, &f1.prev_pose, &f1.pose)
-                            })
+                        let point = if p1_guard_blocked {
+                            None
+                        } else {
+                            detect_tip_hit(SUBSTEP_DT, &f0.blade, &f1.prev_pose, &f1.pose)
+                                .filter(|h| is_valid_sabre_target(h.zone))
+                        };
+                        point.or_else(|| {
+                            detect_sabre_cut(SUBSTEP_DT, &f0.blade, &f1.prev_pose, &f1.pose)
+                        })
                     } else {
                         None
                     }
                 }
             };
             let p2_tip_hit = match self.weapon {
-                Weapon::Epee => detect_tip_hit(SUBSTEP_DT, &f1.blade, &f0.prev_pose, &f0.pose)
-                    .filter(|h| is_valid_epee_target(h.zone)),
-                Weapon::Foil => detect_tip_hit(SUBSTEP_DT, &f1.blade, &f0.prev_pose, &f0.pose),
+                Weapon::Epee => {
+                    if p2_guard_blocked {
+                        None
+                    } else {
+                        detect_tip_hit(SUBSTEP_DT, &f1.blade, &f0.prev_pose, &f0.pose)
+                            .filter(|h| is_valid_epee_target(h.zone))
+                    }
+                }
+                Weapon::Foil => {
+                    if p2_guard_blocked {
+                        None
+                    } else {
+                        detect_tip_hit(SUBSTEP_DT, &f1.blade, &f0.prev_pose, &f0.pose)
+                    }
+                }
                 Weapon::Sabre => {
                     if sabre_cut_allowed_p2 {
-                        detect_tip_hit(SUBSTEP_DT, &f1.blade, &f0.prev_pose, &f0.pose)
-                            .filter(|h| is_valid_sabre_target(h.zone))
-                            .or_else(|| {
-                                detect_sabre_cut(SUBSTEP_DT, &f1.blade, &f0.prev_pose, &f0.pose)
-                            })
+                        let point = if p2_guard_blocked {
+                            None
+                        } else {
+                            detect_tip_hit(SUBSTEP_DT, &f1.blade, &f0.prev_pose, &f0.pose)
+                                .filter(|h| is_valid_sabre_target(h.zone))
+                        };
+                        point.or_else(|| {
+                            detect_sabre_cut(SUBSTEP_DT, &f1.blade, &f0.prev_pose, &f0.pose)
+                        })
                     } else {
                         None
                     }
