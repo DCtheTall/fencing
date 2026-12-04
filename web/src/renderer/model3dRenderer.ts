@@ -1,10 +1,14 @@
 import skinnedShaderCode from "./shaders/skinnedMesh.wgsl?raw";
 import skinnedCelShaderCode from "./shaders/skinnedCel.wgsl?raw";
 import celOutlineShaderCode from "./shaders/celOutline.wgsl?raw";
+import shadowMapShaderCode from "./shaders/shadowMap.wgsl?raw";
+import arenaFloorShaderCode from "./shaders/arenaFloor.wgsl?raw";
 import { loadGlb, type ParsedGlbMesh } from "./glbLoader";
 
 const MAX_JOINTS = 96;
 const OBJ_UNIFORM_BYTES = 96; // model (64) + tint (16) + flags (16)
+const CAMERA_UNIFORM_BYTES = 144; // viewProj (64) + lightViewProj (64) + eyePos (16)
+const SHADOW_MAP_SIZE = 1024;
 
 type Vec3 = [number, number, number];
 
@@ -77,6 +81,57 @@ function clampDirToCone(dir: Vec3, refDir: Vec3, maxAngleRad: number): Vec3 {
   if (c >= minCos) return d;
   const perp = norm(sub(d, scale(r, c)), [0, 1, 0]);
   return norm(add(scale(r, minCos), scale(perp, Math.sin(maxAngleRad))), r);
+}
+
+/** Writes a column-major WebGPU [0, 1] orthographic directional light ViewProj matrix into `out` at `offset`. */
+function writeDirectionalLightViewProj(
+  out: Float32Array,
+  offset: number,
+  centerX: number,
+): void {
+  const keyDir = norm([0.35, 0.78, 0.52], [0, 1, 0]);
+  const target: Vec3 = [centerX, 0.85, 0.0];
+  const eye: Vec3 = add(target, scale(keyDir, 8.0));
+
+  // Right-handed lookAt basis (camera looks along -Z_view = fwd)
+  const f = norm(sub(target, eye), [0, -1, 0]);
+  const r = norm(cross(f, [0, 1, 0]), [1, 0, 0]);
+  const u = cross(r, f);
+
+  // Tight ortho frustum around active fencers for sharp ~8mm/texel shadows
+  const halfW = 4.2;
+  const halfH = 2.4;
+  const near = 0.5;
+  const far = 18.0;
+  const sx = 1.0 / halfW;
+  const sy = 1.0 / halfH;
+  const sz = -1.0 / (far - near);
+  const tz = -near / (far - near);
+
+  const tx = -(r[0] * eye[0] + r[1] * eye[1] + r[2] * eye[2]);
+  const ty = -(u[0] * eye[0] + u[1] * eye[1] + u[2] * eye[2]);
+  const ez = f[0] * eye[0] + f[1] * eye[1] + f[2] * eye[2]; // -(-f . eye) = f . eye
+
+  // P * V (column-major)
+  out[offset + 0] = r[0] * sx;
+  out[offset + 1] = u[0] * sy;
+  out[offset + 2] = -f[0] * sz;
+  out[offset + 3] = 0;
+
+  out[offset + 4] = r[1] * sx;
+  out[offset + 5] = u[1] * sy;
+  out[offset + 6] = -f[1] * sz;
+  out[offset + 7] = 0;
+
+  out[offset + 8] = r[2] * sx;
+  out[offset + 9] = u[2] * sy;
+  out[offset + 10] = -f[2] * sz;
+  out[offset + 11] = 0;
+
+  out[offset + 12] = tx * sx;
+  out[offset + 13] = ty * sy;
+  out[offset + 14] = ez * sz + tz;
+  out[offset + 15] = 1;
 }
 
 /** Builds a right-handed 3x3 basis [X=dir, Y=up, Z=right] from primary direction and hint up. */
@@ -279,11 +334,16 @@ export class Model3DRenderer {
   private device: GPUDevice;
   private pipeline: GPURenderPipeline;
   private celPipeline: GPURenderPipeline;
+  private shadowPipeline: GPURenderPipeline;
+  private floorPipeline: GPURenderPipeline;
   private outlinePipeline: GPURenderPipeline;
   private outlineBindGroupLayout: GPUBindGroupLayout;
   private cameraBuffer: GPUBuffer;
   private cameraBindGroup: GPUBindGroup;
-  private cameraScratch = new Float32Array(20);
+  private shadowCameraBindGroup: GPUBindGroup;
+  private shadowTex: GPUTexture;
+  private shadowSampler: GPUSampler;
+  private cameraScratch = new Float32Array(CAMERA_UNIFORM_BYTES / 4);
   private objBindGroupLayout: GPUBindGroupLayout;
   private sampler: GPUSampler;
 
@@ -292,6 +352,8 @@ export class Model3DRenderer {
   private foilAsset: GpuGlbAsset | null = null;
   private sabreAsset: GpuGlbAsset | null = null;
   private fencerSlots: [DrawSlot, DrawSlot] | null = null;
+  private foilFencerSlots: [DrawSlot, DrawSlot] | null = null;
+  private sabreFencerSlots: [DrawSlot, DrawSlot] | null = null;
   private epeeSlots: [DrawSlot, DrawSlot] | null = null;
   private foilSlots: [DrawSlot, DrawSlot] | null = null;
   private sabreSlots: [DrawSlot, DrawSlot] | null = null;
@@ -318,18 +380,47 @@ export class Model3DRenderer {
     });
 
     this.cameraBuffer = device.createBuffer({
-      size: 80, // mat4x4 (64) + eyePos vec4 (16)
+      size: CAMERA_UNIFORM_BYTES, // viewProj (64) + lightViewProj (64) + eyePos (16)
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+
+    this.shadowTex = device.createTexture({
+      size: [SHADOW_MAP_SIZE, SHADOW_MAP_SIZE],
+      format: "depth32float",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.shadowSampler = device.createSampler({
+      compare: "less",
+      magFilter: "linear",
+      minFilter: "linear",
+      addressModeU: "clamp-to-edge",
+      addressModeV: "clamp-to-edge",
+    });
+
+    const shadowCameraBindGroupLayout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "uniform" } },
+      ],
+    });
+    this.shadowCameraBindGroup = device.createBindGroup({
+      layout: shadowCameraBindGroupLayout,
+      entries: [{ binding: 0, resource: { buffer: this.cameraBuffer } }],
     });
 
     const cameraBindGroupLayout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "comparison" } },
       ],
     });
     this.cameraBindGroup = device.createBindGroup({
       layout: cameraBindGroupLayout,
-      entries: [{ binding: 0, resource: { buffer: this.cameraBuffer } }],
+      entries: [
+        { binding: 0, resource: { buffer: this.cameraBuffer } },
+        { binding: 1, resource: this.shadowTex.createView() },
+        { binding: 2, resource: this.shadowSampler },
+      ],
     });
 
     this.objBindGroupLayout = device.createBindGroupLayout({
@@ -374,6 +465,31 @@ export class Model3DRenderer {
       depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
     });
 
+    const shadowShader = device.createShaderModule({ code: shadowMapShaderCode });
+    this.shadowPipeline = device.createRenderPipeline({
+      layout: device.createPipelineLayout({
+        bindGroupLayouts: [shadowCameraBindGroupLayout, this.objBindGroupLayout],
+      }),
+      vertex: { module: shadowShader, entryPoint: "vs_main", buffers: skinnedVertexBuffers },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: {
+        format: "depth32float",
+        depthWriteEnabled: true,
+        depthCompare: "less",
+        depthBias: 2,
+        depthBiasSlopeScale: 2.0,
+      },
+    });
+
+    const floorShader = device.createShaderModule({ code: arenaFloorShaderCode });
+    this.floorPipeline = device.createRenderPipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [cameraBindGroupLayout] }),
+      vertex: { module: floorShader, entryPoint: "vs_main" },
+      fragment: { module: floorShader, entryPoint: "fs_main", targets: [{ format }] },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
+    });
+
     this.outlineBindGroupLayout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
@@ -406,12 +522,31 @@ export class Model3DRenderer {
     this.activeWeapon = weapon;
   }
 
+  private async loadImageTexture(url: string): Promise<GPUTexture> {
+    const resp = await fetch(url);
+    if (!resp.ok) {
+      throw new Error(`Failed to fetch texture ${url}: HTTP ${resp.status}`);
+    }
+    const blob = await resp.blob();
+    const img = await createImageBitmap(blob);
+    const texture = this.device.createTexture({
+      size: { width: img.width, height: img.height },
+      format: "rgba8unorm-srgb",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    this.device.queue.copyExternalImageToTexture({ source: img }, { texture }, [img.width, img.height]);
+    img.close();
+    return texture;
+  }
+
   public async loadAssets(): Promise<void> {
-    const [fencerParsed, epeeParsed, foilParsed, sabreParsed] = await Promise.all([
+    const [fencerParsed, epeeParsed, foilParsed, sabreParsed, foilFencerTex, sabreFencerTex] = await Promise.all([
       loadGlb("/models/fencer_epee.glb?v=6"),
       loadGlb("/models/weapon_epee.glb?v=3"),
       loadGlb("/models/weapon_foil.glb?v=6"),
       loadGlb("/models/weapon_sabre.glb?v=3"),
+      this.loadImageTexture("/models/fencer_foil_tex.jpg?v=1"),
+      this.loadImageTexture("/models/fencer_sabre_tex.jpg?v=1"),
     ]);
     this.fencerAsset = this.uploadGlb(fencerParsed);
     this.epeeAsset = this.uploadGlb(epeeParsed);
@@ -420,6 +555,14 @@ export class Model3DRenderer {
     this.fencerSlots = [
       this.createDrawSlot(this.fencerAsset.texture),
       this.createDrawSlot(this.fencerAsset.texture),
+    ];
+    this.foilFencerSlots = [
+      this.createDrawSlot(foilFencerTex),
+      this.createDrawSlot(foilFencerTex),
+    ];
+    this.sabreFencerSlots = [
+      this.createDrawSlot(sabreFencerTex),
+      this.createDrawSlot(sabreFencerTex),
     ];
     this.epeeSlots = [
       this.createDrawSlot(this.epeeAsset.texture),
@@ -918,6 +1061,7 @@ export class Model3DRenderer {
   private drawGeometry(
     pass: GPURenderPassEncoder,
     pipeline: GPURenderPipeline,
+    cameraGroup: GPUBindGroup,
     viewProj: Float32Array,
     bones: Float32Array,
     boneCount: number,
@@ -929,19 +1073,14 @@ export class Model3DRenderer {
       !this.foilAsset ||
       !this.sabreAsset ||
       !this.fencerSlots ||
+      !this.foilFencerSlots ||
+      !this.sabreFencerSlots ||
       !this.epeeSlots ||
       !this.foilSlots ||
       !this.sabreSlots
     ) {
       return;
     }
-
-    this.cameraScratch.set(viewProj.subarray(0, 16), 0);
-    this.cameraScratch[16] = 0.0;
-    this.cameraScratch[17] = 2.0;
-    this.cameraScratch[18] = 5.5;
-    this.cameraScratch[19] = 1.0;
-    this.device.queue.writeBuffer(this.cameraBuffer, 0, this.cameraScratch.buffer as ArrayBuffer, 0, 80);
 
     // Locate P2's starting bone index (first bone with style >= 9.5)
     let p2Start = -1;
@@ -961,8 +1100,30 @@ export class Model3DRenderer {
       if (p2) poses.push({ pose: p2, team: 1 });
     }
 
+    // Center shadow orthographic frustum on midpoint between active fencers
+    let midX = 0.0;
+    if (poses.length === 2) {
+      midX = 0.5 * (poses[0].pose.pelvis[0] + poses[1].pose.pelvis[0]);
+    } else if (poses.length === 1) {
+      midX = poses[0].pose.pelvis[0];
+    }
+
+    this.cameraScratch.set(viewProj.subarray(0, 16), 0);
+    writeDirectionalLightViewProj(this.cameraScratch, 16, midX);
+    this.cameraScratch[32] = midX;
+    this.cameraScratch[33] = 2.0;
+    this.cameraScratch[34] = 5.5;
+    this.cameraScratch[35] = 1.0;
+    this.device.queue.writeBuffer(
+      this.cameraBuffer,
+      0,
+      this.cameraScratch.buffer as ArrayBuffer,
+      0,
+      CAMERA_UNIFORM_BYTES,
+    );
+
     pass.setPipeline(pipeline);
-    pass.setBindGroup(0, this.cameraBindGroup);
+    pass.setBindGroup(0, cameraGroup);
 
     // 1. Draw Skinned Fencers
     const fa = this.fencerAsset;
@@ -973,9 +1134,15 @@ export class Model3DRenderer {
     pass.setVertexBuffer(4, fa.weightBuffer);
     pass.setIndexBuffer(fa.indexBuffer, "uint32");
 
+    const activeFencerSlots =
+      this.activeWeapon === "foil"
+        ? this.foilFencerSlots
+        : this.activeWeapon === "sabre"
+          ? this.sabreFencerSlots
+          : this.fencerSlots;
     const solvedHands: Vec3[] = [];
     for (const { pose, team } of poses) {
-      const slot = this.fencerSlots[team];
+      const slot = activeFencerSlots[team];
       const handPos = this.solveFencerJoints(fa, pose, slot.jointScratch);
       solvedHands.push(handPos);
       this.device.queue.writeBuffer(slot.jointStorageBuffer, 0, slot.jointScratch.buffer as ArrayBuffer, 0, MAX_JOINTS * 64);
@@ -1045,13 +1212,47 @@ export class Model3DRenderer {
     }
   }
 
+  public renderShadowMap(
+    encoder: GPUCommandEncoder,
+    viewProj: Float32Array,
+    bones: Float32Array,
+    boneCount: number,
+  ): void {
+    if (!this.ready) return;
+    const shadowPass = encoder.beginRenderPass({
+      colorAttachments: [],
+      depthStencilAttachment: {
+        view: this.shadowTex.createView(),
+        depthClearValue: 1.0,
+        depthLoadOp: "clear",
+        depthStoreOp: "store",
+      },
+    });
+    this.drawGeometry(
+      shadowPass,
+      this.shadowPipeline,
+      this.shadowCameraBindGroup,
+      viewProj,
+      bones,
+      boneCount,
+    );
+    shadowPass.end();
+  }
+
+  public drawArenaFloor(pass: GPURenderPassEncoder): void {
+    if (!this.ready) return;
+    pass.setPipeline(this.floorPipeline);
+    pass.setBindGroup(0, this.cameraBindGroup);
+    pass.draw(6);
+  }
+
   public draw(
     pass: GPURenderPassEncoder,
     viewProj: Float32Array,
     bones: Float32Array,
     boneCount: number,
   ): void {
-    this.drawGeometry(pass, this.pipeline, viewProj, bones, boneCount);
+    this.drawGeometry(pass, this.pipeline, this.cameraBindGroup, viewProj, bones, boneCount);
   }
 
   public renderCelGbuffer(
@@ -1088,7 +1289,7 @@ export class Model3DRenderer {
         depthStoreOp: "store",
       },
     });
-    this.drawGeometry(celPass, this.celPipeline, viewProj, bones, boneCount);
+    this.drawGeometry(celPass, this.celPipeline, this.cameraBindGroup, viewProj, bones, boneCount);
     celPass.end();
   }
 

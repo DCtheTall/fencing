@@ -1,15 +1,18 @@
 struct CameraUniform {
   viewProj: mat4x4<f32>,
+  lightViewProj: mat4x4<f32>,
   eyePos: vec4<f32>,
 };
 
 struct ObjectUniform {
   model: mat4x4<f32>,
   tint: vec4<f32>,      // rgb = subtle team tint, a = specular hint
-  flags: vec4<f32>,     // x = useSkin, y = rimStrength, z = metallicHint (1 = weapon steel, 0 = fencer)
+  flags: vec4<f32>,     // x = useSkin, y = rimStrength, z = metallicHint, w = foilTapeTeam
 };
 
 @group(0) @binding(0) var<uniform> camera: CameraUniform;
+@group(0) @binding(1) var shadowMap: texture_depth_2d;
+@group(0) @binding(2) var shadowSampler: sampler_comparison;
 @group(1) @binding(0) var<uniform> obj: ObjectUniform;
 @group(1) @binding(1) var<storage, read> jointMatrices: array<mat4x4<f32>>;
 @group(1) @binding(2) var baseColorTex: texture_2d<f32>;
@@ -94,6 +97,26 @@ fn flattenAlbedo(raw: vec3<f32>, isSteel: f32) -> vec3<f32> {
   return mix(neutral, flatSkin, skinMask);
 }
 
+fn sampleCelSelfShadow(worldPos: vec3<f32>, n: vec3<f32>) -> f32 {
+  let lp = camera.lightViewProj * vec4<f32>(worldPos + n * 0.024, 1.0);
+  let ndc = lp.xyz / lp.w;
+  let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  let depth = ndc.z;
+  let inBounds =
+    step(0.01, uv.x) * step(uv.x, 0.99) *
+    step(0.01, uv.y) * step(uv.y, 0.99) *
+    step(0.0, depth) * step(depth, 0.999);
+  let texel = 1.0 / 1024.0;
+  var vis = 0.0;
+  for (var dy = -1; dy <= 1; dy = dy + 1) {
+    for (var dx = -1; dx <= 1; dx = dx + 1) {
+      let off = vec2<f32>(f32(dx), f32(dy)) * texel;
+      vis += textureSampleCompare(shadowMap, shadowSampler, clamp(uv + off, vec2<f32>(0.0), vec2<f32>(1.0)), depth - 0.0024);
+    }
+  }
+  return mix(1.0, vis / 9.0, inBounds);
+}
+
 @fragment
 fn fs_main(in: VertexOut) -> GBufferOut {
   let rawTex = textureSample(baseColorTex, baseColorSampler, in.uv).rgb;
@@ -110,15 +133,17 @@ fn fs_main(in: VertexOut) -> GBufferOut {
   let softened = clamp((flatBase - vec3<f32>(0.5)) * 0.86 + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
   let n = normalize(in.worldNormal);
 
-  // Single crisp directional key light for clean 2-tone cel shading
+  // Single crisp directional key light + cast self-shadow for clean 2-tone cel shading
   let keyDir = normalize(vec3<f32>(0.35, 0.78, 0.52));
   let ndl = dot(n, keyDir);
+  let shadow = sampleCelSelfShadow(in.worldPos, n);
 
-  // Strict 2-tone cel shading: only deepest shadows drop to a clean midtone; lighter shadows stay lit
+  // Strict 2-tone cel shading: only deepest shadows or cast self-shadows drop to a clean midtone
+  let isLit = (ndl > -0.10) && (shadow > 0.45);
   let tone = select(
     vec3<f32>(0.76, 0.79, 0.85), // Midtone shadow (darkest band)
     vec3<f32>(1.00, 1.00, 0.99), // Clean lit tone
-    ndl > -0.10,
+    isLit,
   );
 
   let celColor = clamp(softened * tone, vec3<f32>(0.0), vec3<f32>(1.0));

@@ -1,15 +1,18 @@
 struct CameraUniform {
   viewProj: mat4x4<f32>,
+  lightViewProj: mat4x4<f32>,
   eyePos: vec4<f32>,
 };
 
 struct ObjectUniform {
   model: mat4x4<f32>,
   tint: vec4<f32>,      // rgb = subtle tint multiplier, a = specular strength
-  flags: vec4<f32>,     // x = useSkin (1.0 or 0.0), y = rimStrength, z = metallicHint
+  flags: vec4<f32>,     // x = useSkin (1.0 or 0.0), y = rimStrength, z = metallicHint, w = foilTapeTeam
 };
 
 @group(0) @binding(0) var<uniform> camera: CameraUniform;
+@group(0) @binding(1) var shadowMap: texture_depth_2d;
+@group(0) @binding(2) var shadowSampler: sampler_comparison;
 @group(1) @binding(0) var<uniform> obj: ObjectUniform;
 @group(1) @binding(1) var<storage, read> jointMatrices: array<mat4x4<f32>>;
 @group(1) @binding(2) var baseColorTex: texture_2d<f32>;
@@ -62,6 +65,26 @@ fn vs_main(v: VertexIn) -> VertexOut {
   return out;
 }
 
+fn sampleSelfShadow(worldPos: vec3<f32>, n: vec3<f32>) -> f32 {
+  let lp = camera.lightViewProj * vec4<f32>(worldPos + n * 0.022, 1.0);
+  let ndc = lp.xyz / lp.w;
+  let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  let depth = ndc.z;
+  let inBounds =
+    step(0.01, uv.x) * step(uv.x, 0.99) *
+    step(0.01, uv.y) * step(uv.y, 0.99) *
+    step(0.0, depth) * step(depth, 0.999);
+  let texel = 1.0 / 1024.0;
+  var vis = 0.0;
+  for (var dy = -1; dy <= 1; dy = dy + 1) {
+    for (var dx = -1; dx <= 1; dx = dx + 1) {
+      let off = vec2<f32>(f32(dx), f32(dy)) * texel;
+      vis += textureSampleCompare(shadowMap, shadowSampler, clamp(uv + off, vec2<f32>(0.0), vec2<f32>(1.0)), depth - 0.0022);
+    }
+  }
+  return mix(1.0, vis / 9.0, inBounds);
+}
+
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
   var albedo = textureSample(baseColorTex, baseColorSampler, in.uv).rgb * obj.tint.rgb;
@@ -78,12 +101,13 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
   let n = normalize(in.worldNormal);
   let v = normalize(camera.eyePos.xyz - in.worldPos);
 
-  // Clean 3-point studio arena lighting (overhead key, cool rim, warm floor bounce)
-  let keyDir = normalize(vec3<f32>(0.35, 0.85, 0.45));
+  // Clean 3-point studio arena lighting (overhead key with cast self-shadowing, cool rim, warm floor bounce)
+  let keyDir = normalize(vec3<f32>(0.35, 0.78, 0.52));
   let fillDir = normalize(vec3<f32>(-0.55, 0.40, -0.60));
   let rimDir = normalize(vec3<f32>(0.0, 0.55, -0.85));
 
-  let ndlKey = max(dot(n, keyDir), 0.0);
+  let shadow = sampleSelfShadow(in.worldPos, n);
+  let ndlKey = max(dot(n, keyDir), 0.0) * mix(0.28, 1.0, shadow);
   let ndlFill = max(dot(n, fillDir), 0.0);
   let hemi = 0.5 + 0.5 * n.y;
 
@@ -92,7 +116,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
   // Specular highlight (sharper for steel weapons & mask mesh)
   let hKey = normalize(keyDir + v);
   let shininess = mix(24.0, 72.0, obj.flags.z);
-  let spec = pow(max(dot(n, hKey), 0.0), shininess) * obj.tint.a;
+  let spec = pow(max(dot(n, hKey), 0.0), shininess) * obj.tint.a * shadow;
 
   // Subtle Fresnel rim for silhouette clarity against the dark background
   let fresnel = pow(1.0 - max(dot(n, v), 0.0), 3.0) * obj.flags.y;

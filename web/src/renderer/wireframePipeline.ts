@@ -567,8 +567,16 @@ export class WireframeRenderer {
 
     const encoder = this.device.createCommandEncoder();
 
-    // If Cel Shaded 3D mode is active and assets are loaded, render offscreen MRT G-buffer first
+    const useModel3d = this.activeStyle === "model3d" && this.model3d.ready;
     const useCel3d = this.activeStyle === "cel3d" && this.model3d.ready;
+    const use3dArena = useModel3d || useCel3d;
+
+    // Pass 0: Render 1024x1024 directional shadow map (cast shadows on piste, floor, and fencers)
+    if (use3dArena && clampedBones > 0) {
+      this.model3d.renderShadowMap(encoder, viewProj, boneFloatView, clampedBones);
+    }
+
+    // Pass 1 (Cel Shaded only): Render offscreen MRT G-buffer (2-tone cel + self-shadow + normal/depth)
     if (useCel3d && clampedBones > 0) {
       this.model3d.renderCelGbuffer(encoder, this.width, this.height, viewProj, boneFloatView, clampedBones);
     }
@@ -577,7 +585,9 @@ export class WireframeRenderer {
       colorAttachments: [
         {
           view: this.context.getCurrentTexture().createView(),
-          clearValue: { r: 0.045, g: 0.062, b: 0.095, a: 1.0 },
+          clearValue: use3dArena
+            ? { r: 0.012, g: 0.016, b: 0.026, a: 1.0 }
+            : { r: 0.045, g: 0.062, b: 0.095, a: 1.0 },
           loadOp: "clear",
           storeOp: "store",
         },
@@ -590,18 +600,22 @@ export class WireframeRenderer {
       },
     });
 
-    // 1. Piste floor grid
-    pass.setPipeline(this.pistePipeline);
-    pass.setBindGroup(0, this.lineBindGroup);
-    pass.setVertexBuffer(0, this.pisteVertexBuffer);
-    pass.draw(this.pisteVertexCount);
+    // 1. Arena floor & regulation piste (solid brushed metallic grey + blue receding floor in 3D/Cel modes)
+    if (use3dArena) {
+      this.model3d.drawArenaFloor(pass);
+    } else {
+      pass.setPipeline(this.pistePipeline);
+      pass.setBindGroup(0, this.lineBindGroup);
+      pass.setVertexBuffer(0, this.pisteVertexBuffer);
+      pass.draw(this.pisteVertexCount);
+    }
 
-    // 2-4. Render either 3D Cel Shaded (3-tone + 1px/3px outlines), standard 3D Model, or wireframe rigs
+    // 2-4. Render either 3D Cel Shaded (2-tone + 1px/3px outlines), standard 3D Model, or wireframe rigs
     if (useCel3d) {
       if (clampedBones > 0) {
         this.model3d.drawCelComposite(pass);
       }
-    } else if (this.activeStyle === "model3d" && this.model3d.ready) {
+    } else if (useModel3d) {
       if (clampedBones > 0) {
         this.model3d.draw(pass, viewProj, boneFloatView, clampedBones);
       }
