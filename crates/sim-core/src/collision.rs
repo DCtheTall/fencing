@@ -92,8 +92,11 @@ pub fn sabre_finger_guard_segment(
     let up = Vec3::Y;
     let raw_shield = match guard_line {
         GuardLine::Sixte => right,
+        GuardLine::Tierce => (right + up.scale(0.25)).normalize_or(right),
         GuardLine::Quarte => -right,
+        GuardLine::Prime => (-right + up.scale(0.35)).normalize_or(-right),
         GuardLine::Octave => (right + up.scale(-0.45)).normalize_or(right),
+        GuardLine::Seconde => (right + up.scale(-0.55)).normalize_or(right),
         GuardLine::Septime => (-right + up.scale(-0.45)).normalize_or(-right),
         GuardLine::Quinte => (up + right.scale(0.25)).normalize_or(up),
     };

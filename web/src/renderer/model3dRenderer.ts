@@ -50,6 +50,24 @@ function computeSabreBackHint(pose: ExtractedPose, rForeLiveDir: Vec3): Vec3 {
   );
 }
 
+/**
+ * Computes the Épée/Foil thumb-up (+by) reference hint:
+ * - Normal lines: thumb up ([0, 1, 0]), back of hand outward.
+ * - Line 5 (Quinte, wrist raised > +0.19m above shoulder): smoothly pronates 90 deg so the
+ *   back of the hand (+bz = cross(bladeDir, upHint)) faces straight UP (+Y) with the weapon!
+ */
+function computePointWeaponUpHint(pose: ExtractedPose): Vec3 {
+  const wristAboveShoulder = pose.swordWrist[1] - pose.swordShoulder[1];
+  const quinteBlend = Math.max(0, Math.min(1, (wristAboveShoulder - 0.19) / 0.12));
+  if (quinteBlend <= 0.001) return [0, 1, 0];
+  // cross([0, 1, 0], bladeDir) makes cross(bladeDir, upHint) = [0, +1, 0] (back of hand UP!)
+  const pronatedThumb = norm(cross([0, 1, 0], pose.bladeDir), [0, 0, -1]);
+  return norm(
+    add(scale([0, 1, 0], 1.0 - quinteBlend), scale(pronatedThumb, quinteBlend)),
+    [0, 1, 0],
+  );
+}
+
 /** Clamps unit direction `dir` to stay within `maxAngleRad` of `refDir` (prevents unnatural wrist bends). */
 function clampDirToCone(dir: Vec3, refDir: Vec3, maxAngleRad: number): Vec3 {
   const d = norm(dir, refDir);
@@ -393,7 +411,7 @@ export class Model3DRenderer {
       loadGlb("/models/fencer_epee.glb?v=6"),
       loadGlb("/models/weapon_epee.glb?v=3"),
       loadGlb("/models/weapon_foil.glb?v=6"),
-      loadGlb("/models/weapon_sabre.glb?v=2"),
+      loadGlb("/models/weapon_sabre.glb?v=3"),
     ]);
     this.fencerAsset = this.uploadGlb(fencerParsed);
     this.epeeAsset = this.uploadGlb(epeeParsed);
@@ -609,7 +627,8 @@ export class Model3DRenderer {
       rHandLive = makeBasis(thumbOrtho, clampedBack);
     } else {
       const clampedBladeDir = clampDirToCone(pose.bladeDir, rForeLiveDir, 0.72);
-      rHandLive = makeBasis(clampedBladeDir, [0, 1, 0]);
+      const pointUpHint = computePointWeaponUpHint(pose);
+      rHandLive = makeBasis(clampedBladeDir, pointUpHint);
     }
 
     const rForeLivePos = add(rArmLivePos, scale(rUpperLiveDir, dist(rArmRestPos, rForeRestPos)));
@@ -813,7 +832,7 @@ export class Model3DRenderer {
     const weaponUpHint: Vec3 =
       this.activeWeapon === "sabre"
         ? computeSabreBackHint(pose, rForeLiveDir)
-        : [0, 1, 0];
+        : computePointWeaponUpHint(pose);
 
     const weaponRestBasis = makeBasis([1, 0, 0], [0, 1, 0]);
     const guardLiveBasis = makeBasis(pose.bladeDir, weaponUpHint);
@@ -829,11 +848,10 @@ export class Model3DRenderer {
       upBy = -0.012;
       latBz = 0.001;
     } else if (this.activeWeapon === "sabre") {
-      // Sabre handle midpoint sits at x = -0.115, y = -0.010, z = -0.032 in weapon space,
-      // so placing guardOrigin at (+0.115, +0.010, +0.032) locks the handle midpoint onto palmCenter!
-      fwdBx = 0.115;
-      upBy = 0.010;
-      latBz = 0.032;
+      // Scaled Sabre handle: seat curled hand snugger/closer to the guard inside the knuckle-bow
+      fwdBx = 0.072;
+      upBy = 0.008;
+      latBz = 0.026;
     }
     const guardOrigin = add(
       add(handPos, scale(bx, fwdBx)),

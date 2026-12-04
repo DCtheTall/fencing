@@ -385,11 +385,14 @@ export class FormSandboxUI {
         <div class="section">
           <div class="section-title">Guard Lines &amp; Forms</div>
           <div class="btn-row" id="line-btns">
+            <button data-line="${GUARD_LINE.PRIME}">1 Prime</button>
+            <button data-line="${GUARD_LINE.SECONDE}">2 Seconde</button>
+            <button data-line="${GUARD_LINE.TIERCE}">3 Tierce</button>
             <button data-line="${GUARD_LINE.QUARTE}">4 Quarte</button>
+            <button data-line="${GUARD_LINE.QUINTE}">5 Quinte</button>
             <button data-line="${GUARD_LINE.SIXTE}" class="active">6 Sixte</button>
             <button data-line="${GUARD_LINE.SEPTIME}">7 Septime</button>
             <button data-line="${GUARD_LINE.OCTAVE}">8 Octave</button>
-            <button data-line="${GUARD_LINE.QUINTE}">5 Quinte</button>
           </div>
           <div class="btn-row" style="margin-top:6px" id="arm-btns">
             <button data-arm="null" class="active">Arm Neutral</button>
