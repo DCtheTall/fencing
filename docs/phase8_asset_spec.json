@@ -1,0 +1,170 @@
+{
+  "schema_version": "2.0.0",
+  "project": "fencing-sim-phase8",
+  "architecture_decision": {
+    "fencer_strategy": "single_base_mesh_plus_blender_lame_materials",
+    "rationale": "Generate ONE clean, anatomically calibrated white FIE 800N base fencer mesh via Tripo API v3 multiview_to_model ([front, left, back, right]) + rig_model (v3.0). Apply Foil sleeveless metallic lamé vest + conductive bib and Sabre long-sleeved metallic lamé jacket + conductive mask/manchette as clean PBR material/texture layers in Blender. Guarantees 100% identical skeleton/joint anchors across all 3 weapons, crisp lamé cutlines, and 3x lower Tripo credit cost.",
+    "weapon_strategy": "three_separate_3d_meshes_via_image_to_model",
+    "weapon_rationale": "Generate each weapon separately from a 3/4 studio view (showing full circular bell-guard depth and Sabre knuckle-bow curvature for Tripo single-image reconstruction). Attach hilt/guard mesh to sim-core `sword_wrist` anchor while keeping real-time 10-segment elastic blade deformation."
+  },
+  "tripo_api_v3": {
+    "sdk": "tripo3d>=1.0.0,<2.0.0",
+    "base_url": "https://openapi.tripo3d.ai/v3",
+    "env_var": "TRIPO_API_KEY",
+    "model_version": "v3.1-20260211",
+    "rig_model_version": "v3.0",
+    "multiview_slot_order": ["front", "left", "back", "right"],
+    "image_constraints": {
+      "format": "PNG",
+      "resolution_px": "1024x1024",
+      "single_subject_per_file": true,
+      "no_collage_grids_or_text": true,
+      "background_hex": "#808080",
+      "padding_margin_pct": 8,
+      "lighting": "Diffuse, shadowless, even studio lighting (albedo-ready for PBR)"
+    }
+  },
+  "coordinate_system": {
+    "units": "meters",
+    "up_axis": "+Y",
+    "forward_axis_p1": "+X",
+    "lateral_right_axis_p1": "+Z",
+    "handedness": "right-handed",
+    "default_sword_hand": "right"
+  },
+  "sim_core_skeleton_dimensions_m": {
+    "total_standing_height": 1.78,
+    "ankle_height": 0.07,
+    "shin_length": 0.44,
+    "thigh_length": 0.44,
+    "hip_height_standing": 0.95,
+    "torso_length": 0.50,
+    "shoulder_height_standing": 1.45,
+    "neck_length": 0.09,
+    "mask_base_height_standing": 1.54,
+    "mask_height": 0.24,
+    "pelvis_half_width": 0.11,
+    "shoulder_half_width": 0.20,
+    "upper_arm_length": 0.31,
+    "forearm_length": 0.29,
+    "arm_total_shoulder_to_wrist": 0.60,
+    "t_pose_wrist_to_wrist_span": 1.60,
+    "foot_length": 0.23
+  },
+  "sim_core_joint_anchors": [
+    "pelvis",
+    "chest",
+    "neck",
+    "head_top",
+    "sword_shoulder",
+    "sword_elbow",
+    "sword_wrist",
+    "off_shoulder",
+    "off_elbow",
+    "off_hand",
+    "front_hip",
+    "front_knee",
+    "front_ankle",
+    "front_toe",
+    "rear_hip",
+    "rear_knee",
+    "rear_ankle",
+    "rear_toe"
+  ],
+  "assets": {
+    "base_fencer": {
+      "id": "fencer_base",
+      "tripo_task": "multiview_to_model",
+      "tripo_params": {
+        "model": "v3.1-20260211",
+        "texture": true,
+        "pbr": true,
+        "quad": true,
+        "face_limit": 20000
+      },
+      "post_rig_params": {
+        "model_version": "v3.0",
+        "out_format": "fbx"
+      },
+      "output_dir": "assets/phase8/3d/fencer_base",
+      "multiview_files": {
+        "front": "assets/phase8/2d/fencer_front.png",
+        "left": "assets/phase8/2d/fencer_left.png",
+        "back": "assets/phase8/2d/fencer_back.png",
+        "right": "assets/phase8/2d/fencer_right.png"
+      },
+      "pose_spec": "Strict anatomical T-pose: arms horizontal 90 deg, palms down, fingers straight/relaxed, EMPTY hands (no weapon), legs straight, feet parallel 0.22 m apart, full FIE mask facing forward.",
+      "kit_spec": "Pure white FIE 800N competition jacket (high collar, offset placket on left side, clean back with no text/logos), white knee-length breeches, knee-high white ribbed fencing socks, low-profile white/light-grey fencing shoes, dark steel wire mesh FIE mask with white padded bib, padded white leather fencing glove with gauntlet cuff on RIGHT hand only (left hand bare).",
+      "blender_lame_variants": {
+        "epee": "Base white 800N uniform + white mask bib (no metallic lamé)",
+        "foil": "Overlay sleeveless metallic silver-grey lamé material (#B8BDC4, metallic 0.78, roughness 0.38) on torso front/back + lower mask bib; arms remain white",
+        "sabre": "Overlay long-sleeved metallic silver-grey lamé material (#BDC2C9, metallic 0.80, roughness 0.36) on torso + both sleeves down to waist cutline + full metallic mask + right-hand metallic manchette cuff; knickers remain white"
+      }
+    },
+    "weapons": [
+      {
+        "id": "weapon_epee",
+        "weapon": "epee",
+        "tripo_task": "image_to_model",
+        "tripo_params": {
+          "model": "v3.1-20260211",
+          "texture": true,
+          "pbr": true,
+          "quad": true,
+          "face_limit": 8000
+        },
+        "input_file": "assets/phase8/2d/weapon_epee.png",
+        "output_dir": "assets/phase8/3d/weapon_epee",
+        "sim_core_dimensions_m": {
+          "blade_length": 0.88,
+          "bell_guard_radius": 0.086,
+          "bell_guard_diameter": 0.172,
+          "grip_length": 0.14
+        },
+        "visual_spec": "3/4 studio hero view showing large deep hemispherical brushed steel bell guard (17.2 cm diameter), metallic Visconti orthopedic pistol grip, stiff straight triangular V-channel steel blade, cylindrical spring tip button, flat #808080 grey background."
+      },
+      {
+        "id": "weapon_foil",
+        "weapon": "foil",
+        "tripo_task": "image_to_model",
+        "tripo_params": {
+          "model": "v3.1-20260211",
+          "texture": true,
+          "pbr": true,
+          "quad": true,
+          "face_limit": 8000
+        },
+        "input_file": "assets/phase8/2d/weapon_foil.png",
+        "output_dir": "assets/phase8/3d/weapon_foil",
+        "sim_core_dimensions_m": {
+          "blade_length": 0.88,
+          "bell_guard_radius": 0.068,
+          "bell_guard_diameter": 0.136,
+          "grip_length": 0.13
+        },
+        "visual_spec": "3/4 studio hero view showing compact shallower circular brushed steel bell guard (13.6 cm diameter, visibly smaller than epee), Visconti orthopedic pistol grip, slender straight rectangular steel blade with white tip tape and small electric tip button, flat #808080 grey background."
+      },
+      {
+        "id": "weapon_sabre",
+        "weapon": "sabre",
+        "tripo_task": "image_to_model",
+        "tripo_params": {
+          "model": "v3.1-20260211",
+          "texture": true,
+          "pbr": true,
+          "quad": true,
+          "face_limit": 8000
+        },
+        "input_file": "assets/phase8/2d/weapon_sabre.png",
+        "output_dir": "assets/phase8/3d/weapon_sabre",
+        "sim_core_dimensions_m": {
+          "blade_length": 0.88,
+          "bell_guard_radius": 0.068,
+          "finger_guard_capsule_radius": 0.044,
+          "grip_length": 0.145
+        },
+        "visual_spec": "3/4 studio hero view showing curved brushed steel sabre knuckle-bow / stirrup guard sweeping smoothly from the rounded front shell back over the knuckles to the pommel, straight dark ergonomic rubberized sabre handle, slender flat Y-channel steel blade with rolled blunt tip (no tip button), flat #808080 grey background."
+      }
+    ]
+  }
+}

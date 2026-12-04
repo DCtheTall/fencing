@@ -264,7 +264,7 @@ export class FormSandboxUI {
 
       <div class="panel panel-left">
         <div class="panel-header">
-          <span class="badge">PHASE 8</span>
+          <span class="badge">PHASE 7</span>
           <h1>Playground &amp; Replay</h1>
         </div>
         <div class="btn-row" id="mode-btns" style="margin-bottom:8px">
@@ -385,14 +385,11 @@ export class FormSandboxUI {
         <div class="section">
           <div class="section-title">Guard Lines &amp; Forms</div>
           <div class="btn-row" id="line-btns">
-            <button data-line="${GUARD_LINE.PRIME}">1 Prime</button>
-            <button data-line="${GUARD_LINE.SECONDE}">2 Seconde</button>
-            <button data-line="${GUARD_LINE.TIERCE}">3 Tierce</button>
             <button data-line="${GUARD_LINE.QUARTE}">4 Quarte</button>
-            <button data-line="${GUARD_LINE.QUINTE}">5 Quinte</button>
             <button data-line="${GUARD_LINE.SIXTE}" class="active">6 Sixte</button>
             <button data-line="${GUARD_LINE.SEPTIME}">7 Septime</button>
             <button data-line="${GUARD_LINE.OCTAVE}">8 Octave</button>
+            <button data-line="${GUARD_LINE.QUINTE}">5 Quinte</button>
           </div>
           <div class="btn-row" style="margin-top:6px" id="arm-btns">
             <button data-arm="null" class="active">Arm Neutral</button>
@@ -410,7 +407,7 @@ export class FormSandboxUI {
           <div class="section-title">Controls</div>
           <div><b>Mouse (Locked):</b> Wrist Torque &nbsp;|&nbsp; <kbd>LMB</kbd>/<kbd>RMB</kbd> Ext/Ret</div>
           <div><kbd>D</kbd>/<kbd>A</kbd> Step (hold=sweep) &nbsp;|&nbsp; <kbd>Space</kbd> Lunge (hold=deep)</div>
-          <div><kbd>Shift</kbd> Flèche &nbsp;|&nbsp; <kbd>1</kbd>-<kbd>8</kbd> Lines &nbsp;|&nbsp; <kbd>R</kbd> Reset</div>
+          <div><kbd>Shift</kbd> Flèche &nbsp;|&nbsp; <kbd>1</kbd>-<kbd>4</kbd> Lines &nbsp;|&nbsp; <kbd>R</kbd> Reset</div>
         </div>
       </div>
 
@@ -423,9 +420,10 @@ export class FormSandboxUI {
           </label>
         </div>
         <div class="section" style="margin-top:0;padding-top:0;border-top:none;margin-bottom:10px">
-          <div class="section-title">Wireframe Geometry</div>
+          <div class="section-title">Render Geometry</div>
           <div class="btn-row" id="wire-btns">
-            <button data-wire="octaTaper" class="active">Octa Taper</button>
+            <button data-wire="model3d" class="active">3D Model</button>
+            <button data-wire="octaTaper">Octa Taper</button>
             <button data-wire="cylinder12">Cylinder 12</button>
             <button data-wire="hexPrism">Hex Prism</button>
             <button data-wire="doubleRing">Double Ring</button>

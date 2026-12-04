@@ -2,6 +2,7 @@ import boneShaderCode from "./shaders/bone.wgsl?raw";
 import lineShaderCode from "./shaders/line.wgsl?raw";
 import prismShaderCode from "./shaders/prism.wgsl?raw";
 import { buildPisteLineVertices } from "./pisteGeometry";
+import { Model3DRenderer } from "./model3dRenderer";
 
 const MAX_BONES = 256;
 const BONE_BYTE_STRIDE = 32; // 8 * f32
@@ -24,7 +25,8 @@ export interface ContactMarker {
     | "Tip Hit";
 }
 
-export type WireframeStyle = "cylinder12" | "octaTaper" | "hexPrism" | "doubleRing";
+export type WireframeStyle = "cylinder12" | "octaTaper" | "hexPrism" | "doubleRing" | "model3d";
+type WireframeMeshKey = Exclude<WireframeStyle, "model3d">;
 
 export interface CylinderMesh {
   vertices: Float32Array;
@@ -139,8 +141,9 @@ export class WireframeRenderer {
   private cameraBuffer: GPUBuffer;
   private boneStorageBuffer: GPUBuffer;
 
-  private meshCache: Record<WireframeStyle, MeshGpuBuffers>;
-  private activeStyle: WireframeStyle = "octaTaper";
+  private meshCache: Record<WireframeMeshKey, MeshGpuBuffers>;
+  private activeStyle: WireframeStyle = "model3d";
+  private model3d: Model3DRenderer;
 
   private pisteVertexBuffer: GPUBuffer;
   private pisteVertexCount: number;
@@ -407,6 +410,11 @@ export class WireframeRenderer {
       primitive: { topology: "line-list" },
       depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
     });
+
+    this.model3d = new Model3DRenderer(device, format);
+    this.model3d.loadAssets().catch((err) => {
+      console.error("[Model3DRenderer] Failed to load 3D GLB assets:", err);
+    });
   }
 
   public static async create(canvas: HTMLCanvasElement): Promise<WireframeRenderer> {
@@ -577,42 +585,52 @@ export class WireframeRenderer {
     pass.setVertexBuffer(0, this.pisteVertexBuffer);
     pass.draw(this.pisteVertexCount);
 
-    // 2. Depth prepass (both limbs & trapezoidal torso prisms first so all occlusions are exact)
-    if (this.enableDepthPrepass) {
+    // 2-4. Render either 3D skinned fencers + Épée models or wireframe rigs
+    if (this.activeStyle === "model3d" && this.model3d.ready) {
       if (clampedBones > 0) {
-        const mesh = this.meshCache[this.activeStyle];
-        pass.setPipeline(this.depthPrepassPipeline);
+        this.model3d.draw(pass, viewProj, boneFloatView, clampedBones);
+      }
+    } else {
+      const wireKey: WireframeMeshKey =
+        this.activeStyle === "model3d" ? "octaTaper" : this.activeStyle;
+
+      // 2. Depth prepass (both limbs & trapezoidal torso prisms first so all occlusions are exact)
+      if (this.enableDepthPrepass) {
+        if (clampedBones > 0) {
+          const mesh = this.meshCache[wireKey];
+          pass.setPipeline(this.depthPrepassPipeline);
+          pass.setBindGroup(0, this.boneBindGroup);
+          pass.setVertexBuffer(0, mesh.vertexBuffer);
+          pass.setIndexBuffer(mesh.solidIndexBuffer, "uint16");
+          pass.drawIndexed(mesh.solidIndexCount, clampedBones);
+        }
+        if (clampedPrisms > 0) {
+          pass.setPipeline(this.prismDepthPipeline);
+          pass.setBindGroup(0, this.lineBindGroup);
+          pass.setVertexBuffer(0, this.prismVertexBuffer);
+          pass.setIndexBuffer(this.prismSolidIndexBuffer, "uint16");
+          pass.drawIndexed(clampedPrisms * 36);
+        }
+      }
+
+      // 3. Instanced wireframe limbs & blade
+      if (clampedBones > 0) {
+        const mesh = this.meshCache[wireKey];
+        pass.setPipeline(this.wireframePipeline);
         pass.setBindGroup(0, this.boneBindGroup);
         pass.setVertexBuffer(0, mesh.vertexBuffer);
-        pass.setIndexBuffer(mesh.solidIndexBuffer, "uint16");
-        pass.drawIndexed(mesh.solidIndexCount, clampedBones);
+        pass.setIndexBuffer(mesh.wireIndexBuffer, "uint16");
+        pass.drawIndexed(mesh.wireIndexCount, clampedBones);
       }
+
+      // 4. Oriented upside-down trapezoidal torso prisms
       if (clampedPrisms > 0) {
-        pass.setPipeline(this.prismDepthPipeline);
+        pass.setPipeline(this.prismWirePipeline);
         pass.setBindGroup(0, this.lineBindGroup);
         pass.setVertexBuffer(0, this.prismVertexBuffer);
-        pass.setIndexBuffer(this.prismSolidIndexBuffer, "uint16");
-        pass.drawIndexed(clampedPrisms * 36);
+        pass.setIndexBuffer(this.prismWireIndexBuffer, "uint16");
+        pass.drawIndexed(clampedPrisms * 24);
       }
-    }
-
-    // 3. Instanced wireframe limbs & blade
-    if (clampedBones > 0) {
-      const mesh = this.meshCache[this.activeStyle];
-      pass.setPipeline(this.wireframePipeline);
-      pass.setBindGroup(0, this.boneBindGroup);
-      pass.setVertexBuffer(0, mesh.vertexBuffer);
-      pass.setIndexBuffer(mesh.wireIndexBuffer, "uint16");
-      pass.drawIndexed(mesh.wireIndexCount, clampedBones);
-    }
-
-    // 4. Oriented upside-down trapezoidal torso prisms
-    if (clampedPrisms > 0) {
-      pass.setPipeline(this.prismWirePipeline);
-      pass.setBindGroup(0, this.lineBindGroup);
-      pass.setVertexBuffer(0, this.prismVertexBuffer);
-      pass.setIndexBuffer(this.prismWireIndexBuffer, "uint16");
-      pass.drawIndexed(clampedPrisms * 24);
     }
 
     // 5. 3D Blade contact / beat / guard-block markers
