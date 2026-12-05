@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 import os
 from typing import Sequence
 import numpy as np
@@ -52,6 +53,65 @@ class LegacyBotAgent(FencerAgent):
         return arr[:6]
 
 
+class ActionRateLimiter:
+    """Rolling 1-second (60-tick) action-change budget allowing bots to act on any 60 fps frame.
+
+    Holding the previous action is free. Changing any discrete channel (`footwork`, `arm`,
+    `line`, `stance`) or shifting wrist aim by more than `wrist_tol` consumes 1 action from
+    the rolling `window_ticks` budget. When the budget is exhausted, the previous action is
+    held until an earlier action expires from the rolling window.
+    """
+
+    def __init__(
+        self,
+        max_actions_per_sec: int = 15,
+        window_ticks: int = 60,
+        wrist_tol: float = 0.08,
+    ) -> None:
+        self.max_actions_per_sec = max(1, int(max_actions_per_sec))
+        self.window_ticks = max(1, int(window_ticks))
+        self.wrist_tol = float(wrist_tol)
+        self._ticks: deque[int] = deque()
+        self._held: np.ndarray | None = None
+        self.accepted_changes: int = 0
+        self.throttled_changes: int = 0
+
+    def reset_phrase(self) -> None:
+        self._ticks.clear()
+        self._held = None
+
+    def filter(self, tick: int, desired: np.ndarray) -> np.ndarray:
+        if self._held is None:
+            self._held = np.array(desired, dtype=np.float32, copy=True)
+            self._ticks.append(tick)
+            self.accepted_changes += 1
+            return self._held
+
+        changed = (
+            int(round(float(desired[0]))) != int(round(float(self._held[0])))
+            or int(round(float(desired[1]))) != int(round(float(self._held[1])))
+            or int(round(float(desired[2]))) != int(round(float(self._held[2])))
+            or int(round(float(desired[5]))) != int(round(float(self._held[5])))
+            or abs(float(desired[3]) - float(self._held[3])) > self.wrist_tol
+            or abs(float(desired[4]) - float(self._held[4])) > self.wrist_tol
+        )
+        if not changed:
+            return self._held
+
+        cutoff = tick - self.window_ticks
+        while self._ticks and self._ticks[0] <= cutoff:
+            self._ticks.popleft()
+
+        if len(self._ticks) < self.max_actions_per_sec:
+            self._held = np.array(desired, dtype=np.float32, copy=True)
+            self._ticks.append(tick)
+            self.accepted_changes += 1
+            return self._held
+
+        self.throttled_changes += 1
+        return self._held
+
+
 def run_match(
     agent1: FencerAgent,
     agent2: FencerAgent,
@@ -61,6 +121,7 @@ def run_match(
     max_ticks: int = 18000,
     replay_path: str | None = None,
     blade_segments: int = 4,
+    max_actions_per_sec: int | None = None,
 ) -> BoutTelemetry:
     """Runs a deterministic 1v1 bout between two `FencerAgent`s and optionally saves `.replay.json`."""
     if agent1.loadout.weapon != agent2.loadout.weapon:
@@ -91,14 +152,27 @@ def run_match(
     acts = np.zeros((1, 2, 6), dtype=np.float32)
     prev_scores = (0, 0)
     done = False
+    lim1 = ActionRateLimiter(max_actions_per_sec) if max_actions_per_sec is not None else None
+    lim2 = ActionRateLimiter(max_actions_per_sec) if max_actions_per_sec is not None else None
 
     while not done and telemetry.ticks < max_ticks:
-        acts[0, 0] = agent1.act_raw(obs[0, 0])
-        acts[0, 1] = agent2.act_raw(obs[0, 1])
+        a1 = agent1.act_raw(obs[0, 0])
+        a2 = agent2.act_raw(obs[0, 1])
+        if lim1 is not None:
+            a1 = lim1.filter(telemetry.ticks, a1)
+        if lim2 is not None:
+            a2 = lim2.filter(telemetry.ticks, a2)
+        acts[0, 0] = a1
+        acts[0, 1] = a2
         obs, _rew, dones, info = env.step(acts)
         sc = (int(info["scores"][0, 0]), int(info["scores"][0, 1]))
         scored = sc != prev_scores
         prev_scores = sc
+        if scored:
+            if lim1 is not None:
+                lim1.reset_phrase()
+            if lim2 is not None:
+                lim2.reset_phrase()
         telemetry.record_tick(obs[0, 0], obs[0, 1], scored=scored, bind_loss=info.get("bind_loss", [None])[0])
         done = bool(dones[0])
 

@@ -3,7 +3,8 @@ import lineShaderCode from "./shaders/line.wgsl?raw";
 import prismShaderCode from "./shaders/prism.wgsl?raw";
 import bladeTrailShaderCode from "./shaders/bladeTrail.wgsl?raw";
 import { buildPisteLineVertices } from "./pisteGeometry";
-import { Model3DRenderer } from "./model3dRenderer";
+import { Model3DRenderer, type FencerGender } from "./model3dRenderer";
+export type { FencerGender };
 import { BladeTrailRenderer } from "./bladeTrailRenderer";
 
 const MAX_BONES = 256;
@@ -203,6 +204,7 @@ export class WireframeRenderer {
     format: GPUTextureFormat,
     width: number,
     height: number,
+    fencerGender: FencerGender = "female",
   ) {
     this.device = device;
     this.context = context;
@@ -478,14 +480,17 @@ export class WireframeRenderer {
       depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "always" },
     });
 
-    this.model3d = new Model3DRenderer(device, format);
+    this.model3d = new Model3DRenderer(device, format, fencerGender);
     this.model3d.loadAssets().catch((err) => {
       console.error("[Model3DRenderer] Failed to load 3D GLB assets:", err);
     });
     this.bladeTrails = new BladeTrailRenderer(device, format, lineBindGroupLayout);
   }
 
-  public static async create(canvas: HTMLCanvasElement): Promise<WireframeRenderer> {
+  public static async create(
+    canvas: HTMLCanvasElement,
+    fencerGender: FencerGender = "female",
+  ): Promise<WireframeRenderer> {
     if (!navigator.gpu) {
       throw new Error("WebGPU is not supported in this browser. Use Chrome, Edge, or Safari with WebGPU enabled.");
     }
@@ -500,7 +505,7 @@ export class WireframeRenderer {
     }
     const format = navigator.gpu.getPreferredCanvasFormat();
     context.configure({ device, format, alphaMode: "opaque" });
-    return new WireframeRenderer(device, context, format, canvas.width, canvas.height);
+    return new WireframeRenderer(device, context, format, canvas.width, canvas.height, fencerGender);
   }
 
   public setWireframeStyle(style: WireframeStyle): void {
@@ -813,7 +818,7 @@ export class WireframeRenderer {
 
     // Pass 0: Render 1024x1024 directional shadow map (cast shadows on piste, floor, and fencers)
     if (use3dArena && clampedBones > 0) {
-      this.model3d.renderShadowMap(encoder, viewProj, boneFloatView, clampedBones);
+      this.model3d.renderShadowMap(encoder, viewProj, boneFloatView, clampedBones, useCel3d);
     }
 
     // Pass 1 (Cel Shaded only): Render offscreen MRT G-buffer (2-tone cel + self-shadow + normal/depth)

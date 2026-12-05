@@ -1,7 +1,7 @@
 import "./style.css";
 import initWasm, { WasmMatch } from "./wasm-pkg/sim_wasm";
 import { ArenaCamera } from "./renderer/camera";
-import { WireframeRenderer, type ContactMarker } from "./renderer/wireframePipeline";
+import { WireframeRenderer, type ContactMarker, type FencerGender } from "./renderer/wireframePipeline";
 import { ARM, FOOTWORK, GUARD_LINE, SandboxInputController } from "./input/controller";
 import {
   attachReplayDropZone,
@@ -23,6 +23,12 @@ import {
   MAX_BLADE_SEGMENTS,
   MIN_BLADE_SEGMENTS,
 } from "./ui/formSandbox";
+
+function resolveGenderFlag(): FencerGender {
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("gender") ?? "female").toLowerCase();
+  return raw === "male" ? "male" : "female";
+}
 
 function resolveWeaponFlag(): WeaponMode {
   const params = new URLSearchParams(window.location.search);
@@ -58,7 +64,7 @@ async function bootstrap(): Promise<void> {
   let wasmExports: Awaited<ReturnType<typeof initWasm>>;
   try {
     wasmExports = await initWasm();
-    renderer = await WireframeRenderer.create(canvas);
+    renderer = await WireframeRenderer.create(canvas, resolveGenderFlag());
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     hudRoot.innerHTML = `<div class="error-banner"><h2>WebGPU / WASM Initialization Error</h2><p>${message}</p></div>`;

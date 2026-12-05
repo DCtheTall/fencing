@@ -9,6 +9,7 @@ Generates 2 replays per matchup (1 same-handed RvR + 1 opposite-handed RvL) = 12
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
 
@@ -22,13 +23,20 @@ from bots.foil_v2 import ALL_FOIL_V2_BOTS
 from bots.sabre_v2 import ALL_SABRE_V2_BOTS
 
 
-def run_weapon_pool(weapon: str, bot_classes: list[type], base_seed: int, out_dir: str) -> None:
+def run_weapon_pool(
+    weapon: str,
+    bot_classes: list[type],
+    base_seed: int,
+    out_dir: str,
+    max_actions_per_sec: int | None = None,
+) -> None:
     os.makedirs(out_dir, exist_ok=True)
     standings: dict[str, dict[str, int]] = {
         cls.name: {"wins": 0, "losses": 0, "ties": 0, "ts": 0, "tr": 0} for cls in bot_classes
     }
 
-    print(f"\n==================== {weapon.upper()} v2 ROUND 2 (15-Touch DE: RvR & RvL) ====================")
+    aps_tag = f", {max_actions_per_sec} aps" if max_actions_per_sec is not None else ""
+    print(f"\n==================== {weapon.upper()} v2 ROUND 2 (15-Touch DE: RvR & RvL{aps_tag}) ====================")
     match_idx = 0
     for i in range(len(bot_classes)):
         for j in range(i + 1, len(bot_classes)):
@@ -47,6 +55,7 @@ def run_weapon_pool(weapon: str, bot_classes: list[type], base_seed: int, out_di
                     max_ticks=36000,
                     replay_path=rpath,
                     blade_segments=16,
+                    max_actions_per_sec=max_actions_per_sec,
                 )
 
                 s1, s2 = res.score_p1, res.score_p2
@@ -88,11 +97,17 @@ def run_weapon_pool(weapon: str, bot_classes: list[type], base_seed: int, out_di
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Run v2 Round 2 15-touch DE round-robins (RvR & RvL).")
+    parser.add_argument("--max-aps", type=int, default=None, help="Rolling 1-second action-change cap (e.g. 15).")
+    parser.add_argument("--out", type=str, default=None, help="Output directory relative to repo root.")
+    args = parser.parse_args()
+
     repo_root = os.path.dirname(_PY_ROOT)
-    base_dir = os.path.join(repo_root, "replays", "v2_round2")
-    run_weapon_pool("epee", ALL_EPEE_V2_BOTS, 3001, os.path.join(base_dir, "epee"))
-    run_weapon_pool("foil", ALL_FOIL_V2_BOTS, 3101, os.path.join(base_dir, "foil"))
-    run_weapon_pool("sabre", ALL_SABRE_V2_BOTS, 3201, os.path.join(base_dir, "sabre"))
+    rel_out = args.out if args.out else ("replays/v2_round2_15aps" if args.max_aps == 15 else "replays/v2_round2")
+    base_dir = os.path.join(repo_root, rel_out)
+    run_weapon_pool("epee", ALL_EPEE_V2_BOTS, 3001, os.path.join(base_dir, "epee"), args.max_aps)
+    run_weapon_pool("foil", ALL_FOIL_V2_BOTS, 3101, os.path.join(base_dir, "foil"), args.max_aps)
+    run_weapon_pool("sabre", ALL_SABRE_V2_BOTS, 3201, os.path.join(base_dir, "sabre"), args.max_aps)
 
 
 if __name__ == "__main__":
