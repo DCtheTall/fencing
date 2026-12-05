@@ -81,6 +81,9 @@ async function bootstrap(): Promise<void> {
   let weaponMode: WeaponMode = resolveWeaponFlag();
   renderer.setWeapon(weaponMode);
 
+  let p1LeftHanded = false;
+  let p2LeftHanded = false;
+
   const setupArenaPositions = () => {
     // Loading a replay adopts its recorded segment count & weapon; restore the user's choice afterwards.
     if (match.weapon() !== weaponMode) {
@@ -89,6 +92,8 @@ async function bootstrap(): Promise<void> {
     if (match.blade_segments() !== bladeSegments) {
       match.set_blade_segments(bladeSegments);
     }
+    match.set_handedness(0, p1LeftHanded);
+    match.set_handedness(1, p2LeftHanded);
     if (sandboxMode === "playground") {
       match.start_bout(42, boutScoreLimit, 180.0);
     } else {
@@ -444,6 +449,14 @@ async function bootstrap(): Promise<void> {
       input.centerWrist();
       setupArenaPositions();
       match.set_blade_rest_arc(ui.getBladeRestArc());
+    },
+    onHandednessChange: (fencerIdx, leftHanded) => {
+      if (fencerIdx === 0) {
+        p1LeftHanded = leftHanded;
+      } else {
+        p2LeftHanded = leftHanded;
+      }
+      match.set_handedness(fencerIdx, leftHanded);
     },
     onStartBout: (limit) => {
       boutScoreLimit = limit;

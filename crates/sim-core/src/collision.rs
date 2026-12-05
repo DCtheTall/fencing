@@ -87,8 +87,19 @@ pub fn sabre_finger_guard_segment(
     blade_dir: Vec3,
     guard_line: GuardLine,
 ) -> (Vec3, Vec3) {
+    sabre_finger_guard_segment_handed(facing, 1.0, wrist_pos, blade_dir, guard_line)
+}
+
+#[inline]
+pub fn sabre_finger_guard_segment_handed(
+    facing: f64,
+    handedness: f64,
+    wrist_pos: Vec3,
+    blade_dir: Vec3,
+    guard_line: GuardLine,
+) -> (Vec3, Vec3) {
     let bdir = blade_dir.normalize_or(Vec3::new(facing, 0.0, 0.0));
-    let right = Vec3::new(0.0, 0.0, facing);
+    let right = Vec3::new(0.0, 0.0, facing * handedness);
     let up = Vec3::Y;
     let raw_shield = match guard_line {
         GuardLine::Sixte => right,
@@ -101,7 +112,7 @@ pub fn sabre_finger_guard_segment(
         GuardLine::Quinte => (up + right.scale(0.25)).normalize_or(up),
     };
     let orth = raw_shield - bdir.scale(raw_shield.dot(bdir));
-    let fallback = bdir.cross(right).normalize_or(up);
+    let fallback = bdir.cross(right).scale(handedness).normalize_or(up);
     let shield_dir = orth.normalize_or(fallback);
     let offset = shield_dir.scale(0.056);
     let guard_front = wrist_pos + bdir.scale(0.03) + offset;
@@ -813,14 +824,16 @@ pub fn resolve_sabre_finger_guard_collisions(
             .normalize_or(Vec3::new(def.facing, 0.0, 0.0));
         let curr_bdir = (def.blade.nodes[1] - def.blade.nodes[0])
             .normalize_or(Vec3::new(def.facing, 0.0, 0.0));
-        let (prev_a, prev_b) = sabre_finger_guard_segment(
+        let (prev_a, prev_b) = sabre_finger_guard_segment_handed(
             def.facing,
+            def.handedness,
             def.prev_pose.sword_wrist,
             prev_bdir,
             def.guard_line,
         );
-        let (curr_a, curr_b) = sabre_finger_guard_segment(
+        let (curr_a, curr_b) = sabre_finger_guard_segment_handed(
             def.facing,
+            def.handedness,
             def.pose.sword_wrist,
             curr_bdir,
             def.guard_line,

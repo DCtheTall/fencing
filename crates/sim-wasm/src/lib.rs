@@ -101,6 +101,10 @@ struct ReplayFileJson {
         skip_serializing_if = "is_default_blade_segments"
     )]
     blade_segments: usize,
+    #[serde(default, skip_serializing_if = "is_false")]
+    p1_left_handed: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    p2_left_handed: bool,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -125,6 +129,10 @@ fn default_blade_segments() -> usize {
 
 fn is_default_blade_segments(n: &usize) -> bool {
     *n == DEFAULT_BLADE_SEGMENTS
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 fn unpack_input(a: [i32; 5]) -> InputState {
@@ -314,6 +322,13 @@ impl WasmMatch {
         };
     }
 
+    /// Sets fencer `idx` (`0` = P1, `1` = P2) dominant hand (`true` = left-handed Z-reflection).
+    pub fn set_handedness(&mut self, idx: usize, left_handed: bool) {
+        self.state.set_handedness(idx, left_handed);
+        self.state.write_bones(&mut self.bones);
+        self.state.write_torso_prisms(&mut self.torso_verts);
+    }
+
     /// Updates tunable per-weapon wrist range-of-motion limits (radians) live from the UI.
     pub fn set_wrist_rom(&mut self, max_pitch_up: f64, max_pitch_down: f64, max_yaw: f64) {
         let d = BladeParams::for_weapon(self.state.weapon);
@@ -466,6 +481,8 @@ impl WasmMatch {
             score_limit: self.state.bout_config.score_limit,
             bout_duration_secs: self.state.bout_config.bout_duration_secs,
             blade_segments: self.state.blade_segments(),
+            p1_left_handed: self.state.handedness[0] < 0.0,
+            p2_left_handed: self.state.handedness[1] < 0.0,
             final_hash: format!("{:016x}", self.replay.final_hash),
             scores: self.state.scores,
             frames,
@@ -484,6 +501,12 @@ impl WasmMatch {
             file.seed,
             file.blade_segments,
         );
+        if file.p1_left_handed {
+            sim_state.set_handedness(0, true);
+        }
+        if file.p2_left_handed {
+            sim_state.set_handedness(1, true);
+        }
         sim_state.bout_config = BoutConfig {
             score_limit: file.score_limit,
             bout_duration_secs: if file.bout_duration_secs.is_finite() {

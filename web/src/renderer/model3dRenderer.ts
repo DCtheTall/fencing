@@ -642,6 +642,53 @@ function straightenWeaponBlade(positions: Float32Array, rigidGuardEndX: number):
   }
 }
 
+/** Detects whether an extracted `sim-core` pose is Z-reflected (left-handed). */
+function isLeftHandedPose(pose: ExtractedPose, facing: number): boolean {
+  const torsoUp = norm(sub(pose.chest, pose.pelvis), [0, 1, 0]);
+  const shoulderL2R = norm(sub(pose.swordShoulder, pose.offShoulder), [-1, 0, 0]);
+  const rawFwd = cross(torsoUp, shoulderL2R);
+  return rawFwd[0] * facing < 0;
+}
+
+/** Reflects an `ExtractedPose` across the Z = 0 plane so the right-handed solver can run identically. */
+function mirrorPoseZ(p: ExtractedPose): ExtractedPose {
+  const mz = (v: Vec3): Vec3 => [v[0], v[1], -v[2]];
+  return {
+    pelvis: mz(p.pelvis),
+    chest: mz(p.chest),
+    neck: mz(p.neck),
+    headTop: mz(p.headTop),
+    frontHip: mz(p.frontHip),
+    frontKnee: mz(p.frontKnee),
+    frontAnkle: mz(p.frontAnkle),
+    frontToe: mz(p.frontToe),
+    rearHip: mz(p.rearHip),
+    rearKnee: mz(p.rearKnee),
+    rearAnkle: mz(p.rearAnkle),
+    rearToe: mz(p.rearToe),
+    offShoulder: mz(p.offShoulder),
+    offElbow: mz(p.offElbow),
+    offHand: mz(p.offHand),
+    swordShoulder: mz(p.swordShoulder),
+    swordElbow: mz(p.swordElbow),
+    swordWrist: mz(p.swordWrist),
+    bladeStart: mz(p.bladeStart),
+    bladeDir: mz(p.bladeDir),
+    bladeNodes: p.bladeNodes.map(mz),
+  };
+}
+
+/** Post-multiplies `count` column-major 4x4 joint matrices in `out` by `diag(1, 1, -1, 1)` (exact Z-reflection). */
+function mirrorJointMatricesZ(out: Float32Array, count: number): void {
+  for (let j = 0; j < count; j++) {
+    const off = j * 16;
+    out[off + 2] = -out[off + 2];
+    out[off + 6] = -out[off + 6];
+    out[off + 10] = -out[off + 10];
+    out[off + 14] = -out[off + 14];
+  }
+}
+
 export class Model3DRenderer {
   private device: GPUDevice;
   private pipeline: GPURenderPipeline;
@@ -1514,11 +1561,21 @@ export class Model3DRenderer {
         : this.activeWeapon === "sabre"
           ? this.sabreFencerSlots
           : this.fencerSlots;
-    const solvedHands: Array<{ palmPos: Vec3; handBasis: [Vec3, Vec3, Vec3] }> = [];
+    const solvedHands: Array<{
+      palmPos: Vec3;
+      handBasis: [Vec3, Vec3, Vec3];
+      mirrored: boolean;
+      poseForSolver: ExtractedPose;
+    }> = [];
     for (const { pose, team } of poses) {
       const slot = activeFencerSlots[team];
-      const solvedHand = this.solveFencerJoints(fa, pose, team === 1 ? 1 : 0, slot.jointScratch);
-      solvedHands.push(solvedHand);
+      const mirrored = isLeftHandedPose(pose, team === 0 ? 1 : -1);
+      const poseForSolver = mirrored ? mirrorPoseZ(pose) : pose;
+      const solvedHand = this.solveFencerJoints(fa, poseForSolver, team === 1 ? 1 : 0, slot.jointScratch);
+      if (mirrored) {
+        mirrorJointMatricesZ(slot.jointScratch, Math.min(fa.parsed.jointNames.length, MAX_JOINTS));
+      }
+      solvedHands.push({ ...solvedHand, mirrored, poseForSolver });
       this.device.queue.writeBuffer(slot.jointStorageBuffer, 0, slot.jointScratch.buffer as ArrayBuffer, 0, MAX_JOINTS * 64);
 
       // Identity model matrix (skinning matrices already output world coordinates)
@@ -1567,9 +1624,17 @@ export class Model3DRenderer {
 
     this.lastBladeTips = [null, null];
     for (let idx = 0; idx < poses.length; idx++) {
-      const { pose, team } = poses[idx];
+      const { team } = poses[idx];
       const slot = wSlots[team];
-      this.lastBladeTips[team] = this.solveWeaponJoints(pose, solvedHands[idx], slot.jointScratch);
+      const sh = solvedHands[idx];
+      const tip = this.solveWeaponJoints(sh.poseForSolver, sh, slot.jointScratch);
+      if (sh.mirrored) {
+        const segCount = Math.max(1, Math.min(MAX_JOINTS - 1, sh.poseForSolver.bladeNodes.length - 1));
+        mirrorJointMatricesZ(slot.jointScratch, 1 + segCount);
+        this.lastBladeTips[team] = [tip[0], tip[1], -tip[2]];
+      } else {
+        this.lastBladeTips[team] = tip;
+      }
       this.device.queue.writeBuffer(slot.jointStorageBuffer, 0, slot.jointScratch.buffer as ArrayBuffer, 0, MAX_JOINTS * 64);
 
       const u = slot.objScratch;

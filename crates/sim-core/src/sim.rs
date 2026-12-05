@@ -4,7 +4,8 @@ use crate::blade::{clamp_blade_segments, BladeParams, EPEE_GUARD_RIM_RADIUS, GUA
 use crate::collision::{
     detect_sabre_cut, detect_tip_hit, resolve_blade_body_collisions,
     resolve_blade_collisions_with_guard, resolve_body_collision,
-    resolve_sabre_finger_guard_collisions, sabre_finger_guard_segment, tip_blocked_by_bell_guard,
+    resolve_sabre_finger_guard_collisions, sabre_finger_guard_segment_handed,
+    tip_blocked_by_bell_guard,
     EventKind, SimEvent, TargetZone, BELL_GUARD_DEPTH, SABRE_FINGER_GUARD_RADIUS,
 };
 use crate::fencer::{
@@ -179,6 +180,8 @@ pub struct MatchState {
     pub tick_event: Option<SimEvent>,
     /// Most recent collision/hit/halt event across the match (for HUD inspection).
     pub last_contact_event: Option<SimEvent>,
+    /// Per-fencer dominant hand Z-reflection sign (`[+1.0, +1.0]` = right/right; `-1.0` = left-handed).
+    pub handedness: [f64; 2],
 }
 
 impl MatchState {
@@ -231,6 +234,16 @@ impl MatchState {
             off_target_lights: [false, false],
             tick_event: None,
             last_contact_event: None,
+            handedness: [1.0, 1.0],
+        }
+    }
+
+    /// Sets fencer `idx` (`0` = P1, `1` = P2) to left-handed (`true`, Z-reflected) or right-handed (`false`).
+    pub fn set_handedness(&mut self, idx: usize, left_handed: bool) {
+        if idx < 2 {
+            let h = if left_handed { -1.0 } else { 1.0 };
+            self.handedness[idx] = h;
+            self.fencers[idx].set_handedness(left_handed);
         }
     }
 
@@ -240,6 +253,7 @@ impl MatchState {
         let blade_params = self.blade_params;
         let balance_params = self.balance_params;
         let bout_config = self.bout_config;
+        let handedness = self.handedness;
         *self = Self::with_params(
             weapon,
             seed,
@@ -248,6 +262,11 @@ impl MatchState {
             balance_params,
             bout_config,
         );
+        for i in 0..2 {
+            if handedness[i] < 0.0 {
+                self.set_handedness(i, true);
+            }
+        }
     }
 
     /// Creates a default-parameter match whose fencers hold `blade_segments`-segment blades.
@@ -294,6 +313,9 @@ impl MatchState {
         if idx < 2 {
             let facing = if idx == 0 { 1.0 } else { -1.0 };
             self.fencers[idx] = FencerState::with_blade_segments(facing, x, self.blade_segments());
+            if self.handedness[idx] < 0.0 {
+                self.fencers[idx].set_handedness(true);
+            }
             self.corps_a_corps_timer = 0.0;
             self.in_corps_a_corps = false;
             self.scoring_lights = [false, false];
@@ -320,6 +342,11 @@ impl MatchState {
             self.fencers[0].set_sabre_en_garde();
             self.fencers[1].set_sabre_en_garde();
         }
+        for i in 0..2 {
+            if self.handedness[i] < 0.0 {
+                self.fencers[i].set_handedness(true);
+            }
+        }
         self.corps_a_corps_timer = 0.0;
         self.in_corps_a_corps = false;
         self.scoring_lights = [false, false];
@@ -336,6 +363,11 @@ impl MatchState {
         if self.weapon == Weapon::Sabre {
             self.fencers[0].set_sabre_en_garde();
             self.fencers[1].set_sabre_en_garde();
+        }
+        for i in 0..2 {
+            if self.handedness[i] < 0.0 {
+                self.fencers[i].set_handedness(true);
+            }
         }
         self.corps_a_corps_timer = 0.0;
         self.in_corps_a_corps = false;
@@ -1142,8 +1174,9 @@ impl MatchState {
                 for (team_idx, f) in self.fencers.iter().enumerate() {
                     let bdir = (f.blade.nodes[1] - f.blade.nodes[0])
                         .normalize_or(Vec3::new(f.facing, 0.0, 0.0));
-                    let (ga, gb) = sabre_finger_guard_segment(
+                    let (ga, gb) = sabre_finger_guard_segment_handed(
                         f.facing,
+                        f.handedness,
                         f.pose.sword_wrist,
                         bdir,
                         f.guard_line,
@@ -1204,6 +1237,10 @@ impl MatchState {
             ev.hash_into(&mut h);
         } else {
             h.write_u8(0);
+        }
+        if self.handedness[0] < 0.0 || self.handedness[1] < 0.0 {
+            h.write_u8(u8::from(self.handedness[0] < 0.0));
+            h.write_u8(u8::from(self.handedness[1] < 0.0));
         }
         h.finish()
     }

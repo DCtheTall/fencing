@@ -434,9 +434,32 @@ pub struct FencerState {
     /// Cached world-space skeleton pose at start & end of current sub-step (for swept body CCD).
     pub prev_pose: SkeletonPose,
     pub pose: SkeletonPose,
+    /// Dominant hand Z-reflection sign (`+1.0` = right-handed, `-1.0` = left-handed).
+    pub handedness: f64,
 }
 
 impl FencerState {
+    /// Lateral Z-axis sign for this fencer (`+1.0` right / outside for P1 righty, reflected in Z for lefty).
+    #[inline]
+    pub fn lat_sign(&self) -> f64 {
+        self.facing * self.handedness
+    }
+
+    /// Sets this fencer's dominant hand (`false` = right-handed `+1.0`, `true` = left-handed `-1.0`)
+    /// and immediately mirrors skeleton and blade geometry across Z = 0.
+    pub fn set_handedness(&mut self, left_handed: bool) {
+        let h = if left_handed { -1.0 } else { 1.0 };
+        self.handedness = h;
+        self.blade.handedness = h;
+        self.solve_skeleton();
+        self.blade
+            .rebuild_nodes(self.facing, self.pose.sword_wrist + self.blade.arm_deflection);
+        self.blade.prev_nodes = self.blade.nodes;
+        self.blade.prev_wrist_pos = self.pose.sword_wrist;
+        self.blade.prev_wrist_vel = Vec3::ZERO;
+        self.pose.blade_tip = self.blade.tip();
+        self.prev_pose = self.pose;
+    }
     /// Creates a fencer in en-garde with the default 4-segment reference blade.
     pub fn new(facing: f64, start_x: f64) -> Self {
         Self::with_blade_segments(facing, start_x, crate::blade::DEFAULT_BLADE_SEGMENTS)
@@ -447,6 +470,7 @@ impl FencerState {
         let (line_y, line_lat) = guard_line_offsets(GuardLine::Sixte);
         let mut f = Self {
             facing,
+            handedness: 1.0,
             root_x: start_x,
             root_vx: 0.0,
             root_z: 0.0,
@@ -491,10 +515,13 @@ impl FencerState {
     pub fn set_sabre_en_garde(&mut self) {
         let upright_pitch = 1.28;
         self.wrist_pitch = upright_pitch;
+        self.solve_skeleton();
         self.blade.root_pitch = upright_pitch;
         self.blade.root_omega_pitch = 0.0;
         self.blade.rebuild_nodes(self.facing, self.pose.sword_wrist);
         self.blade.prev_nodes = self.blade.nodes;
+        self.blade.prev_wrist_pos = self.pose.sword_wrist;
+        self.blade.prev_wrist_vel = Vec3::ZERO;
         self.pose.blade_tip = self.blade.tip();
         self.prev_pose = self.pose;
     }
@@ -1130,7 +1157,7 @@ impl FencerState {
 
             if excess_omega > 0.0 || excess_alpha > 0.0 {
                 let fwd = Vec3::new(self.facing, 0.0, 0.0);
-                let right = Vec3::new(0.0, 0.0, self.facing);
+                let right = Vec3::new(0.0, 0.0, self.lat_sign());
                 // Pitching violently shifts CoM fore/aft; sweeping yaw shifts CoM laterally
                 let dx = fwd.scale(
                     (self.blade.root_omega_pitch.signum() * excess_omega * 0.45
@@ -1321,8 +1348,8 @@ impl FencerState {
     pub fn solve_skeleton(&mut self) {
         let fwd = Vec3::new(self.facing, 0.0, 0.0);
         let up = Vec3::Y;
-        // Right-handed lateral axis (`forward × up = right`)
-        let right = Vec3::new(0.0, 0.0, self.facing);
+        // Lateral axis (`+right` = sword-arm outside; Z-reflected for left-handed fencers)
+        let right = Vec3::new(0.0, 0.0, self.lat_sign());
 
         let pelvis = Vec3::new(self.root_x, self.hip_y, self.root_z);
 
@@ -1349,12 +1376,12 @@ impl FencerState {
         let front_ankle_target = Vec3::new(
             self.front_foot_x,
             ANKLE_HEIGHT + self.front_foot_lift,
-            self.root_z + self.facing * 0.06,
+            self.root_z + self.lat_sign() * 0.06,
         );
         let rear_ankle_target = Vec3::new(
             self.rear_foot_x,
             ANKLE_HEIGHT + self.rear_foot_lift,
-            self.root_z - self.facing * 0.06,
+            self.root_z - self.lat_sign() * 0.06,
         );
 
         // Analytic 2-bone IK for legs (keep clamped ankles so thigh/shin never stretch)
@@ -1397,6 +1424,7 @@ impl FencerState {
 
         let chest_front = spine_dir
             .cross(shoulder_axis)
+            .scale(self.handedness)
             .normalize_or(fwd.scale(0.5) + right.scale(-0.86));
 
         let quinte_blend = clamp((self.line_y - 0.12) / 0.22, 0.0, 1.0);
@@ -1572,11 +1600,11 @@ impl FencerState {
         let spine_dir = (p.chest - p.pelvis).normalize_or(Vec3::Y);
         let shoulder_dir =
             (p.sword_shoulder - p.off_shoulder).normalize_or(Vec3::new(self.facing, 0.0, 0.0));
-        // Orthogonal chest front-back normal
-        let chest_normal =
-            spine_dir
-                .cross(shoulder_dir)
-                .normalize_or(Vec3::new(0.0, 0.0, self.facing));
+        // Orthogonal chest front-back normal (preserve outward sign under Z reflection)
+        let chest_normal = spine_dir
+            .cross(shoulder_dir)
+            .scale(self.handedness)
+            .normalize_or(Vec3::new(0.0, 0.0, self.lat_sign()));
 
         // Flush with the widest mid-ring (50% height, radius = 0.110 * 1.08 = 0.1188 m) of the
         // octagonal abdomen prism so the bottom of the trapezoid looks continuous, flaring +20% to chest.

@@ -162,6 +162,7 @@ export interface SandboxCallbacks {
   onStepOneTick: () => void;
   onReset: () => void;
   onWeaponChange: (weapon: WeaponMode) => void;
+  onHandednessChange: (fencerIdx: 0 | 1, leftHanded: boolean) => void;
   onStartBout: (scoreLimit: number) => void;
   onSparringChange: (mode: SparringOpponent) => void;
   onExportReplay: () => void;
@@ -309,6 +310,14 @@ export class FormSandboxUI {
             <button data-weapon="epee" class="${initialWeapon === "epee" ? "active" : ""}">Épée</button>
             <button data-weapon="foil" class="${initialWeapon === "foil" ? "active" : ""}">Foil</button>
             <button data-weapon="sabre" class="${initialWeapon === "sabre" ? "active" : ""}">Sabre</button>
+          </div>
+          <div class="btn-row" id="p1-hand-btns" style="margin-bottom:4px">
+            <button data-hand="right" class="active">P1: Right</button>
+            <button data-hand="left">P1: Left</button>
+          </div>
+          <div class="btn-row" id="p2-hand-btns" style="margin-bottom:6px">
+            <button data-hand="right" class="active">P2: Right</button>
+            <button data-hand="left">P2: Left</button>
           </div>
           <div class="btn-row" id="sparring-btns">
             <button data-spar="0">Idle Dummy</button>
@@ -557,6 +566,8 @@ export class FormSandboxUI {
     wireGroup("#wire-btns", (b) => cb.onWireframeStyleChange(b.dataset.wire as WireframeStyle));
     wireGroup("#speed-btns", (b) => cb.onSpeedChange(Number(b.dataset.speed)));
     wireGroup("#weapon-btns", (b) => cb.onWeaponChange(b.dataset.weapon as WeaponMode));
+    wireGroup("#p1-hand-btns", (b) => cb.onHandednessChange(0, b.dataset.hand === "left"));
+    wireGroup("#p2-hand-btns", (b) => cb.onHandednessChange(1, b.dataset.hand === "left"));
     wireGroup("#sparring-btns", (b) => cb.onSparringChange(Number(b.dataset.spar) as SparringOpponent));
     wireGroup("#posture-dummy-btns", (b) => cb.onPostureDummyChange(b.dataset.pdummy as PostureDummyMode));
     wireGroup("#target-mode-btns", (b) => cb.onTargetModeChange(b.dataset.tmode as TargetBladeMode));

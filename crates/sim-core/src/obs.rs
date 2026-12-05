@@ -1,9 +1,9 @@
-//! Shared 51-float ego-centric observation vector for `sim-py`, `sim-cli` IPC, and RL policies.
+//! Shared 52-float ego-centric observation vector for `sim-py`, `sim-cli` IPC, and RL policies.
 //!
-//! ## Right-Handed Sword-Shoulder Asymmetry (Important for Bots)
-//! Both fencers are right-handed: the sword shoulder sits on the outside (`+z ≈ +0.105 m` in ego
-//! coordinates, where `+x` points toward the opponent, `+y` is up, and `+z` is to the fencer's
-//! right/outside). Because `GuardLine` lateral offsets are applied relative to `sword_shoulder`,
+//! ## Sword-Shoulder Asymmetry & Handedness (Important for Bots)
+//! Lateral coordinates are mirrored by `me.facing * me.handedness`, so `+z` always points toward
+//! the fencer's own sword-arm (outside) side regardless of whether they are right- or left-handed.
+//! `obs[51]` reports `me.handedness * opp.handedness` (`+1.0` same-handed, `-1.0` opposite-handed).
 //! inside and outside guards are intentionally asymmetric around the piste centerline (`z = 0`):
 //! - `Quarte (0)`  → `y ≈ +0.02 m`, `z ≈ -0.045 m` (high inside, near centerline)
 //! - `Sixte (1)`   → `y ≈ +0.02 m`, `z ≈ +0.265 m` (high outside, far outside)
@@ -20,9 +20,8 @@ use crate::sim::MatchState;
 
 /// Ego-centric observation vector length per fencer.
 ///
-/// Breaking change post-`foil_v0`: expanded from `48` to `51` to append `row_reason` (`obs[48]`),
-/// `my_bind_loss` (`obs[49]`), and `opp_bind_loss` (`obs[50]`).
-pub const OBS_DIM: usize = 51;
+/// Expanded from `51` to `52` to append `same_handedness` (`obs[51]`: `+1.0` same-handed, `-1.0` opposite-handed).
+pub const OBS_DIM: usize = 52;
 
 /// Number of blade points sampled per fencer (independent of the configured segment count).
 pub const OBS_BLADE_SAMPLES: usize = 4;
@@ -36,6 +35,7 @@ pub fn write_ego_observation(state: &MatchState, idx: usize, out: &mut [f32]) {
     let me = &state.fencers[idx];
     let opp = &state.fencers[1 - idx];
     let f = me.facing;
+    let lat = me.lat_sign();
 
     let mut k = 0usize;
     let mut push = |v: f64| {
@@ -81,7 +81,7 @@ pub fn write_ego_observation(state: &MatchState, idx: usize, out: &mut [f32]) {
         let rel = me.blade.sample_point(i as f64 / OBS_BLADE_SAMPLES as f64) - my_guard;
         push(rel.x * f);
         push(rel.y);
-        push(rel.z * f);
+        push(rel.z * lat);
     }
 
     // [30..42]: opponent blade points at 1/4, 2/4, 3/4 and tip relative to self guard (ego frame)
@@ -89,7 +89,7 @@ pub fn write_ego_observation(state: &MatchState, idx: usize, out: &mut [f32]) {
         let rel = opp.blade.sample_point(i as f64 / OBS_BLADE_SAMPLES as f64) - my_guard;
         push(rel.x * f);
         push(rel.y);
-        push(rel.z * f);
+        push(rel.z * lat);
     }
 
     // [42..48]: ruleset & bout state
@@ -119,6 +119,7 @@ pub fn write_ego_observation(state: &MatchState, idx: usize, out: &mut [f32]) {
     push(row_reason_norm); // 0.0=None, 0.2=PointInLine, 0.4=Attack, 0.6=BeatAttack, 0.8=ParryRiposte, 1.0=AttackNo
     push(me.blade.bind_loss); // 0.0..=0.85 self wrist-control suppression from losing a blade bind
     push(opp.blade.bind_loss); // 0.0..=0.85 opponent wrist-control suppression from losing a blade bind
+    push(me.handedness * opp.handedness); // +1.0 = same-handed matchup, -1.0 = opposite-handed matchup
 
     debug_assert_eq!(k, OBS_DIM);
 }

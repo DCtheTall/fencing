@@ -1882,7 +1882,7 @@ mod tests {
         write_ego_observation(&m, 0, &mut obs0);
         write_ego_observation(&m, 1, &mut obs1);
 
-        assert_eq!(OBS_DIM, 51);
+        assert_eq!(OBS_DIM, 52);
         assert!((obs0[48] - 0.8).abs() < 1e-5, "ParryRiposte = 4/5 = 0.8");
         assert!((obs1[48] - 0.8).abs() < 1e-5);
         assert!((obs0[49] - 0.25).abs() < 1e-5);
@@ -2632,5 +2632,97 @@ mod tests {
                 sign * expected_rad
             );
         }
+    }
+
+    #[test]
+    fn handedness_z_reflection_symmetry_and_opposite_handed_matchup() {
+        // 1. Mutual Z-reflection symmetry: Left-vs-Left must be identical to Right-vs-Right
+        //    (same scores, same X/Y, exact negated Z, identical ego-centric observations).
+        for weapon in [Weapon::Epee, Weapon::Foil, Weapon::Sabre] {
+            let mut rr = MatchState::with_blade_segments(weapon, 4242, 10);
+            let mut ll = MatchState::with_blade_segments(weapon, 4242, 10);
+            ll.set_handedness(0, true);
+            ll.set_handedness(1, true);
+
+            let mut obs_rr = [0.0_f32; obs::OBS_DIM];
+            let mut obs_ll = [0.0_f32; obs::OBS_DIM];
+
+            for t in 0..180 {
+                let p1 = InputState::new(
+                    if t % 30 < 12 {
+                        FootworkCmd::Advance
+                    } else if t % 30 < 18 {
+                        FootworkCmd::Lunge
+                    } else {
+                        FootworkCmd::Recover
+                    },
+                    if t % 20 < 10 {
+                        ArmCmd::Extend
+                    } else {
+                        ArmCmd::Neutral
+                    },
+                    if (t / 25) % 2 == 0 {
+                        GuardLine::Quarte
+                    } else {
+                        GuardLine::Sixte
+                    },
+                    0.25 * ((t as f64) * 0.1).sin(),
+                    0.35 * ((t as f64) * 0.13).cos(),
+                );
+                let p2 = InputState::new(
+                    if t % 40 < 15 {
+                        FootworkCmd::Advance
+                    } else {
+                        FootworkCmd::Retreat
+                    },
+                    ArmCmd::Neutral,
+                    GuardLine::Sixte,
+                    -0.15,
+                    0.20,
+                );
+                rr.step(p1, p2);
+                ll.step(p1, p2);
+
+                assert_eq!(rr.scores, ll.scores, "{weapon:?} tick {t}: L-vs-L scores must match R-vs-R");
+                assert_eq!(rr.phase, ll.phase, "{weapon:?} tick {t}: L-vs-L phase must match R-vs-R");
+
+                for i in 0..2 {
+                    let tip_r = rr.fencers[i].blade.tip();
+                    let tip_l = ll.fencers[i].blade.tip();
+                    assert!(
+                        (tip_r.x - tip_l.x).abs() < 1e-9,
+                        "{weapon:?} tick {t} fencer {i}: tip_r={tip_r:?} vs tip_l={tip_l:?}"
+                    );
+                    assert!((tip_r.y - tip_l.y).abs() < 1e-9);
+                    assert!((tip_r.z + tip_l.z).abs() < 1e-9, "{weapon:?} tick {t}: Z must negate exactly");
+
+                    obs::write_ego_observation(&rr, i, &mut obs_rr);
+                    obs::write_ego_observation(&ll, i, &mut obs_ll);
+                    for k in 0..obs::OBS_DIM {
+                        assert!(
+                            (obs_rr[k] - obs_ll[k]).abs() < 1e-5,
+                            "{weapon:?} tick {t} fencer {i} obs[{k}] mismatch: R-R={} vs L-L={}",
+                            obs_rr[k],
+                            obs_ll[k]
+                        );
+                    }
+                    assert_eq!(obs_rr[51], 1.0);
+                    assert_eq!(obs_ll[51], 1.0);
+                }
+            }
+        }
+
+        // 2. Opposite-handed matchup (P1 Right vs P2 Left): both sword shoulders sit on the SAME Z side (+Z)
+        //    and obs[51] reports -1.0 (different-handed).
+        let mut rl = MatchState::with_blade_segments(Weapon::Epee, 4243, 10);
+        rl.set_handedness(1, true);
+        assert!(rl.fencers[0].pose.sword_shoulder.z > 0.0);
+        assert!(rl.fencers[1].pose.sword_shoulder.z > 0.0);
+        let mut obs0 = [0.0_f32; obs::OBS_DIM];
+        let mut obs1 = [0.0_f32; obs::OBS_DIM];
+        obs::write_ego_observation(&rl, 0, &mut obs0);
+        obs::write_ego_observation(&rl, 1, &mut obs1);
+        assert_eq!(obs0[51], -1.0);
+        assert_eq!(obs1[51], -1.0);
     }
 }

@@ -77,6 +77,10 @@ struct ReplayFrameJson {
     p2: [i32; 5],
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ReplayFileJson {
@@ -88,6 +92,10 @@ struct ReplayFileJson {
     /// Elastic blade segment count (omitted for the default 4-segment blade).
     #[serde(skip_serializing_if = "is_default_blade_segments")]
     blade_segments: usize,
+    #[serde(skip_serializing_if = "is_false")]
+    p1_left_handed: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    p2_left_handed: bool,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -111,6 +119,7 @@ pub struct ParallelFencingEnv {
     record_replays: bool,
     blade_segments: usize,
     blade_params: BladeParams,
+    handedness: [bool; 2],
 }
 
 #[pymethods]
@@ -127,7 +136,9 @@ impl ParallelFencingEnv {
         blade_segments = DEFAULT_BLADE_SEGMENTS,
         max_wrist_pitch_up = None,
         max_wrist_pitch_down = None,
-        max_wrist_yaw = None
+        max_wrist_yaw = None,
+        p1_left_handed = false,
+        p2_left_handed = false
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -142,6 +153,8 @@ impl ParallelFencingEnv {
         max_wrist_pitch_up: Option<f64>,
         max_wrist_pitch_down: Option<f64>,
         max_wrist_yaw: Option<f64>,
+        p1_left_handed: bool,
+        p2_left_handed: bool,
     ) -> PyResult<Self> {
         if num_envs == 0 {
             return Err(PyValueError::new_err("num_envs must be >= 1"));
@@ -185,6 +198,12 @@ impl ParallelFencingEnv {
             st.blade_params = blade_params;
             st.bout_config = bout_config;
             st.bout_clock_secs = bout_config.bout_duration_secs;
+            if p1_left_handed {
+                st.set_handedness(0, true);
+            }
+            if p2_left_handed {
+                st.set_handedness(1, true);
+            }
             let replay = ReplayLog::new(&st);
             slots.push(EnvSlot {
                 state: st,
@@ -202,6 +221,7 @@ impl ParallelFencingEnv {
             record_replays,
             blade_segments,
             blade_params,
+            handedness: [p1_left_handed, p2_left_handed],
         })
     }
 
@@ -229,6 +249,7 @@ impl ParallelFencingEnv {
         let cfg = self.bout_config;
         let blade_segments = self.blade_segments;
         let blade_params = self.blade_params;
+        let handedness = self.handedness;
 
         py.detach(|| {
             self.slots
@@ -242,6 +263,12 @@ impl ParallelFencingEnv {
                     st.blade_params = blade_params;
                     st.bout_config = cfg;
                     st.bout_clock_secs = cfg.bout_duration_secs;
+                    if handedness[0] {
+                        st.set_handedness(0, true);
+                    }
+                    if handedness[1] {
+                        st.set_handedness(1, true);
+                    }
                     slot.replay = ReplayLog::new(&st);
                     slot.state = st;
                     write_ego_observation(&slot.state, 0, &mut out_env[0..OBS_DIM]);
@@ -294,6 +321,7 @@ impl ParallelFencingEnv {
         let record_replays = self.record_replays;
         let blade_segments = self.blade_segments;
         let blade_params = self.blade_params;
+        let handedness = self.handedness;
 
         py.detach(|| {
             self.slots
@@ -358,6 +386,12 @@ impl ParallelFencingEnv {
                             st.blade_params = blade_params;
                             st.bout_config = cfg;
                             st.bout_clock_secs = cfg.bout_duration_secs;
+                            if handedness[0] {
+                                st.set_handedness(0, true);
+                            }
+                            if handedness[1] {
+                                st.set_handedness(1, true);
+                            }
                             if record_replays {
                                 slot.replay = ReplayLog::new(&st);
                             }
@@ -417,6 +451,8 @@ impl ParallelFencingEnv {
             score_limit: slot.state.bout_config.score_limit,
             bout_duration_secs: slot.state.bout_config.bout_duration_secs,
             blade_segments: slot.state.blade_segments(),
+            p1_left_handed: slot.state.handedness[0] < 0.0,
+            p2_left_handed: slot.state.handedness[1] < 0.0,
             final_hash: format!("{:016x}", slot.replay.final_hash),
             scores: slot.state.scores,
             frames: slot

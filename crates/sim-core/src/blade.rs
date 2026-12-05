@@ -314,11 +314,13 @@ impl BladeParams {
                 self.max_wrist_pitch_up = MAX_WRIST_ROM_FOIL;
                 self.max_wrist_pitch_down = MAX_WRIST_ROM_FOIL;
                 self.max_wrist_yaw = MAX_WRIST_ROM_FOIL;
+                self.rest_arc_cm = clamp(self.rest_arc_cm, 0.0, MAX_FIE_REST_ARC_CM);
             }
             crate::Weapon::Epee => {
                 self.max_wrist_pitch_up = MAX_WRIST_ROM_EPEE;
                 self.max_wrist_pitch_down = MAX_WRIST_ROM_EPEE;
                 self.max_wrist_yaw = MAX_WRIST_ROM_EPEE;
+                self.rest_arc_cm = clamp(self.rest_arc_cm, 0.0, MAX_FIE_REST_ARC_CM);
             }
         }
     }
@@ -435,6 +437,8 @@ pub struct BladeState {
     pub max_bend_angle: f64,
     /// Total guard-to-tip bend magnitude (rad), comparable across segment counts.
     pub total_bend_angle: f64,
+    /// Lateral Z-reflection sign (`+1.0` right-handed, `-1.0` left-handed).
+    pub handedness: f64,
 }
 
 impl BladeState {
@@ -473,6 +477,7 @@ impl BladeState {
             tip_speed: 0.0,
             max_bend_angle: 0.0,
             total_bend_angle: 0.0,
+            handedness: 1.0,
         };
         b.rebuild_nodes(facing, wrist_pos);
         b.prev_nodes = b.nodes;
@@ -688,7 +693,7 @@ impl BladeState {
         let root_alpha_p = (self.root_omega_pitch - self.prev_omega_pitch) / dt;
         let root_alpha_y = (self.root_omega_yaw - self.prev_omega_yaw) / dt;
         let linear_pitch_acc = clamp(wrist_acc.y, -40.0, 40.0) * 0.08;
-        let linear_yaw_acc = clamp(wrist_acc.z * facing, -40.0, 40.0) * 0.08;
+        let linear_yaw_acc = clamp(wrist_acc.z * facing * self.handedness, -40.0, 40.0) * 0.08;
 
         let mut max_bend = 0.0_f64;
         let mut sum_pitch = 0.0_f64;
@@ -868,7 +873,7 @@ impl BladeState {
             1.0
         };
         // Slight lateral bow if hitting a curved side of a limb/torso
-        let lat_bias = clamp(-surface_normal.z * facing, -0.5, 0.5);
+        let lat_bias = clamp(-surface_normal.z * facing * self.handedness, -0.5, 0.5);
 
         let dummy = BladeParams::default();
         let strength = clamp(j_axial, 0.0, 2.0);
@@ -911,7 +916,7 @@ impl BladeState {
     pub fn rebuild_nodes(&mut self, facing: f64, wrist_pos: Vec3) {
         let fwd = Vec3::new(facing, 0.0, 0.0);
         let up = Vec3::Y;
-        let right = Vec3::new(0.0, 0.0, facing);
+        let right = Vec3::new(0.0, 0.0, facing * self.handedness);
         let seg_len = self.seg_len();
 
         self.nodes[0] = wrist_pos;
@@ -938,7 +943,7 @@ impl BladeState {
         let seg = seg_idx.min(self.segments - 1);
         let local_u = clamp(u, 0.0, 1.0);
         let up = Vec3::Y;
-        let right = Vec3::new(0.0, 0.0, facing);
+        let right = Vec3::new(0.0, 0.0, facing * self.handedness);
         let seg_len = self.seg_len();
 
         // Project impulse onto pitch (+up) and yaw (+right) transverse directions
