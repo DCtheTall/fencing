@@ -103,6 +103,70 @@ impl GuardLine {
     }
 }
 
+/// Discrete fencer stance depth (4 levels; max 1 stance change per second, only when not mid-step).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum StanceDepth {
+    /// Balanced standard en-garde squat (`hip_y = 0.84 m`).
+    #[default]
+    Standard = 0,
+    /// Deep athletic squat (`hip_y = 0.72 m`): quicker footwork/reversals & stronger balance,
+    /// faster stamina drain while moving & slower recovery.
+    Deep = 1,
+    /// Upright/straightened stance (`hip_y = 0.92 m`): slower footwork & less balance,
+    /// lowest stamina drain & fastest recovery while standing still.
+    High = 2,
+    /// Deep parry-riposte duck (`hip_y = 0.64 m`, ducked torso lean): shrinks target space
+    /// and provides exceptional balance and blade control, with slower footwork than `Deep`
+    /// and the highest leg stamina burn. Intended less for sustained movement and more as a
+    /// quick duck for a parry-riposte.
+    Duck = 3,
+}
+
+impl StanceDepth {
+    #[inline]
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Deep,
+            2 => Self::High,
+            3 => Self::Duck,
+            _ => Self::Standard,
+        }
+    }
+
+    #[inline]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::Deep => "Deep",
+            Self::High => "High",
+            Self::Duck => "Duck",
+        }
+    }
+
+    /// Monotonic observation encoding (`-1.0` High, `0.0` Standard, `+0.5` Deep, `+1.0` Duck).
+    #[inline]
+    pub fn obs_value(self) -> f64 {
+        match self {
+            Self::High => -1.0,
+            Self::Standard => 0.0,
+            Self::Deep => 0.5,
+            Self::Duck => 1.0,
+        }
+    }
+
+    /// Vertical tier index (`0 = Duck` lowest .. `3 = High` highest) for continuous directional transitions.
+    #[inline]
+    pub const fn tier(self) -> i8 {
+        match self {
+            Self::Duck => 0,
+            Self::Deep => 1,
+            Self::Standard => 2,
+            Self::High => 3,
+        }
+    }
+}
+
 /// Quantized per-tick input for one fencer.
 ///
 /// `wrist_pitch` and `wrist_yaw` are fixed-point `i16` values mapping
@@ -115,6 +179,7 @@ pub struct InputState {
     pub line: GuardLine,
     pub wrist_pitch: i16,
     pub wrist_yaw: i16,
+    pub stance: StanceDepth,
 }
 
 impl InputState {
@@ -134,7 +199,14 @@ impl InputState {
             line,
             wrist_pitch: Self::quantize(wrist_pitch_norm),
             wrist_yaw: Self::quantize(wrist_yaw_norm),
+            stance: StanceDepth::Standard,
         }
+    }
+
+    #[inline]
+    pub fn with_stance(mut self, stance: StanceDepth) -> Self {
+        self.stance = stance;
+        self
     }
 
     #[inline]
@@ -160,5 +232,8 @@ impl InputState {
         hasher.write_u8(self.line as u8);
         hasher.write_i16(self.wrist_pitch);
         hasher.write_i16(self.wrist_yaw);
+        if self.stance != StanceDepth::Standard {
+            hasher.write_u8(self.stance as u8);
+        }
     }
 }

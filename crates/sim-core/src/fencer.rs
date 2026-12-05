@@ -2,7 +2,7 @@
 //! analytic 2-bone IK, and zero-copy `BoneInstance` export.
 
 use crate::blade::{clamp_wrist_ellipse, BladeParams, BladeState, MAX_WRIST_PITCH};
-use crate::input::{ArmCmd, FootworkCmd, GuardLine, InputState};
+use crate::input::{ArmCmd, FootworkCmd, GuardLine, InputState, StanceDepth};
 use crate::math::{clamp, lerp, sin_cos_det, smoothstep, solve_two_bone_ik, Fnv1a64, Vec3};
 
 /// Regulation fencing piste dimensions (meters).
@@ -26,6 +26,15 @@ pub const BLADE_LEN: f64 = 0.88;
 
 /// En-garde stance constants.
 pub const EN_GARDE_HIP_Y: f64 = 0.84;
+pub const DEEP_STANCE_HIP_Y: f64 = 0.72;
+/// Deep parry-riposte duck hip height (paired with forward torso ducking to shrink target space).
+pub const DUCK_STANCE_HIP_Y: f64 = 0.64;
+pub const HIGH_STANCE_HIP_Y: f64 = 0.92;
+pub const EN_GARDE_TORSO_LEAN: f64 = 0.08;
+/// Forward torso duck angle (rad, ~25°) in `StanceDepth::Duck` to shrink vertical target space.
+pub const DUCK_STANCE_TORSO_LEAN: f64 = 0.44;
+pub const STANCE_COOLDOWN_SECS: f64 = 1.0;
+pub const STAMINA_PENALTY_THRESHOLD: f64 = 0.35;
 pub const EN_GARDE_FRONT_OFFSET: f64 = 0.34;
 pub const EN_GARDE_REAR_OFFSET: f64 = -0.32;
 pub const EN_GARDE_STANCE_WIDTH: f64 = EN_GARDE_FRONT_OFFSET - EN_GARDE_REAR_OFFSET;
@@ -436,6 +445,15 @@ pub struct FencerState {
     pub pose: SkeletonPose,
     /// Dominant hand Z-reflection sign (`+1.0` = right-handed, `-1.0` = left-handed).
     pub handedness: f64,
+    /// Discrete stance depth (`High` / `Standard` / `Deep`).
+    pub stance: StanceDepth,
+    /// Cooldown before reversing stance direction during active fencing (`1.0 s` window).
+    pub stance_cooldown: f64,
+    /// Direction of the current stance transition (`+1` going higher, `-1` going lower, `0` none).
+    /// Continuing in the same direction is allowed within `stance_cooldown`; reversing is blocked.
+    pub stance_change_dir: i8,
+    /// Leg stamina in `[0.0, 1.0]`: burns during footwork (faster in Deep), recovers while still (fastest in High).
+    pub leg_stamina: f64,
 }
 
 impl FencerState {
@@ -443,6 +461,111 @@ impl FencerState {
     #[inline]
     pub fn lat_sign(&self) -> f64 {
         self.facing * self.handedness
+    }
+
+    #[inline]
+    pub fn stance_hip_y(&self) -> f64 {
+        match self.stance {
+            StanceDepth::Duck => DUCK_STANCE_HIP_Y,
+            StanceDepth::Deep => DEEP_STANCE_HIP_Y,
+            StanceDepth::Standard => EN_GARDE_HIP_Y,
+            StanceDepth::High => HIGH_STANCE_HIP_Y,
+        }
+    }
+
+    /// Base torso forward lean (radians) for the active stance.
+    /// `Duck` pitches the torso forward to shrink the target silhouette during a quick parry-riposte.
+    #[inline]
+    pub fn stance_torso_lean(&self) -> f64 {
+        match self.stance {
+            StanceDepth::Duck => DUCK_STANCE_TORSO_LEAN,
+            StanceDepth::Deep | StanceDepth::Standard | StanceDepth::High => EN_GARDE_TORSO_LEAN,
+        }
+    }
+
+    #[inline]
+    pub fn stance_foot_offsets(&self) -> (f64, f64) {
+        match self.stance {
+            StanceDepth::Duck => (0.44, -0.42),
+            StanceDepth::Deep => (0.40, -0.38),
+            StanceDepth::Standard => (EN_GARDE_FRONT_OFFSET, EN_GARDE_REAR_OFFSET),
+            StanceDepth::High => (0.28, -0.26),
+        }
+    }
+
+    /// Fatigue penalty ramp in `[0.0, 1.0]` (`0.0` when `leg_stamina >= 35%`, `1.0` at `0%`).
+    #[inline]
+    pub fn fatigue_ratio(&self) -> f64 {
+        clamp(
+            (STAMINA_PENALTY_THRESHOLD - self.leg_stamina) / STAMINA_PENALTY_THRESHOLD,
+            0.0,
+            1.0,
+        )
+    }
+
+    /// Footwork speed multiplier from stance depth and low-stamina penalty.
+    /// Note: `Duck` is less for movement and more for a quick parry-riposte duck, so it is slower than `Deep`.
+    #[inline]
+    pub fn footwork_speed_mult(&self) -> f64 {
+        let base = match self.stance {
+            StanceDepth::Deep => 1.18,
+            StanceDepth::Standard => 1.00,
+            StanceDepth::Duck => 0.88,
+            StanceDepth::High => 0.86,
+        };
+        base * (1.0 - 0.42 * self.fatigue_ratio())
+    }
+
+    /// Direction-change plant delay multiplier (lower = quicker reversals).
+    #[inline]
+    pub fn direction_delay_mult(&self) -> f64 {
+        let base = match self.stance {
+            StanceDepth::Deep => 0.65,
+            StanceDepth::Standard => 1.00,
+            StanceDepth::Duck => 1.15,
+            StanceDepth::High => 1.28,
+        };
+        base * (1.0 + 0.55 * self.fatigue_ratio())
+    }
+
+    /// Balance & blade-control multiplier from stance depth.
+    /// `Duck` grants exceptional balance and blade control for parry-riposte actions.
+    #[inline]
+    pub fn stance_balance_mult(&self) -> f64 {
+        match self.stance {
+            StanceDepth::Duck => 1.28,
+            StanceDepth::Deep => 1.12,
+            StanceDepth::Standard => 1.00,
+            StanceDepth::High => 0.90,
+        }
+    }
+
+    /// Available wrist torque multiplier from leg stamina (blade contact never drains stamina).
+    #[inline]
+    pub fn stamina_torque_mult(&self) -> f64 {
+        1.0 - 0.45 * self.fatigue_ratio()
+    }
+
+    /// Allows setting stance depth before the referee starts action (zero cooldown, immediate posture update).
+    pub fn set_pre_action_stance(&mut self, stance: StanceDepth) {
+        if self.stance == stance {
+            return;
+        }
+        self.stance = stance;
+        self.stance_change_dir = 0;
+        self.hip_y = self.stance_hip_y();
+        self.torso_lean = self.stance_torso_lean();
+        let (f_off, r_off) = self.stance_foot_offsets();
+        self.front_foot_x = clamp_piste_x(self.root_x + self.facing * f_off);
+        self.rear_foot_x = clamp_piste_x(self.root_x + self.facing * r_off);
+        self.solve_skeleton();
+        self.blade
+            .rebuild_nodes(self.facing, self.pose.sword_wrist + self.blade.arm_deflection);
+        self.blade.prev_nodes = self.blade.nodes;
+        self.blade.prev_wrist_pos = self.pose.sword_wrist;
+        self.blade.prev_wrist_vel = Vec3::ZERO;
+        self.pose.blade_tip = self.blade.tip();
+        self.prev_pose = self.pose;
     }
 
     /// Sets this fencer's dominant hand (`false` = right-handed `+1.0`, `true` = left-handed `-1.0`)
@@ -471,6 +594,10 @@ impl FencerState {
         let mut f = Self {
             facing,
             handedness: 1.0,
+            stance: StanceDepth::Standard,
+            stance_cooldown: 0.0,
+            stance_change_dir: 0,
+            leg_stamina: 1.0,
             root_x: start_x,
             root_vx: 0.0,
             root_z: 0.0,
@@ -559,12 +686,76 @@ impl FencerState {
         is_sabre: bool,
     ) {
         self.action_cooldown = (self.action_cooldown - dt).max(0.0);
+        self.stance_cooldown = (self.stance_cooldown - dt).max(0.0);
+        if self.stance_cooldown <= 0.0 {
+            self.stance_change_dir = 0;
+        }
         self.reversal_window = (self.reversal_window - dt).max(0.0);
         if self.reversal_window <= 0.0 {
             self.last_step_dir = 0.0;
         }
         self.guard_line = input.line;
         self.prev_pose = self.pose;
+
+        // Stance depth change: disallowed mid-step (only in EnGarde).
+        // Rate-limited to once per second for starting/reversing direction, while allowing
+        // continuous multi-tier transitions in the same direction (up or down) within that second.
+        if input.stance != self.stance && matches!(self.footwork, FootworkState::EnGarde) {
+            let req_dir = (input.stance.tier() - self.stance.tier()).signum();
+            if self.stance_cooldown <= 0.0 {
+                self.stance = input.stance;
+                self.stance_cooldown = STANCE_COOLDOWN_SECS;
+                self.stance_change_dir = req_dir;
+            } else if self.stance_change_dir == req_dir {
+                self.stance = input.stance;
+            }
+        }
+
+        // Leg stamina: burns while moving (fastest in Duck, then Deep), recovers while standing still
+        // (fastest in High; holding the extreme Duck crouch slowly drains stamina even while still).
+        // Blade contact and binds never consume leg stamina.
+        match self.footwork {
+            FootworkState::EnGarde => {
+                let net_rate = match self.stance {
+                    StanceDepth::High => 0.26,
+                    StanceDepth::Standard => 0.14,
+                    StanceDepth::Deep => 0.06,
+                    StanceDepth::Duck => -0.08,
+                };
+                self.leg_stamina = clamp(self.leg_stamina + net_rate * dt, 0.0, 1.0);
+            }
+            FootworkState::LungeDrive { .. } | FootworkState::Fleche { .. } => {
+                let drain_rate = match self.stance {
+                    StanceDepth::Duck => 0.44,
+                    StanceDepth::Deep => 0.30,
+                    StanceDepth::Standard => 0.16,
+                    StanceDepth::High => 0.10,
+                };
+                self.leg_stamina = (self.leg_stamina - drain_rate * dt).max(0.0);
+            }
+            _ => {
+                let drain_rate = match self.stance {
+                    StanceDepth::Duck => 0.34,
+                    StanceDepth::Deep => 0.22,
+                    StanceDepth::Standard => 0.10,
+                    StanceDepth::High => 0.05,
+                };
+                self.leg_stamina = (self.leg_stamina - drain_rate * dt).max(0.0);
+            }
+        }
+
+        // Apply stance depth + low-stamina multipliers to effective footwork parameters
+        let speed_mult = self.footwork_speed_mult().max(0.35);
+        let mut eff_params = *params;
+        eff_params.direction_change_delay = params.direction_change_delay * self.direction_delay_mult();
+        eff_params.max_step_hold = params.max_step_hold / speed_mult;
+        eff_params.lunge_duration = params.lunge_duration / speed_mult;
+        eff_params.recover_duration = params.recover_duration / speed_mult;
+        eff_params.fleche_speed = params.fleche_speed * speed_mult;
+        let params = &eff_params;
+        let base_hip_y = self.stance_hip_y();
+        let base_lean = self.stance_torso_lean();
+        let (stance_front_off, stance_rear_off) = self.stance_foot_offsets();
 
         // 1. Update footwork state machine
         match self.footwork {
@@ -584,8 +775,8 @@ impl FencerState {
                     self.front_foot_lift += (0.0 - self.front_foot_lift) * settle_alpha;
                     self.rear_foot_lift += (0.0 - self.rear_foot_lift) * settle_alpha;
                     // Athletic weight-load knee dip during the direction-change plant
-                    self.hip_y += ((EN_GARDE_HIP_Y - 0.03) - self.hip_y) * settle_alpha;
-                    self.torso_lean += (0.08 - self.torso_lean) * settle_alpha;
+                    self.hip_y += ((base_hip_y - 0.03) - self.hip_y) * settle_alpha;
+                    self.torso_lean += (base_lean - self.torso_lean) * settle_alpha;
 
                     if remaining <= 0.0 {
                         self.last_step_dir = 0.0;
@@ -676,8 +867,8 @@ impl FencerState {
                         }
 
                         // Hips drop slightly deeper during long sweeping steps to keep leg reach authentic
-                        let target_hip_y = lerp(EN_GARDE_HIP_Y - 0.015, 0.72, hold_t);
-                        let target_lean = 0.08 + dir * lerp(0.03, 0.09, hold_t);
+                        let target_hip_y = lerp(base_hip_y - 0.015, (base_hip_y - 0.12).max(0.58), hold_t);
+                        let target_lean = base_lean + dir * lerp(0.03, 0.09, hold_t);
                         let body_alpha = clamp(20.0 * dt, 0.0, 1.0);
                         self.hip_y += (target_hip_y - self.hip_y) * body_alpha;
                         self.torso_lean += (target_lean - self.torso_lean) * body_alpha;
@@ -750,9 +941,9 @@ impl FencerState {
                         self.root_vx = (self.root_x - prev_x) / dt;
 
                         let end_front =
-                            clamp_piste_x(target_root_x + self.facing * EN_GARDE_FRONT_OFFSET);
+                            clamp_piste_x(target_root_x + self.facing * stance_front_off);
                         let end_rear =
-                            clamp_piste_x(target_root_x + self.facing * EN_GARDE_REAR_OFFSET);
+                            clamp_piste_x(target_root_x + self.facing * stance_rear_off);
                         self.front_foot_x = lerp(start_front_x, end_front, s);
                         self.rear_foot_x = lerp(start_rear_x, end_rear, s);
 
@@ -767,8 +958,8 @@ impl FencerState {
                         }
 
                         let body_alpha = clamp(18.0 * dt, 0.0, 1.0);
-                        self.hip_y += (EN_GARDE_HIP_Y - self.hip_y) * body_alpha;
-                        self.torso_lean += (0.08 - self.torso_lean) * body_alpha;
+                        self.hip_y += (base_hip_y - self.hip_y) * body_alpha;
+                        self.torso_lean += (base_lean - self.torso_lean) * body_alpha;
                         self.torso_yaw += (1.02 - self.torso_yaw) * body_alpha;
 
                         if progress >= 1.0 {
@@ -836,8 +1027,8 @@ impl FencerState {
 
                 // Deep lunges sink pelvis into a deep front-loaded squat (0.84 m -> 0.46 m) with forward CoM lean
                 let d_smooth = smoothstep(depth);
-                self.hip_y = lerp(EN_GARDE_HIP_Y, 0.46, d_smooth);
-                self.torso_lean = lerp(0.08, 0.36, d_smooth);
+                self.hip_y = lerp(base_hip_y, 0.46, d_smooth);
+                self.torso_lean = lerp(base_lean, base_lean.max(0.36), d_smooth);
                 self.torso_yaw = lerp(1.02, 1.10, d_smooth);
 
                 let still_holding = input.footwork == FootworkCmd::Lunge;
@@ -870,8 +1061,8 @@ impl FencerState {
                 hold_time += dt;
                 self.root_vx = 0.0;
                 let d_smooth = smoothstep(depth);
-                self.hip_y = lerp(EN_GARDE_HIP_Y, 0.46, d_smooth);
-                self.torso_lean = lerp(0.08, 0.36, d_smooth);
+                self.hip_y = lerp(base_hip_y, 0.46, d_smooth);
+                self.torso_lean = lerp(base_lean, base_lean.max(0.36), d_smooth);
                 self.front_foot_lift = 0.0;
                 self.rear_foot_lift = 0.0;
 
@@ -937,8 +1128,8 @@ impl FencerState {
                 let foot_p = clamp((p - foot_pull_start) / (1.0 - foot_pull_start), 0.0, 1.0);
                 let foot_s = smoothstep(foot_p);
 
-                let end_front = clamp_piste_x(target_root_x + self.facing * EN_GARDE_FRONT_OFFSET);
-                let end_rear = clamp_piste_x(target_root_x + self.facing * EN_GARDE_REAR_OFFSET);
+                let end_front = clamp_piste_x(target_root_x + self.facing * stance_front_off);
+                let end_rear = clamp_piste_x(target_root_x + self.facing * stance_rear_off);
                 self.front_foot_x = lerp(start_front_x, end_front, foot_s);
                 self.rear_foot_x = lerp(start_rear_x, end_rear, s);
 
@@ -946,8 +1137,8 @@ impl FencerState {
                 self.front_foot_lift = 0.05 * sin_lift.max(0.0);
                 self.rear_foot_lift = 0.0;
 
-                self.hip_y = lerp(start_hip_y, EN_GARDE_HIP_Y, s);
-                self.torso_lean = lerp(start_lean, 0.08, s);
+                self.hip_y = lerp(start_hip_y, base_hip_y, s);
+                self.torso_lean = lerp(start_lean, base_lean, s);
                 self.torso_yaw = lerp(start_yaw, 1.02, s);
 
                 if progress >= 1.0 {
@@ -1101,10 +1292,13 @@ impl FencerState {
         // 3. Solve full 3D articulated skeleton
         self.solve_skeleton();
 
-        // 4. Step N-segment elastic blade chain & PD wrist torque controller (scaled by parry_mult)
+        // 4. Step N-segment elastic blade chain & PD wrist torque controller
+        //    Deeper stance improves balance/control; low leg stamina reduces available max torque.
         let mut effective_blade_params = *blade_params;
-        effective_blade_params.wrist_kp *= self.parry_mult;
-        effective_blade_params.max_wrist_torque *= self.parry_mult;
+        let stance_bal = self.stance_balance_mult();
+        effective_blade_params.wrist_kp *= self.parry_mult * stance_bal;
+        effective_blade_params.max_wrist_torque *=
+            self.parry_mult * stance_bal * self.stamina_torque_mult();
 
         self.blade.step_substep_for_weapon(
             self.facing,
@@ -1330,17 +1524,18 @@ impl FencerState {
             return;
         }
 
-        // Idle settle back to crisp en-garde base
+        // Idle settle back to crisp en-garde base matching current stance depth
         self.root_vx *= clamp(1.0 - 22.0 * dt, 0.0, 1.0);
-        let settle = clamp(18.0 * dt, 0.0, 1.0);
-        let desired_front_x = clamp_piste_x(self.root_x + self.facing * EN_GARDE_FRONT_OFFSET);
-        let desired_rear_x = clamp_piste_x(self.root_x + self.facing * EN_GARDE_REAR_OFFSET);
+        let settle = clamp(14.0 * dt, 0.0, 1.0);
+        let (f_off, r_off) = self.stance_foot_offsets();
+        let desired_front_x = clamp_piste_x(self.root_x + self.facing * f_off);
+        let desired_rear_x = clamp_piste_x(self.root_x + self.facing * r_off);
         self.front_foot_x += (desired_front_x - self.front_foot_x) * settle;
         self.rear_foot_x += (desired_rear_x - self.rear_foot_x) * settle;
         self.front_foot_lift += (0.0 - self.front_foot_lift) * settle;
         self.rear_foot_lift += (0.0 - self.rear_foot_lift) * settle;
-        self.hip_y += (EN_GARDE_HIP_Y - self.hip_y) * settle;
-        self.torso_lean += (0.08 - self.torso_lean) * settle;
+        self.hip_y += (self.stance_hip_y() - self.hip_y) * settle;
+        self.torso_lean += (self.stance_torso_lean() - self.torso_lean) * settle;
         self.torso_yaw += (1.02 - self.torso_yaw) * settle;
     }
 
@@ -1671,6 +1866,10 @@ impl FencerState {
         h.write_f64(self.precision_jitter);
         h.write_vec3(self.pose.sword_wrist);
         h.write_vec3(self.pose.blade_tip);
+        h.write_u8(self.stance as u8);
+        h.write_f64(self.stance_cooldown);
+        h.write_u8(self.stance_change_dir as u8);
+        h.write_f64(self.leg_stamina);
     }
 }
 

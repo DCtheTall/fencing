@@ -35,17 +35,35 @@ const GUARD_LINE_CYCLE: readonly number[] = [
   GUARD_LINE.OCTAVE,
 ];
 
+export const STANCE_DEPTH = {
+  STANDARD: 0,
+  DEEP: 1,
+  HIGH: 2,
+  /** Quick parry-riposte crouch: shrinks target space & boosts blade control, slower footwork & highest stamina burn. */
+  DUCK: 3,
+} as const;
+
+/** Ordered from lowest crouch to most upright so Up/Down shift cleanly through tiers. */
+const STANCE_ORDER: readonly number[] = [
+  STANCE_DEPTH.DUCK,
+  STANCE_DEPTH.DEEP,
+  STANCE_DEPTH.STANDARD,
+  STANCE_DEPTH.HIGH,
+];
+
 export interface FencerInput {
   footwork: number;
   arm: number;
   line: number;
   wristPitch: number;
   wristYaw: number;
+  stance: number;
 }
 
 export class SandboxInputController {
   private keys = new Set<string>();
   public activeLine: number = GUARD_LINE.SIXTE;
+  public activeStance: number = STANCE_DEPTH.STANDARD;
   private queuedFootwork: number | null = null;
   private forcedArm: number | null = null;
 
@@ -63,6 +81,7 @@ export class SandboxInputController {
 
   public onReset?: () => void;
   public onLineChange?: (line: number) => void;
+  public onStanceChange?: (stance: number) => void;
   public onPointerLockChange?: (locked: boolean) => void;
 
   public attach(canvas: HTMLCanvasElement, shouldAllowPointerLock: () => boolean): () => void {
@@ -76,6 +95,7 @@ export class SandboxInputController {
       this.keys.add(e.code);
 
       const prevLine = this.activeLine;
+      const prevStance = this.activeStance;
       if (e.code === "Digit1") this.activeLine = GUARD_LINE.PRIME;
       else if (e.code === "Digit2") this.activeLine = GUARD_LINE.SECONDE;
       else if (e.code === "Digit3") this.activeLine = GUARD_LINE.TIERCE;
@@ -84,7 +104,17 @@ export class SandboxInputController {
       else if (e.code === "Digit6") this.activeLine = GUARD_LINE.SIXTE;
       else if (e.code === "Digit7") this.activeLine = GUARD_LINE.SEPTIME;
       else if (e.code === "Digit8") this.activeLine = GUARD_LINE.OCTAVE;
-      else if (e.code === "Tab") {
+      else if ((e.code === "ArrowUp" || e.code === "KeyW") && !e.repeat) {
+        const idx = STANCE_ORDER.indexOf(this.activeStance);
+        if (idx >= 0 && idx < STANCE_ORDER.length - 1) {
+          this.activeStance = STANCE_ORDER[idx + 1];
+        }
+      } else if ((e.code === "ArrowDown" || e.code === "KeyS") && !e.repeat) {
+        const idx = STANCE_ORDER.indexOf(this.activeStance);
+        if (idx > 0) {
+          this.activeStance = STANCE_ORDER[idx - 1];
+        }
+      } else if (e.code === "Tab") {
         e.preventDefault();
         const idx = GUARD_LINE_CYCLE.indexOf(this.activeLine);
         this.activeLine = GUARD_LINE_CYCLE[(idx + 1) % GUARD_LINE_CYCLE.length];
@@ -97,6 +127,9 @@ export class SandboxInputController {
 
       if (this.activeLine !== prevLine) {
         this.onLineChange?.(this.activeLine);
+      }
+      if (this.activeStance !== prevStance) {
+        this.onStanceChange?.(this.activeStance);
       }
     };
 
@@ -202,8 +235,6 @@ export class SandboxInputController {
       footwork = FOOTWORK.FLECHE;
     } else if (this.keys.has("Space")) {
       footwork = FOOTWORK.LUNGE;
-    } else if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) {
-      footwork = FOOTWORK.RECOVER;
     } else {
       const adv = this.keys.has("KeyD") || this.keys.has("ArrowRight");
       const ret = this.keys.has("KeyA") || this.keys.has("ArrowLeft");
@@ -212,9 +243,9 @@ export class SandboxInputController {
     }
 
     let arm: number = this.forcedArm ?? ARM.NEUTRAL;
-    if (this.mouseExtend || this.keys.has("KeyE") || this.keys.has("KeyW") || this.keys.has("ArrowUp")) {
+    if (this.mouseExtend) {
       arm = ARM.EXTEND;
-    } else if (this.mouseRetract || this.keys.has("KeyQ")) {
+    } else if (this.mouseRetract) {
       arm = ARM.RETRACT;
     }
 
@@ -242,6 +273,7 @@ export class SandboxInputController {
       line: this.activeLine,
       wristPitch: pitch,
       wristYaw: yaw,
+      stance: this.activeStance,
     };
   }
 }

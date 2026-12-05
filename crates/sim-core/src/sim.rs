@@ -326,8 +326,11 @@ impl MatchState {
     }
 
     /// Resets both fencers to en-garde centered around `mid_x`, clamped safely inside piste bounds
-    /// so both fencers always start with both feet on the piste.
-    pub fn reset_en_garde_at(&mut self, mid_x: f64) {
+    /// so both fencers always start with both feet on the piste (preserving pre-action stance and
+    /// recovering leg stamina by `stamina_recovery`, capped at `1.0`).
+    pub fn reset_en_garde_at_with_stamina(&mut self, mid_x: f64, stamina_recovery: f64) {
+        let prev_stances = [self.fencers[0].stance, self.fencers[1].stance];
+        let prev_stamina = [self.fencers[0].leg_stamina, self.fencers[1].leg_stamina];
         let half_sep = 1.15;
         let rear_foot_margin = EN_GARDE_REAR_OFFSET.abs() + 0.18;
         let safe_mid = clamp(
@@ -346,6 +349,9 @@ impl MatchState {
             if self.handedness[i] < 0.0 {
                 self.fencers[i].set_handedness(true);
             }
+            self.fencers[i].set_pre_action_stance(prev_stances[i]);
+            self.fencers[i].leg_stamina = (prev_stamina[i] + stamina_recovery).min(1.0);
+            self.fencers[i].stance_cooldown = 0.0;
         }
         self.corps_a_corps_timer = 0.0;
         self.in_corps_a_corps = false;
@@ -355,8 +361,15 @@ impl MatchState {
         self.phase = MatchPhase::Fence;
     }
 
-    /// Resets both fencers to regulation center en-garde lines (`±2.0 m`).
+    /// Resets both fencers to en-garde centered around `mid_x` with up to 50% leg stamina recovery.
+    pub fn reset_en_garde_at(&mut self, mid_x: f64) {
+        self.reset_en_garde_at_with_stamina(mid_x, 0.50);
+    }
+
+    /// Resets both fencers to regulation center en-garde lines (`±2.0 m`) with 100% leg stamina
+    /// while preserving pre-action stance depth.
     pub fn reset_en_garde_center(&mut self) {
+        let prev_stances = [self.fencers[0].stance, self.fencers[1].stance];
         let n = self.blade_segments();
         self.fencers[0] = FencerState::with_blade_segments(1.0, -EN_GARDE_X, n);
         self.fencers[1] = FencerState::with_blade_segments(-1.0, EN_GARDE_X, n);
@@ -368,6 +381,9 @@ impl MatchState {
             if self.handedness[i] < 0.0 {
                 self.fencers[i].set_handedness(true);
             }
+            self.fencers[i].set_pre_action_stance(prev_stances[i]);
+            self.fencers[i].leg_stamina = 1.0;
+            self.fencers[i].stance_cooldown = 0.0;
         }
         self.corps_a_corps_timer = 0.0;
         self.in_corps_a_corps = false;
@@ -565,6 +581,9 @@ impl MatchState {
                 p1_scored,
                 p2_scored,
             } => {
+                // Fencers may choose their stance height before the referee starts the next phrase
+                self.fencers[0].set_pre_action_stance(p1_input.stance);
+                self.fencers[1].set_pre_action_stance(p2_input.stance);
                 if remaining_ticks <= 1 {
                     let is_foil_off_target = self.weapon == Weapon::Foil
                         && !p1_scored
@@ -572,7 +591,8 @@ impl MatchState {
                         && (self.off_target_lights[0] || self.off_target_lights[1]);
                     if is_foil_off_target {
                         let halt_mid_x = 0.5 * (self.fencers[0].root_x + self.fencers[1].root_x);
-                        self.reset_en_garde_at(halt_mid_x);
+                        // Foil off-target: recover up to 50% leg stamina and resume at touch location
+                        self.reset_en_garde_at_with_stamina(halt_mid_x, 0.50);
                     } else {
                         self.reset_en_garde_center();
                     }
@@ -590,8 +610,11 @@ impl MatchState {
                 remaining_ticks,
                 halt_mid_x,
             } => {
+                // Fencers may choose their stance height before the referee restarts action
+                self.fencers[0].set_pre_action_stance(p1_input.stance);
+                self.fencers[1].set_pre_action_stance(p2_input.stance);
                 if remaining_ticks <= 1 {
-                    self.reset_en_garde_at(halt_mid_x);
+                    self.reset_en_garde_at_with_stamina(halt_mid_x, 0.25);
                 } else {
                     self.phase = MatchPhase::HaltCorpsACorps {
                         remaining_ticks: remaining_ticks - 1,

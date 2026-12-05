@@ -22,7 +22,7 @@ pub use collision::{
 pub use fencer::{
     BalanceParams, BoneInstance, FencerState, FootworkState, FormParams, PrismVertex, SkeletonPose,
 };
-pub use input::{ArmCmd, FootworkCmd, GuardLine, InputState};
+pub use input::{ArmCmd, FootworkCmd, GuardLine, InputState, StanceDepth};
 pub use math::{Fnv1a64, Quat, Vec3};
 pub use obs::{write_ego_observation, OBS_BLADE_SAMPLES, OBS_DIM};
 pub use replay::{ReplayFrame, ReplayLog, SNAPSHOT_INTERVAL};
@@ -1882,7 +1882,7 @@ mod tests {
         write_ego_observation(&m, 0, &mut obs0);
         write_ego_observation(&m, 1, &mut obs1);
 
-        assert_eq!(OBS_DIM, 52);
+        assert_eq!(OBS_DIM, 55);
         assert!((obs0[48] - 0.8).abs() < 1e-5, "ParryRiposte = 4/5 = 0.8");
         assert!((obs1[48] - 0.8).abs() < 1e-5);
         assert!((obs0[49] - 0.25).abs() < 1e-5);
@@ -2724,5 +2724,181 @@ mod tests {
         obs::write_ego_observation(&rl, 1, &mut obs1);
         assert_eq!(obs0[51], -1.0);
         assert_eq!(obs1[51], -1.0);
+    }
+
+    #[test]
+    fn stance_depth_cooldown_mid_step_lock_and_leg_stamina_mechanics() {
+        let idle_std = InputState::default();
+
+        // 1. Mid-step stance change is blocked; 1-second cooldown prevents stance jitter.
+        let mut m = MatchState::new(Weapon::Epee, 901);
+        let step_deep = InputState::new(
+            FootworkCmd::Advance,
+            ArmCmd::Neutral,
+            GuardLine::Sixte,
+            0.0,
+            0.0,
+        )
+        .with_stance(StanceDepth::Deep);
+        // Tick 0: starts from EnGarde -> enters Deep and starts Advance
+        m.step(step_deep, idle_std);
+        assert_eq!(m.fencers[0].stance, StanceDepth::Deep);
+        assert!(m.fencers[0].stance_cooldown > 0.9);
+        // Immediate attempt to switch to High while mid-step & on cooldown must be ignored
+        let step_high = InputState::new(
+            FootworkCmd::Advance,
+            ArmCmd::Neutral,
+            GuardLine::Sixte,
+            0.0,
+            0.0,
+        )
+        .with_stance(StanceDepth::High);
+        m.step(step_high, idle_std);
+        assert_eq!(m.fencers[0].stance, StanceDepth::Deep);
+
+        // Even after returning to EnGarde, reversing direction (Deep -> High) during the 1s cooldown is blocked
+        for _ in 0..20 {
+            m.step(idle_std.with_stance(StanceDepth::High), idle_std);
+        }
+        assert_eq!(m.fencers[0].stance, StanceDepth::Deep);
+        // Continuing in the SAME downward direction (Deep -> Duck) within that 1s window IS allowed!
+        m.step(idle_std.with_stance(StanceDepth::Duck), idle_std);
+        assert_eq!(
+            m.fencers[0].stance,
+            StanceDepth::Duck,
+            "Continuous same-direction stance transition (Standard -> Deep -> Duck) must be allowed within 1s"
+        );
+        // Reversing upward (Duck -> High) is still blocked until the original 1s cooldown expires
+        m.step(idle_std.with_stance(StanceDepth::High), idle_std);
+        assert_eq!(m.fencers[0].stance, StanceDepth::Duck);
+        // After > 1.0s total (65+ ticks) in EnGarde, switching upward to High succeeds
+        for _ in 0..45 {
+            m.step(idle_std.with_stance(StanceDepth::High), idle_std);
+        }
+        assert_eq!(m.fencers[0].stance, StanceDepth::High);
+
+        // 2. Deep burns stamina faster than High while moving, and recovers slower while still.
+        let mut deep_m = MatchState::new(Weapon::Epee, 902);
+        deep_m.fencers[0].set_pre_action_stance(StanceDepth::Deep);
+        let mut high_m = MatchState::new(Weapon::Epee, 902);
+        high_m.fencers[0].set_pre_action_stance(StanceDepth::High);
+        assert!(deep_m.fencers[0].footwork_speed_mult() > high_m.fencers[0].footwork_speed_mult());
+        assert!(deep_m.fencers[0].direction_delay_mult() < high_m.fencers[0].direction_delay_mult());
+        assert!(deep_m.fencers[0].stance_balance_mult() > high_m.fencers[0].stance_balance_mult());
+
+        let adv_deep = InputState::new(FootworkCmd::Advance, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0)
+            .with_stance(StanceDepth::Deep);
+        let adv_high = InputState::new(FootworkCmd::Advance, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0)
+            .with_stance(StanceDepth::High);
+        for _ in 0..90 {
+            deep_m.step(adv_deep, idle_std);
+            high_m.step(adv_high, idle_std);
+        }
+        let deep_after_move = deep_m.fencers[0].leg_stamina;
+        let high_after_move = high_m.fencers[0].leg_stamina;
+        assert!(
+            deep_after_move < high_after_move - 0.08,
+            "Deep squat must burn stamina faster while moving (deep={deep_after_move:.3}, high={high_after_move:.3})"
+        );
+
+        // Recover while standing still: High recovers faster than Deep
+        deep_m.fencers[0].leg_stamina = 0.20;
+        high_m.fencers[0].leg_stamina = 0.20;
+        assert!(deep_m.fencers[0].stamina_torque_mult() < 0.85, "Low stamina (<35%) must reduce max wrist torque");
+        for _ in 0..90 {
+            deep_m.step(idle_std.with_stance(StanceDepth::Deep), idle_std);
+            high_m.step(idle_std.with_stance(StanceDepth::High), idle_std);
+        }
+        assert!(
+            high_m.fencers[0].leg_stamina > deep_m.fencers[0].leg_stamina + 0.10,
+            "High stance must recover stamina faster while still"
+        );
+
+        // 3. Pre-action stance selection + stamina resets (100% on touch, up to +50% on Foil off-target)
+        let mut foil = MatchState::new(Weapon::Foil, 903);
+        foil.fencers[0].leg_stamina = 0.20;
+        foil.off_target_lights = [true, false];
+        foil.phase = MatchPhase::TouchScored {
+            remaining_ticks: 2,
+            p1_scored: false,
+            p2_scored: false,
+        };
+        // Choose Deep stance before referee restarts action
+        foil.step(idle_std.with_stance(StanceDepth::Deep), idle_std.with_stance(StanceDepth::High));
+        assert_eq!(foil.fencers[0].stance, StanceDepth::Deep);
+        assert_eq!(foil.fencers[1].stance, StanceDepth::High);
+        foil.step(idle_std.with_stance(StanceDepth::Deep), idle_std.with_stance(StanceDepth::High));
+        assert_eq!(foil.phase, MatchPhase::Fence);
+        assert_eq!(foil.fencers[0].stance, StanceDepth::Deep);
+        assert_eq!(foil.fencers[1].stance, StanceDepth::High);
+        assert!(
+            (foil.fencers[0].leg_stamina - 0.70).abs() < 1e-6,
+            "Foil off-target must recover up to 50% stamina (0.20 -> 0.70, got {:.3})",
+            foil.fencers[0].leg_stamina
+        );
+
+        // Valid touch resets stamina to 100% while preserving pre-action stance
+        foil.fencers[0].leg_stamina = 0.15;
+        foil.off_target_lights = [false, false];
+        foil.scoring_lights = [true, false];
+        foil.phase = MatchPhase::TouchScored {
+            remaining_ticks: 1,
+            p1_scored: true,
+            p2_scored: false,
+        };
+        foil.step(idle_std.with_stance(StanceDepth::Deep), idle_std);
+        assert!((foil.fencers[0].leg_stamina - 1.0).abs() < 1e-6);
+        assert_eq!(foil.fencers[0].stance, StanceDepth::Deep);
+
+        // 4. Observations expose my_stance, my_leg_stamina, opp_stance (and hide opp stamina)
+        let mut obs0 = [0.0_f32; obs::OBS_DIM];
+        obs::write_ego_observation(&foil, 0, &mut obs0);
+        assert_eq!(obs0[52], 0.5); // P1 Deep
+        assert_eq!(obs0[53], 1.0); // P1 100% stamina
+        assert_eq!(obs0[54], 0.0); // P2 Standard
+
+        // 5. 4th tier (Duck): shrinks torso/head height, exceptional balance, slower than Deep,
+        //    and burns stamina faster than Deep (quick parry-riposte crouch, not a movement stance).
+        let mut duck_m = MatchState::new(Weapon::Epee, 904);
+        let std_head_y = duck_m.fencers[0].pose.head_top.y;
+        let std_chest_y = duck_m.fencers[0].pose.chest.y;
+        duck_m.fencers[0].set_pre_action_stance(StanceDepth::Duck);
+        let mut deep_cmp = MatchState::new(Weapon::Epee, 904);
+        deep_cmp.fencers[0].set_pre_action_stance(StanceDepth::Deep);
+
+        assert!(
+            duck_m.fencers[0].pose.chest.y < deep_cmp.fencers[0].pose.chest.y - 0.08,
+            "Duck must lower chest well below Deep (duck={:.3}, deep={:.3}, std={std_chest_y:.3})",
+            duck_m.fencers[0].pose.chest.y,
+            deep_cmp.fencers[0].pose.chest.y
+        );
+        assert!(
+            duck_m.fencers[0].pose.head_top.y < std_head_y - 0.20,
+            "Duck must shrink overall target height significantly"
+        );
+        assert!(duck_m.fencers[0].torso_lean > 0.40, "Duck must pitch torso forward");
+        assert!(
+            duck_m.fencers[0].stance_balance_mult() > deep_cmp.fencers[0].stance_balance_mult(),
+            "Duck must offer stronger balance/blade control than Deep"
+        );
+        assert!(
+            duck_m.fencers[0].footwork_speed_mult() < deep_cmp.fencers[0].footwork_speed_mult(),
+            "Duck must NOT offer as fast movement as Deep"
+        );
+
+        let adv_duck = InputState::new(FootworkCmd::Advance, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0)
+            .with_stance(StanceDepth::Duck);
+        for _ in 0..60 {
+            duck_m.step(adv_duck, idle_std);
+            deep_cmp.step(adv_deep, idle_std);
+        }
+        assert!(
+            duck_m.fencers[0].leg_stamina < deep_cmp.fencers[0].leg_stamina - 0.05,
+            "Duck must burn stamina faster than Deep (duck={:.3}, deep={:.3})",
+            duck_m.fencers[0].leg_stamina,
+            deep_cmp.fencers[0].leg_stamina
+        );
+        obs::write_ego_observation(&duck_m, 0, &mut obs0);
+        assert_eq!(obs0[52], 1.0); // P1 Duck
     }
 }

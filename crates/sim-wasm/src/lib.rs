@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use sim_core::{
     compute_sparring_input, ArmCmd, BalanceParams, BladeParams, BoneInstance, BoutConfig,
     EventKind, FootworkCmd, FormParams, GuardLine, InputState, MatchState, PrismVertex, ReplayLog,
-    SparringMode, Weapon, DEFAULT_BLADE_SEGMENTS,
+    SparringMode, StanceDepth, Weapon, DEFAULT_BLADE_SEGMENTS,
 };
 use wasm_bindgen::prelude::*;
 
@@ -57,6 +57,10 @@ pub struct HudSnapshot {
     pub p1_x: f32,
     pub p1_vx: f32,
     pub p1_hip_y: f32,
+    pub p1_stance: &'static str,
+    pub p2_stance: &'static str,
+    pub p1_stamina: f32,
+    pub p2_stamina: f32,
     pub p1_footwork: &'static str,
     pub p1_line: &'static str,
     pub p1_arm_ext: f32,
@@ -83,8 +87,8 @@ pub struct HudSnapshot {
 #[serde(rename_all = "camelCase")]
 struct ReplayFrameJson {
     tick: u32,
-    p1: [i32; 5],
-    p2: [i32; 5],
+    p1: Vec<i32>,
+    p2: Vec<i32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -135,13 +139,14 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
-fn unpack_input(a: [i32; 5]) -> InputState {
+fn unpack_input(a: &[i32]) -> InputState {
     InputState {
-        footwork: FootworkCmd::from_u8(a[0].clamp(0, 5) as u8),
-        arm: ArmCmd::from_u8(a[1].clamp(0, 2) as u8),
-        line: GuardLine::from_u8(a[2].clamp(0, 7) as u8),
-        wrist_pitch: a[3].clamp(-32767, 32767) as i16,
-        wrist_yaw: a[4].clamp(-32767, 32767) as i16,
+        footwork: FootworkCmd::from_u8(a.first().copied().unwrap_or(0).clamp(0, 5) as u8),
+        arm: ArmCmd::from_u8(a.get(1).copied().unwrap_or(0).clamp(0, 2) as u8),
+        line: GuardLine::from_u8(a.get(2).copied().unwrap_or(0).clamp(0, 7) as u8),
+        wrist_pitch: a.get(3).copied().unwrap_or(0).clamp(-32767, 32767) as i16,
+        wrist_yaw: a.get(4).copied().unwrap_or(0).clamp(-32767, 32767) as i16,
+        stance: StanceDepth::from_u8(a.get(5).copied().unwrap_or(0).clamp(0, 3) as u8),
     }
 }
 
@@ -159,6 +164,7 @@ pub struct WasmMatch {
     replay: ReplayLog,
     bones: Vec<BoneInstance>,
     torso_verts: Vec<PrismVertex>,
+    desired_stances: [StanceDepth; 2],
 }
 
 #[wasm_bindgen]
@@ -176,6 +182,14 @@ impl WasmMatch {
             replay,
             bones,
             torso_verts,
+            desired_stances: [StanceDepth::Standard; 2],
+        }
+    }
+
+    /// Sets the desired stance depth for fencer `idx` (`0 = Standard`, `1 = Deep`, `2 = High`, `3 = Duck`).
+    pub fn set_desired_stance(&mut self, idx: usize, stance: u8) {
+        if idx < 2 {
+            self.desired_stances[idx] = StanceDepth::from_u8(stance);
         }
     }
 
@@ -412,14 +426,16 @@ impl WasmMatch {
             GuardLine::from_u8(p1_line),
             p1_wrist_pitch,
             p1_wrist_yaw,
-        );
+        )
+        .with_stance(self.desired_stances[0]);
         let i2 = InputState::new(
             FootworkCmd::from_u8(p2_footwork),
             ArmCmd::from_u8(p2_arm),
             GuardLine::from_u8(p2_line),
             p2_wrist_pitch,
             p2_wrist_yaw,
-        );
+        )
+        .with_stance(self.desired_stances[1]);
         self.replay.record_step(&mut self.state, i1, i2);
         self.state.write_bones(&mut self.bones);
         self.state.write_torso_prisms(&mut self.torso_verts);
@@ -441,7 +457,8 @@ impl WasmMatch {
             GuardLine::from_u8(p1_line),
             p1_wrist_pitch,
             p1_wrist_yaw,
-        );
+        )
+        .with_stance(self.desired_stances[0]);
         let i2 = compute_sparring_input(&self.state, 1, SparringMode::from_u8(sparring_mode));
         self.replay.record_step(&mut self.state, i1, i2);
         self.state.write_bones(&mut self.bones);
@@ -455,14 +472,25 @@ impl WasmMatch {
             Weapon::Foil => "foil",
             Weapon::Sabre => "sabre",
         };
-        let pack = |i: InputState| -> [i32; 5] {
-            [
-                i.footwork as i32,
-                i.arm as i32,
-                i.line as i32,
-                i.wrist_pitch as i32,
-                i.wrist_yaw as i32,
-            ]
+        let pack = |i: InputState| -> Vec<i32> {
+            if i.stance == StanceDepth::Standard {
+                vec![
+                    i.footwork as i32,
+                    i.arm as i32,
+                    i.line as i32,
+                    i.wrist_pitch as i32,
+                    i.wrist_yaw as i32,
+                ]
+            } else {
+                vec![
+                    i.footwork as i32,
+                    i.arm as i32,
+                    i.line as i32,
+                    i.wrist_pitch as i32,
+                    i.wrist_yaw as i32,
+                    i.stance as i32,
+                ]
+            }
         };
         let frames: Vec<ReplayFrameJson> = self
             .replay
@@ -520,7 +548,7 @@ impl WasmMatch {
 
         let mut log = ReplayLog::new(&sim_state);
         for f in &file.frames {
-            log.record_step(&mut sim_state, unpack_input(f.p1), unpack_input(f.p2));
+            log.record_step(&mut sim_state, unpack_input(&f.p1), unpack_input(&f.p2));
         }
 
         let computed_hash = format!("{:016x}", log.final_hash);
@@ -646,6 +674,10 @@ impl WasmMatch {
             p1_x: p1.root_x as f32,
             p1_vx: p1.root_vx as f32,
             p1_hip_y: p1.hip_y as f32,
+            p1_stance: p1.stance.label(),
+            p2_stance: p2.stance.label(),
+            p1_stamina: p1.leg_stamina as f32,
+            p2_stamina: p2.leg_stamina as f32,
             p1_footwork: p1.footwork.label(),
             p1_line: p1.guard_line.label(),
             p1_arm_ext: p1.arm_extension as f32,

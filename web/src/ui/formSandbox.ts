@@ -1,7 +1,7 @@
 import type { CameraMode } from "../renderer/camera";
 import type { WireframeStyle } from "../renderer/wireframePipeline";
 import type { ReplayLoadSummary } from "../replay/theater";
-import { ARM, FOOTWORK, GUARD_LINE } from "../input/controller";
+import { ARM, FOOTWORK, GUARD_LINE, STANCE_DEPTH } from "../input/controller";
 
 export type SandboxMode = "playground" | "replay" | "posture" | "blade" | "form";
 export type WeaponMode = "epee" | "foil" | "sabre";
@@ -46,6 +46,10 @@ export interface HudSnapshot {
   p1X: number;
   p1Vx: number;
   p1HipY: number;
+  p1Stance: string;
+  p2Stance: string;
+  p1Stamina: number;
+  p2Stamina: number;
   p1Footwork: string;
   p1Line: string;
   p1ArmExt: number;
@@ -175,6 +179,7 @@ export interface SandboxCallbacks {
   onReplayRecordVideo: () => void;
   onTriggerFootwork: (cmd: number) => void;
   onSetLine: (line: number) => void;
+  onSetStance: (stance: number) => void;
   onSetArm: (arm: number | null) => void;
   onCenterWrist: () => void;
   onFlickDemo: () => void;
@@ -199,6 +204,7 @@ export const DEFAULT_BLADE_SEGMENTS = 4;
 export class FormSandboxUI {
   private pauseBtn: HTMLButtonElement;
   private lineButtons: HTMLButtonElement[];
+  private stanceButtons: HTMLButtonElement[];
   private camButtons: HTMLButtonElement[];
   private lockBadge: HTMLElement;
   private scoreboardBar: HTMLElement;
@@ -226,6 +232,8 @@ export class FormSandboxUI {
     phase: HTMLElement;
     row: HTMLElement;
     footwork: HTMLElement;
+    stance: HTMLElement;
+    stamina: HTMLElement;
     comOffset: HTMLElement;
     balanceMult: HTMLElement;
     corpsTimer: HTMLElement;
@@ -410,6 +418,13 @@ export class FormSandboxUI {
             <button data-line="${GUARD_LINE.SEPTIME}">7 Septime</button>
             <button data-line="${GUARD_LINE.OCTAVE}">8 Octave</button>
           </div>
+          <div class="btn-row" style="margin-top:6px" id="stance-btns">
+            <button data-stance="${STANCE_DEPTH.HIGH}" title="Upright stance: fastest stamina recovery, slower footwork">High</button>
+            <button data-stance="${STANCE_DEPTH.STANDARD}" class="active" title="Balanced en-garde stance">Std</button>
+            <button data-stance="${STANCE_DEPTH.DEEP}" title="Deep athletic squat: fastest footwork & direction changes, higher stamina burn">Deep</button>
+            <button data-stance="${STANCE_DEPTH.DUCK}" title="Quick parry-riposte duck: ducks torso to shrink target space with exceptional balance & blade control, slower movement than Deep and highest stamina burn">Duck</button>
+          </div>
+          <div class="hint"><kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> shift stance. Duck: quick parry-riposte crouch (shrinks target &amp; max blade control, not for movement).</div>
           <div class="btn-row" style="margin-top:6px" id="arm-btns">
             <button data-arm="null" class="active">Arm Neutral</button>
             <button data-arm="${ARM.EXTEND}">Extend</button>
@@ -424,9 +439,9 @@ export class FormSandboxUI {
 
         <div class="section controls-legend">
           <div class="section-title">Controls</div>
-          <div><b>Mouse (Locked):</b> Wrist Torque &nbsp;|&nbsp; <kbd>LMB</kbd>/<kbd>RMB</kbd> Ext/Ret</div>
-          <div><kbd>D</kbd>/<kbd>A</kbd> Step (hold=sweep) &nbsp;|&nbsp; <kbd>Space</kbd> Lunge (hold=deep)</div>
-          <div><kbd>Shift</kbd> Flèche &nbsp;|&nbsp; <kbd>1</kbd>-<kbd>4</kbd> Lines &nbsp;|&nbsp; <kbd>R</kbd> Reset</div>
+          <div><b>Mouse (Locked):</b> Wrist Torque &nbsp;|&nbsp; <kbd>LMB</kbd>/<kbd>RMB</kbd> Extend/Retract</div>
+          <div><kbd>D</kbd>/<kbd>A</kbd> or <kbd>→</kbd>/<kbd>←</kbd> Step &nbsp;|&nbsp; <kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> Shift Stance</div>
+          <div><kbd>Space</kbd> Lunge &nbsp;|&nbsp; <kbd>Shift</kbd> Flèche &nbsp;|&nbsp; <kbd>1</kbd>-<kbd>8</kbd> Lines &nbsp;|&nbsp; <kbd>R</kbd> Reset</div>
         </div>
       </div>
 
@@ -470,6 +485,8 @@ export class FormSandboxUI {
       <div><span class="k">Phase</span><span class="v accent" data-stat="phase">Fence</span></div>
       <div><span class="k">Right of Way</span><span class="v" data-stat="row">—</span></div>
       <div><span class="k">Form</span><span class="v" data-stat="footwork">-</span></div>
+      <div><span class="k">Stance</span><span class="v" data-stat="stance">Standard</span></div>
+      <div><span class="k">Leg Stamina</span><span class="v" data-stat="stamina">100%</span></div>
       <div><span class="k">CoM Offset</span><span class="v" data-stat="comOffset">0%</span></div>
       <div><span class="k">Lunge / Parry</span><span class="v" data-stat="balanceMult">100%</span></div>
       <div><span class="k">Corps-à-Corps</span><span class="v mono" data-stat="corpsTimer">0 ms</span></div>
@@ -483,6 +500,8 @@ export class FormSandboxUI {
       phase: statsEl.querySelector('[data-stat="phase"]') as HTMLElement,
       row: statsEl.querySelector('[data-stat="row"]') as HTMLElement,
       footwork: statsEl.querySelector('[data-stat="footwork"]') as HTMLElement,
+      stance: statsEl.querySelector('[data-stat="stance"]') as HTMLElement,
+      stamina: statsEl.querySelector('[data-stat="stamina"]') as HTMLElement,
       comOffset: statsEl.querySelector('[data-stat="comOffset"]') as HTMLElement,
       balanceMult: statsEl.querySelector('[data-stat="balanceMult"]') as HTMLElement,
       corpsTimer: statsEl.querySelector('[data-stat="corpsTimer"]') as HTMLElement,
@@ -495,6 +514,7 @@ export class FormSandboxUI {
 
     this.pauseBtn = container.querySelector("#btn-pause") as HTMLButtonElement;
     this.lineButtons = Array.from(container.querySelectorAll<HTMLButtonElement>("#line-btns button"));
+    this.stanceButtons = Array.from(container.querySelectorAll<HTMLButtonElement>("#stance-btns button"));
     this.camButtons = Array.from(container.querySelectorAll<HTMLButtonElement>("#cam-btns button"));
     this.lockBadge = container.querySelector("#lock-badge") as HTMLElement;
     this.playgroundControlsSec = container.querySelector("#playground-controls-sec") as HTMLElement;
@@ -573,6 +593,7 @@ export class FormSandboxUI {
     wireGroup("#target-mode-btns", (b) => cb.onTargetModeChange(b.dataset.tmode as TargetBladeMode));
     wireGroup("#target-line-btns", (b) => cb.onTargetLineChange(Number(b.dataset.tline)));
     wireGroup("#line-btns", (b) => cb.onSetLine(Number(b.dataset.line)));
+    wireGroup("#stance-btns", (b) => cb.onSetStance(Number(b.dataset.stance)));
     wireGroup("#arm-btns", (b) => {
       const val = b.dataset.arm === "null" ? null : Number(b.dataset.arm);
       cb.onSetArm(val);
@@ -785,6 +806,12 @@ export class FormSandboxUI {
     }
   }
 
+  public setActiveStance(stance: number): void {
+    for (const btn of this.stanceButtons) {
+      btn.classList.toggle("active", Number(btn.dataset.stance) === stance);
+    }
+  }
+
   public setActiveCamera(mode: CameraMode): void {
     for (const btn of this.camButtons) {
       btn.classList.toggle("active", btn.dataset.cam === mode);
@@ -881,6 +908,11 @@ export class FormSandboxUI {
       this.statEls.row.style.color = "#6c7f99";
     }
     this.statEls.footwork.textContent = snap.p1Footwork;
+    this.statEls.stance.textContent = snap.p1Stance;
+    const stamPct = Math.round(snap.p1Stamina * 100);
+    this.statEls.stamina.textContent = `${stamPct}%`;
+    this.statEls.stamina.style.color =
+      snap.p1Stamina < 0.35 ? "#ff7666" : snap.p1Stamina < 0.65 ? "#ffcf5c" : "#4dffb8";
     this.statEls.comOffset.textContent = `${(snap.p1ComOffset * 100).toFixed(0)}%`;
     this.statEls.comOffset.style.color =
       snap.p1ComOffset > 0.85 ? "#ff7666" : snap.p1ComOffset > 0.55 ? "#ffcf5c" : "#4dffb8";

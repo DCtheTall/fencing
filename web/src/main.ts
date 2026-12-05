@@ -504,6 +504,10 @@ async function bootstrap(): Promise<void> {
     onSetLine: (line) => {
       input.activeLine = line;
     },
+    onSetStance: (stance) => {
+      input.activeStance = stance;
+      match.set_desired_stance(0, stance);
+    },
     onSetArm: (arm) => input.setForcedArm(arm),
     onCenterWrist: () => input.centerWrist(),
     onFlickDemo: () => input.triggerFlickDemo(),
@@ -550,6 +554,10 @@ async function bootstrap(): Promise<void> {
   }, bladeSegments, weaponMode);
 
   input.onLineChange = (line) => ui.setActiveLine(line);
+  input.onStanceChange = (stance) => {
+    match.set_desired_stance(0, stance);
+    ui.setActiveStance(stance);
+  };
   input.onPointerLockChange = (locked) => ui.setPointerLocked(locked);
   ui.syncWeaponRom(weaponMode);
   attachReplayDropZone(canvas, (json, name) => {

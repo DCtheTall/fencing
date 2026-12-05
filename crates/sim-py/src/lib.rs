@@ -14,8 +14,8 @@ use serde::Serialize;
 use sim_core::math::splitmix64;
 use sim_core::{
     write_ego_observation, ArmCmd, BladeParams, BoutConfig, FootworkCmd, GuardLine, InputState,
-    MatchPhase, MatchState, ReplayLog, Weapon, DEFAULT_BLADE_SEGMENTS, MAX_BLADE_SEGMENTS,
-    MIN_BLADE_SEGMENTS, OBS_DIM,
+    MatchPhase, MatchState, ReplayLog, StanceDepth, Weapon, DEFAULT_BLADE_SEGMENTS,
+    MAX_BLADE_SEGMENTS, MIN_BLADE_SEGMENTS, OBS_DIM,
 };
 
 #[inline]
@@ -56,6 +56,11 @@ fn decode_action(row: &[f32]) -> InputState {
     } else {
         0.0
     };
+    let stance = if row.len() >= 6 && row[5].is_finite() {
+        StanceDepth::from_u8(row[5].round().clamp(0.0, 3.0) as u8)
+    } else {
+        StanceDepth::Standard
+    };
     InputState::new(
         FootworkCmd::from_u8(fw),
         ArmCmd::from_u8(arm),
@@ -63,6 +68,7 @@ fn decode_action(row: &[f32]) -> InputState {
         pitch,
         yaw,
     )
+    .with_stance(stance)
 }
 
 fn is_default_blade_segments(n: &usize) -> bool {
@@ -73,8 +79,8 @@ fn is_default_blade_segments(n: &usize) -> bool {
 #[serde(rename_all = "camelCase")]
 struct ReplayFrameJson {
     tick: u32,
-    p1: [i32; 5],
-    p2: [i32; 5],
+    p1: Vec<i32>,
+    p2: Vec<i32>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -281,7 +287,7 @@ impl ParallelFencingEnv {
         arr.into_pyarray(py)
     }
 
-    /// Steps all parallel environments with `actions` of shape `(num_envs, 2, 5)`.
+    /// Steps all parallel environments with `actions` of shape `(num_envs, 2, 5)` or `(num_envs, 2, 6)`.
     /// Returns `(obs, rewards, dones, info)`.
     #[allow(clippy::type_complexity)]
     fn step<'py>(
@@ -295,12 +301,18 @@ impl ParallelFencingEnv {
         Bound<'py, PyDict>,
     )> {
         let shape = actions.shape();
-        if shape != [self.num_envs, 2, 5] {
+        let act_dim = if shape.len() == 3
+            && shape[0] == self.num_envs
+            && shape[1] == 2
+            && (shape[2] == 5 || shape[2] == 6)
+        {
+            shape[2]
+        } else {
             return Err(PyValueError::new_err(format!(
-                "expected actions shape ({}, 2, 5), got {:?}",
-                self.num_envs, shape
+                "expected actions shape ({}, 2, 5) or ({}, 2, 6), got {:?}",
+                self.num_envs, self.num_envs, shape
             )));
-        }
+        };
 
         let act_slice = actions
             .as_slice()
@@ -313,6 +325,7 @@ impl ParallelFencingEnv {
         let mut row_owner_out = vec![-1i8; self.num_envs];
         let mut row_reason_out = vec![0u8; self.num_envs];
         let mut bind_loss_out = vec![0.0_f32; self.num_envs * 2];
+        let mut stamina_out = vec![0.0_f32; self.num_envs * 2];
 
         let base_seed = self.base_seed;
         let weapon = self.weapon;
@@ -326,7 +339,7 @@ impl ParallelFencingEnv {
         py.detach(|| {
             self.slots
                 .par_iter_mut()
-                .zip(act_slice.par_chunks_exact(10))
+                .zip(act_slice.par_chunks_exact(2 * act_dim))
                 .zip(obs.par_chunks_exact_mut(2 * OBS_DIM))
                 .zip(rewards.par_chunks_exact_mut(2))
                 .zip(dones.par_iter_mut())
@@ -334,6 +347,7 @@ impl ParallelFencingEnv {
                 .zip(row_owner_out.par_iter_mut())
                 .zip(row_reason_out.par_iter_mut())
                 .zip(bind_loss_out.par_chunks_exact_mut(2))
+                .zip(stamina_out.par_chunks_exact_mut(2))
                 .enumerate()
                 .for_each(
                     |(
@@ -341,16 +355,25 @@ impl ParallelFencingEnv {
                         (
                             (
                                 (
-                                    (((((slot, act_env), out_obs), out_rew), out_done), out_sc),
-                                    out_row_owner,
+                                    (
+                                        (
+                                            (
+                                                (((slot, act_env), out_obs), out_rew),
+                                                out_done,
+                                            ),
+                                            out_sc,
+                                        ),
+                                        out_row_owner,
+                                    ),
+                                    out_row_reason,
                                 ),
-                                out_row_reason,
+                                out_bind_loss,
                             ),
-                            out_bind_loss,
+                            out_stamina,
                         ),
                     )| {
-                        let i1 = decode_action(&act_env[0..5]);
-                        let i2 = decode_action(&act_env[5..10]);
+                        let i1 = decode_action(&act_env[0..act_dim]);
+                        let i2 = decode_action(&act_env[act_dim..2 * act_dim]);
                         let prev_scores = slot.state.scores;
 
                         if record_replays {
@@ -375,6 +398,8 @@ impl ParallelFencingEnv {
                         *out_row_reason = slot.state.foil_row.reason as u8;
                         out_bind_loss[0] = slot.state.fencers[0].blade.bind_loss as f32;
                         out_bind_loss[1] = slot.state.fencers[1].blade.bind_loss as f32;
+                        out_stamina[0] = slot.state.fencers[0].leg_stamina as f32;
+                        out_stamina[1] = slot.state.fencers[1].leg_stamina as f32;
 
                         let done = matches!(slot.state.phase, MatchPhase::MatchOver { .. });
                         *out_done = done;
@@ -420,12 +445,17 @@ impl ParallelFencingEnv {
             numpy::ndarray::Array2::from_shape_vec((self.num_envs, 2), bind_loss_out)
                 .expect("valid bind_loss shape")
                 .into_pyarray(py);
+        let stamina_arr =
+            numpy::ndarray::Array2::from_shape_vec((self.num_envs, 2), stamina_out)
+                .expect("valid stamina shape")
+                .into_pyarray(py);
 
         let info = PyDict::new(py);
         info.set_item("scores", sc_arr)?;
         info.set_item("row_owner", row_owner_arr)?;
         info.set_item("row_reason", row_reason_arr)?;
         info.set_item("bind_loss", bind_loss_arr)?;
+        info.set_item("stamina", stamina_arr)?;
         Ok((obs_arr, rew_arr, done_arr, info))
     }
 
@@ -435,14 +465,25 @@ impl ParallelFencingEnv {
             .slots
             .get(env_idx)
             .ok_or_else(|| PyValueError::new_err("env_idx out of range"))?;
-        let pack = |i: InputState| -> [i32; 5] {
-            [
-                i.footwork as i32,
-                i.arm as i32,
-                i.line as i32,
-                i.wrist_pitch as i32,
-                i.wrist_yaw as i32,
-            ]
+        let pack = |i: InputState| -> Vec<i32> {
+            if i.stance == StanceDepth::Standard {
+                vec![
+                    i.footwork as i32,
+                    i.arm as i32,
+                    i.line as i32,
+                    i.wrist_pitch as i32,
+                    i.wrist_yaw as i32,
+                ]
+            } else {
+                vec![
+                    i.footwork as i32,
+                    i.arm as i32,
+                    i.line as i32,
+                    i.wrist_pitch as i32,
+                    i.wrist_yaw as i32,
+                    i.stance as i32,
+                ]
+            }
         };
         let file = ReplayFileJson {
             version: "FNC1",

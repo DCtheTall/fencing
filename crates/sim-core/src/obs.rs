@@ -20,8 +20,9 @@ use crate::sim::MatchState;
 
 /// Ego-centric observation vector length per fencer.
 ///
-/// Expanded from `51` to `52` to append `same_handedness` (`obs[51]`: `+1.0` same-handed, `-1.0` opposite-handed).
-pub const OBS_DIM: usize = 52;
+/// Expanded from `52` to `55` to append `my_stance` (`obs[52]`), `my_leg_stamina` (`obs[53]`),
+/// and `opp_stance` (`obs[54]`; opponent leg stamina is intentionally hidden).
+pub const OBS_DIM: usize = 55;
 
 /// Number of blade points sampled per fencer (independent of the configured segment count).
 pub const OBS_BLADE_SAMPLES: usize = 4;
@@ -120,6 +121,9 @@ pub fn write_ego_observation(state: &MatchState, idx: usize, out: &mut [f32]) {
     push(me.blade.bind_loss); // 0.0..=0.85 self wrist-control suppression from losing a blade bind
     push(opp.blade.bind_loss); // 0.0..=0.85 opponent wrist-control suppression from losing a blade bind
     push(me.handedness * opp.handedness); // +1.0 = same-handed matchup, -1.0 = opposite-handed matchup
+    push(me.stance.obs_value()); // -1.0 = High, 0.0 = Standard, +0.5 = Deep, +1.0 = Duck
+    push(me.leg_stamina); // 0.0..=1.0 self leg stamina (opponent stamina is not observable)
+    push(opp.stance.obs_value()); // -1.0 = High, 0.0 = Standard, +0.5 = Deep, +1.0 = Duck
 
     debug_assert_eq!(k, OBS_DIM);
 }
