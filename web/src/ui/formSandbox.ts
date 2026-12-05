@@ -118,12 +118,12 @@ export function weaponRomDefaults(weapon: WeaponMode): {
   maxWristYaw: number;
 } {
   if (weapon === "sabre") {
-    return { maxWristPitchUp: 1.45, maxWristPitchDown: 1.05, maxWristYaw: 1.30 };
+    return { maxWristPitchUp: 1.45, maxWristPitchDown: 0.78, maxWristYaw: 1.30 };
   }
   if (weapon === "foil") {
-    return { maxWristPitchUp: 1.00, maxWristPitchDown: 1.00, maxWristYaw: 1.00 };
+    return { maxWristPitchUp: 1.00, maxWristPitchDown: 0.62, maxWristYaw: 1.00 };
   }
-  return { maxWristPitchUp: 0.85, maxWristPitchDown: 0.85, maxWristYaw: 0.85 };
+  return { maxWristPitchUp: 0.85, maxWristPitchDown: 0.56, maxWristYaw: 0.85 };
 }
 
 export const DEFAULT_BLADE_TUNING: BladeTuning = {
@@ -136,7 +136,7 @@ export const DEFAULT_BLADE_TUNING: BladeTuning = {
   bladeDamping: 0.30,
   whipCoupling: 1.8,
   maxWristPitchUp: 0.85,
-  maxWristPitchDown: 0.85,
+  maxWristPitchDown: 0.56,
   maxWristYaw: 0.85,
   restArcCm: 0.0,
 };
@@ -167,6 +167,7 @@ export interface SandboxCallbacks {
   onReset: () => void;
   onWeaponChange: (weapon: WeaponMode) => void;
   onHandednessChange: (fencerIdx: 0 | 1, leftHanded: boolean) => void;
+  onFrenchGripChange: (fencerIdx: 0 | 1, frenchGrip: boolean) => void;
   onStartBout: (scoreLimit: number) => void;
   onSparringChange: (mode: SparringOpponent) => void;
   onExportReplay: () => void;
@@ -323,9 +324,19 @@ export class FormSandboxUI {
             <button data-hand="right" class="active">P1: Right</button>
             <button data-hand="left">P1: Left</button>
           </div>
-          <div class="btn-row" id="p2-hand-btns" style="margin-bottom:6px">
+          <div class="btn-row" id="p2-hand-btns" style="margin-bottom:4px">
             <button data-hand="right" class="active">P2: Right</button>
             <button data-hand="left">P2: Left</button>
+          </div>
+          <div id="epee-grip-rows" style="${initialWeapon === "epee" ? "" : "display:none"}">
+            <div class="btn-row" id="p1-grip-btns" style="margin-bottom:4px">
+              <button data-grip="pistol" class="active">P1: Pistol</button>
+              <button data-grip="french">P1: French</button>
+            </div>
+            <div class="btn-row" id="p2-grip-btns" style="margin-bottom:6px">
+              <button data-grip="pistol" class="active">P2: Pistol</button>
+              <button data-grip="french">P2: French</button>
+            </div>
           </div>
           <div class="btn-row" id="sparring-btns">
             <button data-spar="0">Idle Dummy</button>
@@ -585,9 +596,16 @@ export class FormSandboxUI {
     wireGroup("#cam-btns", (b) => cb.onCameraChange(b.dataset.cam as CameraMode));
     wireGroup("#wire-btns", (b) => cb.onWireframeStyleChange(b.dataset.wire as WireframeStyle));
     wireGroup("#speed-btns", (b) => cb.onSpeedChange(Number(b.dataset.speed)));
-    wireGroup("#weapon-btns", (b) => cb.onWeaponChange(b.dataset.weapon as WeaponMode));
+    const epeeGripRows = container.querySelector("#epee-grip-rows") as HTMLElement;
+    wireGroup("#weapon-btns", (b) => {
+      const w = b.dataset.weapon as WeaponMode;
+      epeeGripRows.style.display = w === "epee" ? "" : "none";
+      cb.onWeaponChange(w);
+    });
     wireGroup("#p1-hand-btns", (b) => cb.onHandednessChange(0, b.dataset.hand === "left"));
     wireGroup("#p2-hand-btns", (b) => cb.onHandednessChange(1, b.dataset.hand === "left"));
+    wireGroup("#p1-grip-btns", (b) => cb.onFrenchGripChange(0, b.dataset.grip === "french"));
+    wireGroup("#p2-grip-btns", (b) => cb.onFrenchGripChange(1, b.dataset.grip === "french"));
     wireGroup("#sparring-btns", (b) => cb.onSparringChange(Number(b.dataset.spar) as SparringOpponent));
     wireGroup("#posture-dummy-btns", (b) => cb.onPostureDummyChange(b.dataset.pdummy as PostureDummyMode));
     wireGroup("#target-mode-btns", (b) => cb.onTargetModeChange(b.dataset.tmode as TargetBladeMode));
@@ -676,7 +694,7 @@ export class FormSandboxUI {
         { key: "bladeDamping", label: "Blade Damping", min: 0.10, max: 0.85, step: 0.02, unit: "" },
         { key: "whipCoupling", label: "Flick Whip Gain", min: 0.4, max: 3.0, step: 0.1, unit: "×" },
         { key: "maxWristPitchUp", label: "Wrist Pitch Up", min: 0.35, max: 1.55, step: 0.05, unit: "rad" },
-        { key: "maxWristPitchDown", label: "Wrist Pitch Down", min: 0.35, max: 1.45, step: 0.05, unit: "rad" },
+        { key: "maxWristPitchDown", label: "Wrist Pitch Down", min: 0.25, max: 0.90, step: 0.02, unit: "rad" },
         { key: "maxWristYaw", label: "Wrist Yaw ROM", min: 0.35, max: 1.50, step: 0.05, unit: "rad" },
         {
           key: "restArcCm",

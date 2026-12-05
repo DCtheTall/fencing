@@ -182,6 +182,8 @@ pub struct MatchState {
     pub last_contact_event: Option<SimEvent>,
     /// Per-fencer dominant hand Z-reflection sign (`[+1.0, +1.0]` = right/right; `-1.0` = left-handed).
     pub handedness: [f64; 2],
+    /// Per-fencer Épée French grip toggle (`false` = Pistol grip, `true` = French grip; only active in Épée).
+    pub french_grip: [bool; 2],
 }
 
 impl MatchState {
@@ -235,6 +237,7 @@ impl MatchState {
             tick_event: None,
             last_contact_event: None,
             handedness: [1.0, 1.0],
+            french_grip: [false, false],
         }
     }
 
@@ -247,6 +250,14 @@ impl MatchState {
         }
     }
 
+    /// Sets fencer `idx` (`0` = P1, `1` = P2) to French grip (`true`) or Pistol grip (`false`) for Épée.
+    pub fn set_french_grip(&mut self, idx: usize, enabled: bool) {
+        if idx < 2 {
+            self.french_grip[idx] = enabled;
+            self.fencers[idx].set_french_grip(enabled && self.weapon == Weapon::Epee);
+        }
+    }
+
     pub fn reset(&mut self, seed: u64) {
         let weapon = self.weapon;
         let params = self.params;
@@ -254,6 +265,7 @@ impl MatchState {
         let balance_params = self.balance_params;
         let bout_config = self.bout_config;
         let handedness = self.handedness;
+        let french_grip = self.french_grip;
         *self = Self::with_params(
             weapon,
             seed,
@@ -265,6 +277,9 @@ impl MatchState {
         for i in 0..2 {
             if handedness[i] < 0.0 {
                 self.set_handedness(i, true);
+            }
+            if french_grip[i] {
+                self.set_french_grip(i, true);
             }
         }
     }
@@ -316,6 +331,9 @@ impl MatchState {
             if self.handedness[idx] < 0.0 {
                 self.fencers[idx].set_handedness(true);
             }
+            if self.french_grip[idx] && self.weapon == Weapon::Epee {
+                self.fencers[idx].set_french_grip(true);
+            }
             self.corps_a_corps_timer = 0.0;
             self.in_corps_a_corps = false;
             self.scoring_lights = [false, false];
@@ -349,6 +367,9 @@ impl MatchState {
             if self.handedness[i] < 0.0 {
                 self.fencers[i].set_handedness(true);
             }
+            if self.french_grip[i] && self.weapon == Weapon::Epee {
+                self.fencers[i].set_french_grip(true);
+            }
             self.fencers[i].set_pre_action_stance(prev_stances[i]);
             self.fencers[i].leg_stamina = (prev_stamina[i] + stamina_recovery).min(1.0);
             self.fencers[i].stance_cooldown = 0.0;
@@ -380,6 +401,9 @@ impl MatchState {
         for i in 0..2 {
             if self.handedness[i] < 0.0 {
                 self.fencers[i].set_handedness(true);
+            }
+            if self.french_grip[i] && self.weapon == Weapon::Epee {
+                self.fencers[i].set_french_grip(true);
             }
             self.fencers[i].set_pre_action_stance(prev_stances[i]);
             self.fencers[i].leg_stamina = 1.0;

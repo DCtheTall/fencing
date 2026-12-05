@@ -35,6 +35,14 @@ pub const EN_GARDE_TORSO_LEAN: f64 = 0.08;
 pub const DUCK_STANCE_TORSO_LEAN: f64 = 0.44;
 pub const STANCE_COOLDOWN_SECS: f64 = 1.0;
 pub const STAMINA_PENALTY_THRESHOLD: f64 = 0.35;
+/// Extra forward reach (m) when gripping an Épée by a French grip ("posting" on the center/rear of the handle).
+pub const FRENCH_GRIP_REACH_BONUS: f64 = 0.055;
+/// Slightly reduced PD wrist responsiveness for French grip (less fine point control than orthopedic pistol grip).
+pub const FRENCH_GRIP_KP_MULT: f64 = 0.88;
+/// Slightly looser wrist damping for French grip.
+pub const FRENCH_GRIP_KD_MULT: f64 = 0.92;
+/// Slightly reduced maximum wrist torque for binds compared to an orthopedic pistol grip.
+pub const FRENCH_GRIP_TORQUE_MULT: f64 = 0.86;
 pub const EN_GARDE_FRONT_OFFSET: f64 = 0.34;
 pub const EN_GARDE_REAR_OFFSET: f64 = -0.32;
 pub const EN_GARDE_STANCE_WIDTH: f64 = EN_GARDE_FRONT_OFFSET - EN_GARDE_REAR_OFFSET;
@@ -454,6 +462,8 @@ pub struct FencerState {
     pub stance_change_dir: i8,
     /// Leg stamina in `[0.0, 1.0]`: burns during footwork (faster in Deep), recovers while still (fastest in High).
     pub leg_stamina: f64,
+    /// True when this fencer is using a French grip Épée (longer reach, slightly softer control & bind torque).
+    pub french_grip: bool,
 }
 
 impl FencerState {
@@ -546,6 +556,33 @@ impl FencerState {
         1.0 - 0.45 * self.fatigue_ratio()
     }
 
+    /// World-space blade root / bell guard attachment point.
+    /// French grip Épée shifts the guard forward along the handle axis by `FRENCH_GRIP_REACH_BONUS` (+5.5 cm).
+    #[inline]
+    pub fn blade_root_pos(&self) -> Vec3 {
+        if self.french_grip {
+            self.pose.sword_wrist + self.blade.root_dir(self.facing).scale(FRENCH_GRIP_REACH_BONUS)
+        } else {
+            self.pose.sword_wrist
+        }
+    }
+
+    /// Enables or disables French grip Épée handling and immediately refreshes blade placement.
+    pub fn set_french_grip(&mut self, enabled: bool) {
+        if self.french_grip == enabled {
+            return;
+        }
+        self.french_grip = enabled;
+        let root = self.blade_root_pos();
+        self.blade
+            .rebuild_nodes(self.facing, root + self.blade.arm_deflection);
+        self.blade.prev_nodes = self.blade.nodes;
+        self.blade.prev_wrist_pos = root;
+        self.blade.prev_wrist_vel = Vec3::ZERO;
+        self.pose.blade_tip = self.blade.tip();
+        self.prev_pose = self.pose;
+    }
+
     /// Allows setting stance depth before the referee starts action (zero cooldown, immediate posture update).
     pub fn set_pre_action_stance(&mut self, stance: StanceDepth) {
         if self.stance == stance {
@@ -559,10 +596,11 @@ impl FencerState {
         self.front_foot_x = clamp_piste_x(self.root_x + self.facing * f_off);
         self.rear_foot_x = clamp_piste_x(self.root_x + self.facing * r_off);
         self.solve_skeleton();
+        let root = self.blade_root_pos();
         self.blade
-            .rebuild_nodes(self.facing, self.pose.sword_wrist + self.blade.arm_deflection);
+            .rebuild_nodes(self.facing, root + self.blade.arm_deflection);
         self.blade.prev_nodes = self.blade.nodes;
-        self.blade.prev_wrist_pos = self.pose.sword_wrist;
+        self.blade.prev_wrist_pos = root;
         self.blade.prev_wrist_vel = Vec3::ZERO;
         self.pose.blade_tip = self.blade.tip();
         self.prev_pose = self.pose;
@@ -575,10 +613,11 @@ impl FencerState {
         self.handedness = h;
         self.blade.handedness = h;
         self.solve_skeleton();
+        let root = self.blade_root_pos();
         self.blade
-            .rebuild_nodes(self.facing, self.pose.sword_wrist + self.blade.arm_deflection);
+            .rebuild_nodes(self.facing, root + self.blade.arm_deflection);
         self.blade.prev_nodes = self.blade.nodes;
-        self.blade.prev_wrist_pos = self.pose.sword_wrist;
+        self.blade.prev_wrist_pos = root;
         self.blade.prev_wrist_vel = Vec3::ZERO;
         self.pose.blade_tip = self.blade.tip();
         self.prev_pose = self.pose;
@@ -598,6 +637,7 @@ impl FencerState {
             stance_cooldown: 0.0,
             stance_change_dir: 0,
             leg_stamina: 1.0,
+            french_grip: false,
             root_x: start_x,
             root_vx: 0.0,
             root_z: 0.0,
@@ -1293,16 +1333,23 @@ impl FencerState {
         self.solve_skeleton();
 
         // 4. Step N-segment elastic blade chain & PD wrist torque controller
-        //    Deeper stance improves balance/control; low leg stamina reduces available max torque.
+        //    Deeper stance improves balance/control; low leg stamina reduces available max torque;
+        //    French grip trades slightly softer fine control & lower bind torque for extra reach.
         let mut effective_blade_params = *blade_params;
         let stance_bal = self.stance_balance_mult();
         effective_blade_params.wrist_kp *= self.parry_mult * stance_bal;
         effective_blade_params.max_wrist_torque *=
             self.parry_mult * stance_bal * self.stamina_torque_mult();
+        if self.french_grip {
+            effective_blade_params.wrist_kp *= FRENCH_GRIP_KP_MULT;
+            effective_blade_params.wrist_kd *= FRENCH_GRIP_KD_MULT;
+            effective_blade_params.max_wrist_torque *= FRENCH_GRIP_TORQUE_MULT;
+        }
 
+        let blade_root = self.blade_root_pos();
         self.blade.step_substep_for_weapon(
             self.facing,
-            self.pose.sword_wrist,
+            blade_root,
             self.wrist_pitch,
             self.wrist_yaw,
             &effective_blade_params,
@@ -1466,9 +1513,10 @@ impl FencerState {
             self.root_vx = 0.0;
         }
         self.solve_skeleton();
+        let root = self.blade_root_pos();
         self.blade.rebuild_nodes(
             self.facing,
-            self.pose.sword_wrist + self.blade.arm_deflection,
+            root + self.blade.arm_deflection,
         );
         self.pose.blade_tip = self.blade.tip();
     }
@@ -1870,6 +1918,9 @@ impl FencerState {
         h.write_f64(self.stance_cooldown);
         h.write_u8(self.stance_change_dir as u8);
         h.write_f64(self.leg_stamina);
+        if self.french_grip {
+            h.write_u8(1);
+        }
     }
 }
 

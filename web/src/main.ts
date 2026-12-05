@@ -83,6 +83,8 @@ async function bootstrap(): Promise<void> {
 
   let p1LeftHanded = false;
   let p2LeftHanded = false;
+  let p1FrenchGrip = false;
+  let p2FrenchGrip = false;
 
   const setupArenaPositions = () => {
     // Loading a replay adopts its recorded segment count & weapon; restore the user's choice afterwards.
@@ -94,6 +96,10 @@ async function bootstrap(): Promise<void> {
     }
     match.set_handedness(0, p1LeftHanded);
     match.set_handedness(1, p2LeftHanded);
+    match.set_french_grip(0, p1FrenchGrip);
+    match.set_french_grip(1, p2FrenchGrip);
+    renderer.setFrenchGrip(0, p1FrenchGrip);
+    renderer.setFrenchGrip(1, p2FrenchGrip);
     if (sandboxMode === "playground") {
       match.start_bout(42, boutScoreLimit, 180.0);
     } else {
@@ -377,6 +383,8 @@ async function bootstrap(): Promise<void> {
         renderer.setWeapon(summary.weapon);
         ui.syncWeaponRom(summary.weapon);
       }
+      renderer.setFrenchGrip(0, Boolean(summary.p1FrenchGrip));
+      renderer.setFrenchGrip(1, Boolean(summary.p2FrenchGrip));
       if (fileName) {
         lastReplayBaseName = fileName.replace(/\.replay\.json$/i, "").replace(/\.json$/i, "");
       } else {
@@ -457,6 +465,15 @@ async function bootstrap(): Promise<void> {
         p2LeftHanded = leftHanded;
       }
       match.set_handedness(fencerIdx, leftHanded);
+    },
+    onFrenchGripChange: (fencerIdx, frenchGrip) => {
+      if (fencerIdx === 0) {
+        p1FrenchGrip = frenchGrip;
+      } else {
+        p2FrenchGrip = frenchGrip;
+      }
+      match.set_french_grip(fencerIdx, frenchGrip);
+      renderer.setFrenchGrip(fencerIdx, frenchGrip);
     },
     onStartBout: (limit) => {
       boutScoreLimit = limit;

@@ -511,6 +511,10 @@ export class WireframeRenderer {
     this.model3d.setWeapon(weapon);
   }
 
+  public setFrenchGrip(idx: 0 | 1, enabled: boolean): void {
+    this.model3d.setFrenchGrip(idx, enabled);
+  }
+
   private createDepthTexture(w: number, h: number): GPUTexture {
     return this.device.createTexture({
       size: [w, h],

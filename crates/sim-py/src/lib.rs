@@ -102,6 +102,10 @@ struct ReplayFileJson {
     p1_left_handed: bool,
     #[serde(skip_serializing_if = "is_false")]
     p2_left_handed: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    p1_french_grip: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    p2_french_grip: bool,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -126,6 +130,7 @@ pub struct ParallelFencingEnv {
     blade_segments: usize,
     blade_params: BladeParams,
     handedness: [bool; 2],
+    french_grip: [bool; 2],
 }
 
 #[pymethods]
@@ -144,7 +149,9 @@ impl ParallelFencingEnv {
         max_wrist_pitch_down = None,
         max_wrist_yaw = None,
         p1_left_handed = false,
-        p2_left_handed = false
+        p2_left_handed = false,
+        p1_french_grip = false,
+        p2_french_grip = false
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -161,6 +168,8 @@ impl ParallelFencingEnv {
         max_wrist_yaw: Option<f64>,
         p1_left_handed: bool,
         p2_left_handed: bool,
+        p1_french_grip: bool,
+        p2_french_grip: bool,
     ) -> PyResult<Self> {
         if num_envs == 0 {
             return Err(PyValueError::new_err("num_envs must be >= 1"));
@@ -210,6 +219,12 @@ impl ParallelFencingEnv {
             if p2_left_handed {
                 st.set_handedness(1, true);
             }
+            if p1_french_grip {
+                st.set_french_grip(0, true);
+            }
+            if p2_french_grip {
+                st.set_french_grip(1, true);
+            }
             let replay = ReplayLog::new(&st);
             slots.push(EnvSlot {
                 state: st,
@@ -228,6 +243,7 @@ impl ParallelFencingEnv {
             blade_segments,
             blade_params,
             handedness: [p1_left_handed, p2_left_handed],
+            french_grip: [p1_french_grip, p2_french_grip],
         })
     }
 
@@ -256,6 +272,7 @@ impl ParallelFencingEnv {
         let blade_segments = self.blade_segments;
         let blade_params = self.blade_params;
         let handedness = self.handedness;
+        let french_grip = self.french_grip;
 
         py.detach(|| {
             self.slots
@@ -274,6 +291,12 @@ impl ParallelFencingEnv {
                     }
                     if handedness[1] {
                         st.set_handedness(1, true);
+                    }
+                    if french_grip[0] {
+                        st.set_french_grip(0, true);
+                    }
+                    if french_grip[1] {
+                        st.set_french_grip(1, true);
                     }
                     slot.replay = ReplayLog::new(&st);
                     slot.state = st;
@@ -335,6 +358,7 @@ impl ParallelFencingEnv {
         let blade_segments = self.blade_segments;
         let blade_params = self.blade_params;
         let handedness = self.handedness;
+        let french_grip = self.french_grip;
 
         py.detach(|| {
             self.slots
@@ -417,6 +441,12 @@ impl ParallelFencingEnv {
                             if handedness[1] {
                                 st.set_handedness(1, true);
                             }
+                            if french_grip[0] {
+                                st.set_french_grip(0, true);
+                            }
+                            if french_grip[1] {
+                                st.set_french_grip(1, true);
+                            }
                             if record_replays {
                                 slot.replay = ReplayLog::new(&st);
                             }
@@ -494,6 +524,8 @@ impl ParallelFencingEnv {
             blade_segments: slot.state.blade_segments(),
             p1_left_handed: slot.state.handedness[0] < 0.0,
             p2_left_handed: slot.state.handedness[1] < 0.0,
+            p1_french_grip: slot.state.french_grip[0] && slot.state.weapon == Weapon::Epee,
+            p2_french_grip: slot.state.french_grip[1] && slot.state.weapon == Weapon::Epee,
             final_hash: format!("{:016x}", slot.replay.final_hash),
             scores: slot.state.scores,
             frames: slot

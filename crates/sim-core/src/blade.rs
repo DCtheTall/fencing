@@ -43,14 +43,18 @@ pub const EPEE_GUARD_RIM_RADIUS: f64 = 0.086;
 pub const BLADE_SEG_RADII: [f64; BLADE_SEGMENTS] = [0.011, 0.0085, 0.0065, 0.0045];
 
 /// Anatomical wrist/forearm aim limits (radians).
-/// Default Épée wrist range-of-motion limit (`~49°`, point-first stiffer blade; legacy reference).
+/// Default Épée upward pitch & yaw wrist limit (`~49°`, point-first stiffer blade; legacy reference).
 pub const MAX_WRIST_PITCH: f64 = 0.85;
-/// Default Foil wrist range-of-motion limit (`~57°`, wider than Épée for flicks & angulated parries).
+/// Biological Épée downward pitch limit (`~32°`, ulnar deviation + subtle index-finger play so handle never clips fingers).
+pub const MAX_WRIST_PITCH_DOWN_EPEE: f64 = 0.56;
+/// Default Foil upward pitch & yaw wrist limit (`~57°`, wider than Épée for flicks & angulated parries).
 pub const MAX_WRIST_ROM_FOIL: f64 = 1.00;
+/// Biological Foil downward pitch limit (`~35.5°`, ulnar deviation + index-finger play).
+pub const MAX_WRIST_PITCH_DOWN_FOIL: f64 = 0.62;
 /// Extended upward wrist pitch limit for Sabre en-garde & overhead cuts (`~83°`).
 pub const MAX_WRIST_PITCH_SABRE: f64 = 1.45;
-/// Default Sabre downward wrist pitch limit for low/flank cuts (`~60°`).
-pub const MAX_WRIST_PITCH_DOWN_SABRE: f64 = 1.05;
+/// Biological Sabre downward wrist pitch limit (`~45°`, downward cut snap without rotating handle through fingers).
+pub const MAX_WRIST_PITCH_DOWN_SABRE: f64 = 0.78;
 /// Legacy/Épée lateral wrist yaw limit (`~49°`).
 pub const MAX_WRIST_YAW: f64 = 0.85;
 /// FIE regulation blade reference length (`110 cm`) and maximum legal resting arc height (`1.0 cm`).
@@ -284,7 +288,7 @@ impl Default for BladeParams {
             blade_damping: 0.30,
             whip_coupling: 1.8,
             max_wrist_pitch_up: MAX_WRIST_PITCH,
-            max_wrist_pitch_down: MAX_WRIST_PITCH,
+            max_wrist_pitch_down: MAX_WRIST_PITCH_DOWN_EPEE,
             max_wrist_yaw: MAX_WRIST_YAW,
             rest_arc_cm: 0.0,
             segments: DEFAULT_BLADE_SEGMENTS,
@@ -294,7 +298,7 @@ impl Default for BladeParams {
 
 impl BladeParams {
     /// Returns default blade parameters with weapon-calibrated wrist range of motion:
-    /// Sabre (`1.45 / 1.05 / 1.30 rad`) > Foil (`1.00 / 1.00 / 1.00 rad`) > Épée (`0.85 / 0.85 / 0.85 rad`).
+    /// Sabre (`1.45 / 0.78 / 1.30 rad`) > Foil (`1.00 / 0.62 / 1.00 rad`) > Épée (`0.85 / 0.56 / 0.85 rad`).
     pub fn for_weapon(weapon: crate::Weapon) -> Self {
         let mut p = Self::default();
         p.apply_weapon_rom(weapon);
@@ -312,13 +316,13 @@ impl BladeParams {
             }
             crate::Weapon::Foil => {
                 self.max_wrist_pitch_up = MAX_WRIST_ROM_FOIL;
-                self.max_wrist_pitch_down = MAX_WRIST_ROM_FOIL;
+                self.max_wrist_pitch_down = MAX_WRIST_PITCH_DOWN_FOIL;
                 self.max_wrist_yaw = MAX_WRIST_ROM_FOIL;
                 self.rest_arc_cm = clamp(self.rest_arc_cm, 0.0, MAX_FIE_REST_ARC_CM);
             }
             crate::Weapon::Epee => {
                 self.max_wrist_pitch_up = MAX_WRIST_ROM_EPEE;
-                self.max_wrist_pitch_down = MAX_WRIST_ROM_EPEE;
+                self.max_wrist_pitch_down = MAX_WRIST_PITCH_DOWN_EPEE;
                 self.max_wrist_yaw = MAX_WRIST_ROM_EPEE;
                 self.rest_arc_cm = clamp(self.rest_arc_cm, 0.0, MAX_FIE_REST_ARC_CM);
             }
@@ -339,7 +343,7 @@ impl BladeParams {
             h.write_u32(self.segments as u32);
         }
         if self.max_wrist_pitch_up != MAX_WRIST_PITCH
-            || self.max_wrist_pitch_down != MAX_WRIST_PITCH
+            || self.max_wrist_pitch_down != MAX_WRIST_PITCH_DOWN_EPEE
             || self.max_wrist_yaw != MAX_WRIST_YAW
         {
             h.write_f64(self.max_wrist_pitch_up);
@@ -432,6 +436,7 @@ pub struct BladeState {
 
     /// Telemetry for HUD & AI observations.
     pub torque_saturation: f64,
+    pub tip_vel: Vec3,
     pub tip_speed: f64,
     /// Largest single-hinge bend magnitude (rad). Scales roughly with `4 / N`.
     pub max_bend_angle: f64,
@@ -474,6 +479,7 @@ impl BladeState {
             arm_deflection_vel: Vec3::ZERO,
             bind_loss: 0.0,
             torque_saturation: 0.0,
+            tip_vel: Vec3::ZERO,
             tip_speed: 0.0,
             max_bend_angle: 0.0,
             total_bend_angle: 0.0,
@@ -810,7 +816,8 @@ impl BladeState {
         // 3. Reconstruct world-space nodes from (wrist + linear arm deflection) + accumulated chain angles
         self.rebuild_nodes(facing, wrist_pos + self.arm_deflection);
         let n = self.segments;
-        self.tip_speed = (self.nodes[n] - self.prev_nodes[n]).length() / dt;
+        self.tip_vel = (self.nodes[n] - self.prev_nodes[n]).scale(1.0 / dt);
+        self.tip_speed = self.tip_vel.length();
     }
 
     /// Applies a pure linear arm-drive reaction impulse to the wrist/arm spring (stronger, slower than wrist).
@@ -910,6 +917,17 @@ impl BladeState {
         }
         self.max_bend_angle = max_bend;
         self.total_bend_angle = (sum_pitch * sum_pitch + sum_yaw * sum_yaw).sqrt();
+    }
+
+    /// Unit direction of the blade root (handle/guard axis) in world space.
+    #[inline]
+    pub fn root_dir(&self, facing: f64) -> Vec3 {
+        let fwd = Vec3::new(facing, 0.0, 0.0);
+        let up = Vec3::Y;
+        let right = Vec3::new(0.0, 0.0, facing * self.handedness);
+        let (sp, cp) = sin_cos_det(self.root_pitch);
+        let (sy, cy) = sin_cos_det(self.root_yaw);
+        (fwd.scale(cp * cy) + up.scale(sp) + right.scale(cp * sy)).normalize_or(fwd)
     }
 
     /// Reconstructs `self.nodes[0..=N]` from `wrist_pos`, `facing`, and accumulated pitch/yaw angles.

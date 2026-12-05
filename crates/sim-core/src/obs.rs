@@ -1,4 +1,4 @@
-//! Shared 52-float ego-centric observation vector for `sim-py`, `sim-cli` IPC, and RL policies.
+//! Shared 61-float ego-centric observation vector for `sim-py`, `sim-cli` IPC, and RL policies.
 //!
 //! ## Sword-Shoulder Asymmetry & Handedness (Important for Bots)
 //! Lateral coordinates are mirrored by `me.facing * me.handedness`, so `+z` always points toward
@@ -20,14 +20,14 @@ use crate::sim::MatchState;
 
 /// Ego-centric observation vector length per fencer.
 ///
-/// Expanded from `52` to `55` to append `my_stance` (`obs[52]`), `my_leg_stamina` (`obs[53]`),
-/// and `opp_stance` (`obs[54]`; opponent leg stamina is intentionally hidden).
-pub const OBS_DIM: usize = 55;
+/// Expanded from `55` to `61` to append ego-frame 3D blade tip velocity vectors (m/s, scaled by 1/15)
+/// for self (`obs[55..58]`) and opponent (`obs[58..61]`).
+pub const OBS_DIM: usize = 61;
 
 /// Number of blade points sampled per fencer (independent of the configured segment count).
 pub const OBS_BLADE_SAMPLES: usize = 4;
 
-/// Writes a 51-float perspective-normalized observation for fencer `idx` (`0` or `1`) into `out`.
+/// Writes a 61-float perspective-normalized observation for fencer `idx` (`0` or `1`) into `out`.
 ///
 /// All longitudinal (`x`) and lateral (`z`) coordinates are mirrored by `me.facing` (`+1` for P1,
 /// `-1` for P2) so a single policy or scripted bot fences identically from either end of the piste.
@@ -124,6 +124,16 @@ pub fn write_ego_observation(state: &MatchState, idx: usize, out: &mut [f32]) {
     push(me.stance.obs_value()); // -1.0 = High, 0.0 = Standard, +0.5 = Deep, +1.0 = Duck
     push(me.leg_stamina); // 0.0..=1.0 self leg stamina (opponent stamina is not observable)
     push(opp.stance.obs_value()); // -1.0 = High, 0.0 = Standard, +0.5 = Deep, +1.0 = Duck
+
+    // [55..58]: self blade tip 3D velocity in ego frame (m/s, normalized by 15.0)
+    push((me.blade.tip_vel.x * f) / 15.0);
+    push(me.blade.tip_vel.y / 15.0);
+    push((me.blade.tip_vel.z * lat) / 15.0);
+
+    // [58..61]: opponent blade tip 3D velocity in ego frame (m/s, normalized by 15.0)
+    push((opp.blade.tip_vel.x * f) / 15.0);
+    push(opp.blade.tip_vel.y / 15.0);
+    push((opp.blade.tip_vel.z * lat) / 15.0);
 
     debug_assert_eq!(k, OBS_DIM);
 }

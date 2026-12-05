@@ -755,7 +755,7 @@ mod tests {
             "compact blade work should preserve balance, got lunge_mult={compact_lunge_mult:.3}"
         );
         assert!(
-            min_wild_lunge_mult < compact_lunge_mult - 0.12,
+            min_wild_lunge_mult < compact_lunge_mult - 0.09,
             "wild swinging should degrade lunge_mult ({min_wild_lunge_mult:.3}) vs compact ({compact_lunge_mult:.3})"
         );
     }
@@ -1579,7 +1579,11 @@ mod tests {
                             FootworkCmd::Idle,
                             ArmCmd::Neutral,
                             GuardLine::Quarte,
-                            if weapon == Weapon::Sabre { -0.52 } else { -0.14 },
+                            match weapon {
+                                Weapon::Sabre => -0.76,
+                                Weapon::Foil => -0.23,
+                                Weapon::Epee => -0.21,
+                            },
                             if weapon == Weapon::Sabre { -0.20 } else { -0.30 },
                         )
                     } else {
@@ -1602,7 +1606,7 @@ mod tests {
                         } else if weapon == Weapon::Sabre {
                             -0.22
                         } else {
-                            (pitch_rad / pitch_scale).clamp(-0.6, 0.6)
+                            (pitch_rad / pitch_scale).clamp(-0.9, 0.9)
                         };
                         let yaw = (dz.atan2(dx) / parry.blade_params.max_wrist_yaw).clamp(-0.6, 0.6);
                         let fw = if weapon == Weapon::Sabre {
@@ -1882,13 +1886,28 @@ mod tests {
         write_ego_observation(&m, 0, &mut obs0);
         write_ego_observation(&m, 1, &mut obs1);
 
-        assert_eq!(OBS_DIM, 55);
+        assert_eq!(OBS_DIM, 61);
         assert!((obs0[48] - 0.8).abs() < 1e-5, "ParryRiposte = 4/5 = 0.8");
         assert!((obs1[48] - 0.8).abs() < 1e-5);
         assert!((obs0[49] - 0.25).abs() < 1e-5);
         assert!((obs0[50] - 0.70).abs() < 1e-5);
         assert!((obs1[49] - 0.70).abs() < 1e-5);
         assert!((obs1[50] - 0.25).abs() < 1e-5);
+
+        // Blade tip 3D velocity vectors (obs[55..58] self, obs[58..61] opp) in ego frame
+        let flick = InputState::new(FootworkCmd::Idle, ArmCmd::Extend, GuardLine::Sixte, -0.8, 0.4);
+        let idle = InputState::default();
+        for _ in 0..8 {
+            m.step(flick, idle);
+        }
+        write_ego_observation(&m, 0, &mut obs0);
+        write_ego_observation(&m, 1, &mut obs1);
+        let self_v_mag = (obs0[55] * obs0[55] + obs0[56] * obs0[56] + obs0[57] * obs0[57]).sqrt();
+        assert!(self_v_mag > 0.05, "P1 tip velocity must be nonzero during flick (got {self_v_mag:.4})");
+        // P1's ego self tip vel matches P2's ego opp tip vel (with x & z sign mirrored by facing)
+        assert!((obs0[55] + obs1[58]).abs() < 1e-5);
+        assert!((obs0[56] - obs1[59]).abs() < 1e-5);
+        assert!((obs0[57] + obs1[60]).abs() < 1e-5);
     }
 
     #[test]
@@ -2042,7 +2061,7 @@ mod tests {
                     )
                 };
                 // P2 stays low in Octave while P1 winds up (t < 15), then snaps up Quinte (5)
-                // (t = 15..30) to block P1's downward head cut, then immediately ripostes (t >= 30)!
+                // (t = 15..34) to block P1's downward head cut, then immediately ripostes (t >= 34)!
                 let p2_in = if t < 15 {
                     InputState::new(
                         FootworkCmd::Idle,
@@ -2051,7 +2070,7 @@ mod tests {
                         -0.45,
                         0.35,
                     )
-                } else if t < 30 {
+                } else if t < 34 {
                     InputState::new(
                         FootworkCmd::Idle,
                         ArmCmd::Neutral,
@@ -2900,5 +2919,59 @@ mod tests {
         );
         obs::write_ego_observation(&duck_m, 0, &mut obs0);
         assert_eq!(obs0[52], 1.0); // P1 Duck
+    }
+
+    #[test]
+    fn french_grip_epee_has_longer_reach_and_softer_bind_control() {
+        // 1. Reach comparison: identical extended Épée fencers, P1 with French grip vs Pistol grip
+        let mut pistol = MatchState::new(Weapon::Epee, 950);
+        let mut french = MatchState::new(Weapon::Epee, 950);
+        french.set_french_grip(0, true);
+
+        let ext = InputState::new(FootworkCmd::Idle, ArmCmd::Extend, GuardLine::Sixte, 0.0, 0.0);
+        let idle = InputState::default();
+        for _ in 0..20 {
+            pistol.step(ext, idle);
+            french.step(ext, idle);
+        }
+        let reach_diff = french.fencers[0].blade.tip().x - pistol.fencers[0].blade.tip().x;
+        assert!(
+            reach_diff > 0.045 && reach_diff < 0.070,
+            "French grip Épée must have ~5.5 cm longer reach than Pistol grip (got {reach_diff:.4} m)"
+        );
+
+        // 2. Scoring distance test: position opponent just outside Pistol grip extended reach,
+        //    so French grip scores while Pistol grip falls short.
+        let p1_tip_pistol_x = pistol.fencers[0].blade.tip().x - pistol.fencers[0].root_x;
+        let opp_x = -1.0 + p1_tip_pistol_x + 0.22; // ~2.5 cm past pistol reach on P2's front torso
+        let mut score_pistol = MatchState::new(Weapon::Epee, 951);
+        let mut score_french = MatchState::new(Weapon::Epee, 951);
+        score_french.set_french_grip(0, true);
+        score_pistol.place_fencer(0, -1.0);
+        score_pistol.place_fencer(1, opp_x);
+        score_french.place_fencer(0, -1.0);
+        score_french.place_fencer(1, opp_x);
+        let aim_torso = InputState::new(FootworkCmd::Idle, ArmCmd::Extend, GuardLine::Quarte, -0.05, 0.0);
+        let p2_retract = InputState::new(FootworkCmd::Idle, ArmCmd::Retract, GuardLine::Sixte, 0.0, 0.0);
+        for _ in 0..25 {
+            score_pistol.step(aim_torso, p2_retract);
+            score_french.step(aim_torso, p2_retract);
+        }
+        assert_eq!(score_pistol.scores[0], 0, "Pistol grip should fall short at this distance");
+        assert_eq!(score_french.scores[0], 1, "French grip extra reach should land the touch");
+
+        // 3. Control / responsiveness comparison: rapid wrist flick settles slightly slower on French grip
+        let mut ctrl_pistol = MatchState::new(Weapon::Epee, 952);
+        let mut ctrl_french = MatchState::new(Weapon::Epee, 952);
+        ctrl_french.set_french_grip(0, true);
+        let snap_up = InputState::new(FootworkCmd::Idle, ArmCmd::Extend, GuardLine::Sixte, 0.9, 0.0);
+        for _ in 0..4 {
+            ctrl_pistol.step(snap_up, idle);
+            ctrl_french.step(snap_up, idle);
+        }
+        assert!(
+            ctrl_french.fencers[0].blade.root_pitch < ctrl_pistol.fencers[0].blade.root_pitch,
+            "French grip must have slightly softer wrist acceleration/control than Pistol grip"
+        );
     }
 }

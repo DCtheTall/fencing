@@ -109,6 +109,10 @@ struct ReplayFileJson {
     p1_left_handed: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     p2_left_handed: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    p1_french_grip: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    p2_french_grip: bool,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -120,6 +124,8 @@ pub struct ReplayLoadSummary {
     pub total_ticks: u32,
     pub weapon: String,
     pub blade_segments: usize,
+    pub p1_french_grip: bool,
+    pub p2_french_grip: bool,
     pub p1_final_score: u8,
     pub p2_final_score: u8,
     pub expected_hash: String,
@@ -190,6 +196,15 @@ impl WasmMatch {
     pub fn set_desired_stance(&mut self, idx: usize, stance: u8) {
         if idx < 2 {
             self.desired_stances[idx] = StanceDepth::from_u8(stance);
+        }
+    }
+
+    /// Sets fencer `idx` (`0` = P1, `1` = P2) to French grip (`true`) or Pistol grip (`false`) for Épée.
+    pub fn set_french_grip(&mut self, idx: usize, enabled: bool) {
+        if idx < 2 {
+            self.state.set_french_grip(idx, enabled);
+            self.state.write_bones(&mut self.bones);
+            self.state.write_torso_prisms(&mut self.torso_verts);
         }
     }
 
@@ -511,6 +526,8 @@ impl WasmMatch {
             blade_segments: self.state.blade_segments(),
             p1_left_handed: self.state.handedness[0] < 0.0,
             p2_left_handed: self.state.handedness[1] < 0.0,
+            p1_french_grip: self.state.french_grip[0] && self.state.weapon == Weapon::Epee,
+            p2_french_grip: self.state.french_grip[1] && self.state.weapon == Weapon::Epee,
             final_hash: format!("{:016x}", self.replay.final_hash),
             scores: self.state.scores,
             frames,
@@ -535,6 +552,12 @@ impl WasmMatch {
         if file.p2_left_handed {
             sim_state.set_handedness(1, true);
         }
+        if file.p1_french_grip {
+            sim_state.set_french_grip(0, true);
+        }
+        if file.p2_french_grip {
+            sim_state.set_french_grip(1, true);
+        }
         sim_state.bout_config = BoutConfig {
             score_limit: file.score_limit,
             bout_duration_secs: if file.bout_duration_secs.is_finite() {
@@ -557,6 +580,8 @@ impl WasmMatch {
             total_ticks: log.frames.len() as u32,
             weapon: file.weapon,
             blade_segments: sim_state.blade_segments(),
+            p1_french_grip: file.p1_french_grip,
+            p2_french_grip: file.p2_french_grip,
             p1_final_score: sim_state.scores[0],
             p2_final_score: sim_state.scores[1],
             expected_hash: file.final_hash,
