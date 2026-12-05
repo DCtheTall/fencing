@@ -12,7 +12,7 @@ pub mod sim;
 pub mod sparring;
 
 pub use blade::{
-    clamp_blade_segments, BladeParams, BladeState, BLADE_NODES, BLADE_SEGMENTS,
+    clamp_blade_segments, BladeFirmness, BladeParams, BladeState, BLADE_NODES, BLADE_SEGMENTS,
     DEFAULT_BLADE_SEGMENTS, MAX_BLADE_NODES, MAX_BLADE_SEGMENTS, MIN_BLADE_SEGMENTS, SEG_LEN,
 };
 pub use collision::{

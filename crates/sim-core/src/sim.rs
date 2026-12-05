@@ -1,6 +1,9 @@
 //! Fixed-timestep deterministic match state (`60 Hz` outer ticks, `8` sub-steps = `480 Hz`).
 
-use crate::blade::{clamp_blade_segments, BladeParams, EPEE_GUARD_RIM_RADIUS, GUARD_RADIUS};
+use crate::blade::{
+    clamp_blade_segments, BladeFirmness, BladeParams, EPEE_GUARD_RIM_RADIUS, GUARD_RADIUS,
+    MAX_FIE_REST_ARC_CM,
+};
 use crate::collision::{
     detect_sabre_cut, detect_tip_hit_with_force, resolve_blade_body_collisions,
     resolve_blade_collisions_with_guard, resolve_body_collision,
@@ -186,6 +189,10 @@ pub struct MatchState {
     pub french_grip: [bool; 2],
     /// Per-fencer zero-sum weighted 6-stat customization profiles.
     pub fencer_stats: [FencerStats; 2],
+    /// Optional per-fencer blade parameter overrides (e.g., distinct FIE firmness presets or resting arcs).
+    pub fencer_blade_overrides: [Option<BladeParams>; 2],
+    /// Recorded per-fencer FIE blade firmness preset (for replay serialization & weapon switching).
+    pub fencer_firmness: [Option<BladeFirmness>; 2],
 }
 
 impl MatchState {
@@ -241,6 +248,8 @@ impl MatchState {
             handedness: [1.0, 1.0],
             french_grip: [false, false],
             fencer_stats: [FencerStats::default(); 2],
+            fencer_blade_overrides: [None, None],
+            fencer_firmness: [None, None],
         }
     }
 
@@ -258,6 +267,41 @@ impl MatchState {
         if idx < 2 {
             self.french_grip[idx] = enabled;
             self.fencers[idx].set_french_grip(enabled && self.weapon == Weapon::Epee);
+        }
+    }
+
+    /// Returns the effective `BladeParams` for fencer `idx` (per-fencer override if set, else shared `blade_params`).
+    #[inline]
+    pub fn effective_blade_params(&self, idx: usize) -> &BladeParams {
+        if idx < 2 {
+            if let Some(ref bp) = self.fencer_blade_overrides[idx] {
+                return bp;
+            }
+        }
+        &self.blade_params
+    }
+
+    /// Applies an FIE-legal blade firmness preset for fencer `idx` (`0` = P1, `1` = P2).
+    pub fn set_fencer_blade_firmness(&mut self, idx: usize, firmness: BladeFirmness) {
+        if idx < 2 {
+            let mut bp = *self.effective_blade_params(idx);
+            bp.apply_firmness(self.weapon, firmness);
+            self.fencer_blade_overrides[idx] = Some(bp);
+            self.fencer_firmness[idx] = Some(firmness);
+        }
+    }
+
+    /// Sets the FIE resting blade arc (`cm`) for fencer `idx` (`0..1` Épée/Foil, `-1..+1` Sabre).
+    pub fn set_fencer_rest_arc(&mut self, idx: usize, rest_arc_cm: f64) {
+        if idx < 2 && rest_arc_cm.is_finite() {
+            let mut bp = *self.effective_blade_params(idx);
+            let min_arc = if self.weapon == Weapon::Sabre {
+                -MAX_FIE_REST_ARC_CM
+            } else {
+                0.0
+            };
+            bp.rest_arc_cm = clamp(rest_arc_cm, min_arc, MAX_FIE_REST_ARC_CM);
+            self.fencer_blade_overrides[idx] = Some(bp);
         }
     }
 
@@ -280,6 +324,8 @@ impl MatchState {
         let handedness = self.handedness;
         let french_grip = self.french_grip;
         let fencer_stats = self.fencer_stats;
+        let fencer_blade_overrides = self.fencer_blade_overrides;
+        let fencer_firmness = self.fencer_firmness;
         *self = Self::with_params(
             weapon,
             seed,
@@ -288,6 +334,8 @@ impl MatchState {
             balance_params,
             bout_config,
         );
+        self.fencer_blade_overrides = fencer_blade_overrides;
+        self.fencer_firmness = fencer_firmness;
         for i in 0..2 {
             if handedness[i] < 0.0 {
                 self.set_handedness(i, true);
@@ -323,6 +371,14 @@ impl MatchState {
     pub fn set_weapon(&mut self, weapon: Weapon) {
         self.weapon = weapon;
         self.blade_params.apply_weapon_rom(weapon);
+        for i in 0..2 {
+            if let Some(ref mut bp) = self.fencer_blade_overrides[i] {
+                bp.apply_weapon_rom(weapon);
+                if let Some(f) = self.fencer_firmness[i] {
+                    bp.apply_firmness(weapon, f);
+                }
+            }
+        }
         let seed = self.seed;
         self.reset(seed);
     }
@@ -714,10 +770,12 @@ impl MatchState {
         for sub in 0..PHYSICS_SUBSTEPS {
             let salt0 = splitmix64(self.rng_state ^ ((self.tick as u64) << 8) ^ (sub as u64));
             let salt1 = splitmix64(salt0 ^ 0x55AA_55AA_55AA_55AA);
+            let bp0 = *self.effective_blade_params(0);
+            let bp1 = *self.effective_blade_params(1);
             self.fencers[0].step_for_weapon(
                 p1_input,
                 &self.params,
-                &self.blade_params,
+                &bp0,
                 &self.balance_params,
                 salt0,
                 SUBSTEP_DT,
@@ -726,7 +784,7 @@ impl MatchState {
             self.fencers[1].step_for_weapon(
                 p2_input,
                 &self.params,
-                &self.blade_params,
+                &bp1,
                 &self.balance_params,
                 salt1,
                 SUBSTEP_DT,
@@ -1321,6 +1379,12 @@ impl MatchState {
         self.foil_row.hash_into(&mut h);
         self.params.hash_into(&mut h);
         self.blade_params.hash_into(&mut h);
+        for (i, ov) in self.fencer_blade_overrides.iter().enumerate() {
+            if let Some(bp) = ov {
+                h.write_u8((i + 1) as u8);
+                bp.hash_into(&mut h);
+            }
+        }
         self.balance_params.hash_into(&mut h);
         self.fencers[0].hash_into(&mut h);
         self.fencers[1].hash_into(&mut h);

@@ -13,9 +13,9 @@ use rayon::prelude::*;
 use serde::Serialize;
 use sim_core::math::splitmix64;
 use sim_core::{
-    write_ego_observation, ArmCmd, BladeParams, BoutConfig, FencerStats, FootworkCmd, GuardLine,
-    InputState, MatchPhase, MatchState, ReplayLog, StanceDepth, Weapon, DEFAULT_BLADE_SEGMENTS,
-    MAX_BLADE_SEGMENTS, MIN_BLADE_SEGMENTS, OBS_DIM,
+    write_ego_observation, ArmCmd, BladeFirmness, BladeParams, BoutConfig, FencerStats,
+    FootworkCmd, GuardLine, InputState, MatchPhase, MatchState, ReplayLog, StanceDepth, Weapon,
+    DEFAULT_BLADE_SEGMENTS, MAX_BLADE_SEGMENTS, MIN_BLADE_SEGMENTS, OBS_DIM,
 };
 
 #[inline]
@@ -87,6 +87,10 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
+fn is_zero_f64(v: &f64) -> bool {
+    v.abs() < 1e-9
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ReplayFileJson {
@@ -110,6 +114,14 @@ struct ReplayFileJson {
     p1_stats: Option<[f64; 6]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     p2_stats: Option<[f64; 6]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    p1_firmness: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    p2_firmness: Option<&'static str>,
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    p1_rest_arc_cm: f64,
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    p2_rest_arc_cm: f64,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -136,6 +148,8 @@ pub struct ParallelFencingEnv {
     handedness: [bool; 2],
     french_grip: [bool; 2],
     fencer_stats: [FencerStats; 2],
+    fencer_firmness: [Option<BladeFirmness>; 2],
+    fencer_rest_arc: [f64; 2],
 }
 
 #[pymethods]
@@ -158,7 +172,11 @@ impl ParallelFencingEnv {
         p1_french_grip = false,
         p2_french_grip = false,
         p1_stats = None,
-        p2_stats = None
+        p2_stats = None,
+        p1_firmness = None,
+        p2_firmness = None,
+        p1_rest_arc_cm = 0.0,
+        p2_rest_arc_cm = 0.0
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -179,6 +197,10 @@ impl ParallelFencingEnv {
         p2_french_grip: bool,
         p1_stats: Option<[f64; 6]>,
         p2_stats: Option<[f64; 6]>,
+        p1_firmness: Option<&str>,
+        p2_firmness: Option<&str>,
+        p1_rest_arc_cm: f64,
+        p2_rest_arc_cm: f64,
     ) -> PyResult<Self> {
         if num_envs == 0 {
             return Err(PyValueError::new_err("num_envs must be >= 1"));
@@ -219,6 +241,11 @@ impl ParallelFencingEnv {
             p1_stats.map(FencerStats::normalized).unwrap_or_default(),
             p2_stats.map(FencerStats::normalized).unwrap_or_default(),
         ];
+        let fencer_firmness = [
+            p1_firmness.and_then(BladeFirmness::from_str_opt),
+            p2_firmness.and_then(BladeFirmness::from_str_opt),
+        ];
+        let fencer_rest_arc = [p1_rest_arc_cm, p2_rest_arc_cm];
         let mut slots = Vec::with_capacity(num_envs);
         for i in 0..num_envs {
             let s = env_episode_seed(seed, i, 0);
@@ -244,6 +271,18 @@ impl ParallelFencingEnv {
             if !fencer_stats[1].is_default() {
                 st.set_fencer_stats(1, fencer_stats[1].to_array());
             }
+            if let Some(f) = fencer_firmness[0] {
+                st.set_fencer_blade_firmness(0, f);
+            }
+            if let Some(f) = fencer_firmness[1] {
+                st.set_fencer_blade_firmness(1, f);
+            }
+            if fencer_rest_arc[0].abs() > 1e-6 {
+                st.set_fencer_rest_arc(0, fencer_rest_arc[0]);
+            }
+            if fencer_rest_arc[1].abs() > 1e-6 {
+                st.set_fencer_rest_arc(1, fencer_rest_arc[1]);
+            }
             let replay = ReplayLog::new(&st);
             slots.push(EnvSlot {
                 state: st,
@@ -264,6 +303,8 @@ impl ParallelFencingEnv {
             handedness: [p1_left_handed, p2_left_handed],
             french_grip: [p1_french_grip, p2_french_grip],
             fencer_stats,
+            fencer_firmness,
+            fencer_rest_arc,
         })
     }
 
@@ -294,6 +335,8 @@ impl ParallelFencingEnv {
         let handedness = self.handedness;
         let french_grip = self.french_grip;
         let fencer_stats = self.fencer_stats;
+        let fencer_firmness = self.fencer_firmness;
+        let fencer_rest_arc = self.fencer_rest_arc;
 
         py.detach(|| {
             self.slots
@@ -324,6 +367,18 @@ impl ParallelFencingEnv {
                     }
                     if !fencer_stats[1].is_default() {
                         st.set_fencer_stats(1, fencer_stats[1].to_array());
+                    }
+                    if let Some(f) = fencer_firmness[0] {
+                        st.set_fencer_blade_firmness(0, f);
+                    }
+                    if let Some(f) = fencer_firmness[1] {
+                        st.set_fencer_blade_firmness(1, f);
+                    }
+                    if fencer_rest_arc[0].abs() > 1e-6 {
+                        st.set_fencer_rest_arc(0, fencer_rest_arc[0]);
+                    }
+                    if fencer_rest_arc[1].abs() > 1e-6 {
+                        st.set_fencer_rest_arc(1, fencer_rest_arc[1]);
                     }
                     slot.replay = ReplayLog::new(&st);
                     slot.state = st;
@@ -387,6 +442,8 @@ impl ParallelFencingEnv {
         let handedness = self.handedness;
         let french_grip = self.french_grip;
         let fencer_stats = self.fencer_stats;
+        let fencer_firmness = self.fencer_firmness;
+        let fencer_rest_arc = self.fencer_rest_arc;
 
         py.detach(|| {
             self.slots
@@ -481,6 +538,18 @@ impl ParallelFencingEnv {
                             if !fencer_stats[1].is_default() {
                                 st.set_fencer_stats(1, fencer_stats[1].to_array());
                             }
+                            if let Some(f) = fencer_firmness[0] {
+                                st.set_fencer_blade_firmness(0, f);
+                            }
+                            if let Some(f) = fencer_firmness[1] {
+                                st.set_fencer_blade_firmness(1, f);
+                            }
+                            if fencer_rest_arc[0].abs() > 1e-6 {
+                                st.set_fencer_rest_arc(0, fencer_rest_arc[0]);
+                            }
+                            if fencer_rest_arc[1].abs() > 1e-6 {
+                                st.set_fencer_rest_arc(1, fencer_rest_arc[1]);
+                            }
                             if record_replays {
                                 slot.replay = ReplayLog::new(&st);
                             }
@@ -570,6 +639,10 @@ impl ParallelFencingEnv {
             } else {
                 Some(slot.state.fencer_stats[1].to_array())
             },
+            p1_firmness: slot.state.fencer_firmness[0].map(|f| f.as_str()),
+            p2_firmness: slot.state.fencer_firmness[1].map(|f| f.as_str()),
+            p1_rest_arc_cm: slot.state.fencer_blade_overrides[0].map(|b| b.rest_arc_cm).unwrap_or(0.0),
+            p2_rest_arc_cm: slot.state.fencer_blade_overrides[1].map(|b| b.rest_arc_cm).unwrap_or(0.0),
             final_hash: format!("{:016x}", slot.replay.final_hash),
             scores: slot.state.scores,
             frames: slot

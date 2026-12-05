@@ -296,7 +296,62 @@ impl Default for BladeParams {
     }
 }
 
+/// Four FIE-legal blade firmness presets (FIE Book 3 Material Rules:
+/// Foil m.8: 5.5–9.5 cm, Épée m.16: 4.5–7.0 cm, Sabre m.23: 4.0–7.0 cm under 200 g load).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BladeFirmness {
+    Flexible = 0,
+    #[default]
+    Medium = 1,
+    Firm = 2,
+    ExtraFirm = 3,
+}
+
+impl BladeFirmness {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "flexible" | "soft" | "s" => Some(Self::Flexible),
+            "medium" | "med" | "m" => Some(Self::Medium),
+            "firm" | "stiff" | "d" => Some(Self::Firm),
+            "extra_firm" | "extrafirm" | "x-firm" | "xfirm" | "xd" => Some(Self::ExtraFirm),
+            _ => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Flexible => "flexible",
+            Self::Medium => "medium",
+            Self::Firm => "firm",
+            Self::ExtraFirm => "extra_firm",
+        }
+    }
+}
+
 impl BladeParams {
+    /// Applies one of the 4 FIE-legal blade firmness presets calibrated for `weapon`.
+    pub fn apply_firmness(&mut self, weapon: crate::Weapon, firmness: BladeFirmness) {
+        let (forte, foible, damp, whip) = match (weapon, firmness) {
+            (crate::Weapon::Foil, BladeFirmness::Flexible) => (112.0, 0.08, 0.24, 2.35),
+            (crate::Weapon::Foil, BladeFirmness::Medium) => (132.0, 0.10, 0.27, 2.05),
+            (crate::Weapon::Foil, BladeFirmness::Firm) => (152.0, 0.12, 0.30, 1.80),
+            (crate::Weapon::Foil, BladeFirmness::ExtraFirm) => (174.0, 0.15, 0.34, 1.55),
+            (crate::Weapon::Epee, BladeFirmness::Flexible) => (148.0, 0.10, 0.27, 2.05),
+            (crate::Weapon::Epee, BladeFirmness::Medium) => (175.0, 0.12, 0.30, 1.80),
+            (crate::Weapon::Epee, BladeFirmness::Firm) => (205.0, 0.15, 0.34, 1.52),
+            (crate::Weapon::Epee, BladeFirmness::ExtraFirm) => (235.0, 0.18, 0.38, 1.28),
+            (crate::Weapon::Sabre, BladeFirmness::Flexible) => (138.0, 0.09, 0.25, 2.20),
+            (crate::Weapon::Sabre, BladeFirmness::Medium) => (168.0, 0.12, 0.29, 1.85),
+            (crate::Weapon::Sabre, BladeFirmness::Firm) => (202.0, 0.15, 0.33, 1.55),
+            (crate::Weapon::Sabre, BladeFirmness::ExtraFirm) => (242.0, 0.19, 0.37, 1.25),
+        };
+        self.forte_stiffness = forte;
+        self.foible_stiffness_ratio = foible;
+        self.blade_damping = damp;
+        self.whip_coupling = whip;
+    }
+
     /// Returns default blade parameters with weapon-calibrated wrist range of motion:
     /// Sabre (`1.45 / 0.78 / 1.30 rad`) > Foil (`1.00 / 0.62 / 1.00 rad`) > Épée (`0.85 / 0.56 / 0.85 rad`).
     pub fn for_weapon(weapon: crate::Weapon) -> Self {

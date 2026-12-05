@@ -3,9 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 use sim_core::{
-    compute_sparring_input, ArmCmd, BalanceParams, BladeParams, BoneInstance, BoutConfig,
-    EventKind, FootworkCmd, FormParams, GuardLine, InputState, MatchState, PrismVertex, ReplayLog,
-    SparringMode, StanceDepth, Weapon, DEFAULT_BLADE_SEGMENTS,
+    compute_sparring_input, ArmCmd, BalanceParams, BladeFirmness, BladeParams, BoneInstance,
+    BoutConfig, EventKind, FootworkCmd, FormParams, GuardLine, InputState, MatchState, PrismVertex,
+    ReplayLog, SparringMode, StanceDepth, Weapon, DEFAULT_BLADE_SEGMENTS,
 };
 use wasm_bindgen::prelude::*;
 
@@ -117,6 +117,14 @@ struct ReplayFileJson {
     p1_stats: Option<[f64; 6]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     p2_stats: Option<[f64; 6]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    p1_firmness: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    p2_firmness: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    p1_rest_arc_cm: f64,
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    p2_rest_arc_cm: f64,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -147,6 +155,10 @@ fn is_default_blade_segments(n: &usize) -> bool {
 
 fn is_false(b: &bool) -> bool {
     !*b
+}
+
+fn is_zero_f64(v: &f64) -> bool {
+    v.abs() < 1e-9
 }
 
 fn unpack_input(a: &[i32]) -> InputState {
@@ -569,6 +581,10 @@ impl WasmMatch {
             } else {
                 Some(self.state.fencer_stats[1].to_array())
             },
+            p1_firmness: self.state.fencer_firmness[0].map(|f| f.as_str().to_string()),
+            p2_firmness: self.state.fencer_firmness[1].map(|f| f.as_str().to_string()),
+            p1_rest_arc_cm: self.state.fencer_blade_overrides[0].map(|b| b.rest_arc_cm).unwrap_or(0.0),
+            p2_rest_arc_cm: self.state.fencer_blade_overrides[1].map(|b| b.rest_arc_cm).unwrap_or(0.0),
             final_hash: format!("{:016x}", self.replay.final_hash),
             scores: self.state.scores,
             frames,
@@ -604,6 +620,22 @@ impl WasmMatch {
         }
         if let Some(s) = file.p2_stats {
             sim_state.set_fencer_stats(1, s);
+        }
+        if let Some(ref f) = file.p1_firmness {
+            if let Some(firm) = BladeFirmness::from_str_opt(f) {
+                sim_state.set_fencer_blade_firmness(0, firm);
+            }
+        }
+        if let Some(ref f) = file.p2_firmness {
+            if let Some(firm) = BladeFirmness::from_str_opt(f) {
+                sim_state.set_fencer_blade_firmness(1, firm);
+            }
+        }
+        if file.p1_rest_arc_cm.abs() > 1e-6 {
+            sim_state.set_fencer_rest_arc(0, file.p1_rest_arc_cm);
+        }
+        if file.p2_rest_arc_cm.abs() > 1e-6 {
+            sim_state.set_fencer_rest_arc(1, file.p2_rest_arc_cm);
         }
         sim_state.bout_config = BoutConfig {
             score_limit: file.score_limit,
