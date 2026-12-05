@@ -456,7 +456,7 @@ async function bootstrap(): Promise<void> {
       ui.syncWeaponRom(weapon);
       input.centerWrist();
       setupArenaPositions();
-      match.set_blade_rest_arc(ui.getBladeRestArc());
+      applyBladeTuning(ui.getBladeTuning());
     },
     onHandednessChange: (fencerIdx, leftHanded) => {
       if (fencerIdx === 0) {

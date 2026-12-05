@@ -1886,7 +1886,7 @@ mod tests {
         write_ego_observation(&m, 0, &mut obs0);
         write_ego_observation(&m, 1, &mut obs1);
 
-        assert_eq!(OBS_DIM, 61);
+        assert_eq!(OBS_DIM, 64);
         assert!((obs0[48] - 0.8).abs() < 1e-5, "ParryRiposte = 4/5 = 0.8");
         assert!((obs1[48] - 0.8).abs() < 1e-5);
         assert!((obs0[49] - 0.25).abs() < 1e-5);
@@ -1908,6 +1908,9 @@ mod tests {
         assert!((obs0[55] + obs1[58]).abs() < 1e-5);
         assert!((obs0[56] - obs1[59]).abs() < 1e-5);
         assert!((obs0[57] + obs1[60]).abs() < 1e-5);
+        // Opponent sword-hand position relative to self guard (obs[61..64]): positive x ahead of P1
+        assert!(obs0[61] > 0.5, "opponent sword hand must be ahead of P1 guard (got {:.3})", obs0[61]);
+        assert!(obs1[61] > 0.5, "opponent sword hand must be ahead of P2 guard (got {:.3})", obs1[61]);
     }
 
     #[test]
@@ -2973,5 +2976,54 @@ mod tests {
             ctrl_french.fencers[0].blade.root_pitch < ctrl_pistol.fencers[0].blade.root_pitch,
             "French grip must have slightly softer wrist acceleration/control than Pistol grip"
         );
+    }
+
+    #[test]
+    fn fie_minimum_coaxial_tip_force_distinguishes_foil_500g_and_epee_750g() {
+        use crate::collision::{
+            detect_tip_hit_with_force, FIE_EPEE_MIN_TIP_FORCE_N, FIE_FOIL_MIN_TIP_FORCE_N,
+        };
+        let dt = 1.0 / 480.0;
+        let mut defender = FencerState::new(-1.0, 0.5);
+        defender.solve_skeleton();
+        let target_pt = defender.pose.pelvis.lerp(defender.pose.chest, 0.5);
+
+        // Helper: build a blade whose tip moves straight into the defender's torso at `v_x` m/s
+        // with `pen` meters of penetration into the torso capsule.
+        let make_blade = |v_x: f64, pen: f64| -> BladeState {
+            let mut b = BladeState::new(1.0, Vec3::ZERO, 0.0);
+            let n = b.segments;
+            let hit_x = target_pt.x - (0.145 + 0.014) + pen;
+            let tip_curr = Vec3::new(hit_x, target_pt.y, target_pt.z);
+            let tip_prev = Vec3::new(hit_x - v_x * dt, target_pt.y, target_pt.z);
+            for i in 0..=n {
+                let back = ((n - i) as f64) * b.seg_len();
+                b.nodes[i] = Vec3::new(tip_curr.x - back, tip_curr.y, tip_curr.z);
+                b.prev_nodes[i] = Vec3::new(tip_prev.x - back, tip_prev.y, tip_prev.z);
+            }
+            b.prev_wrist_vel = Vec3::new(v_x, 0.0, 0.0);
+            b
+        };
+
+        // 1. Light tap (~3.1 N): fails both Foil (4.905 N) and Épée (7.358 N)
+        let light = make_blade(0.30, 0.002);
+        assert!(detect_tip_hit_with_force(dt, &light, &defender.pose, &defender.pose, FIE_FOIL_MIN_TIP_FORCE_N).is_none());
+        assert!(detect_tip_hit_with_force(dt, &light, &defender.pose, &defender.pose, FIE_EPEE_MIN_TIP_FORCE_N).is_none());
+
+        // 2. Medium thrust (~6.4 N): depresses Foil 500 g switch, NOT Épée 750 g switch!
+        let medium = make_blade(0.62, 0.001);
+        assert!(
+            detect_tip_hit_with_force(dt, &medium, &defender.pose, &defender.pose, FIE_FOIL_MIN_TIP_FORCE_N).is_some(),
+            "6.2 N coaxial thrust must depress 500 g Foil tip switch"
+        );
+        assert!(
+            detect_tip_hit_with_force(dt, &medium, &defender.pose, &defender.pose, FIE_EPEE_MIN_TIP_FORCE_N).is_none(),
+            "6.2 N coaxial thrust must NOT depress 750 g Épée tip switch"
+        );
+
+        // 3. Firm thrust (~9.5 N): depresses both Foil and Épée switches!
+        let firm = make_blade(0.92, 0.002);
+        assert!(detect_tip_hit_with_force(dt, &firm, &defender.pose, &defender.pose, FIE_FOIL_MIN_TIP_FORCE_N).is_some());
+        assert!(detect_tip_hit_with_force(dt, &firm, &defender.pose, &defender.pose, FIE_EPEE_MIN_TIP_FORCE_N).is_some());
     }
 }

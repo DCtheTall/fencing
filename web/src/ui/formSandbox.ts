@@ -112,6 +112,45 @@ export interface BladeTuning {
   restArcCm: number;
 }
 
+export type BladeFirmnessId = "flexible" | "medium" | "firm" | "extraFirm";
+
+export interface BladeFirmnessPreset {
+  id: BladeFirmnessId;
+  label: string;
+  /** Approximate FIE 200 g deflection (cm) for tooltip clarity. */
+  fieDeflectionCm: number;
+  forteStiffness: number;
+  foibleStiffnessRatio: number;
+  bladeDamping: number;
+  whipCoupling: number;
+}
+
+/**
+ * 4 FIE-legal blade firmness presets per weapon (Book 3 Material Rules:
+ * Foil m.8: 5.5–9.5 cm, Épée m.16: 4.5–7.0 cm, Sabre m.23: 4.0–7.0 cm under 200 g load).
+ * Foil is noticeably more flexible overall than Épée and Sabre.
+ */
+export const FIE_BLADE_FIRMNESS_PRESETS: Record<WeaponMode, readonly BladeFirmnessPreset[]> = {
+  foil: [
+    { id: "flexible", label: "Flexible", fieDeflectionCm: 9.2, forteStiffness: 112, foibleStiffnessRatio: 0.08, bladeDamping: 0.24, whipCoupling: 2.35 },
+    { id: "medium", label: "Medium", fieDeflectionCm: 7.8, forteStiffness: 132, foibleStiffnessRatio: 0.10, bladeDamping: 0.27, whipCoupling: 2.05 },
+    { id: "firm", label: "Firm", fieDeflectionCm: 6.7, forteStiffness: 152, foibleStiffnessRatio: 0.12, bladeDamping: 0.30, whipCoupling: 1.80 },
+    { id: "extraFirm", label: "X-Firm", fieDeflectionCm: 5.7, forteStiffness: 174, foibleStiffnessRatio: 0.15, bladeDamping: 0.34, whipCoupling: 1.55 },
+  ],
+  epee: [
+    { id: "flexible", label: "Flexible", fieDeflectionCm: 6.8, forteStiffness: 148, foibleStiffnessRatio: 0.10, bladeDamping: 0.27, whipCoupling: 2.05 },
+    { id: "medium", label: "Medium", fieDeflectionCm: 5.8, forteStiffness: 175, foibleStiffnessRatio: 0.12, bladeDamping: 0.30, whipCoupling: 1.80 },
+    { id: "firm", label: "Firm", fieDeflectionCm: 5.1, forteStiffness: 205, foibleStiffnessRatio: 0.15, bladeDamping: 0.34, whipCoupling: 1.52 },
+    { id: "extraFirm", label: "X-Firm", fieDeflectionCm: 4.6, forteStiffness: 235, foibleStiffnessRatio: 0.18, bladeDamping: 0.38, whipCoupling: 1.28 },
+  ],
+  sabre: [
+    { id: "flexible", label: "Flexible", fieDeflectionCm: 6.7, forteStiffness: 138, foibleStiffnessRatio: 0.09, bladeDamping: 0.25, whipCoupling: 2.20 },
+    { id: "medium", label: "Medium", fieDeflectionCm: 5.7, forteStiffness: 168, foibleStiffnessRatio: 0.12, bladeDamping: 0.29, whipCoupling: 1.85 },
+    { id: "firm", label: "Firm", fieDeflectionCm: 4.9, forteStiffness: 202, foibleStiffnessRatio: 0.15, bladeDamping: 0.33, whipCoupling: 1.55 },
+    { id: "extraFirm", label: "X-Firm", fieDeflectionCm: 4.2, forteStiffness: 242, foibleStiffnessRatio: 0.19, bladeDamping: 0.37, whipCoupling: 1.25 },
+  ],
+};
+
 export function weaponRomDefaults(weapon: WeaponMode): {
   maxWristPitchUp: number;
   maxWristPitchDown: number;
@@ -251,6 +290,10 @@ export class FormSandboxUI {
     keyof BladeTuning,
     { input: HTMLInputElement; valSpan: HTMLElement; labelSpan: HTMLElement; decimals: number; unit: string }
   >();
+  private firmnessButtons: HTMLButtonElement[] = [];
+  private activeFirmness: BladeFirmnessId | null = "medium";
+  private activeWeapon: WeaponMode = "epee";
+  private onBladeTuningChangeCb!: (tuning: BladeTuning) => void;
   private segmentsInput!: HTMLInputElement;
   private segmentsVal!: HTMLElement;
 
@@ -681,6 +724,29 @@ export class FormSandboxUI {
       cb.onBladeSegmentsChange(Number(this.segmentsInput.value));
     });
 
+    // FIE Blade Firmness Presets (4 tiers per weapon, tuned within FIE Material Rules deflection bounds)
+    this.activeWeapon = initialWeapon;
+    this.onBladeTuningChangeCb = cb.onBladeTuningChange;
+    const firmnessSec = document.createElement("div");
+    firmnessSec.className = "slider-row";
+    firmnessSec.innerHTML = `
+      <div class="slider-head"><span>FIE Blade Firmness</span><span id="firmness-fie-val" class="slider-val">Medium</span></div>
+      <div class="btn-row" id="firmness-btns" style="margin-top:4px">
+        <button data-firmness="flexible">Flexible</button>
+        <button data-firmness="medium" class="active">Medium</button>
+        <button data-firmness="firm">Firm</button>
+        <button data-firmness="extraFirm">X-Firm</button>
+      </div>
+    `;
+    this.bladeSlidersHost.appendChild(firmnessSec);
+    this.firmnessButtons = Array.from(firmnessSec.querySelectorAll<HTMLButtonElement>("#firmness-btns button"));
+    for (const btn of this.firmnessButtons) {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.firmness as BladeFirmnessId;
+        this.applyFirmnessPreset(this.activeWeapon, id, true);
+      });
+    }
+
     // Build Blade Physics Sliders
     this.buildSliders(
       this.bladeSlidersHost,
@@ -706,9 +772,13 @@ export class FormSandboxUI {
         },
       ],
       this.bladeTuning,
-      () => cb.onBladeTuningChange({ ...this.bladeTuning }),
+      () => {
+        this.clearFirmnessHighlight();
+        cb.onBladeTuningChange({ ...this.bladeTuning });
+      },
       this.bladeSliderEls,
     );
+    this.applyFirmnessPreset(initialWeapon, "medium", false);
 
     // Build Form & Footwork Sliders
     this.buildSliders(
@@ -773,8 +843,53 @@ export class FormSandboxUI {
     }
   }
 
-  /** Syncs the Wrist ROM & Resting Arc sliders to the canonical weapon bounds without firing callbacks. */
+  private clearFirmnessHighlight(): void {
+    this.activeFirmness = null;
+    for (const btn of this.firmnessButtons) {
+      btn.classList.remove("active");
+    }
+    const badge = this.bladeSlidersHost.querySelector("#firmness-fie-val");
+    if (badge) badge.textContent = "Custom";
+  }
+
+  public applyFirmnessPreset(weapon: WeaponMode, presetId: BladeFirmnessId, emit: boolean): void {
+    const presets = FIE_BLADE_FIRMNESS_PRESETS[weapon];
+    const preset = presets.find((p) => p.id === presetId) ?? presets[1];
+    this.activeFirmness = preset.id;
+
+    const keys: Array<"forteStiffness" | "foibleStiffnessRatio" | "bladeDamping" | "whipCoupling"> = [
+      "forteStiffness",
+      "foibleStiffnessRatio",
+      "bladeDamping",
+      "whipCoupling",
+    ];
+    for (const k of keys) {
+      this.bladeTuning[k] = preset[k];
+      const entry = this.bladeSliderEls.get(k);
+      if (entry) {
+        entry.input.value = String(preset[k]);
+        entry.valSpan.textContent = `${preset[k].toFixed(entry.decimals)}${entry.unit ? " " + entry.unit : ""}`;
+      }
+    }
+
+    for (const btn of this.firmnessButtons) {
+      const p = presets.find((x) => x.id === btn.dataset.firmness);
+      btn.classList.toggle("active", btn.dataset.firmness === preset.id);
+      if (p) {
+        btn.title = `${weapon.toUpperCase()} ${p.label} (~${p.fieDeflectionCm.toFixed(1)} cm FIE 200g flex): Forte ${p.forteStiffness}, Foible ${p.foibleStiffnessRatio}x, Damp ${p.bladeDamping}, Whip ${p.whipCoupling}x`;
+      }
+    }
+    const badge = this.bladeSlidersHost.querySelector("#firmness-fie-val");
+    if (badge) badge.textContent = `${preset.label} (~${preset.fieDeflectionCm.toFixed(1)} cm)`;
+
+    if (emit) {
+      this.onBladeTuningChangeCb({ ...this.bladeTuning });
+    }
+  }
+
+  /** Syncs the Wrist ROM, Resting Arc, and FIE Blade Firmness sliders to the active weapon. */
   public syncWeaponRom(weapon: WeaponMode): void {
+    this.activeWeapon = weapon;
     const rom = weaponRomDefaults(weapon);
     const keys: Array<keyof typeof rom> = ["maxWristPitchUp", "maxWristPitchDown", "maxWristYaw"];
     for (const k of keys) {
@@ -797,6 +912,11 @@ export class FormSandboxUI {
       arcEntry.input.value = String(clampedArc);
       arcEntry.valSpan.textContent = `${clampedArc.toFixed(arcEntry.decimals)} cm`;
     }
+    this.applyFirmnessPreset(weapon, this.activeFirmness ?? "medium", false);
+  }
+
+  public getBladeTuning(): BladeTuning {
+    return { ...this.bladeTuning };
   }
 
   public getBladeRestArc(): number {

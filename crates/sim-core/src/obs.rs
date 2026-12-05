@@ -1,4 +1,4 @@
-//! Shared 61-float ego-centric observation vector for `sim-py`, `sim-cli` IPC, and RL policies.
+//! Shared 64-float ego-centric observation vector for `sim-py`, `sim-cli` IPC, and RL policies.
 //!
 //! ## Sword-Shoulder Asymmetry & Handedness (Important for Bots)
 //! Lateral coordinates are mirrored by `me.facing * me.handedness`, so `+z` always points toward
@@ -20,14 +20,14 @@ use crate::sim::MatchState;
 
 /// Ego-centric observation vector length per fencer.
 ///
-/// Expanded from `55` to `61` to append ego-frame 3D blade tip velocity vectors (m/s, scaled by 1/15)
-/// for self (`obs[55..58]`) and opponent (`obs[58..61]`).
-pub const OBS_DIM: usize = 61;
+/// Expanded from `61` to `64` to append opponent sword-hand (`opp.pose.sword_wrist`) 3D position
+/// relative to `my_guard` in ego frame (`obs[61..64]`, useful for Épée hand/wrist targeting).
+pub const OBS_DIM: usize = 64;
 
 /// Number of blade points sampled per fencer (independent of the configured segment count).
 pub const OBS_BLADE_SAMPLES: usize = 4;
 
-/// Writes a 61-float perspective-normalized observation for fencer `idx` (`0` or `1`) into `out`.
+/// Writes a 64-float perspective-normalized observation for fencer `idx` (`0` or `1`) into `out`.
 ///
 /// All longitudinal (`x`) and lateral (`z`) coordinates are mirrored by `me.facing` (`+1` for P1,
 /// `-1` for P2) so a single policy or scripted bot fences identically from either end of the piste.
@@ -134,6 +134,12 @@ pub fn write_ego_observation(state: &MatchState, idx: usize, out: &mut [f32]) {
     push((opp.blade.tip_vel.x * f) / 15.0);
     push(opp.blade.tip_vel.y / 15.0);
     push((opp.blade.tip_vel.z * lat) / 15.0);
+
+    // [61..64]: opponent sword-hand (wrist) 3D position relative to self guard (ego frame, meters)
+    let opp_hand_rel = opp.pose.sword_wrist - my_guard;
+    push(opp_hand_rel.x * f);
+    push(opp_hand_rel.y);
+    push(opp_hand_rel.z * lat);
 
     debug_assert_eq!(k, OBS_DIM);
 }

@@ -1035,17 +1035,23 @@ pub fn resolve_blade_body_collisions(
     strongest
 }
 
+/// FIE minimum coaxial tip-button depression force for Foil (`500 g`, Article m.11).
+pub const FIE_FOIL_MIN_TIP_FORCE_N: f64 = 4.905;
+/// FIE minimum coaxial tip-button depression force for Épée (`750 g`, Article m.19).
+pub const FIE_EPEE_MIN_TIP_FORCE_N: f64 = 7.358;
+
 /// Swept axial tip-switch detection against all 10 opponent body capsules.
 ///
 /// Registers a valid tip depression ONLY when the actual tip button (last `~3.1 cm`; `u_a >= 0.86` on
-/// the 4-segment blade) contacts
-/// an opponent capsule point-on (`axial_dot >= 0.52`) with genuine forward axial force pushing
-/// the spring tip down (`v_axial` + `v_normal` into the target, not a lateral side-swipe).
-pub fn detect_tip_hit(
+/// the 4-segment blade) contacts an opponent capsule point-on (`axial_dot >= 0.52`) with genuine
+/// forward axial force meeting `min_coaxial_force_n` (FIE `4.905 N` / 500 g for Foil,
+/// `7.358 N` / 750 g for Épée; `0.0 N` for Sabre electrical contact).
+pub fn detect_tip_hit_with_force(
     dt: f64,
     attacker_blade: &BladeState,
     defender_prev_pose: &SkeletonPose,
     defender_curr_pose: &SkeletonPose,
+    min_coaxial_force_n: f64,
 ) -> Option<TipHit> {
     let capsules = fencer_body_capsules(defender_prev_pose, defender_curr_pose);
     let tip_node = attacker_blade.segments;
@@ -1101,6 +1107,17 @@ pub fn detect_tip_hit(
                 && v_lateral <= 0.65;
 
             if dynamic_axial_thrust || firm_axial_press {
+                // Physical coaxial tip-button force (Newtons):
+                // - Dynamic impact stopping ~0.36 kg effective blade+hand coaxial inertia over 35 ms jacket contact
+                // - Static/pressing tip-spring + jacket compression (~480 N/m)
+                let v_drive = v_axial.max(wrist_axial).max(0.0);
+                let f_impact = (0.36 * v_drive / 0.035) * axial_dot;
+                let f_press = 480.0 * hit.penetration.max(0.0) * axial_dot;
+                let coaxial_force_n = f_impact + f_press;
+                if coaxial_force_n < min_coaxial_force_n {
+                    continue;
+                }
+
                 let intensity = v_axial.max(0.5) + hit.penetration * 40.0;
                 let candidate = TipHit {
                     zone: cap.zone,
@@ -1118,6 +1135,22 @@ pub fn detect_tip_hit(
     }
 
     best_hit
+}
+
+/// Backward-compatible wrapper using Foil's FIE minimum tip force (`4.905 N`).
+pub fn detect_tip_hit(
+    dt: f64,
+    attacker_blade: &BladeState,
+    defender_prev_pose: &SkeletonPose,
+    defender_curr_pose: &SkeletonPose,
+) -> Option<TipHit> {
+    detect_tip_hit_with_force(
+        dt,
+        attacker_blade,
+        defender_prev_pose,
+        defender_curr_pose,
+        FIE_FOIL_MIN_TIP_FORCE_N,
+    )
 }
 
 /// Swept Sabre edge-cut detection against valid above-waist opponent body capsules (`Mask`/`Torso`/`Arm`).
