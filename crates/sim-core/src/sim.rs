@@ -835,6 +835,20 @@ impl MatchState {
             };
 
             if let Some(hit) = p1_tip_hit {
+                // Coaxial body reaction buckles the scoring blade cleanly on impact
+                let tip_seg = self.fencers[0].blade.segments.saturating_sub(1);
+                let j_ax = clamp(0.45 + hit.intensity * 0.14, 0.45, 1.35);
+                let f0_facing = self.fencers[0].facing;
+                let f0_wrist = self.fencers[0].pose.sword_wrist;
+                self.fencers[0]
+                    .blade
+                    .apply_coaxial_buckle(f0_facing, tip_seg, j_ax, Vec3::Y);
+                let arm_def = self.fencers[0].blade.arm_deflection;
+                self.fencers[0]
+                    .blade
+                    .rebuild_nodes(f0_facing, f0_wrist + arm_def);
+                self.fencers[0].pose.blade_tip = self.fencers[0].blade.tip();
+
                 best_event = Some(SimEvent {
                     tick: self.tick,
                     kind: EventKind::TipHit,
@@ -845,6 +859,19 @@ impl MatchState {
                 });
             }
             if let Some(hit) = p2_tip_hit {
+                let tip_seg = self.fencers[1].blade.segments.saturating_sub(1);
+                let j_ax = clamp(0.45 + hit.intensity * 0.14, 0.45, 1.35);
+                let f1_facing = self.fencers[1].facing;
+                let f1_wrist = self.fencers[1].pose.sword_wrist;
+                self.fencers[1]
+                    .blade
+                    .apply_coaxial_buckle(f1_facing, tip_seg, j_ax, Vec3::Y);
+                let arm_def = self.fencers[1].blade.arm_deflection;
+                self.fencers[1]
+                    .blade
+                    .rebuild_nodes(f1_facing, f1_wrist + arm_def);
+                self.fencers[1].pose.blade_tip = self.fencers[1].blade.tip();
+
                 best_event = Some(SimEvent {
                     tick: self.tick,
                     kind: EventKind::TipHit,

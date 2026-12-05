@@ -218,6 +218,7 @@ async function bootstrap(): Promise<void> {
       t.whipCoupling,
     );
     match.set_wrist_rom(t.maxWristPitchUp, t.maxWristPitchDown, t.maxWristYaw);
+    match.set_blade_rest_arc(t.restArcCm);
   };
 
   const applyBalanceTuning = (t: BalanceTuning) => {
@@ -442,6 +443,7 @@ async function bootstrap(): Promise<void> {
       ui.syncWeaponRom(weapon);
       input.centerWrist();
       setupArenaPositions();
+      match.set_blade_rest_arc(ui.getBladeRestArc());
     },
     onStartBout: (limit) => {
       boutScoreLimit = limit;

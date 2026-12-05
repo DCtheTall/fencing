@@ -975,6 +975,18 @@ pub fn resolve_blade_body_collisions(
                 if j_mag > 1e-5 {
                     let push_out = -hit.normal.scale(j_mag);
                     attacker_blade.apply_contact_impulse(attacker_facing, s, hit.u_a, push_out);
+                    // Coaxial body compression buckles the elastic blade into a realistic bow
+                    let seg_axis = (attacker_blade.nodes[s + 1] - attacker_blade.nodes[s])
+                        .normalize_or(Vec3::new(attacker_facing, 0.0, 0.0));
+                    let axial_align = hit.normal.dot(seg_axis).max(0.0);
+                    if axial_align > 0.30 {
+                        attacker_blade.apply_coaxial_buckle(
+                            attacker_facing,
+                            s,
+                            j_mag * axial_align * 1.15,
+                            -hit.normal,
+                        );
+                    }
                     // Gentle linear arm pushback when forte/mid-blade (proximal half) presses into torso/arms
                     if 2 * s < n {
                         attacker_blade.apply_arm_linear_impulse(push_out.scale(0.16));

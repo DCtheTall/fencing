@@ -298,8 +298,19 @@ impl WasmMatch {
             max_wrist_pitch_up: self.state.blade_params.max_wrist_pitch_up,
             max_wrist_pitch_down: self.state.blade_params.max_wrist_pitch_down,
             max_wrist_yaw: self.state.blade_params.max_wrist_yaw,
+            rest_arc_cm: self.state.blade_params.rest_arc_cm,
             // Structural parameter: preserved here, changed only via `set_blade_segments`.
             segments: self.state.blade_params.segments,
+        };
+    }
+
+    /// Updates FIE-legal blade resting arc height in cm (110 cm reference blade):
+    /// `0.0..=1.0` downward for Épée/Foil, `-1.0..=1.0` left/right for Sabre.
+    pub fn set_blade_rest_arc(&mut self, rest_arc_cm: f64) {
+        let v = if rest_arc_cm.is_finite() { rest_arc_cm } else { 0.0 };
+        self.state.blade_params.rest_arc_cm = match self.state.weapon {
+            Weapon::Sabre => v.clamp(-1.0, 1.0),
+            Weapon::Epee | Weapon::Foil => v.clamp(0.0, 1.0),
         };
     }
 

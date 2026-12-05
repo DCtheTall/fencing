@@ -2597,4 +2597,40 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn blade_resting_arc_curves_downward_for_point_weapons_and_laterally_for_sabre() {
+        let expected_rad = (8.0 * 0.01) / blade::FIE_BLADE_ARC_REF_LEN; // ~0.07273 rad (1 cm on 110 cm blade)
+        for weapon in [Weapon::Epee, Weapon::Foil] {
+            let mut m = MatchState::with_blade_segments(weapon, 505, 10);
+            m.blade_params.rest_arc_cm = 1.0;
+            for _ in 0..40 {
+                m.step(InputState::default(), InputState::default());
+            }
+            let b = &m.fencers[0].blade;
+            let sum_p: f64 = b.bend_pitch[..b.segments].iter().sum();
+            let sum_y: f64 = b.bend_yaw[..b.segments].iter().sum();
+            assert!(
+                (sum_p + expected_rad).abs() < 0.005 && sum_y.abs() < 0.005,
+                "{weapon:?}: 1 cm resting arc must curve downward by -{expected_rad:.4} rad (got pitch={sum_p:.4}, yaw={sum_y:.4})"
+            );
+        }
+
+        // Sabre supports both left (-1.0 cm) and right (+1.0 cm) lateral resting arc
+        for sign in [-1.0_f64, 1.0_f64] {
+            let mut m = MatchState::with_blade_segments(Weapon::Sabre, 506, 10);
+            m.blade_params.rest_arc_cm = sign * 1.0;
+            for _ in 0..40 {
+                m.step(InputState::default(), InputState::default());
+            }
+            let b = &m.fencers[0].blade;
+            let sum_p: f64 = b.bend_pitch[..b.segments].iter().sum();
+            let sum_y: f64 = b.bend_yaw[..b.segments].iter().sum();
+            assert!(
+                (sum_y - sign * expected_rad).abs() < 0.005 && sum_p.abs() < 0.005,
+                "Sabre sign={sign}: 1 cm resting arc must curve laterally by {:.4} rad (got pitch={sum_p:.4}, yaw={sum_y:.4})",
+                sign * expected_rad
+            );
+        }
+    }
 }

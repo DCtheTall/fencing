@@ -53,6 +53,10 @@ pub const MAX_WRIST_PITCH_SABRE: f64 = 1.45;
 pub const MAX_WRIST_PITCH_DOWN_SABRE: f64 = 1.05;
 /// Legacy/Épée lateral wrist yaw limit (`~49°`).
 pub const MAX_WRIST_YAW: f64 = 0.85;
+/// FIE regulation blade reference length (`110 cm`) and maximum legal resting arc height (`1.0 cm`).
+pub const FIE_BLADE_ARC_REF_LEN: f64 = 1.10;
+pub const MAX_FIE_REST_ARC_CM: f64 = 1.0;
+
 /// Default Sabre lateral wrist yaw limit for wide flank/cheek whips & horizontal Quinte (`~74°`).
 pub const MAX_WRIST_YAW_SABRE: f64 = 1.30;
 /// Default Épée wrist range-of-motion limit (`~49°`).
@@ -260,6 +264,9 @@ pub struct BladeParams {
     pub max_wrist_pitch_down: f64,
     /// Tunable lateral wrist yaw range-of-motion limit (radians, `0.25..=1.50`).
     pub max_wrist_yaw: f64,
+    /// FIE-legal resting blade arc height in cm (110 cm reference blade; `0.0..=1.0` downward
+    /// for Épée/Foil, `-1.0..=1.0` left/right for Sabre; default `0.0` = straight).
+    pub rest_arc_cm: f64,
     /// Number of elastic blade segments (`1..=MAX_BLADE_SEGMENTS`, default `4`).
     ///
     /// Structural: changing it requires rebuilding the blades (see `MatchState::set_blade_segments`).
@@ -279,6 +286,7 @@ impl Default for BladeParams {
             max_wrist_pitch_up: MAX_WRIST_PITCH,
             max_wrist_pitch_down: MAX_WRIST_PITCH,
             max_wrist_yaw: MAX_WRIST_YAW,
+            rest_arc_cm: 0.0,
             segments: DEFAULT_BLADE_SEGMENTS,
         }
     }
@@ -335,6 +343,9 @@ impl BladeParams {
             h.write_f64(self.max_wrist_pitch_up);
             h.write_f64(self.max_wrist_pitch_down);
             h.write_f64(self.max_wrist_yaw);
+        }
+        if self.rest_arc_cm != 0.0 {
+            h.write_f64(self.rest_arc_cm);
         }
     }
 
@@ -682,6 +693,21 @@ impl BladeState {
         let mut max_bend = 0.0_f64;
         let mut sum_pitch = 0.0_f64;
         let mut sum_yaw = 0.0_f64;
+
+        // Per-hinge FIE-legal resting blade arc (sagitta h = L * Phi / 8 -> Phi = 8 * h / 1.10 m):
+        // - Point weapons (Épée / Foil): 0.0..=1.0 cm downward arc (-pitch)
+        // - Sabre: -1.0..=+1.0 cm lateral arc (left/right yaw)
+        let n_f = (self.segments.max(1)) as f64;
+        let (rest_p, rest_y) = if is_sabre {
+            let arc_cm = clamp(params.rest_arc_cm, -MAX_FIE_REST_ARC_CM, MAX_FIE_REST_ARC_CM);
+            let total_rad = (8.0 * (arc_cm * 0.01)) / FIE_BLADE_ARC_REF_LEN;
+            (0.0, total_rad / n_f)
+        } else {
+            let arc_cm = clamp(params.rest_arc_cm, 0.0, MAX_FIE_REST_ARC_CM);
+            let total_rad = (8.0 * (arc_cm * 0.01)) / FIE_BLADE_ARC_REF_LEN;
+            (-total_rad / n_f, 0.0)
+        };
+
         for i in 0..self.segments {
             let hg = self.hinge(i, params);
             let k_base = hg.k_base;
@@ -702,7 +728,7 @@ impl BladeState {
                 // - Bending UP (positive pitch) offers noticeably more resistance
                 // - Bending SIDEWAYS (yaw) offers the highest resistance & damping
                 (
-                    if self.bend_pitch[i] < 0.0 {
+                    if self.bend_pitch[i] - rest_p < 0.0 {
                         k_base * 0.78
                     } else {
                         k_base * 1.22
@@ -723,9 +749,11 @@ impl BladeState {
             let c_pitch = 2.0 * (k_pitch * hg.dyn_inertia).sqrt() * zeta_pitch;
             let c_yaw = 2.0 * (k_yaw * hg.dyn_inertia).sqrt() * zeta_yaw;
 
-            // Spring restoring torque + directional damping
-            let spring_p = -k_pitch * self.bend_pitch[i] - c_pitch * self.bend_vel_pitch[i];
-            let spring_y = -k_yaw * self.bend_yaw[i] - c_yaw * self.bend_vel_yaw[i];
+            // Spring restoring torque toward resting arc `(rest_p, rest_y)` + directional damping
+            let spring_p =
+                -k_pitch * (self.bend_pitch[i] - rest_p) - c_pitch * self.bend_vel_pitch[i];
+            let spring_y =
+                -k_yaw * (self.bend_yaw[i] - rest_y) - c_yaw * self.bend_vel_yaw[i];
 
             // Inertial whip reaction from wrist angular & linear acceleration (creates flicks!)
             let whip_p = -(root_alpha_p + linear_pitch_acc)
@@ -805,6 +833,78 @@ impl BladeState {
             self.bend_vel_pitch[j] *= r;
             self.bend_vel_yaw[j] *= r;
         }
+    }
+
+    /// Applies a coaxial Euler buckling bend across elastic blade hinges `0..=hit_seg` when
+    /// the blade thrusts axially into a body capsule (where lateral `r x J` torque is near zero).
+    /// Produces a smooth, resolution-independent C-curve bow scaled by `j_axial`.
+    pub fn apply_coaxial_buckle(
+        &mut self,
+        facing: f64,
+        hit_seg: usize,
+        j_axial: f64,
+        surface_normal: Vec3,
+    ) {
+        if j_axial <= 1e-6 || self.segments == 0 {
+            return;
+        }
+        let n = self.segments;
+        let last = hit_seg.min(n - 1);
+        let seg_scale = 4.0 / (n as f64);
+
+        // Determine natural buckle direction in the vertical plane (preserve existing bow,
+        // otherwise follow the body surface normal's vertical component, defaulting upward).
+        let mut cur_pitch_sum = 0.0;
+        for i in 0..n {
+            cur_pitch_sum += self.bend_pitch[i];
+        }
+        let pitch_sign = if cur_pitch_sum < -0.03 {
+            -1.0
+        } else if cur_pitch_sum > 0.03 {
+            1.0
+        } else if surface_normal.y < -0.08 {
+            -1.0
+        } else {
+            1.0
+        };
+        // Slight lateral bow if hitting a curved side of a limb/torso
+        let lat_bias = clamp(-surface_normal.z * facing, -0.5, 0.5);
+
+        let dummy = BladeParams::default();
+        let strength = clamp(j_axial, 0.0, 2.0);
+        let mut max_bend = 0.0_f64;
+        let mut sum_pitch = 0.0_f64;
+        let mut sum_yaw = 0.0_f64;
+        for i in 0..n {
+            let hg = self.hinge(i, &dummy);
+            if i <= last {
+                let w = (0.35 + 0.65 * hg.contact_compliance) * seg_scale;
+                let d_pitch = pitch_sign * strength * 0.14 * w;
+                let d_yaw = lat_bias * strength * 0.08 * w;
+                self.bend_pitch[i] = clamp(self.bend_pitch[i] + d_pitch, -hg.max_bend, hg.max_bend);
+                self.bend_yaw[i] = clamp(self.bend_yaw[i] + d_yaw, -hg.max_bend, hg.max_bend);
+                self.bend_vel_pitch[i] = clamp(
+                    self.bend_vel_pitch[i] + pitch_sign * strength * 3.8 * w,
+                    -hg.max_omega,
+                    hg.max_omega,
+                );
+                self.bend_vel_yaw[i] = clamp(
+                    self.bend_vel_yaw[i] + lat_bias * strength * 2.2 * w,
+                    -hg.max_omega,
+                    hg.max_omega,
+                );
+            }
+            let mag = (self.bend_pitch[i] * self.bend_pitch[i]
+                + self.bend_yaw[i] * self.bend_yaw[i])
+                .sqrt();
+            if mag > max_bend {
+                max_bend = mag;
+            }
+            sum_pitch += self.bend_pitch[i];
+            sum_yaw += self.bend_yaw[i];
+        }
+        self.max_bend_angle = max_bend;
+        self.total_bend_angle = (sum_pitch * sum_pitch + sum_yaw * sum_yaw).sqrt();
     }
 
     /// Reconstructs `self.nodes[0..=N]` from `wrist_pos`, `facing`, and accumulated pitch/yaw angles.

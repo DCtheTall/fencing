@@ -105,6 +105,7 @@ export interface BladeTuning {
   maxWristPitchUp: number;
   maxWristPitchDown: number;
   maxWristYaw: number;
+  restArcCm: number;
 }
 
 export function weaponRomDefaults(weapon: WeaponMode): {
@@ -133,6 +134,7 @@ export const DEFAULT_BLADE_TUNING: BladeTuning = {
   maxWristPitchUp: 0.85,
   maxWristPitchDown: 0.85,
   maxWristYaw: 0.85,
+  restArcCm: 0.0,
 };
 
 export interface BalanceTuning {
@@ -237,7 +239,7 @@ export class FormSandboxUI {
   private balanceTuning: BalanceTuning = { ...DEFAULT_BALANCE_TUNING };
   private bladeSliderEls = new Map<
     keyof BladeTuning,
-    { input: HTMLInputElement; valSpan: HTMLElement; decimals: number; unit: string }
+    { input: HTMLInputElement; valSpan: HTMLElement; labelSpan: HTMLElement; decimals: number; unit: string }
   >();
   private segmentsInput!: HTMLInputElement;
   private segmentsVal!: HTMLElement;
@@ -644,6 +646,14 @@ export class FormSandboxUI {
         { key: "maxWristPitchUp", label: "Wrist Pitch Up", min: 0.35, max: 1.55, step: 0.05, unit: "rad" },
         { key: "maxWristPitchDown", label: "Wrist Pitch Down", min: 0.35, max: 1.45, step: 0.05, unit: "rad" },
         { key: "maxWristYaw", label: "Wrist Yaw ROM", min: 0.35, max: 1.50, step: 0.05, unit: "rad" },
+        {
+          key: "restArcCm",
+          label: initialWeapon === "sabre" ? "Blade Resting Arc (-1..+1 cm)" : "Blade Resting Arc (0..1 cm)",
+          min: initialWeapon === "sabre" ? -1.0 : 0.0,
+          max: 1.0,
+          step: 0.05,
+          unit: "cm",
+        },
       ],
       this.bladeTuning,
       () => cb.onBladeTuningChange({ ...this.bladeTuning }),
@@ -673,12 +683,14 @@ export class FormSandboxUI {
     defs: Array<{ key: keyof T; label: string; min: number; max: number; step: number; unit: string }>,
     target: T,
     onChange: () => void,
-    registry?: Map<keyof T, { input: HTMLInputElement; valSpan: HTMLElement; decimals: number; unit: string }>,
+    registry?: Map<keyof T, { input: HTMLInputElement; valSpan: HTMLElement; labelSpan: HTMLElement; decimals: number; unit: string }>,
   ): void {
     for (const def of defs) {
       const decimals = def.step < 0.001 ? 4 : def.step < 0.01 ? 3 : 2;
       const row = document.createElement("label");
       row.className = "slider-row";
+      const labelSpan = document.createElement("span");
+      labelSpan.textContent = def.label;
       const valSpan = document.createElement("span");
       valSpan.className = "slider-val";
       const curVal = Number(target[def.key]);
@@ -698,12 +710,12 @@ export class FormSandboxUI {
       });
 
       if (registry) {
-        registry.set(def.key, { input, valSpan, decimals, unit: def.unit });
+        registry.set(def.key, { input, valSpan, labelSpan, decimals, unit: def.unit });
       }
 
       const header = document.createElement("div");
       header.className = "slider-head";
-      header.innerHTML = `<span>${def.label}</span>`;
+      header.appendChild(labelSpan);
       header.appendChild(valSpan);
       row.appendChild(header);
       row.appendChild(input);
@@ -711,7 +723,7 @@ export class FormSandboxUI {
     }
   }
 
-  /** Syncs the Wrist ROM sliders to the canonical weapon defaults without firing callbacks. */
+  /** Syncs the Wrist ROM & Resting Arc sliders to the canonical weapon bounds without firing callbacks. */
   public syncWeaponRom(weapon: WeaponMode): void {
     const rom = weaponRomDefaults(weapon);
     const keys: Array<keyof typeof rom> = ["maxWristPitchUp", "maxWristPitchDown", "maxWristYaw"];
@@ -723,6 +735,22 @@ export class FormSandboxUI {
         entry.valSpan.textContent = `${rom[k].toFixed(entry.decimals)}${entry.unit ? " " + entry.unit : ""}`;
       }
     }
+    const arcEntry = this.bladeSliderEls.get("restArcCm");
+    if (arcEntry) {
+      const minArc = weapon === "sabre" ? -1.0 : 0.0;
+      arcEntry.labelSpan.textContent =
+        weapon === "sabre" ? "Blade Resting Arc (-1..+1 cm)" : "Blade Resting Arc (0..1 cm)";
+      arcEntry.input.min = String(minArc);
+      arcEntry.input.max = "1.0";
+      const clampedArc = Math.max(minArc, Math.min(1.0, this.bladeTuning.restArcCm));
+      this.bladeTuning.restArcCm = clampedArc;
+      arcEntry.input.value = String(clampedArc);
+      arcEntry.valSpan.textContent = `${clampedArc.toFixed(arcEntry.decimals)} cm`;
+    }
+  }
+
+  public getBladeRestArc(): number {
+    return this.bladeTuning.restArcCm;
   }
 
   /** Syncs the Blade Segments slider without firing the change callback. */

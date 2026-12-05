@@ -573,6 +573,75 @@ function computeSmoothedNormals(
   return out;
 }
 
+/**
+ * Removes baked-in Tripo AI blade curvature from a weapon GLB's blade vertices (`x > rigidGuardEndX`,
+ * `hypot(y, z) <= 0.026`) so the blade is laser-straight at `rest_arc_cm = 0.0` and arcs symmetrically
+ * when FIE resting arc or elastic physics bending is applied.
+ */
+function straightenWeaponBlade(positions: Float32Array, rigidGuardEndX: number): void {
+  const vertCount = positions.length / 3;
+  const bladeEnd = 0.88;
+  const bins = 24;
+  const span = Math.max(0.05, bladeEnd - rigidGuardEndX);
+  const sumY = new Float64Array(bins);
+  const sumZ = new Float64Array(bins);
+  const cnt = new Uint32Array(bins);
+
+  for (let v = 0; v < vertCount; v++) {
+    const x = positions[v * 3 + 0];
+    const y = positions[v * 3 + 1];
+    const z = positions[v * 3 + 2];
+    if (x <= rigidGuardEndX || Math.hypot(y, z) > 0.026) continue;
+    const b = Math.min(bins - 1, Math.max(0, Math.floor(((x - rigidGuardEndX) / span) * bins)));
+    sumY[b] += y;
+    sumZ[b] += z;
+    cnt[b]++;
+  }
+
+  let cy = new Float64Array(bins);
+  let cz = new Float64Array(bins);
+  for (let b = 0; b < bins; b++) {
+    if (cnt[b] > 0) {
+      cy[b] = sumY[b] / cnt[b];
+      cz[b] = sumZ[b] / cnt[b];
+    } else if (b > 0) {
+      cy[b] = cy[b - 1];
+      cz[b] = cz[b - 1];
+    }
+  }
+  // Light 3-pass smoothing on the sampled centerline so corrections are silky smooth
+  for (let pass = 0; pass < 3; pass++) {
+    const ny = new Float64Array(bins);
+    const nz = new Float64Array(bins);
+    for (let b = 0; b < bins; b++) {
+      const b0 = Math.max(0, b - 1);
+      const b2 = Math.min(bins - 1, b + 1);
+      ny[b] = 0.25 * cy[b0] + 0.5 * cy[b] + 0.25 * cy[b2];
+      nz[b] = 0.25 * cz[b0] + 0.5 * cz[b] + 0.25 * cz[b2];
+    }
+    cy = ny;
+    cz = nz;
+  }
+
+  for (let v = 0; v < vertCount; v++) {
+    const x = positions[v * 3 + 0];
+    const y = positions[v * 3 + 1];
+    const z = positions[v * 3 + 2];
+    if (x <= rigidGuardEndX || Math.hypot(y, z) > 0.026) continue;
+    const t = Math.min(bins - 1, Math.max(0, ((x - rigidGuardEndX) / span) * (bins - 1)));
+    const i0 = Math.floor(t);
+    const i1 = Math.min(bins - 1, i0 + 1);
+    const f = t - i0;
+    const offY = cy[i0] * (1 - f) + cy[i1] * f;
+    const offZ = cz[i0] * (1 - f) + cz[i1] * f;
+    // Smooth ramp from 0 at the bell guard to 1.0 over 5 cm so guard join stays seamless
+    const u = Math.min(1, Math.max(0, (x - rigidGuardEndX) / 0.05));
+    const blend = u * u * (3 - 2 * u);
+    positions[v * 3 + 1] = y - offY * blend;
+    positions[v * 3 + 2] = z - offZ * blend;
+  }
+}
+
 export class Model3DRenderer {
   private device: GPUDevice;
   private pipeline: GPURenderPipeline;
@@ -794,6 +863,9 @@ export class Model3DRenderer {
       this.loadImageTexture("/models/fencer_foil_tex.jpg?v=1"),
       this.loadImageTexture("/models/fencer_sabre_tex.jpg?v=1"),
     ]);
+    straightenWeaponBlade(epeeParsed.positions, 0.078);
+    straightenWeaponBlade(foilParsed.positions, 0.088);
+    straightenWeaponBlade(sabreParsed.positions, 0.056);
     this.fencerAsset = this.uploadGlb(fencerParsed, 28);
     this.epeeAsset = this.uploadGlb(epeeParsed);
     this.foilAsset = this.uploadGlb(foilParsed);
@@ -958,6 +1030,8 @@ export class Model3DRenderer {
     const rArmRestPos = getRest("mixamorig:RightArm");
     const rForeRestPos = getRest("mixamorig:RightForeArm");
     const rHandRestPos = getRest("mixamorig:RightHand");
+    const rThumb1RestPos = getRest("mixamorig:RightHandThumb1");
+    const rThumb4RestPos = getRest("mixamorig:RightHandThumb4");
     const lArmRestPos = getRest("mixamorig:LeftArm");
     const lForeRestPos = getRest("mixamorig:LeftForeArm");
     const lHandRestPos = getRest("mixamorig:LeftHand");
@@ -1032,11 +1106,11 @@ export class Model3DRenderer {
     const [wbx, wby, wbz] = makeBasis(pose.bladeDir, weaponRollHint);
 
     let fwdBx = 0.055;
-    let upBy = 0.004;
+    let upBy = 0.020;
     let latBz = -0.013;
     if (this.activeWeapon === "foil") {
       fwdBx = 0.055;
-      upBy = -0.012;
+      upBy = 0.004;
       latBz = 0.001;
     } else if (this.activeWeapon === "sabre") {
       fwdBx = 0.072;
@@ -1060,6 +1134,20 @@ export class Model3DRenderer {
       0.80,
       Math.min(1.25, dist(rArmLivePos, rForeLivePos) / Math.max(1e-4, dist(rArmRestPos, rForeRestPos))),
     );
+    // For pistol-grip weapons (Épée / Foil), align the right thumb straight forward along the blade
+    // resting on top of the grip, while keeping the thumb base seamlessly anchored to the hand.
+    const rThumbRestDir = norm(sub(rThumb4RestPos, rThumb1RestPos), restFwd);
+    const rThumbRest = makeBasis(rThumbRestDir, restUp);
+    const rThumb1LivePos = transformPointByFrameDelta(
+      rThumb1RestPos,
+      rHandRestPos,
+      rHandRest,
+      rHandLivePos,
+      rHandLive,
+    );
+    const rThumbLiveDir = norm(add(wbx, scale(wby, 0.08)), wbx);
+    const rThumbLive = makeBasis(rThumbLiveDir, rHandLive[2]);
+
     const rForeScale = Math.max(
       0.80,
       Math.min(1.25, dist(rForeLivePos, rHandLivePos) / Math.max(1e-4, dist(rForeRestPos, rHandRestPos))),
@@ -1153,6 +1241,11 @@ export class Model3DRenderer {
         writeFrameDeltaMatrix(out, off, rArmRestPos, rArmRest, rArmLivePos, rArmLive, rUpperScale);
       } else if (name === "mixamorig:RightForeArm") {
         writeFrameDeltaMatrix(out, off, rForeRestPos, rForeRest, rForeLivePos, rForeLive, rForeScale);
+      } else if (
+        (this.activeWeapon === "epee" || this.activeWeapon === "foil") &&
+        name.startsWith("mixamorig:RightHandThumb")
+      ) {
+        writeFrameDeltaMatrix(out, off, rThumb1RestPos, rThumbRest, rThumb1LivePos, rThumbLive);
       } else if (name.startsWith("mixamorig:RightHand")) {
         writeFrameDeltaMatrix(out, off, rHandRestPos, rHandRest, rHandLivePos, rHandLive);
       } else if (name === "mixamorig:LeftArm") {

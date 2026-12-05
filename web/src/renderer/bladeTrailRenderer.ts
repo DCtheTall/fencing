@@ -10,9 +10,9 @@ interface TrailSample {
   timeMs: number;
 }
 
-const MAX_SAMPLES = 26;
+const MAX_SAMPLES = 54;
 const SUBDIVISIONS = 4; // Catmull-Rom sub-segments per raw sample interval
-const MAX_TRAIL_AGE_MS = 420;
+const MAX_TRAIL_AGE_MS = 820;
 const FLOATS_PER_VERT = 8; // pos(3) + vCross(1) + color(4)
 const MAX_TRIANGLES = 2 * MAX_SAMPLES * SUBDIVISIONS * 2;
 const MAX_VERTS = MAX_TRIANGLES * 3;
@@ -307,12 +307,12 @@ export class BladeTrailRenderer {
           sz = 0;
         }
 
-        // Speed-reactive brightness & width (clearly visible on thrusts/cuts, blazing on fast flicks)
+        // Speed-reactive brightness & fine laser-like width (persists smoothly before fading)
         const speedNorm = Math.min(1.0, Math.max(0.0, (cur.speed - 0.15) / 2.4));
         const life = 1.0 - cur.ageFrac;
         const headTaper = i === 0 ? 0.0 : Math.min(1.0, i / 2.5);
-        const alpha = Math.pow(speedNorm, 0.72) * Math.pow(life, 1.35) * headTaper * 0.98;
-        const halfW = (0.012 + 0.032 * speedNorm) * (0.25 + 0.75 * life);
+        const alpha = Math.pow(speedNorm, 0.68) * Math.pow(life, 0.85) * headTaper * 1.0;
+        const halfW = (0.005 + 0.014 * speedNorm) * (0.30 + 0.70 * life);
 
         leftPts.push({ x: cur.x - sx * halfW, y: cur.y - sy * halfW, z: cur.z - sz * halfW, a: alpha });
         rightPts.push({ x: cur.x + sx * halfW, y: cur.y + sy * halfW, z: cur.z + sz * halfW, a: alpha });

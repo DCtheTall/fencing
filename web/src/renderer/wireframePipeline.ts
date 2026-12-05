@@ -11,7 +11,7 @@ const BONE_BYTE_STRIDE = 32; // 8 * f32
 const MAX_PRISMS = 8;
 const PRISM_VERTS_PER_BODY = 8;
 const PRISM_VERT_STRIDE = 16; // 4 * f32 (pos: vec3, style: f32)
-const MAX_SPARK_QUADS = 512; // 512 glowing camera-facing quads (3072 vertices * 8 floats)
+const MAX_SPARK_QUADS = 768; // 768 glowing camera-facing quads (4608 vertices * 8 floats)
 const SPARK_FLOATS_PER_VERT = 8; // pos(3) + vCross(1) + color(4)
 
 // Fast deterministic PRNG (Mulberry32) for per-burst spark variation
@@ -598,11 +598,14 @@ export class WireframeRenderer {
       z1: number,
       w0: number,
       w1: number,
-      r: number,
-      g: number,
-      b: number,
+      r1: number,
+      g1: number,
+      b1: number,
       a0: number,
       a1: number,
+      r0 = r1,
+      g0 = g1,
+      b0 = b1,
     ) => {
       if (markerVerts + 6 > maxSparkVerts) return;
       const rx = x1 - x0;
@@ -634,13 +637,13 @@ export class WireframeRenderer {
       const l1x = x1 - sx * w1, l1y = y1 - sy * w1, l1z = z1 - sz * w1;
       const r1x = x1 + sx * w1, r1y = y1 + sy * w1, r1z = z1 + sz * w1;
 
-      pushSparkVert(l0x, l0y, l0z, -1, r, g, b, a0);
-      pushSparkVert(r0x, r0y, r0z, 1, r, g, b, a0);
-      pushSparkVert(r1x, r1y, r1z, 1, r, g, b, a1);
+      pushSparkVert(l0x, l0y, l0z, -1, r0, g0, b0, a0);
+      pushSparkVert(r0x, r0y, r0z, 1, r0, g0, b0, a0);
+      pushSparkVert(r1x, r1y, r1z, 1, r1, g1, b1, a1);
 
-      pushSparkVert(l0x, l0y, l0z, -1, r, g, b, a0);
-      pushSparkVert(r1x, r1y, r1z, 1, r, g, b, a1);
-      pushSparkVert(l1x, l1y, l1z, -1, r, g, b, a1);
+      pushSparkVert(l0x, l0y, l0z, -1, r0, g0, b0, a0);
+      pushSparkVert(r1x, r1y, r1z, 1, r1, g1, b1, a1);
+      pushSparkVert(l1x, l1y, l1z, -1, r1, g1, b1, a1);
     };
 
     for (const m of markers) {
@@ -651,18 +654,29 @@ export class WireframeRenderer {
         m.kind === "Blade Contact" || m.kind === "Blade Beat" || m.kind === "Guard Block";
       if (!isTouch && !isCorps && !isBladeClash) continue;
 
+      // PRNG per-burst state: randomize overall burst size ±15% (10-20% range) + 3D orientation & rays
+      const rng = mulberry32(
+        m.seed ?? (((m.x * 73856093) ^ (m.y * 19349663) ^ (m.z * 83492791)) >>> 0),
+      );
+      const burstSizeScale = 0.85 + rng() * 0.30; // 0.85x..1.15x (±15%) overall burst size variation
+
       const isMajor = isTouch || isCorps;
       const age = Math.min(1.0, Math.max(0.0, 1.0 - m.alpha));
       const fade = Math.pow(Math.max(0.0, m.alpha), 0.60);
       // Fast ease-out radial expansion: outer tip bursts out immediately, inner tail chases behind
       const outerT = 1.0 - Math.pow(1.0 - age, 3.0);
       const innerT = Math.pow(age, 1.35);
-      const maxR = isMajor ? 0.38 : m.kind === "Blade Beat" ? 0.28 : 0.24;
-      const baseHalfW = isMajor ? 0.017 : 0.011;
+      const maxR = (isMajor ? 0.38 : m.kind === "Blade Beat" ? 0.28 : 0.24) * burstSizeScale;
+      const baseHalfW = (isMajor ? 0.017 : 0.011) * burstSizeScale;
 
+      // Blade clashes: blazing white at peak brightness, cooling into incandescent yellow trails
+      const coolT = Math.min(1.0, age * 1.15);
       let r = 1.0;
-      let g = 0.99;
-      let b = 0.96;
+      let g = 0.99 - 0.14 * coolT;
+      let b = 0.96 - 0.72 * coolT;
+      let tailR = 1.0;
+      let tailG = 0.74;
+      let tailB = 0.08;
       if (isTouch) {
         if (m.team === 1) {
           // P2 vivid crimson red (bright & saturated)
@@ -675,17 +689,23 @@ export class WireframeRenderer {
           g = 0.62;
           b = 1.0;
         }
+        tailR = r;
+        tailG = g;
+        tailB = b;
       } else if (isCorps) {
         // Corps-a-corps halt: vivid hot pink
         r = 1.0;
         g = 0.24;
         b = 0.78;
+        tailR = r;
+        tailG = g;
+        tailB = b;
       }
 
       // Brief central impact flash star right at the contact/touch point
       const flashDur = isMajor ? 0.55 : 0.42;
       if (age < flashDur) {
-        const flashR = (isMajor ? 0.08 : 0.048) * (1.0 - age / flashDur);
+        const flashR = (isMajor ? 0.08 : 0.048) * burstSizeScale * (1.0 - age / flashDur);
         const flashA = Math.min(1.0, (1.0 - age / flashDur) * 1.15);
         pushSparkQuad(
           m.x - flashR, m.y, m.z,
@@ -701,10 +721,6 @@ export class WireframeRenderer {
         );
       }
 
-      // PRNG-driven 3D rotation + per-ray direction, length, width, speed & brightness jitter
-      const rng = mulberry32(
-        m.seed ?? (((m.x * 73856093) ^ (m.y * 19349663) ^ (m.z * 83492791)) >>> 0),
-      );
       const yaw = rng() * Math.PI * 2;
       const pitch = (rng() - 0.5) * Math.PI;
       const cy = Math.cos(yaw);
@@ -712,9 +728,21 @@ export class WireframeRenderer {
       const cp = Math.cos(pitch);
       const sp = Math.sin(pitch);
 
-      const rayCount = isMajor ? 14 + Math.floor(rng() * 3) : 10 + Math.floor(rng() * 4);
+      // Richer hit-confirm burst (22-26 rays), corps-a-corps (14-16), blade clashes (10-13)
+      const rayCount = isTouch
+        ? 22 + Math.floor(rng() * 5)
+        : isCorps
+          ? 14 + Math.floor(rng() * 3)
+          : 10 + Math.floor(rng() * 4);
       for (let i = 0; i < rayCount; i++) {
-        const [bx, by, bz] = SPARK_DIRS[i % SPARK_DIRS.length];
+        const [bx0, by0, bz0] = SPARK_DIRS[i % SPARK_DIRS.length];
+        // For second-layer rays (i >= 12), rotate by golden angle so all 22-26 rays spread evenly in 3D
+        const layerAngle = i >= SPARK_DIRS.length ? 2.399963 : 0.0;
+        const cl = Math.cos(layerAngle);
+        const sl = Math.sin(layerAngle);
+        const bx = bx0 * cl - bz0 * sl;
+        const by = by0;
+        const bz = bx0 * sl + bz0 * cl;
         // Rotate base direction by random burst yaw + pitch
         const py = by * cp - bz * sp;
         const pz = by * sp + bz * cp;
@@ -730,10 +758,11 @@ export class WireframeRenderer {
         const dz = jz / jl;
 
         // Per-ray speed/length, start offset, tail chase, width, and brightness randomness
-        const rayScale = 0.60 + rng() * 0.72;
-        const startOffset = rng() * 0.020;
+        const raySizeVar = 0.85 + rng() * 0.30; // additional ±15% per-spark size variation
+        const rayScale = (0.60 + rng() * 0.72) * raySizeVar;
+        const startOffset = rng() * 0.020 * burstSizeScale;
         const tailChase = 0.76 + rng() * 0.20;
-        const halfW = baseHalfW * (0.75 + rng() * 0.50);
+        const halfW = baseHalfW * (0.75 + rng() * 0.50) * raySizeVar;
         const bright = 0.90 + rng() * 0.25;
 
         const rOuter = startOffset + maxR * rayScale * outerT;
@@ -745,13 +774,16 @@ export class WireframeRenderer {
           m.x + dx * rOuter,
           m.y + dy * rOuter,
           m.z + dz * rOuter,
-          halfW * 0.35,
+          halfW * 0.42,
           halfW,
           Math.min(1.25, r * bright),
           Math.min(1.25, g * bright),
           Math.min(1.25, b * bright),
-          fade * 0.35,
+          isBladeClash ? fade * 0.58 : fade * 0.35,
           Math.min(1.0, fade * 1.15),
+          Math.min(1.20, tailR * bright),
+          Math.min(1.20, tailG * bright),
+          Math.min(1.20, tailB * bright),
         );
       }
     }
