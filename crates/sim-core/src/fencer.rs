@@ -43,6 +43,156 @@ pub const FRENCH_GRIP_KP_MULT: f64 = 0.88;
 pub const FRENCH_GRIP_KD_MULT: f64 = 0.92;
 /// Slightly reduced maximum wrist torque for binds compared to an orthopedic pistol grip.
 pub const FRENCH_GRIP_TORQUE_MULT: f64 = 0.86;
+
+/// Zero-sum stat weights for `[torque, whip, move_speed, dir_speed, stamina_burn_eff, stamina_regen]`.
+/// Higher-impact combat stats (`move_speed = 1.30`, `torque = 1.20`) cost more budget than
+/// stamina stats (`burn_eff = 0.80`, `regen = 0.70`) to prevent degenerate min-maxing.
+pub const FENCER_STAT_WEIGHTS: [f64; 6] = [1.20, 1.00, 1.30, 1.00, 0.80, 0.70];
+
+/// Per-fencer zero-sum weighted 6-stat customization (`each in [-1.0, +1.0]`, `sum(w_i * s_i) == 0`).
+///
+/// Positive values improve the stat; negative values trade it away to fund other stats:
+/// 0. `max_blade_torque`: `[0.80x, 1.20x]` maximum wrist/bind torque
+/// 1. `max_whip_force`: `[0.75x, 1.25x]` whip coupling & wrist snap gain
+/// 2. `movement_speed`: `[0.84x, 1.16x]` footwork, lunge, recovery & flèche speed
+/// 3. `direction_change_speed`: `[0.75x, 1.25x]` direction-reversal agility (inversely scales plant delay)
+/// 4. `stamina_burn_eff`: `[1.25x, 0.75x]` stamina burn rate (`+1.0` = 25% less burn)
+/// 5. `stamina_regen_rate`: `[0.72x, 1.28x]` idle stamina recovery rate
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FencerStats {
+    pub max_blade_torque: f64,
+    pub max_whip_force: f64,
+    pub movement_speed: f64,
+    pub direction_change_speed: f64,
+    pub stamina_burn_eff: f64,
+    pub stamina_regen_rate: f64,
+}
+
+impl FencerStats {
+    /// Projects an arbitrary 6-stat request onto `[-1.0, +1.0]^6` satisfying the exact weighted
+    /// zero-sum constraint `sum_i FENCER_STAT_WEIGHTS[i] * s[i] == 0`.
+    pub fn normalized(raw: [f64; 6]) -> Self {
+        let mut s = [0.0_f64; 6];
+        for i in 0..6 {
+            s[i] = if raw[i].is_finite() {
+                clamp(raw[i], -1.0, 1.0)
+            } else {
+                0.0
+            };
+        }
+        // Active-set weighted projection onto the zero-sum hyperplane inside [-1, 1]^6
+        for _ in 0..8 {
+            let mut weighted_sum = 0.0;
+            for i in 0..6 {
+                weighted_sum += FENCER_STAT_WEIGHTS[i] * s[i];
+            }
+            if weighted_sum.abs() < 1e-12 {
+                break;
+            }
+            let mut denom = 0.0;
+            let mut free = [false; 6];
+            for i in 0..6 {
+                let can_move = if weighted_sum > 0.0 {
+                    s[i] > -1.0 + 1e-12
+                } else {
+                    s[i] < 1.0 - 1e-12
+                };
+                if can_move {
+                    free[i] = true;
+                    denom += FENCER_STAT_WEIGHTS[i] * FENCER_STAT_WEIGHTS[i];
+                }
+            }
+            if denom <= 1e-12 {
+                break;
+            }
+            let lambda = weighted_sum / denom;
+            for i in 0..6 {
+                if free[i] {
+                    s[i] = clamp(s[i] - lambda * FENCER_STAT_WEIGHTS[i], -1.0, 1.0);
+                }
+            }
+        }
+        Self {
+            max_blade_torque: s[0],
+            max_whip_force: s[1],
+            movement_speed: s[2],
+            direction_change_speed: s[3],
+            stamina_burn_eff: s[4],
+            stamina_regen_rate: s[5],
+        }
+    }
+
+    #[inline]
+    pub fn to_array(self) -> [f64; 6] {
+        [
+            self.max_blade_torque,
+            self.max_whip_force,
+            self.movement_speed,
+            self.direction_change_speed,
+            self.stamina_burn_eff,
+            self.stamina_regen_rate,
+        ]
+    }
+
+    #[inline]
+    pub fn weighted_sum(self) -> f64 {
+        let a = self.to_array();
+        let mut sum = 0.0;
+        for i in 0..6 {
+            sum += FENCER_STAT_WEIGHTS[i] * a[i];
+        }
+        sum
+    }
+
+    #[inline]
+    pub fn is_default(self) -> bool {
+        self.to_array().iter().all(|v| v.abs() < 1e-9)
+    }
+
+    /// Maximum blade torque multiplier (`0.80x..=1.20x`).
+    #[inline]
+    pub fn max_blade_torque_mult(self) -> f64 {
+        1.0 + 0.20 * self.max_blade_torque
+    }
+
+    /// Maximum whip force multiplier (`0.75x..=1.25x`).
+    #[inline]
+    pub fn max_whip_force_mult(self) -> f64 {
+        1.0 + 0.25 * self.max_whip_force
+    }
+
+    /// Movement speed multiplier (`0.84x..=1.16x`).
+    #[inline]
+    pub fn movement_speed_mult(self) -> f64 {
+        1.0 + 0.16 * self.movement_speed
+    }
+
+    /// Direction-changing speed multiplier (`0.75x..=1.25x`; higher = shorter plant delay).
+    #[inline]
+    pub fn direction_change_speed_mult(self) -> f64 {
+        1.0 + 0.25 * self.direction_change_speed
+    }
+
+    /// Leg stamina burn-rate multiplier (`1.25x` at `-1.0` .. `0.75x` at `+1.0`; lower = slower burn).
+    #[inline]
+    pub fn stamina_burn_mult(self) -> f64 {
+        1.0 - 0.25 * self.stamina_burn_eff
+    }
+
+    /// Leg stamina regen-rate multiplier (`0.72x..=1.28x`).
+    #[inline]
+    pub fn stamina_regen_mult(self) -> f64 {
+        1.0 + 0.28 * self.stamina_regen_rate
+    }
+
+    pub fn hash_into(&self, h: &mut Fnv1a64) {
+        if !self.is_default() {
+            for v in self.to_array() {
+                h.write_f64(v);
+            }
+        }
+    }
+}
 pub const EN_GARDE_FRONT_OFFSET: f64 = 0.34;
 pub const EN_GARDE_REAR_OFFSET: f64 = -0.32;
 pub const EN_GARDE_STANCE_WIDTH: f64 = EN_GARDE_FRONT_OFFSET - EN_GARDE_REAR_OFFSET;
@@ -464,6 +614,8 @@ pub struct FencerState {
     pub leg_stamina: f64,
     /// True when this fencer is using a French grip Épée (longer reach, slightly softer control & bind torque).
     pub french_grip: bool,
+    /// Per-fencer zero-sum weighted 6-stat profile.
+    pub stats: FencerStats,
 }
 
 impl FencerState {
@@ -513,7 +665,7 @@ impl FencerState {
         )
     }
 
-    /// Footwork speed multiplier from stance depth and low-stamina penalty.
+    /// Footwork speed multiplier from stance depth, fencer speed stat, and low-stamina penalty.
     /// Note: `Duck` is less for movement and more for a quick parry-riposte duck, so it is slower than `Deep`.
     #[inline]
     pub fn footwork_speed_mult(&self) -> f64 {
@@ -523,7 +675,7 @@ impl FencerState {
             StanceDepth::Duck => 0.88,
             StanceDepth::High => 0.86,
         };
-        base * (1.0 - 0.42 * self.fatigue_ratio())
+        base * self.stats.movement_speed_mult() * (1.0 - 0.42 * self.fatigue_ratio())
     }
 
     /// Direction-change plant delay multiplier (lower = quicker reversals).
@@ -535,7 +687,7 @@ impl FencerState {
             StanceDepth::Duck => 1.15,
             StanceDepth::High => 1.28,
         };
-        base * (1.0 + 0.55 * self.fatigue_ratio())
+        (base / self.stats.direction_change_speed_mult()) * (1.0 + 0.55 * self.fatigue_ratio())
     }
 
     /// Balance & blade-control multiplier from stance depth.
@@ -638,6 +790,7 @@ impl FencerState {
             stance_change_dir: 0,
             leg_stamina: 1.0,
             french_grip: false,
+            stats: FencerStats::default(),
             root_x: start_x,
             root_vx: 0.0,
             root_z: 0.0,
@@ -754,13 +907,15 @@ impl FencerState {
         // Leg stamina: burns while moving (fastest in Duck, then Deep), recovers while standing still
         // (fastest in High; holding the extreme Duck crouch slowly drains stamina even while still).
         // Blade contact and binds never consume leg stamina.
+        let burn_mult = self.stats.stamina_burn_mult();
+        let regen_mult = self.stats.stamina_regen_mult();
         match self.footwork {
             FootworkState::EnGarde => {
                 let net_rate = match self.stance {
-                    StanceDepth::High => 0.26,
-                    StanceDepth::Standard => 0.14,
-                    StanceDepth::Deep => 0.06,
-                    StanceDepth::Duck => -0.08,
+                    StanceDepth::High => 0.26 * regen_mult,
+                    StanceDepth::Standard => 0.14 * regen_mult,
+                    StanceDepth::Deep => 0.06 * regen_mult,
+                    StanceDepth::Duck => -0.08 * burn_mult,
                 };
                 self.leg_stamina = clamp(self.leg_stamina + net_rate * dt, 0.0, 1.0);
             }
@@ -770,7 +925,7 @@ impl FencerState {
                     StanceDepth::Deep => 0.30,
                     StanceDepth::Standard => 0.16,
                     StanceDepth::High => 0.10,
-                };
+                } * burn_mult;
                 self.leg_stamina = (self.leg_stamina - drain_rate * dt).max(0.0);
             }
             _ => {
@@ -779,7 +934,7 @@ impl FencerState {
                     StanceDepth::Deep => 0.22,
                     StanceDepth::Standard => 0.10,
                     StanceDepth::High => 0.05,
-                };
+                } * burn_mult;
                 self.leg_stamina = (self.leg_stamina - drain_rate * dt).max(0.0);
             }
         }
@@ -1337,9 +1492,11 @@ impl FencerState {
         //    French grip trades slightly softer fine control & lower bind torque for extra reach.
         let mut effective_blade_params = *blade_params;
         let stance_bal = self.stance_balance_mult();
-        effective_blade_params.wrist_kp *= self.parry_mult * stance_bal;
+        let whip_mult = self.stats.max_whip_force_mult();
+        effective_blade_params.wrist_kp *= self.parry_mult * stance_bal * lerp(1.0, whip_mult, 0.5);
+        effective_blade_params.whip_coupling *= whip_mult;
         effective_blade_params.max_wrist_torque *=
-            self.parry_mult * stance_bal * self.stamina_torque_mult();
+            self.parry_mult * stance_bal * self.stamina_torque_mult() * self.stats.max_blade_torque_mult();
         if self.french_grip {
             effective_blade_params.wrist_kp *= FRENCH_GRIP_KP_MULT;
             effective_blade_params.wrist_kd *= FRENCH_GRIP_KD_MULT;
@@ -1921,6 +2078,7 @@ impl FencerState {
         if self.french_grip {
             h.write_u8(1);
         }
+        self.stats.hash_into(h);
     }
 }
 

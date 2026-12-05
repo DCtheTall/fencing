@@ -207,6 +207,7 @@ export interface SandboxCallbacks {
   onWeaponChange: (weapon: WeaponMode) => void;
   onHandednessChange: (fencerIdx: 0 | 1, leftHanded: boolean) => void;
   onFrenchGripChange: (fencerIdx: 0 | 1, frenchGrip: boolean) => void;
+  onFencerStatsChange: (fencerIdx: 0 | 1, rawStats: number[]) => number[];
   onStartBout: (scoreLimit: number) => void;
   onSparringChange: (mode: SparringOpponent) => void;
   onExportReplay: () => void;
@@ -521,6 +522,20 @@ export class FormSandboxUI {
         <div id="blade-sliders" class="sliders"></div>
         <div id="balance-sliders" class="sliders" style="display:none"></div>
         <div id="form-sliders" class="sliders" style="display:none"></div>
+        <div class="section" id="fencer-stats-sec">
+          <div class="section-title">Fencer Build (Zero-Sum) <span id="stats-budget-val" class="badge" style="float:right">Σ=0.00</span></div>
+          <div class="btn-row" id="stats-fencer-btns" style="margin-bottom:4px">
+            <button data-sfencer="0" class="active">P1 Stats</button>
+            <button data-sfencer="1">P2 Stats</button>
+          </div>
+          <div class="btn-row" id="stats-preset-btns" style="margin-bottom:6px">
+            <button data-spreset="balanced" class="active">Balanced</button>
+            <button data-spreset="speedster">Speedster</button>
+            <button data-spreset="power">Power</button>
+            <button data-spreset="endurance">Flick/End</button>
+          </div>
+          <div id="stats-sliders" class="sliders"></div>
+        </div>
       </div>
     `;
 
@@ -796,6 +811,77 @@ export class FormSandboxUI {
       this.formTuning,
       () => cb.onFormTuningChange({ ...this.formTuning }),
     );
+
+    // Build Zero-Sum 6-Stat Fencer Customization Sliders
+    const statDefs: Array<{ label: string; weight: number; fmt: (v: number) => string }> = [
+      { label: "Blade Torque (w1.2)", weight: 1.2, fmt: (v) => `${(1 + 0.2 * v).toFixed(2)}×` },
+      { label: "Whip Force (w1.0)", weight: 1.0, fmt: (v) => `${(1 + 0.25 * v).toFixed(2)}×` },
+      { label: "Move Speed (w1.3)", weight: 1.3, fmt: (v) => `${(1 + 0.16 * v).toFixed(2)}×` },
+      { label: "Dir Change (w1.0)", weight: 1.0, fmt: (v) => `${(1 + 0.25 * v).toFixed(2)}×` },
+      { label: "Stamina Burn (w0.8)", weight: 0.8, fmt: (v) => `${(1 - 0.25 * v).toFixed(2)}×` },
+      { label: "Stamina Regen (w0.7)", weight: 0.7, fmt: (v) => `${(1 + 0.28 * v).toFixed(2)}×` },
+    ];
+    const statPresets: Record<string, number[]> = {
+      balanced: [0, 0, 0, 0, 0, 0],
+      speedster: [-0.55, -0.35, 0.85, 0.65, -0.45, -0.55],
+      power: [0.95, 0.45, -0.55, -0.45, -0.25, -0.35],
+      endurance: [-0.55, 0.75, -0.35, -0.20, 0.75, 0.75],
+    };
+    const fencerStatsState: [number[], number[]] = [
+      [0, 0, 0, 0, 0, 0],
+      [0, 0, 0, 0, 0, 0],
+    ];
+    let activeStatFencer: 0 | 1 = 0;
+    const statsHost = container.querySelector("#stats-sliders") as HTMLElement;
+    const statsEls: Array<{ input: HTMLInputElement; valSpan: HTMLElement }> = [];
+    const syncStatSliders = (vals: number[]) => {
+      for (let i = 0; i < 6; i++) {
+        statsEls[i].input.value = vals[i].toFixed(3);
+        statsEls[i].valSpan.textContent = statDefs[i].fmt(vals[i]);
+      }
+    };
+    for (let i = 0; i < 6; i++) {
+      const def = statDefs[i];
+      const row = document.createElement("label");
+      row.className = "slider-row";
+      const labelSpan = document.createElement("span");
+      labelSpan.textContent = def.label;
+      const valSpan = document.createElement("span");
+      valSpan.className = "slider-val";
+      valSpan.textContent = def.fmt(0);
+      const input = document.createElement("input");
+      input.type = "range";
+      input.min = "-1";
+      input.max = "1";
+      input.step = "0.05";
+      input.value = "0";
+      input.addEventListener("input", () => {
+        const next = [...fencerStatsState[activeStatFencer]];
+        next[i] = Number(input.value);
+        const norm = cb.onFencerStatsChange(activeStatFencer, next);
+        fencerStatsState[activeStatFencer] = norm;
+        syncStatSliders(norm);
+        container.querySelectorAll("#stats-preset-btns button").forEach((b) => b.classList.remove("active"));
+      });
+      const head = document.createElement("div");
+      head.className = "slider-head";
+      head.appendChild(labelSpan);
+      head.appendChild(valSpan);
+      row.appendChild(head);
+      row.appendChild(input);
+      statsHost.appendChild(row);
+      statsEls.push({ input, valSpan });
+    }
+    wireGroup("#stats-fencer-btns", (b) => {
+      activeStatFencer = (Number(b.dataset.sfencer) === 1 ? 1 : 0) as 0 | 1;
+      syncStatSliders(fencerStatsState[activeStatFencer]);
+    });
+    wireGroup("#stats-preset-btns", (b) => {
+      const preset = statPresets[b.dataset.spreset ?? "balanced"] ?? statPresets.balanced;
+      const norm = cb.onFencerStatsChange(activeStatFencer, preset);
+      fencerStatsState[activeStatFencer] = norm;
+      syncStatSliders(norm);
+    });
   }
 
   private buildSliders<T extends object>(

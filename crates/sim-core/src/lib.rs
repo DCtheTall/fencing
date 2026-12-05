@@ -20,7 +20,8 @@ pub use collision::{
     TORSO_CAPSULE_RADIUS,
 };
 pub use fencer::{
-    BalanceParams, BoneInstance, FencerState, FootworkState, FormParams, PrismVertex, SkeletonPose,
+    BalanceParams, BoneInstance, FencerState, FencerStats, FootworkState, FormParams, PrismVertex,
+    SkeletonPose, FENCER_STAT_WEIGHTS,
 };
 pub use input::{ArmCmd, FootworkCmd, GuardLine, InputState, StanceDepth};
 pub use math::{Fnv1a64, Quat, Vec3};
@@ -3025,5 +3026,51 @@ mod tests {
         let firm = make_blade(0.92, 0.002);
         assert!(detect_tip_hit_with_force(dt, &firm, &defender.pose, &defender.pose, FIE_FOIL_MIN_TIP_FORCE_N).is_some());
         assert!(detect_tip_hit_with_force(dt, &firm, &defender.pose, &defender.pose, FIE_EPEE_MIN_TIP_FORCE_N).is_some());
+    }
+
+    #[test]
+    fn fencer_zero_sum_stats_enforce_budget_and_affect_physics() {
+        // 1. Adversarial all-+1.0 input must project to exact zero-sum inside [-1, 1]
+        let maxed = FencerStats::normalized([1.0; 6]);
+        assert!(maxed.weighted_sum().abs() < 1e-9, "weighted sum must be 0, got {}", maxed.weighted_sum());
+        for v in maxed.to_array() {
+            assert!((-1.0 - 1e-9..=1.0 + 1e-9).contains(&v));
+        }
+
+        // 2. Speedster build (+speed, +dir_speed, -torque, -whip, -stamina) vs Tank/Endurance build
+        let mut fast_m = MatchState::new(Weapon::Epee, 970);
+        let mut tank_m = MatchState::new(Weapon::Epee, 970);
+        let fast_s = fast_m.set_fencer_stats(0, [-0.8, -0.5, 1.0, 0.8, -0.6, -0.5]);
+        let tank_s = tank_m.set_fencer_stats(0, [1.0, 0.5, -0.9, -0.6, 0.9, 0.8]);
+        assert!(fast_s.weighted_sum().abs() < 1e-9);
+        assert!(tank_s.weighted_sum().abs() < 1e-9);
+        assert!(fast_m.fencers[0].footwork_speed_mult() > tank_m.fencers[0].footwork_speed_mult());
+        assert!(fast_m.fencers[0].direction_delay_mult() < tank_m.fencers[0].direction_delay_mult());
+        assert!(tank_s.max_blade_torque_mult() > fast_s.max_blade_torque_mult());
+        assert!(tank_s.stamina_burn_mult() < fast_s.stamina_burn_mult());
+        assert!(tank_s.stamina_regen_mult() > fast_s.stamina_regen_mult());
+
+        // 3. Stamina burn & regen difference in live simulation
+        let adv = InputState::new(FootworkCmd::Advance, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0);
+        let idle = InputState::default();
+        for _ in 0..60 {
+            fast_m.step(adv, idle);
+            tank_m.step(adv, idle);
+        }
+        assert!(
+            fast_m.fencers[0].leg_stamina < tank_m.fencers[0].leg_stamina - 0.02,
+            "Lower stamina efficiency must burn more stamina during footwork"
+        );
+        // Reset both to 0.40 stamina so neither hits the 1.0 ceiling during the 60-tick regen check
+        fast_m.fencers[0].leg_stamina = 0.40;
+        tank_m.fencers[0].leg_stamina = 0.40;
+        for _ in 0..60 {
+            fast_m.step(idle, idle);
+            tank_m.step(idle, idle);
+        }
+        assert!(
+            tank_m.fencers[0].leg_stamina > fast_m.fencers[0].leg_stamina + 0.02,
+            "Higher regen stat must recover stamina faster"
+        );
     }
 }

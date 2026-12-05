@@ -113,6 +113,10 @@ struct ReplayFileJson {
     p1_french_grip: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     p2_french_grip: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    p1_stats: Option<[f64; 6]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    p2_stats: Option<[f64; 6]>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -206,6 +210,33 @@ impl WasmMatch {
             self.state.write_bones(&mut self.bones);
             self.state.write_torso_prisms(&mut self.torso_verts);
         }
+    }
+
+    /// Sets and zero-sum-normalizes the 6-stat profile for fencer `idx` (`0` = P1, `1` = P2).
+    /// Returns the normalized 6-float array `[torque, whip, speed, dir_speed, burn_eff, regen]`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_fencer_stats(
+        &mut self,
+        idx: usize,
+        max_blade_torque: f64,
+        max_whip_force: f64,
+        movement_speed: f64,
+        direction_change_speed: f64,
+        stamina_burn_eff: f64,
+        stamina_regen_rate: f64,
+    ) -> Vec<f64> {
+        let norm = self.state.set_fencer_stats(
+            idx,
+            [
+                max_blade_torque,
+                max_whip_force,
+                movement_speed,
+                direction_change_speed,
+                stamina_burn_eff,
+                stamina_regen_rate,
+            ],
+        );
+        norm.to_array().to_vec()
     }
 
     pub fn reset(&mut self, seed: u32) {
@@ -528,6 +559,16 @@ impl WasmMatch {
             p2_left_handed: self.state.handedness[1] < 0.0,
             p1_french_grip: self.state.french_grip[0] && self.state.weapon == Weapon::Epee,
             p2_french_grip: self.state.french_grip[1] && self.state.weapon == Weapon::Epee,
+            p1_stats: if self.state.fencer_stats[0].is_default() {
+                None
+            } else {
+                Some(self.state.fencer_stats[0].to_array())
+            },
+            p2_stats: if self.state.fencer_stats[1].is_default() {
+                None
+            } else {
+                Some(self.state.fencer_stats[1].to_array())
+            },
             final_hash: format!("{:016x}", self.replay.final_hash),
             scores: self.state.scores,
             frames,
@@ -557,6 +598,12 @@ impl WasmMatch {
         }
         if file.p2_french_grip {
             sim_state.set_french_grip(1, true);
+        }
+        if let Some(s) = file.p1_stats {
+            sim_state.set_fencer_stats(0, s);
+        }
+        if let Some(s) = file.p2_stats {
+            sim_state.set_fencer_stats(1, s);
         }
         sim_state.bout_config = BoutConfig {
             score_limit: file.score_limit,

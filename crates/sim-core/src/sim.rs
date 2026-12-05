@@ -9,8 +9,8 @@ use crate::collision::{
     FIE_EPEE_MIN_TIP_FORCE_N, FIE_FOIL_MIN_TIP_FORCE_N, SABRE_FINGER_GUARD_RADIUS,
 };
 use crate::fencer::{
-    BalanceParams, BoneInstance, FencerState, FormParams, PrismVertex, EN_GARDE_REAR_OFFSET,
-    EN_GARDE_X, PISTE_HALF_LENGTH,
+    BalanceParams, BoneInstance, FencerState, FencerStats, FormParams, PrismVertex,
+    EN_GARDE_REAR_OFFSET, EN_GARDE_X, PISTE_HALF_LENGTH,
 };
 use crate::input::{FootworkCmd, InputState};
 use crate::math::{clamp, splitmix64, Fnv1a64, Vec3};
@@ -184,6 +184,8 @@ pub struct MatchState {
     pub handedness: [f64; 2],
     /// Per-fencer Épée French grip toggle (`false` = Pistol grip, `true` = French grip; only active in Épée).
     pub french_grip: [bool; 2],
+    /// Per-fencer zero-sum weighted 6-stat customization profiles.
+    pub fencer_stats: [FencerStats; 2],
 }
 
 impl MatchState {
@@ -238,6 +240,7 @@ impl MatchState {
             last_contact_event: None,
             handedness: [1.0, 1.0],
             french_grip: [false, false],
+            fencer_stats: [FencerStats::default(); 2],
         }
     }
 
@@ -258,6 +261,16 @@ impl MatchState {
         }
     }
 
+    /// Sets and zero-sum-normalizes the 6-stat build for fencer `idx` (`0` = P1, `1` = P2).
+    pub fn set_fencer_stats(&mut self, idx: usize, raw: [f64; 6]) -> FencerStats {
+        let norm = FencerStats::normalized(raw);
+        if idx < 2 {
+            self.fencer_stats[idx] = norm;
+            self.fencers[idx].stats = norm;
+        }
+        norm
+    }
+
     pub fn reset(&mut self, seed: u64) {
         let weapon = self.weapon;
         let params = self.params;
@@ -266,6 +279,7 @@ impl MatchState {
         let bout_config = self.bout_config;
         let handedness = self.handedness;
         let french_grip = self.french_grip;
+        let fencer_stats = self.fencer_stats;
         *self = Self::with_params(
             weapon,
             seed,
@@ -280,6 +294,10 @@ impl MatchState {
             }
             if french_grip[i] {
                 self.set_french_grip(i, true);
+            }
+            if !fencer_stats[i].is_default() {
+                self.fencer_stats[i] = fencer_stats[i];
+                self.fencers[i].stats = fencer_stats[i];
             }
         }
     }
@@ -334,6 +352,7 @@ impl MatchState {
             if self.french_grip[idx] && self.weapon == Weapon::Epee {
                 self.fencers[idx].set_french_grip(true);
             }
+            self.fencers[idx].stats = self.fencer_stats[idx];
             self.corps_a_corps_timer = 0.0;
             self.in_corps_a_corps = false;
             self.scoring_lights = [false, false];
@@ -370,6 +389,7 @@ impl MatchState {
             if self.french_grip[i] && self.weapon == Weapon::Epee {
                 self.fencers[i].set_french_grip(true);
             }
+            self.fencers[i].stats = self.fencer_stats[i];
             self.fencers[i].set_pre_action_stance(prev_stances[i]);
             self.fencers[i].leg_stamina = (prev_stamina[i] + stamina_recovery).min(1.0);
             self.fencers[i].stance_cooldown = 0.0;
@@ -405,6 +425,7 @@ impl MatchState {
             if self.french_grip[i] && self.weapon == Weapon::Epee {
                 self.fencers[i].set_french_grip(true);
             }
+            self.fencers[i].stats = self.fencer_stats[i];
             self.fencers[i].set_pre_action_stance(prev_stances[i]);
             self.fencers[i].leg_stamina = 1.0;
             self.fencers[i].stance_cooldown = 0.0;

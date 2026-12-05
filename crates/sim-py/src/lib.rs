@@ -13,8 +13,8 @@ use rayon::prelude::*;
 use serde::Serialize;
 use sim_core::math::splitmix64;
 use sim_core::{
-    write_ego_observation, ArmCmd, BladeParams, BoutConfig, FootworkCmd, GuardLine, InputState,
-    MatchPhase, MatchState, ReplayLog, StanceDepth, Weapon, DEFAULT_BLADE_SEGMENTS,
+    write_ego_observation, ArmCmd, BladeParams, BoutConfig, FencerStats, FootworkCmd, GuardLine,
+    InputState, MatchPhase, MatchState, ReplayLog, StanceDepth, Weapon, DEFAULT_BLADE_SEGMENTS,
     MAX_BLADE_SEGMENTS, MIN_BLADE_SEGMENTS, OBS_DIM,
 };
 
@@ -106,6 +106,10 @@ struct ReplayFileJson {
     p1_french_grip: bool,
     #[serde(skip_serializing_if = "is_false")]
     p2_french_grip: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    p1_stats: Option<[f64; 6]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    p2_stats: Option<[f64; 6]>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -131,6 +135,7 @@ pub struct ParallelFencingEnv {
     blade_params: BladeParams,
     handedness: [bool; 2],
     french_grip: [bool; 2],
+    fencer_stats: [FencerStats; 2],
 }
 
 #[pymethods]
@@ -151,7 +156,9 @@ impl ParallelFencingEnv {
         p1_left_handed = false,
         p2_left_handed = false,
         p1_french_grip = false,
-        p2_french_grip = false
+        p2_french_grip = false,
+        p1_stats = None,
+        p2_stats = None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -170,6 +177,8 @@ impl ParallelFencingEnv {
         p2_left_handed: bool,
         p1_french_grip: bool,
         p2_french_grip: bool,
+        p1_stats: Option<[f64; 6]>,
+        p2_stats: Option<[f64; 6]>,
     ) -> PyResult<Self> {
         if num_envs == 0 {
             return Err(PyValueError::new_err("num_envs must be >= 1"));
@@ -206,6 +215,10 @@ impl ParallelFencingEnv {
                 blade_params.max_wrist_yaw = v.clamp(0.25, 1.50);
             }
         }
+        let fencer_stats = [
+            p1_stats.map(FencerStats::normalized).unwrap_or_default(),
+            p2_stats.map(FencerStats::normalized).unwrap_or_default(),
+        ];
         let mut slots = Vec::with_capacity(num_envs);
         for i in 0..num_envs {
             let s = env_episode_seed(seed, i, 0);
@@ -224,6 +237,12 @@ impl ParallelFencingEnv {
             }
             if p2_french_grip {
                 st.set_french_grip(1, true);
+            }
+            if !fencer_stats[0].is_default() {
+                st.set_fencer_stats(0, fencer_stats[0].to_array());
+            }
+            if !fencer_stats[1].is_default() {
+                st.set_fencer_stats(1, fencer_stats[1].to_array());
             }
             let replay = ReplayLog::new(&st);
             slots.push(EnvSlot {
@@ -244,6 +263,7 @@ impl ParallelFencingEnv {
             blade_params,
             handedness: [p1_left_handed, p2_left_handed],
             french_grip: [p1_french_grip, p2_french_grip],
+            fencer_stats,
         })
     }
 
@@ -273,6 +293,7 @@ impl ParallelFencingEnv {
         let blade_params = self.blade_params;
         let handedness = self.handedness;
         let french_grip = self.french_grip;
+        let fencer_stats = self.fencer_stats;
 
         py.detach(|| {
             self.slots
@@ -297,6 +318,12 @@ impl ParallelFencingEnv {
                     }
                     if french_grip[1] {
                         st.set_french_grip(1, true);
+                    }
+                    if !fencer_stats[0].is_default() {
+                        st.set_fencer_stats(0, fencer_stats[0].to_array());
+                    }
+                    if !fencer_stats[1].is_default() {
+                        st.set_fencer_stats(1, fencer_stats[1].to_array());
                     }
                     slot.replay = ReplayLog::new(&st);
                     slot.state = st;
@@ -359,6 +386,7 @@ impl ParallelFencingEnv {
         let blade_params = self.blade_params;
         let handedness = self.handedness;
         let french_grip = self.french_grip;
+        let fencer_stats = self.fencer_stats;
 
         py.detach(|| {
             self.slots
@@ -447,6 +475,12 @@ impl ParallelFencingEnv {
                             if french_grip[1] {
                                 st.set_french_grip(1, true);
                             }
+                            if !fencer_stats[0].is_default() {
+                                st.set_fencer_stats(0, fencer_stats[0].to_array());
+                            }
+                            if !fencer_stats[1].is_default() {
+                                st.set_fencer_stats(1, fencer_stats[1].to_array());
+                            }
                             if record_replays {
                                 slot.replay = ReplayLog::new(&st);
                             }
@@ -526,6 +560,16 @@ impl ParallelFencingEnv {
             p2_left_handed: slot.state.handedness[1] < 0.0,
             p1_french_grip: slot.state.french_grip[0] && slot.state.weapon == Weapon::Epee,
             p2_french_grip: slot.state.french_grip[1] && slot.state.weapon == Weapon::Epee,
+            p1_stats: if slot.state.fencer_stats[0].is_default() {
+                None
+            } else {
+                Some(slot.state.fencer_stats[0].to_array())
+            },
+            p2_stats: if slot.state.fencer_stats[1].is_default() {
+                None
+            } else {
+                Some(slot.state.fencer_stats[1].to_array())
+            },
             final_hash: format!("{:016x}", slot.replay.final_hash),
             scores: slot.state.scores,
             frames: slot

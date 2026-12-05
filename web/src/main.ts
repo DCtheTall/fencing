@@ -85,6 +85,8 @@ async function bootstrap(): Promise<void> {
   let p2LeftHanded = false;
   let p1FrenchGrip = false;
   let p2FrenchGrip = false;
+  let p1Stats: number[] = [0, 0, 0, 0, 0, 0];
+  let p2Stats: number[] = [0, 0, 0, 0, 0, 0];
 
   const setupArenaPositions = () => {
     // Loading a replay adopts its recorded segment count & weapon; restore the user's choice afterwards.
@@ -98,6 +100,8 @@ async function bootstrap(): Promise<void> {
     match.set_handedness(1, p2LeftHanded);
     match.set_french_grip(0, p1FrenchGrip);
     match.set_french_grip(1, p2FrenchGrip);
+    match.set_fencer_stats(0, p1Stats[0], p1Stats[1], p1Stats[2], p1Stats[3], p1Stats[4], p1Stats[5]);
+    match.set_fencer_stats(1, p2Stats[0], p2Stats[1], p2Stats[2], p2Stats[3], p2Stats[4], p2Stats[5]);
     renderer.setFrenchGrip(0, p1FrenchGrip);
     renderer.setFrenchGrip(1, p2FrenchGrip);
     if (sandboxMode === "playground") {
@@ -474,6 +478,17 @@ async function bootstrap(): Promise<void> {
       }
       match.set_french_grip(fencerIdx, frenchGrip);
       renderer.setFrenchGrip(fencerIdx, frenchGrip);
+    },
+    onFencerStatsChange: (fencerIdx, raw) => {
+      const norm = Array.from(
+        match.set_fencer_stats(fencerIdx, raw[0], raw[1], raw[2], raw[3], raw[4], raw[5]),
+      );
+      if (fencerIdx === 0) {
+        p1Stats = norm;
+      } else {
+        p2Stats = norm;
+      }
+      return norm;
     },
     onStartBout: (limit) => {
       boutScoreLimit = limit;
