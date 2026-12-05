@@ -21,6 +21,8 @@ class HoldMeasure(Skill):
         line: GuardLine | None = None,
         duration_ticks: int = 12,
         wall_safety_m: float = 1.2,
+        track_target: TargetZone | None = None,
+        arm: Arm = Arm.NEUTRAL,
     ) -> None:
         super().__init__()
         self.target_dist_m = target_dist_m
@@ -29,6 +31,8 @@ class HoldMeasure(Skill):
         self.line = line
         self.duration_ticks = duration_ticks
         self.wall_safety_m = wall_safety_m
+        self.track_target = track_target
+        self.arm = arm
 
     def step(self, obs: ObservationView) -> tuple[RawAction, SkillStatus]:
         err = obs.distance_m - self.target_dist_m
@@ -40,9 +44,14 @@ class HoldMeasure(Skill):
         line = self.line if self.line is not None else (
             GuardLine.TIERCE if obs.weapon == Weapon.SABRE else GuardLine.SIXTE
         )
+        pitch, yaw = 0.0, 0.0
+        if self.track_target is not None:
+            line, pitch, yaw = AimSolver.aim_at_zone(obs, self.track_target, line=line, lead_ticks=1.5)
         stance = self.stance if self.stance is not None else obs.my_stance
         status = SkillStatus.DONE if self.ticks + 1 >= self.duration_ticks else SkillStatus.RUNNING
-        return RawAction(footwork=fw, arm=Arm.NEUTRAL, line=line, stance=stance), status
+        return RawAction(
+            footwork=fw, arm=self.arm, line=line, wrist_pitch=pitch, wrist_yaw=yaw, stance=stance
+        ), status
 
 
 class Step(Skill):
@@ -65,6 +74,8 @@ class Step(Skill):
 
     def step(self, obs: ObservationView) -> tuple[RawAction, SkillStatus]:
         fw = Footwork.ADVANCE if self.direction > 0 else Footwork.RETREAT
+        if fw == Footwork.RETREAT and obs.rear_wall_margin_m <= 1.0:
+            fw = Footwork.IDLE
         if self.ticks >= self.hold_ticks:
             fw = Footwork.IDLE
         line = self.line if self.line is not None else obs.my_line
@@ -109,6 +120,8 @@ class Lunge(Skill):
         line: GuardLine | None = None,
         stance: Stance | None = None,
         offset_yz: tuple[float, float] = (0.0, 0.0),
+        flat_reach: bool = False,
+        pre_extend_ticks: int = 2,
     ) -> None:
         super().__init__()
         self.target = target
@@ -116,20 +129,22 @@ class Lunge(Skill):
         self.line = line
         self.stance = stance
         self.offset_yz = offset_yz
+        self.flat_reach = flat_reach
+        self.pre_extend_ticks = max(0, pre_extend_ticks)
 
     def step(self, obs: ObservationView) -> tuple[RawAction, SkillStatus]:
         line, pitch, yaw = AimSolver.aim_at_zone(
-            obs, self.target, line=self.line, lead_ticks=3.0, offset_yz=self.offset_yz
+            obs, self.target, line=self.line, lead_ticks=3.0, offset_yz=self.offset_yz, flat_reach=self.flat_reach
         )
-        # Lead with arm extension for 3 ticks before explosive lunge drive
-        if self.ticks < 3:
+        # Lead with arm extension before explosive lunge drive (Hand-Before-Foot)
+        if self.ticks < self.pre_extend_ticks:
             fw = Footwork.IDLE
-        elif self.ticks < 3 + self.hold_ticks:
+        elif self.ticks < self.pre_extend_ticks + self.hold_ticks:
             fw = Footwork.LUNGE
         else:
             fw = Footwork.RECOVER
         stance = self.stance if self.stance is not None else obs.my_stance
-        status = SkillStatus.DONE if self.ticks >= 3 + self.hold_ticks + 6 else SkillStatus.RUNNING
+        status = SkillStatus.DONE if self.ticks >= self.pre_extend_ticks + self.hold_ticks + 6 else SkillStatus.RUNNING
         return RawAction(
             footwork=fw, arm=Arm.EXTEND, line=line, wrist_pitch=pitch, wrist_yaw=yaw, stance=stance
         ), status
@@ -145,21 +160,26 @@ class Fleche(Skill):
         target: TargetZone = TargetZone.TORSO,
         line: GuardLine | None = None,
         offset_yz: tuple[float, float] = (0.0, 0.0),
+        flat_reach: bool = False,
+        stance: Stance | None = None,
     ) -> None:
         super().__init__()
         self.target = target
         self.line = line
         self.offset_yz = offset_yz
+        self.flat_reach = flat_reach
+        self.stance = stance
 
     def step(self, obs: ObservationView) -> tuple[RawAction, SkillStatus]:
         line, pitch, yaw = AimSolver.aim_at_zone(
-            obs, self.target, line=self.line, lead_ticks=4.0, offset_yz=self.offset_yz
+            obs, self.target, line=self.line, lead_ticks=4.0, offset_yz=self.offset_yz, flat_reach=self.flat_reach
         )
         explosive = Footwork.LUNGE if obs.weapon == Weapon.SABRE else Footwork.FLECHE
-        fw = Footwork.IDLE if self.ticks < 2 else (explosive if self.ticks < 22 else Footwork.IDLE)
-        status = SkillStatus.DONE if self.ticks >= 26 else SkillStatus.RUNNING
+        fw = Footwork.IDLE if self.ticks < 1 else (explosive if self.ticks < 20 else Footwork.IDLE)
+        st = self.stance if self.stance is not None else obs.my_stance
+        status = SkillStatus.DONE if self.ticks >= 24 else SkillStatus.RUNNING
         return RawAction(
-            footwork=fw, arm=Arm.EXTEND, line=line, wrist_pitch=pitch, wrist_yaw=yaw, stance=obs.my_stance
+            footwork=fw, arm=Arm.EXTEND, line=line, wrist_pitch=pitch, wrist_yaw=yaw, stance=st
         ), status
 
 
@@ -174,9 +194,12 @@ class Recover(Skill):
         self.retreat_ticks = retreat_ticks
 
     def step(self, obs: ObservationView) -> tuple[RawAction, SkillStatus]:
-        fw = Footwork.RECOVER if self.ticks < 6 else (
-            Footwork.RETREAT if self.ticks < 6 + self.retreat_ticks else Footwork.IDLE
-        )
+        if self.ticks < 6:
+            fw = Footwork.RECOVER
+        elif self.ticks < 6 + self.retreat_ticks and obs.rear_wall_margin_m > 1.0:
+            fw = Footwork.RETREAT
+        else:
+            fw = Footwork.IDLE
         stance = self.stance if self.stance is not None else obs.my_stance
         status = SkillStatus.DONE if self.ticks >= 6 + self.retreat_ticks + 2 else SkillStatus.RUNNING
         return RawAction(footwork=fw, arm=Arm.NEUTRAL, line=obs.my_line, stance=stance), status

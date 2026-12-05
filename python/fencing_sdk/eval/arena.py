@@ -8,7 +8,48 @@ import numpy as np
 
 from fencing_sdk.agent import FencerAgent
 from fencing_sdk.eval.telemetry import BoutTelemetry
+from fencing_sdk.obs import ObservationView
 from fencing_sdk.rl.vec_env import _make_sim_env
+from fencing_sdk.types import Loadout, RawAction, Weapon
+
+
+class LegacyBotAgent(FencerAgent):
+    """Wraps a v1 `BaseFencerBot` (dict or ndarray `act()`) as a `FencerAgent` for benchmarking."""
+
+    def __init__(self, bot: object, weapon: Weapon, name: str | None = None, loadout: Loadout | None = None) -> None:
+        super().__init__(loadout=loadout if loadout is not None else Loadout(weapon=weapon))
+        self._bot = bot
+        self.name = name if name is not None else getattr(bot, "name", type(bot).__name__)
+
+    def reset(self, seed: int = 0, side: int = 0) -> None:
+        super().reset(seed=seed, side=side)
+        if hasattr(self._bot, "reset"):
+            try:
+                self._bot.reset(seed=seed)
+            except TypeError:
+                self._bot.reset()
+
+    def decide(self, obs: ObservationView) -> RawAction | None:
+        return None
+
+    def act_raw(self, raw_obs: np.ndarray) -> np.ndarray:
+        out = self._bot.act(raw_obs)
+        if isinstance(out, dict):
+            return np.array(
+                [
+                    float(out.get("footwork", 0)),
+                    float(out.get("arm", 0)),
+                    float(out.get("line", 1)),
+                    float(out.get("wrist_pitch", 0.0)),
+                    float(out.get("wrist_yaw", 0.0)),
+                    float(out.get("stance", 1)),
+                ],
+                dtype=np.float32,
+            )
+        arr = np.asarray(out, dtype=np.float32).ravel()
+        if arr.size == 5:
+            return np.concatenate([arr, np.array([1.0], dtype=np.float32)])
+        return arr[:6]
 
 
 def run_match(

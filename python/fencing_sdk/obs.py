@@ -145,8 +145,21 @@ class ObservationView:
         return self.opp_footwork_code in (4, 5)  # LungeDrive / LungeHold
 
     @property
+    def opp_is_recovering(self) -> bool:
+        return self.opp_footwork_code == 6  # Recovering
+
+    @property
     def opp_is_fleching(self) -> bool:
         return self.opp_footwork_code == 7
+
+    @property
+    def opp_lunging(self) -> bool:
+        """True when opponent is in LungeDrive, LungeHold, or Fleche."""
+        return self.opp_footwork_code in (4, 5, 7)
+
+    @property
+    def opp_recovering(self) -> bool:
+        return self.opp_footwork_code == 6
 
     # --- Blades (relative to self guard, ego frame) ---
     @property

@@ -76,14 +76,14 @@ class Beat(Skill):
         target_line = self.beat_line
         if target_line is None:
             target_line = GuardLine.QUARTE if float(opp_mid[2]) < 0.0 else GuardLine.SIXTE
-        # First 4 ticks: wind slightly outside opponent blade; next 6 ticks: snap across opponent blade
-        _, pitch, yaw = AimSolver.aim_at_point(obs, opp_mid, line=target_line)
-        if self.ticks < 4:
-            yaw_cmd = max(-1.0, min(1.0, yaw + (0.25 if target_line == GuardLine.QUARTE else -0.25)))
+        # Crisp 5-tick beat: 2 ticks tight cock, 3 ticks sharp snap across opponent's blade
+        _, pitch, yaw = AimSolver.aim_at_point(obs, opp_mid, line=target_line, flat_reach=(obs.weapon == Weapon.EPEE))
+        if self.ticks < 2:
+            yaw_cmd = max(-1.0, min(1.0, yaw + (0.14 if target_line == GuardLine.QUARTE else -0.14)))
         else:
-            yaw_cmd = max(-1.0, min(1.0, yaw + (-0.35 if target_line == GuardLine.QUARTE else 0.35)))
-        fw = Footwork.ADVANCE if (self.advance and self.ticks < 8) else Footwork.IDLE
-        status = SkillStatus.DONE if self.ticks >= 10 else SkillStatus.RUNNING
+            yaw_cmd = max(-1.0, min(1.0, yaw + (-0.22 if target_line == GuardLine.QUARTE else 0.22)))
+        fw = Footwork.ADVANCE if (self.advance and self.ticks < 4) else Footwork.IDLE
+        status = SkillStatus.DONE if self.ticks >= 5 else SkillStatus.RUNNING
         return RawAction(
             footwork=fw, arm=Arm.EXTEND, line=target_line, wrist_pitch=pitch, wrist_yaw=yaw_cmd, stance=obs.my_stance
         ), status
@@ -99,27 +99,34 @@ class BindTransport(Skill):
         to_line: GuardLine = GuardLine.OCTAVE,
         finish_target: TargetZone = TargetZone.TORSO,
         lunge: bool = True,
+        stance: Stance | None = None,
     ) -> None:
         super().__init__()
         self.to_line = to_line
         self.finish_target = finish_target
         self.lunge = lunge
+        self.stance = stance
 
     def step(self, obs: ObservationView) -> tuple[RawAction, SkillStatus]:
-        if self.ticks < 10:
-            # Close onto opponent's blade in starting high line then sweep to `to_line`
+        st_cmd = self.stance if self.stance is not None else obs.my_stance
+        if self.ticks < 3:
+            # Crisp 3-tick forte engagement then immediate transport into `to_line`
             start_line = GuardLine.SIXTE if self.to_line in (GuardLine.SEPTIME, GuardLine.OCTAVE) else GuardLine.QUARTE
-            line = start_line if self.ticks < 4 else self.to_line
-            _, pitch, yaw = AimSolver.aim_at_point(obs, obs.opp_foible, line=line)
+            line = start_line if self.ticks < 1 else self.to_line
+            _, pitch, yaw = AimSolver.aim_at_point(
+                obs, obs.opp_foible, line=line, flat_reach=(obs.weapon == Weapon.EPEE)
+            )
             return RawAction(
-                footwork=Footwork.ADVANCE, arm=Arm.EXTEND, line=line, wrist_pitch=pitch, wrist_yaw=yaw, stance=obs.my_stance
+                footwork=Footwork.ADVANCE, arm=Arm.EXTEND, line=line, wrist_pitch=pitch, wrist_yaw=yaw, stance=st_cmd
             ), SkillStatus.RUNNING
-        # Finish in the transported line
-        line, pitch, yaw = AimSolver.aim_at_zone(obs, self.finish_target, line=self.to_line, lead_ticks=3.0)
-        fw = Footwork.LUNGE if (self.lunge and self.ticks < 20) else Footwork.IDLE
-        status = SkillStatus.DONE if self.ticks >= 24 else SkillStatus.RUNNING
+        # Simultaneous transport + lunge finish in opposition
+        line, pitch, yaw = AimSolver.aim_at_zone(
+            obs, self.finish_target, line=self.to_line, lead_ticks=3.0, flat_reach=(obs.weapon == Weapon.EPEE)
+        )
+        fw = Footwork.LUNGE if (self.lunge and self.ticks < 14) else Footwork.RECOVER
+        status = SkillStatus.DONE if self.ticks >= 18 else SkillStatus.RUNNING
         return RawAction(
-            footwork=fw, arm=Arm.EXTEND, line=line, wrist_pitch=pitch, wrist_yaw=yaw, stance=obs.my_stance
+            footwork=fw, arm=Arm.EXTEND, line=line, wrist_pitch=pitch, wrist_yaw=yaw, stance=st_cmd
         ), status
 
 
@@ -176,64 +183,101 @@ class Flick(Skill):
 
     name = "Flick"
 
-    def __init__(self, target: TargetZone = TargetZone.TORSO, lunge: bool = False) -> None:
+    def __init__(
+        self,
+        target: TargetZone = TargetZone.TORSO,
+        lunge: bool = False,
+        windup_ticks: int = 4,
+    ) -> None:
         super().__init__()
         self.target = target
         self.lunge = lunge
+        self.windup_ticks = max(2, windup_ticks)
 
     def step(self, obs: ObservationView) -> tuple[RawAction, SkillStatus]:
         line, base_pitch, yaw = AimSolver.aim_at_zone(obs, self.target, line=GuardLine.SIXTE, lead_ticks=2.0)
-        if self.ticks < 8:
-            # Raise tip cleanly above opponent's guard
-            pitch = min(1.0, max(0.75, base_pitch + 0.70))
+        if self.ticks < self.windup_ticks:
+            # Crisp upward cock of the wrist to clear opponent's guard
+            pitch = min(1.0, max(0.70, base_pitch + 0.65))
             fw = Footwork.ADVANCE
-        elif self.ticks < 16:
-            # Snap downward to whip the foible over the guard onto target
-            pitch = max(-1.0, min(-0.80, base_pitch - 0.75))
-            fw = Footwork.LUNGE if self.lunge else Footwork.IDLE
+        elif self.ticks < self.windup_ticks + 9:
+            # Snap downward to whip the flexible foible over the guard onto target
+            pitch = max(-1.0, min(-0.85, base_pitch - 0.80))
+            fw = Footwork.LUNGE if self.lunge else Footwork.ADVANCE
         else:
             pitch = base_pitch
             fw = Footwork.RECOVER
-        status = SkillStatus.DONE if self.ticks >= 22 else SkillStatus.RUNNING
+        status = SkillStatus.DONE if self.ticks >= self.windup_ticks + 13 else SkillStatus.RUNNING
         return RawAction(
             footwork=fw, arm=Arm.EXTEND, line=line, wrist_pitch=pitch, wrist_yaw=yaw, stance=obs.my_stance
         ), status
 
 
 class SabreCut(Skill):
-    """High-speed Sabre cut (Head, Flank, Chest, or Arm) with crisp biological wrist snap."""
+    """High-speed Sabre cut (Head, Flank, Chest, or Arm) with continuous whip-through impact."""
 
     name = "SabreCut"
 
-    def __init__(self, zone: TargetZone = TargetZone.MASK, lunge: bool = True) -> None:
+    def __init__(
+        self,
+        zone: TargetZone = TargetZone.MASK,
+        lunge: bool = True,
+        stance: Stance | None = None,
+        cut_ticks: int = 8,
+        feint_high: bool = False,
+    ) -> None:
         super().__init__()
         self.zone = zone
         self.lunge = lunge
+        self.stance = stance
+        self.cut_ticks = max(6, cut_ticks)
+        self.feint_high = feint_high
 
     def step(self, obs: ObservationView) -> tuple[RawAction, SkillStatus]:
-        if self.zone == TargetZone.MASK:
-            line = GuardLine.QUARTE
-            wind_p, cut_p, yaw = 0.90, -0.68, 0.04
-        elif self.zone == TargetZone.FLANK:
-            line = GuardLine.TIERCE
-            wind_p, cut_p, yaw = 0.55, -0.45, 0.42
-        elif self.zone == TargetZone.FRONT_ARM:
-            line = GuardLine.TIERCE
-            wind_p, cut_p, yaw = 0.45, -0.55, 0.15
-        else:
-            line = GuardLine.QUARTE
-            wind_p, cut_p, yaw = 0.65, -0.42, -0.35
-
-        if self.ticks < 7:
-            fw = Footwork.ADVANCE
-            pitch = wind_p
-        elif self.ticks < 18:
-            fw = Footwork.LUNGE if self.lunge else Footwork.IDLE
-            pitch = cut_p
+        st = self.stance if self.stance is not None else obs.my_stance
+        # Explosive Sabre cut: 3-tick high/wide cock (or high head feint to draw Quinte!)
+        # while launching lunge, then full-torque snap through target.
+        if self.ticks < 3:
+            fw = Footwork.LUNGE if (self.lunge and self.ticks >= 2) else Footwork.ADVANCE
+            if self.feint_high:
+                line, pitch, yaw = GuardLine.QUARTE, 0.94, 0.04
+            elif self.zone == TargetZone.FLANK:
+                line, pitch, yaw = GuardLine.TIERCE, 0.35, 0.88
+            elif self.zone == TargetZone.CHEST:
+                line, pitch, yaw = GuardLine.QUARTE, 0.48, -0.85
+            elif self.zone == TargetZone.FRONT_ARM:
+                line, pitch, yaw = GuardLine.TIERCE, 0.68, 0.15
+            else:
+                # In opposite-handed (RvL) Sabre, Quarte collides with opponent's Quarte;
+                # cut to the mask from the open outside Tierce line!
+                if obs.same_handed:
+                    line, pitch, yaw = GuardLine.QUARTE, 0.94, 0.04
+                else:
+                    line, pitch, yaw = GuardLine.TIERCE, 0.94, -0.22
+        elif self.ticks < 3 + self.cut_ticks:
+            fw = Footwork.LUNGE if self.lunge else Footwork.ADVANCE
+            if self.zone == TargetZone.FLANK:
+                line, pitch, yaw = GuardLine.TIERCE, -0.35, -0.45
+            elif self.zone == TargetZone.CHEST:
+                line, pitch, yaw = GuardLine.QUARTE, -0.35, 0.42
+            elif self.zone == TargetZone.FRONT_ARM:
+                line, pitch, yaw = GuardLine.TIERCE, -0.60, 0.10
+            else:
+                if obs.same_handed:
+                    line, pitch, yaw = GuardLine.QUARTE, -0.82, 0.04
+                else:
+                    line, pitch, yaw = GuardLine.TIERCE, -0.82, -0.22
         else:
             fw = Footwork.RECOVER
-            pitch = 0.15
-        status = SkillStatus.DONE if self.ticks >= 23 else SkillStatus.RUNNING
+            line = GuardLine.TIERCE if self.zone in (TargetZone.FLANK, TargetZone.FRONT_ARM) else GuardLine.QUARTE
+            pitch, yaw = 0.28, 0.0
+
+        status = SkillStatus.DONE if self.ticks >= 6 + self.cut_ticks else SkillStatus.RUNNING
         return RawAction(
-            footwork=fw, arm=Arm.EXTEND, line=line, wrist_pitch=pitch, wrist_yaw=yaw, stance=obs.my_stance
+            footwork=fw,
+            arm=Arm.EXTEND,
+            line=line,
+            wrist_pitch=max(-1.0, min(1.0, pitch)),
+            wrist_yaw=max(-1.0, min(1.0, yaw)),
+            stance=st,
         ), status

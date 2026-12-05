@@ -8,6 +8,7 @@ struct ObjectUniform {
   model: mat4x4<f32>,
   tint: vec4<f32>,      // rgb = subtle tint multiplier, a = specular strength
   flags: vec4<f32>,     // x = useSkin (1.0 or 0.0), y = rimStrength, z = metallicHint, w = foilTapeTeam
+  shoeTint: vec4<f32>,  // rgb = archetype shoe tint color, a = blend strength (0 = disabled)
 };
 
 @group(0) @binding(0) var<uniform> camera: CameraUniform;
@@ -88,6 +89,15 @@ fn sampleSelfShadow(worldPos: vec3<f32>, n: vec3<f32>) -> f32 {
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
   var albedo = textureSample(baseColorTex, baseColorSampler, in.uv).rgb * obj.tint.rgb;
+  if (obj.shoeTint.a > 0.01) {
+    // Subtle archetype color tint on fencer shoes (floor = 0.0 m, ankle collar ~0.12 m)
+    let shoeMask = 1.0 - smoothstep(0.085, 0.135, in.worldPos.y);
+    if (shoeMask > 0.001) {
+      let shoeLuma = max(dot(albedo, vec3<f32>(0.299, 0.587, 0.114)), 0.28);
+      let tintedShoe = mix(obj.shoeTint.rgb * shoeLuma * 1.32, obj.shoeTint.rgb, 0.22);
+      albedo = mix(albedo, tintedShoe, shoeMask * obj.shoeTint.a);
+    }
+  }
   if (abs(obj.flags.w) > 0.5 && in.localX > 0.72) {
     // Color the Foil white tip tape (last ~16 cm, FIE t.52) blue for P1 or red for P2
     let tapeCol = select(

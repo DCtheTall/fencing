@@ -1,0 +1,192 @@
+"""PullShortBot (Sabre v2) — Áron Szilágyi archetype (Economy of Motion & Pull-Short Counter-Cutter).
+
+Blistering agility (`15/16`) + speed (`13/16`) + firm blade.
+Mixes Szilágyi's sharp braking / tempo checks mid-strip to make long attacks fall short
+by inches, sudden middle-strip speed shifts (bursting forward or checking short to draw
+premature extensions), crisp dynamic ParryRipostes, and instant counter-time cuts on recovery.
+"""
+
+from __future__ import annotations
+
+from fencing_sdk import (
+    AimSolver,
+    Arm,
+    BeatAttack,
+    BladeFirmness,
+    CheckStep,
+    FencerAgent,
+    FencerStats,
+    Footwork,
+    GuardLine,
+    Loadout,
+    ObservationView,
+    ParryRiposte,
+    RawAction,
+    RowReason,
+    SabreCut,
+    Skill,
+    Stance,
+    TargetZone,
+    Weapon,
+)
+
+
+class PullShortBot(FencerAgent):
+    """Archetype 10 (Sabre): Áron Szilágyi — Pull-Short Counter-Cutter (Crimson Red shoes)."""
+
+    name = "PullShortBot"
+
+    def __init__(self, left_handed: bool = False) -> None:
+        super().__init__(
+            loadout=Loadout(
+                weapon=Weapon.SABRE,
+                left_handed=left_handed,
+                french_grip=False,
+                firmness=BladeFirmness.FIRM,
+                rest_arc_cm=0.0,
+                initial_stance=Stance.STANDARD,
+                stats=FencerStats.from_60pt(8, 9, 13, 15, 8, 7),
+                shoe_color=(0.90, 0.24, 0.28),
+            )
+        )
+        self._cooldown: int = 0
+        self._plan: str = "pull_short_trap"
+        self._plan_timer: int = 0
+
+    def _pick_plan(self) -> None:
+        r = self.rng.random()
+        if r < 0.36:
+            self._plan = "pull_short_trap"
+        elif r < 0.64:
+            self._plan = "middle_burst"
+        elif r < 0.84:
+            self._plan = "check_brake"
+        else:
+            self._plan = "counter_time_flank"
+        self._plan_timer = int(self.rng.integers(20, 42))
+
+    def on_reset(self, seed: int, side: int) -> None:
+        self._cooldown = 0
+        self._pick_plan()
+
+    def on_touch_reset(self, obs: ObservationView) -> None:
+        self._cooldown = 0
+        self._pick_plan()
+
+    def decide(self, obs: ObservationView) -> Skill | RawAction | None:
+        if self._cooldown > 0:
+            self._cooldown -= 1
+        if self._plan_timer > 0:
+            self._plan_timer -= 1
+        else:
+            self._pick_plan()
+
+        dist = obs.distance_m
+
+        # 1. Never abort our own SabreCut mid-swing when we have RoW
+        if self.runner.is_busy and self.runner.active_name == "SabreCut" and not obs.opp_has_row:
+            return None
+
+        # 2. Signature Szilágyi pull-short payoff: instant counter-cut on opponent recovery!
+        if obs.opp_recovering and dist <= 2.68 and self._cooldown == 0:
+            self._cooldown = int(self.rng.integers(9, 13))
+            roll = self.rng.random()
+            zone = TargetZone.MASK if roll < 0.50 else (TargetZone.CHEST if roll < 0.82 else TargetZone.FLANK)
+            return SabreCut(zone=zone, lunge=(dist > 1.65), stance=Stance.DEEP)
+
+        # 3. Opponent holds Point-in-Line: advance and BeatAttack!
+        if obs.opp_has_row and obs.row_reason == RowReason.POINT_IN_LINE:
+            if not self.runner.is_busy:
+                if dist <= 2.38:
+                    self._cooldown = 12
+                    return BeatAttack(finish_target=TargetZone.MASK, beat_line=GuardLine.QUARTE, lunge=True)
+                line, pitch, yaw = AimSolver.aim_at_point(obs, obs.opp_foible, line=GuardLine.QUARTE)
+                return RawAction(
+                    footwork=self.safe_footwork(Footwork.ADVANCE, obs),
+                    arm=Arm.NEUTRAL,
+                    line=line,
+                    wrist_pitch=pitch * 0.5,
+                    wrist_yaw=yaw * 0.6,
+                    stance=Stance.DEEP if obs.my_stamina > 0.42 else Stance.STANDARD,
+                )
+            return None
+
+        # 4. Opponent has Right-of-Way: pull short with 15/13 agility/speed when lunging > 1.96 m, else ParryRiposte!
+        if obs.opp_has_row or (obs.opp_lunging and not obs.have_row):
+            if obs.opp_lunging and dist > 1.96 and obs.rear_wall_margin_m > 1.48:
+                return RawAction(
+                    footwork=self.safe_footwork(Footwork.RETREAT, obs),
+                    arm=Arm.NEUTRAL,
+                    line=GuardLine.QUARTE,
+                    wrist_pitch=0.30,
+                    wrist_yaw=-0.05,
+                    stance=Stance.DEEP if obs.my_stamina > 0.42 else Stance.STANDARD,
+                )
+            if dist < 2.38:
+                if not self.runner.is_busy or self.runner.active_name != "ParryRiposte":
+                    self._cooldown = 6
+                    riposte_zone = TargetZone.MASK if self.rng.random() < 0.60 else TargetZone.CHEST
+                    return ParryRiposte(
+                        parry_line=None,
+                        riposte_target=riposte_zone,
+                        use_duck=False,
+                        max_parry_ticks=14,
+                        extend_on_parry=False,
+                    )
+            else:
+                return RawAction(
+                    footwork=Footwork.IDLE,
+                    arm=Arm.NEUTRAL,
+                    line=GuardLine.QUARTE,
+                    wrist_pitch=0.30,
+                    wrist_yaw=-0.05,
+                    stance=Stance.DEEP if obs.my_stamina > 0.42 else Stance.STANDARD,
+                )
+            return None
+
+        if self.runner.is_busy:
+            return None
+
+        # 5. Szilágyi's mixed neutral: RoW finish, sudden middle-strip burst, or counter-cut!
+        if self._cooldown == 0:
+            if obs.have_row and dist <= 2.42:
+                self._cooldown = int(self.rng.integers(10, 14))
+                zone = TargetZone.MASK if self.rng.random() < 0.62 else TargetZone.CHEST
+                return SabreCut(zone=zone, lunge=(dist > 1.65), stance=Stance.DEEP)
+
+            if self._plan == "middle_burst" and dist <= 2.40:
+                self._cooldown = int(self.rng.integers(10, 14))
+                return SabreCut(
+                    zone=TargetZone.MASK if (not obs.same_handed or self.rng.random() < 0.68) else TargetZone.CHEST,
+                    lunge=(dist > 1.65),
+                    stance=Stance.DEEP,
+                )
+
+            if self._plan == "check_brake" and 2.28 <= dist <= 2.52 and self.rng.random() < 0.16:
+                self._cooldown = int(self.rng.integers(7, 10))
+                return CheckStep(forward_first=False, stance=Stance.DEEP)
+
+            if dist <= 2.32:
+                self._cooldown = int(self.rng.integers(10, 14))
+                if self._plan == "counter_time_flank" and dist <= 2.08:
+                    return SabreCut(zone=TargetZone.FLANK, lunge=(dist > 1.65), feint_high=True, stance=Stance.DEEP)
+                zone = TargetZone.MASK if (not obs.same_handed or self.rng.random() < 0.68) else TargetZone.CHEST
+                return SabreCut(zone=zone, lunge=(dist > 1.65), stance=Stance.DEEP)
+
+        # 6. Dynamic middle-strip bait spacing (~2.30 m on trap, ~2.12 m on burst)
+        target_hi = 2.26 if self._plan == "middle_burst" else 2.44
+        target_lo = 2.04 if self._plan == "middle_burst" else 2.20
+        fw = Footwork.IDLE
+        if dist > target_hi:
+            fw = self.safe_footwork(Footwork.ADVANCE, obs)
+        elif dist < target_lo:
+            fw = self.safe_footwork(Footwork.RETREAT, obs)
+
+        return RawAction(
+            footwork=fw,
+            arm=Arm.NEUTRAL,
+            line=GuardLine.QUARTE,
+            wrist_pitch=0.30,
+            wrist_yaw=-0.05,
+            stance=Stance.DEEP if (dist < 2.45 and obs.my_stamina > 0.44) else Stance.STANDARD,
+        )

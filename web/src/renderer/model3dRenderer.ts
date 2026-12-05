@@ -6,7 +6,7 @@ import arenaFloorShaderCode from "./shaders/arenaFloor.wgsl?raw";
 import { loadGlb, type ParsedGlbMesh } from "./glbLoader";
 
 const MAX_JOINTS = 96;
-const OBJ_UNIFORM_BYTES = 96; // model (64) + tint (16) + flags (16)
+const OBJ_UNIFORM_BYTES = 112; // model (64) + tint (16) + flags (16) + shoeTint (16)
 const CAMERA_UNIFORM_BYTES = 144; // viewProj (64) + lightViewProj (64) + eyePos (16)
 const SHADOW_MAP_SIZE = 1024;
 
@@ -728,6 +728,7 @@ export class Model3DRenderer {
   private sabreSlots: [DrawSlot, DrawSlot] | null = null;
   private activeWeapon: "epee" | "foil" | "sabre" = "epee";
   private frenchGrip: [boolean, boolean] = [false, false];
+  private shoeColors: [Vec3 | null, Vec3 | null] = [null, null];
   private skinnedBladeSegCounts: Record<"epee" | "epee_french" | "foil" | "sabre", number> = {
     epee: -1,
     epee_french: -1,
@@ -907,6 +908,10 @@ export class Model3DRenderer {
 
   public setFrenchGrip(idx: 0 | 1, enabled: boolean): void {
     this.frenchGrip[idx] = enabled;
+  }
+
+  public setShoeColor(idx: 0 | 1, rgb: Vec3 | null): void {
+    this.shoeColors[idx] = rgb ? [rgb[0], rgb[1], rgb[2]] : null;
   }
 
   private async loadImageTexture(url: string): Promise<GPUTexture> {
@@ -1633,6 +1638,13 @@ export class Model3DRenderer {
       u[20] = 1.0; // useSkin = true
       u[21] = 0.22; // rimStrength
       u[22] = 0.15; // metallicHint (fabric)
+      const shoeCol = this.shoeColors[team];
+      if (shoeCol) {
+        u[24] = shoeCol[0];
+        u[25] = shoeCol[1];
+        u[26] = shoeCol[2];
+        u[27] = 0.48; // subtle shoe tint blend strength
+      }
       this.device.queue.writeBuffer(slot.objUniformBuffer, 0, u.buffer as ArrayBuffer, 0, OBJ_UNIFORM_BYTES);
 
       pass.setBindGroup(1, slot.bindGroup);

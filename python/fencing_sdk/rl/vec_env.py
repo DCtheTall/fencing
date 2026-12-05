@@ -40,7 +40,7 @@ def _make_sim_env(
         p1_stats=None if p1_loadout.stats.is_default() else p1_loadout.stats.to_list(),
         p2_stats=None if p2_loadout.stats.is_default() else p2_loadout.stats.to_list(),
     )
-    # Forward per-fencer blade firmness & resting arc when supported by sim_py
+    # Forward per-fencer blade firmness, resting arc, and shoe tint when supported by sim_py
     try:
         return sim_py.ParallelFencingEnv(
             **kwargs,
@@ -48,6 +48,8 @@ def _make_sim_env(
             p2_firmness=p2_loadout.firmness.value,
             p1_rest_arc_cm=p1_loadout.rest_arc_cm,
             p2_rest_arc_cm=p2_loadout.rest_arc_cm,
+            p1_shoe_color=list(p1_loadout.shoe_color) if p1_loadout.shoe_color is not None else None,
+            p2_shoe_color=list(p2_loadout.shoe_color) if p2_loadout.shoe_color is not None else None,
         )
     except TypeError:
         return sim_py.ParallelFencingEnv(**kwargs)

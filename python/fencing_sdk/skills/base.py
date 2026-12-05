@@ -50,6 +50,14 @@ class SkillRunner:
     def is_running(self) -> bool:
         return self.active is not None
 
+    @property
+    def is_busy(self) -> bool:
+        return self.active is not None
+
+    @property
+    def active_name(self) -> str | None:
+        return self.active.name if self.active is not None else None
+
     def step(self, obs: ObservationView) -> RawAction:
         if self.active is None:
             return RawAction(line=self.default_line, stance=self.default_stance)

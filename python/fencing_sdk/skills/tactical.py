@@ -37,10 +37,18 @@ class BeatAttack(Skill):
             act, st = self._beat.step(obs)
             self._beat.ticks += 1
             if st == SkillStatus.DONE:
+                if obs.weapon in (Weapon.FOIL, Weapon.SABRE) and obs.opp_has_row:
+                    # Beat missed opponent's Point-in-Line / RoW: abort cleanly instead of impaling!
+                    return act, SkillStatus.DONE
                 if obs.weapon == Weapon.SABRE:
                     self._finish = SabreCut(zone=self._finish_target, lunge=self._lunge)
                 else:
-                    self._finish = Lunge(target=self._finish_target, depth=0.85)
+                    self._finish = Lunge(
+                        target=self._finish_target,
+                        depth=0.85,
+                        flat_reach=(obs.weapon == Weapon.EPEE),
+                        pre_extend_ticks=0,
+                    )
                 self._finish.reset()
             return act, SkillStatus.RUNNING
         act, st = self._finish.step(obs)
@@ -93,12 +101,16 @@ class ParryRiposte(Skill):
         riposte_target: TargetZone = TargetZone.TORSO,
         use_duck: bool = False,
         max_parry_ticks: int = 16,
+        extend_on_parry: bool | None = None,
+        retreat_on_parry: bool = True,
     ) -> None:
         super().__init__()
         self.parry_line = parry_line
         self.riposte_target = riposte_target
         self.use_duck = use_duck
         self.max_parry_ticks = max_parry_ticks
+        self.extend_on_parry = extend_on_parry
+        self.retreat_on_parry = retreat_on_parry
         self._riposting = False
         self._riposte_ticks = 0
         self._chosen_line: GuardLine | None = None
@@ -111,36 +123,99 @@ class ParryRiposte(Skill):
 
     def step(self, obs: ObservationView) -> tuple[RawAction, SkillStatus]:
         if not self._riposting:
-            if self._chosen_line is None:
-                self._chosen_line = self.parry_line if self.parry_line is not None else AimSolver.best_parry_line(obs)
-
-            # Detect parry success (ParryRiposte RoW transfer, close blade contact, or max parry window)
-            parry_succeeded = (
-                (obs.have_row and obs.row_reason == RowReason.PARRY_RIPOSTE)
-                or (self.ticks >= 6 and obs.blade_gap_m < 0.14)
-                or self.ticks >= self.max_parry_ticks
-            )
-            if parry_succeeded:
-                self._riposting = True
-                self._riposte_ticks = 0
+            if self.parry_line is not None:
+                self._chosen_line = self.parry_line
             else:
+                # Dynamically track opponent's attacking line so feints don't freeze our parry
+                self._chosen_line = AimSolver.best_parry_line(obs)
+
+            if obs.weapon in (Weapon.FOIL, Weapon.SABRE):
+                # In Right-of-Way weapons, ONLY riposte once RoW actually transfers to us!
+                if obs.have_row:
+                    self._riposting = True
+                    self._riposte_ticks = 0
+                elif not obs.opp_has_row and self.ticks >= 4:
+                    # Opponent lost RoW (attack-no / recovery) -> immediate counter-riposte!
+                    self._riposting = True
+                    self._riposte_ticks = 0
+                elif self.ticks >= self.max_parry_ticks:
+                    # Opponent still holds RoW: abort cleanly without suicidal lunge!
+                    return RawAction(
+                        footwork=Footwork.RETREAT if obs.rear_wall_margin_m > 1.25 else Footwork.IDLE,
+                        arm=Arm.NEUTRAL,
+                        line=self._chosen_line,
+                        stance=obs.my_stance,
+                    ), SkillStatus.DONE
+            else:
+                parry_succeeded = (
+                    (self.ticks >= 5 and obs.blade_gap_m < 0.14)
+                    or self.ticks >= self.max_parry_ticks
+                )
+                if parry_succeeded:
+                    self._riposting = True
+                    self._riposte_ticks = 0
+
+            if not self._riposting:
                 stance = Stance.DUCK if self.use_duck else obs.my_stance
-                # In Quinte (5), keep wrist neutral so horizontal overhead bar stays level
+                use_ext = (obs.weapon == Weapon.EPEE) if self.extend_on_parry is None else self.extend_on_parry
+                # In Quinte (5), keep wrist neutral so horizontal overhead bar stays level;
+                # in Sabre, use crisp canonical upright parry angles so cuts never slice over guard!
                 if self._chosen_line == GuardLine.QUINTE:
                     pitch, yaw = 0.0, 0.0
+                elif obs.weapon == Weapon.SABRE:
+                    if self._chosen_line == GuardLine.SECONDE:
+                        pitch, yaw = -0.25, 0.25
+                    elif self._chosen_line == GuardLine.QUARTE:
+                        pitch, yaw = 0.44, -0.24
+                    else:
+                        pitch, yaw = 0.44, 0.24
                 else:
                     _, pitch, yaw = AimSolver.aim_at_point(obs, obs.opp_foible, line=self._chosen_line)
-                    # Firmly sweep across the closing line
-                    yaw = max(-1.0, min(1.0, yaw + (-0.25 if self._chosen_line in (GuardLine.QUARTE, GuardLine.SEPTIME) else 0.25)))
+                    # Firmly sweep across the closing line to knock opponent's foible off-target
+                    yaw = max(-1.0, min(1.0, yaw + (-0.28 if self._chosen_line in (GuardLine.QUARTE, GuardLine.SEPTIME) else 0.28)))
+                    if obs.weapon == Weapon.EPEE:
+                        pitch = max(-0.24, min(0.24, pitch))
+                if not self.retreat_on_parry:
+                    fw = Footwork.IDLE
+                elif obs.weapon == Weapon.EPEE:
+                    fw = Footwork.RETREAT if (obs.distance_m < 1.85 and obs.rear_wall_margin_m > 1.2) else Footwork.IDLE
+                else:
+                    fw = Footwork.RETREAT if (obs.distance_m < 2.05 and obs.rear_wall_margin_m > 1.25) else Footwork.IDLE
                 return RawAction(
-                    footwork=Footwork.IDLE, arm=Arm.NEUTRAL, line=self._chosen_line,
+                    footwork=fw, arm=Arm.EXTEND if use_ext else Arm.NEUTRAL, line=self._chosen_line,
                     wrist_pitch=pitch, wrist_yaw=yaw, stance=stance,
                 ), SkillStatus.RUNNING
 
         # Riposte phase
         self._riposte_ticks += 1
+        if obs.weapon == Weapon.SABRE:
+            # Instant continuous-sweep Sabre riposte cut (head, flank, or chest)
+            t = min(1.0, self._riposte_ticks / 8.0)
+            if self.riposte_target == TargetZone.FLANK:
+                line = GuardLine.TIERCE
+                pitch = 0.25 - 0.60 * t
+                yaw = 0.78 - 1.15 * t
+            elif self.riposte_target == TargetZone.CHEST:
+                line = GuardLine.QUARTE
+                pitch = 0.35 - 0.65 * t
+                yaw = -0.75 + 1.10 * t
+            else:
+                line = GuardLine.QUARTE if obs.same_handed else GuardLine.TIERCE
+                pitch = 0.85 - 1.55 * t
+                yaw = 0.04 if obs.same_handed else -0.22
+            fw = Footwork.LUNGE if (obs.distance_m > 1.48 and self._riposte_ticks < 10) else Footwork.IDLE
+            done = self._riposte_ticks >= 11
+            return RawAction(
+                footwork=fw,
+                arm=Arm.EXTEND,
+                line=line,
+                wrist_pitch=max(-1.0, min(1.0, pitch)),
+                wrist_yaw=max(-1.0, min(1.0, yaw)),
+                stance=obs.my_stance,
+            ), (SkillStatus.DONE if done else SkillStatus.RUNNING)
+
         line, pitch, yaw = AimSolver.aim_at_zone(obs, self.riposte_target, lead_ticks=2.0)
-        fw = Footwork.LUNGE if (obs.distance_m > 1.65 and self._riposte_ticks < 10) else Footwork.IDLE
+        fw = Footwork.LUNGE if (obs.distance_m > 1.55 and self._riposte_ticks < 11) else Footwork.IDLE
         done = self._riposte_ticks >= 16
         return RawAction(
             footwork=fw, arm=Arm.EXTEND, line=line, wrist_pitch=pitch, wrist_yaw=yaw, stance=obs.my_stance
@@ -166,8 +241,11 @@ class StopHit(Skill):
         self.duration_ticks = duration_ticks
 
     def step(self, obs: ObservationView) -> tuple[RawAction, SkillStatus]:
-        line, pitch, yaw = AimSolver.aim_at_zone(obs, self.target, lead_ticks=2.0)
-        fw = Footwork.RETREAT if (self.retreat and obs.rear_wall_margin_m > 1.0 and self.ticks >= 4) else Footwork.IDLE
+        opp_line = AimSolver.best_parry_line(obs) if obs.weapon == Weapon.EPEE else None
+        line, pitch, yaw = AimSolver.aim_at_zone(
+            obs, self.target, line=opp_line, lead_ticks=2.0, flat_reach=(obs.weapon == Weapon.EPEE and self.target != TargetZone.FOOT)
+        )
+        fw = Footwork.RETREAT if (self.retreat and obs.rear_wall_margin_m > 1.15 and self.ticks >= 2) else Footwork.IDLE
         stance = Stance.DUCK if self.use_duck else obs.my_stance
         status = SkillStatus.DONE if self.ticks + 1 >= self.duration_ticks else SkillStatus.RUNNING
         return RawAction(

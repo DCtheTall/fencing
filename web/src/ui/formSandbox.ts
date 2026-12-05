@@ -132,13 +132,13 @@ export interface BladeFirmnessPreset {
  */
 export const FIE_BLADE_FIRMNESS_PRESETS: Record<WeaponMode, readonly BladeFirmnessPreset[]> = {
   foil: [
-    { id: "flexible", label: "Flexible", fieDeflectionCm: 9.2, forteStiffness: 112, foibleStiffnessRatio: 0.08, bladeDamping: 0.24, whipCoupling: 2.35 },
+    { id: "flexible", label: "Flexible", fieDeflectionCm: 9.4, forteStiffness: 106, foibleStiffnessRatio: 0.072, bladeDamping: 0.22, whipCoupling: 2.60 },
     { id: "medium", label: "Medium", fieDeflectionCm: 7.8, forteStiffness: 132, foibleStiffnessRatio: 0.10, bladeDamping: 0.27, whipCoupling: 2.05 },
     { id: "firm", label: "Firm", fieDeflectionCm: 6.7, forteStiffness: 152, foibleStiffnessRatio: 0.12, bladeDamping: 0.30, whipCoupling: 1.80 },
     { id: "extraFirm", label: "X-Firm", fieDeflectionCm: 5.7, forteStiffness: 174, foibleStiffnessRatio: 0.15, bladeDamping: 0.34, whipCoupling: 1.55 },
   ],
   epee: [
-    { id: "flexible", label: "Flexible", fieDeflectionCm: 6.8, forteStiffness: 148, foibleStiffnessRatio: 0.10, bladeDamping: 0.27, whipCoupling: 2.05 },
+    { id: "flexible", label: "Flexible", fieDeflectionCm: 7.0, forteStiffness: 140, foibleStiffnessRatio: 0.09, bladeDamping: 0.25, whipCoupling: 2.28 },
     { id: "medium", label: "Medium", fieDeflectionCm: 5.8, forteStiffness: 175, foibleStiffnessRatio: 0.12, bladeDamping: 0.30, whipCoupling: 1.80 },
     { id: "firm", label: "Firm", fieDeflectionCm: 5.1, forteStiffness: 205, foibleStiffnessRatio: 0.15, bladeDamping: 0.34, whipCoupling: 1.52 },
     { id: "extraFirm", label: "X-Firm", fieDeflectionCm: 4.6, forteStiffness: 235, foibleStiffnessRatio: 0.18, bladeDamping: 0.38, whipCoupling: 1.28 },

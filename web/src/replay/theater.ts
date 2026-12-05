@@ -7,6 +7,8 @@ export interface ReplayLoadSummary {
   bladeSegments: number;
   p1FrenchGrip?: boolean;
   p2FrenchGrip?: boolean;
+  p1ShoeColor?: [number, number, number] | null;
+  p2ShoeColor?: [number, number, number] | null;
   p1FinalScore: number;
   p2FinalScore: number;
   expectedHash: string;

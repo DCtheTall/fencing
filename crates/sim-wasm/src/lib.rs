@@ -125,6 +125,10 @@ struct ReplayFileJson {
     p1_rest_arc_cm: f64,
     #[serde(default, skip_serializing_if = "is_zero_f64")]
     p2_rest_arc_cm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    p1_shoe_color: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    p2_shoe_color: Option<[f32; 3]>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -138,6 +142,8 @@ pub struct ReplayLoadSummary {
     pub blade_segments: usize,
     pub p1_french_grip: bool,
     pub p2_french_grip: bool,
+    pub p1_shoe_color: Option<[f32; 3]>,
+    pub p2_shoe_color: Option<[f32; 3]>,
     pub p1_final_score: u8,
     pub p2_final_score: u8,
     pub expected_hash: String,
@@ -585,6 +591,8 @@ impl WasmMatch {
             p2_firmness: self.state.fencer_firmness[1].map(|f| f.as_str().to_string()),
             p1_rest_arc_cm: self.state.fencer_blade_overrides[0].map(|b| b.rest_arc_cm).unwrap_or(0.0),
             p2_rest_arc_cm: self.state.fencer_blade_overrides[1].map(|b| b.rest_arc_cm).unwrap_or(0.0),
+            p1_shoe_color: None,
+            p2_shoe_color: None,
             final_hash: format!("{:016x}", self.replay.final_hash),
             scores: self.state.scores,
             frames,
@@ -661,6 +669,8 @@ impl WasmMatch {
             blade_segments: sim_state.blade_segments(),
             p1_french_grip: file.p1_french_grip,
             p2_french_grip: file.p2_french_grip,
+            p1_shoe_color: file.p1_shoe_color,
+            p2_shoe_color: file.p2_shoe_color,
             p1_final_score: sim_state.scores[0],
             p2_final_score: sim_state.scores[1],
             expected_hash: file.final_hash,

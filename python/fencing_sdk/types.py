@@ -145,6 +145,26 @@ class FencerStats:
             s[free] = np.clip(s[free] - lam * w[free], -1.0, 1.0)
         return cls(*[float(v) for v in s])
 
+    @classmethod
+    def from_60pt(
+        cls,
+        torque: float,
+        whip: float,
+        speed: float,
+        agility: float,
+        efficiency: float,
+        regen: float,
+    ) -> "FencerStats":
+        """Convert 60-point archetype table (`baseline=10, range=[4, 16]`) to zero-sum stats."""
+        return cls.normalized([
+            (torque - 10.0) / 6.0,
+            (whip - 10.0) / 6.0,
+            (speed - 10.0) / 6.0,
+            (agility - 10.0) / 6.0,
+            (efficiency - 10.0) / 6.0,
+            (regen - 10.0) / 6.0,
+        ])
+
     def to_list(self) -> list[float]:
         return [
             self.max_blade_torque,
@@ -170,6 +190,7 @@ class Loadout:
     rest_arc_cm: float = 0.0
     initial_stance: Stance = Stance.STANDARD
     stats: FencerStats = field(default_factory=FencerStats)
+    shoe_color: tuple[float, float, float] | None = None
 
     def effective_french_grip(self) -> bool:
         return self.french_grip and self.weapon == Weapon.EPEE

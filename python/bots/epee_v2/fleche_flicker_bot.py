@@ -1,0 +1,310 @@
+"""FlecheFlickerBot (Épée v2) — Romain Cannone archetype (Spatial Disruptor, Duck & Flèche/Flick).
+
+Explosive speed (`15/16`) + whip (`14/16`) + flexible `0.95 cm` curved blade.
+Mixes Cannone's unorthodox neutral disruption: dramatic low `Stance.DUCK` invitations
+beneath the opponent's point, "broken-time" advance-and-freeze pauses before explosive
+Flèche bursts from unexpected distances, and angled Whip-Flicks around the bell guard.
+"""
+
+from __future__ import annotations
+
+from fencing_sdk import (
+    AimSolver,
+    Arm,
+    BladeFirmness,
+    FeintDisengage,
+    FencerAgent,
+    FencerStats,
+    Fleche,
+    Flick,
+    Footwork,
+    GuardLine,
+    Loadout,
+    Lunge,
+    ObservationView,
+    RawAction,
+    Skill,
+    Stance,
+    TargetZone,
+    Weapon,
+)
+
+
+class FlecheFlickerBot(FencerAgent):
+    """Archetype 8 (Épée): Romain Cannone — Flèche & Wrist-Flick Hunter (Amber Gold shoes)."""
+
+    name = "FlecheFlickerBot"
+
+    def __init__(self, left_handed: bool = False) -> None:
+        super().__init__(
+            loadout=Loadout(
+                weapon=Weapon.EPEE,
+                left_handed=left_handed,
+                french_grip=False,
+                firmness=BladeFirmness.FLEXIBLE,
+                rest_arc_cm=0.95,
+                initial_stance=Stance.STANDARD,
+                stats=FencerStats.from_60pt(6, 14, 15, 9, 7, 9),
+                shoe_color=(0.94, 0.68, 0.18),
+            )
+        )
+        self._cooldown: int = 0
+        self._feint_ticks: int = 0
+        self._duck_invite_ticks: int = 0
+        self._freeze_ticks: int = 0
+        self._plan: str = "broken_time_fleche"
+        self._plan_timer: int = 0
+
+    def _pick_plan(self) -> None:
+        r = self.rng.random()
+        if r < 0.30:
+            self._plan = "broken_time_fleche"
+        elif r < 0.56:
+            self._plan = "duck_invitation"
+        elif r < 0.80:
+            self._plan = "whip_flick"
+        else:
+            self._plan = "feint_fleche"
+        self._plan_timer = int(self.rng.integers(22, 45))
+
+    def on_reset(self, seed: int, side: int) -> None:
+        self._cooldown = 0
+        self._feint_ticks = 0
+        self._duck_invite_ticks = 0
+        self._freeze_ticks = 0
+        self._pick_plan()
+
+    def on_touch_reset(self, obs: ObservationView) -> None:
+        self._cooldown = 0
+        self._feint_ticks = 0
+        self._duck_invite_ticks = 0
+        self._freeze_ticks = 0
+        self._pick_plan()
+
+    def decide(self, obs: ObservationView) -> Skill | RawAction | None:
+        if self._cooldown > 0:
+            self._cooldown -= 1
+        if self._plan_timer > 0:
+            self._plan_timer -= 1
+        else:
+            self._pick_plan()
+
+        dist = obs.distance_m
+        hand_x = float(obs.opp_hand_pos[0])
+        match_line = AimSolver.counter_opposition_line(obs)
+        low_line = GuardLine.OCTAVE if obs.same_handed else GuardLine.SEPTIME
+        high_line = GuardLine.SIXTE if obs.same_handed else GuardLine.QUARTE
+
+        # 1. Close infighting
+        if dist < 1.48:
+            self._duck_invite_ticks = 0
+            self._freeze_ticks = 0
+            line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.FLANK, line=low_line, flat_reach=True)
+            return RawAction(
+                footwork=self.safe_footwork(Footwork.RETREAT, obs),
+                arm=Arm.RETRACT,
+                line=line,
+                wrist_pitch=pitch,
+                wrist_yaw=yaw,
+                stance=Stance.DUCK if obs.my_stamina > 0.36 else Stance.STANDARD,
+            )
+
+        # 2. NEVER abort our own Flèche or Lunge mid-flight!
+        if self.runner.is_busy and obs.my_footwork_code in (4, 5, 7):
+            return None
+
+        # 3. Against incoming lunge/flèche: 15/16 speed pull-short + ducking counter-opposition!
+        if (obs.opp_lunging or (obs.opp_arm_ext > 0.54 and obs.closing_speed_mps > 0.24)) and dist < 2.68:
+            self._duck_invite_ticks = 0
+            self._freeze_ticks = 0
+            target = TargetZone.FRONT_ARM if hand_x >= 0.54 else TargetZone.CHEST
+            line, pitch, yaw = AimSolver.aim_at_zone(
+                obs, target, line=match_line, lead_ticks=2.5, flat_reach=True
+            )
+            fw = self.safe_footwork(Footwork.RETREAT if dist < 2.40 else Footwork.IDLE, obs)
+            stance = Stance.DUCK if (obs.my_stamina > 0.38 and dist < 2.22) else Stance.DEEP
+            return RawAction(
+                footwork=fw,
+                arm=Arm.EXTEND,
+                line=line,
+                wrist_pitch=pitch,
+                wrist_yaw=yaw,
+                stance=stance,
+            )
+
+        if self.runner.is_busy:
+            return None
+
+        # 4a. Cannone's dramatic low-duck invitation! (Always ready to snap counter-hit if opp bites!)
+        if self._duck_invite_ticks > 0:
+            self._duck_invite_ticks -= 1
+            if obs.opp_arm_ext > 0.42 or obs.closing_speed_mps > 0.24:
+                self._duck_invite_ticks = 0
+                self._cooldown = int(self.rng.integers(12, 18))
+                return Lunge(
+                    target=TargetZone.FLANK, depth=0.74, line=low_line, stance=Stance.DUCK, flat_reach=True, pre_extend_ticks=1
+                )
+            if self._duck_invite_ticks == 0 or obs.my_stamina < 0.38:
+                self._duck_invite_ticks = 0
+                if dist <= 2.48 and obs.my_stamina > 0.36:
+                    self._cooldown = int(self.rng.integers(13, 19))
+                    if self.rng.random() < 0.55:
+                        return Fleche(target=TargetZone.FLANK, line=low_line, flat_reach=True, stance=Stance.DEEP)
+                    return Lunge(
+                        target=TargetZone.FLANK, depth=0.74, line=low_line, stance=Stance.DEEP, flat_reach=True, pre_extend_ticks=1
+                    )
+            line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.FLANK, line=low_line, flat_reach=True)
+            return RawAction(
+                footwork=self.safe_footwork(Footwork.RETREAT if dist < 2.18 else Footwork.IDLE, obs),
+                arm=Arm.NEUTRAL,
+                line=line,
+                wrist_pitch=pitch * 0.5,
+                wrist_yaw=yaw * 0.5,
+                stance=Stance.DUCK,
+            )
+
+        # 4b. Cannone's broken-time freeze outside danger -> explosive Flèche burst!
+        if self._freeze_ticks > 0:
+            self._freeze_ticks -= 1
+            if obs.opp_arm_ext > 0.44 or dist < 2.24:
+                self._freeze_ticks = 0
+            elif self._freeze_ticks == 0 and 2.10 <= dist <= 2.72 and obs.my_stamina > 0.36:
+                self._cooldown = int(self.rng.integers(14, 20))
+                return Fleche(target=TargetZone.FLANK, line=low_line, flat_reach=True, stance=Stance.DEEP)
+            line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.FRONT_ARM, line=low_line, flat_reach=True)
+            return RawAction(
+                footwork=Footwork.IDLE,
+                arm=Arm.NEUTRAL,
+                line=line,
+                wrist_pitch=pitch * 0.4,
+                wrist_yaw=yaw * 0.4,
+                stance=Stance.DEEP if obs.my_stamina > 0.40 else Stance.STANDARD,
+            )
+
+        # 4c. Active feint -> explosive Flèche or low-line / opposition Lunge
+        if self._feint_ticks > 0:
+            self._feint_ticks -= 1
+            if self._feint_ticks == 0 and dist <= 2.65:
+                self._cooldown = int(self.rng.integers(14, 21))
+                fin_line = low_line if obs.same_handed else match_line
+                fin_tgt = TargetZone.FLANK if obs.same_handed else (TargetZone.CHEST if self.rng.random() < 0.60 else TargetZone.FLANK)
+                if obs.my_stamina > 0.40 and (dist > 2.28 or self.rng.random() < 0.50):
+                    return Fleche(
+                        target=fin_tgt, line=fin_line, flat_reach=True, stance=Stance.DEEP
+                    )
+                return Lunge(
+                    target=fin_tgt,
+                    depth=0.76,
+                    line=fin_line,
+                    stance=Stance.DEEP,
+                    flat_reach=True,
+                    pre_extend_ticks=1,
+                )
+            line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.FRONT_ARM, line=match_line, flat_reach=True)
+            return RawAction(
+                footwork=self.safe_footwork(Footwork.ADVANCE if dist > 2.12 else Footwork.IDLE, obs),
+                arm=Arm.EXTEND,
+                line=line,
+                wrist_pitch=pitch,
+                wrist_yaw=yaw,
+                stance=Stance.DEEP if obs.my_stamina > 0.36 else Stance.STANDARD,
+            )
+
+        # 5. Punish opponent recovery with explosive low-line Flèche!
+        if obs.opp_recovering and 1.80 <= dist <= 2.95 and self._cooldown == 0 and obs.my_stamina > 0.30:
+            self._cooldown = int(self.rng.integers(12, 18))
+            return Fleche(target=TargetZone.FLANK, line=low_line, flat_reach=True, stance=Stance.DEEP)
+
+        # 6. Cannone's mixed spatial-disruption triggers (1.92 - 2.62 m)
+        if 1.92 <= dist <= 2.62 and self._cooldown == 0:
+            # Opportunistic punish if opponent extends into our pocket
+            if obs.opp_arm_ext > 0.48 and dist <= 2.36:
+                self._cooldown = int(self.rng.integers(13, 19))
+                if not obs.same_handed:
+                    return Lunge(
+                        target=TargetZone.FRONT_ARM if hand_x >= 0.54 else TargetZone.CHEST,
+                        depth=0.74,
+                        line=match_line,
+                        stance=Stance.DEEP,
+                        flat_reach=True,
+                        pre_extend_ticks=1,
+                    )
+                if dist <= 2.16 and obs.opp_arm_ext > 0.62 and self.rng.random() < 0.40:
+                    return Flick(target=TargetZone.CHEST, lunge=True, windup_ticks=3)
+                return Lunge(
+                    target=TargetZone.FLANK,
+                    depth=0.74,
+                    line=low_line,
+                    stance=Stance.DEEP,
+                    flat_reach=True,
+                    pre_extend_ticks=1,
+                )
+
+            if self._plan == "broken_time_fleche" and 2.34 <= dist <= 2.62 and obs.my_stamina > 0.46 and self.rng.random() < 0.18:
+                self._freeze_ticks = int(self.rng.integers(4, 7))
+                line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.FRONT_ARM, line=low_line, flat_reach=True)
+                return RawAction(
+                    footwork=Footwork.IDLE,
+                    arm=Arm.NEUTRAL,
+                    line=line,
+                    wrist_pitch=pitch * 0.4,
+                    wrist_yaw=yaw * 0.4,
+                    stance=Stance.DEEP,
+                )
+
+            if self._plan == "duck_invitation" and 2.28 <= dist <= 2.48 and obs.my_stamina > 0.48 and self.rng.random() < 0.18:
+                self._duck_invite_ticks = int(self.rng.integers(5, 9))
+                line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.FLANK, line=low_line, flat_reach=True)
+                return RawAction(
+                    footwork=Footwork.IDLE,
+                    arm=Arm.NEUTRAL,
+                    line=line,
+                    wrist_pitch=pitch * 0.5,
+                    wrist_yaw=yaw * 0.5,
+                    stance=Stance.DUCK,
+                )
+
+            if self._plan == "whip_flick" and dist <= 2.16 and obs.opp_arm_ext > 0.55 and self.rng.random() < 0.30:
+                self._cooldown = int(self.rng.integers(14, 19))
+                return Flick(target=TargetZone.CHEST, lunge=True, windup_ticks=3)
+
+            if dist <= 2.38 and self.rng.random() < 0.26:
+                if self._plan == "feint_fleche" and self.rng.random() < 0.40:
+                    self._cooldown = int(self.rng.integers(13, 18))
+                    return FeintDisengage(
+                        feint_target=TargetZone.FRONT_ARM,
+                        finish_target=TargetZone.FLANK,
+                        feint_ticks=4,
+                        lunge=True,
+                    )
+                self._feint_ticks = int(self.rng.integers(3, 5))
+                line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.FRONT_ARM, line=match_line, flat_reach=True)
+                return RawAction(
+                    footwork=self.safe_footwork(Footwork.ADVANCE, obs),
+                    arm=Arm.EXTEND,
+                    line=line,
+                    wrist_pitch=pitch,
+                    wrist_yaw=yaw,
+                    stance=Stance.DEEP if obs.my_stamina > 0.36 else Stance.STANDARD,
+                )
+
+        # 7. Arm-protected disguised spacing in Deep stance: Octave outside 2.36 m, Quarte/Sixte inside
+        bounce = 0.14 if ((self.tick // 18) % 2 == 0) else -0.10
+        base_dist = 2.20 if obs.my_stamina > 0.40 else 2.42
+        target_dist = base_dist + bounce
+        fw = Footwork.IDLE
+        if dist > target_dist + 0.09:
+            fw = self.safe_footwork(Footwork.ADVANCE, obs)
+        elif dist < target_dist - 0.10:
+            fw = self.safe_footwork(Footwork.RETREAT, obs)
+
+        idle_line = low_line if dist > 2.36 else (high_line if self._plan == "broken_time_fleche" else GuardLine.QUARTE)
+        line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.FRONT_ARM, line=idle_line, flat_reach=True)
+        return RawAction(
+            footwork=fw,
+            arm=Arm.NEUTRAL,
+            line=line,
+            wrist_pitch=pitch * 0.4,
+            wrist_yaw=yaw * 0.5,
+            stance=Stance.DEEP if obs.my_stamina > 0.40 else Stance.STANDARD,
+        )

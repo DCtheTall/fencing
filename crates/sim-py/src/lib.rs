@@ -122,6 +122,10 @@ struct ReplayFileJson {
     p1_rest_arc_cm: f64,
     #[serde(skip_serializing_if = "is_zero_f64")]
     p2_rest_arc_cm: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    p1_shoe_color: Option<[f32; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    p2_shoe_color: Option<[f32; 3]>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -150,6 +154,7 @@ pub struct ParallelFencingEnv {
     fencer_stats: [FencerStats; 2],
     fencer_firmness: [Option<BladeFirmness>; 2],
     fencer_rest_arc: [f64; 2],
+    shoe_colors: [Option<[f32; 3]>; 2],
 }
 
 #[pymethods]
@@ -176,7 +181,9 @@ impl ParallelFencingEnv {
         p1_firmness = None,
         p2_firmness = None,
         p1_rest_arc_cm = 0.0,
-        p2_rest_arc_cm = 0.0
+        p2_rest_arc_cm = 0.0,
+        p1_shoe_color = None,
+        p2_shoe_color = None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -201,6 +208,8 @@ impl ParallelFencingEnv {
         p2_firmness: Option<&str>,
         p1_rest_arc_cm: f64,
         p2_rest_arc_cm: f64,
+        p1_shoe_color: Option<[f32; 3]>,
+        p2_shoe_color: Option<[f32; 3]>,
     ) -> PyResult<Self> {
         if num_envs == 0 {
             return Err(PyValueError::new_err("num_envs must be >= 1"));
@@ -305,6 +314,7 @@ impl ParallelFencingEnv {
             fencer_stats,
             fencer_firmness,
             fencer_rest_arc,
+            shoe_colors: [p1_shoe_color, p2_shoe_color],
         })
     }
 
@@ -643,6 +653,8 @@ impl ParallelFencingEnv {
             p2_firmness: slot.state.fencer_firmness[1].map(|f| f.as_str()),
             p1_rest_arc_cm: slot.state.fencer_blade_overrides[0].map(|b| b.rest_arc_cm).unwrap_or(0.0),
             p2_rest_arc_cm: slot.state.fencer_blade_overrides[1].map(|b| b.rest_arc_cm).unwrap_or(0.0),
+            p1_shoe_color: self.shoe_colors[0],
+            p2_shoe_color: self.shoe_colors[1],
             final_hash: format!("{:016x}", slot.replay.final_hash),
             scores: slot.state.scores,
             frames: slot

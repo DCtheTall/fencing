@@ -515,6 +515,10 @@ export class WireframeRenderer {
     this.model3d.setFrenchGrip(idx, enabled);
   }
 
+  public setShoeColor(idx: 0 | 1, rgb: [number, number, number] | null): void {
+    this.model3d.setShoeColor(idx, rgb);
+  }
+
   private createDepthTexture(w: number, h: number): GPUTexture {
     return this.device.createTexture({
       size: [w, h],
@@ -666,7 +670,7 @@ export class WireframeRenderer {
 
       const isMajor = isTouch || isCorps;
       const age = Math.min(1.0, Math.max(0.0, 1.0 - m.alpha));
-      const fade = Math.pow(Math.max(0.0, m.alpha), 0.60);
+      const fade = Math.pow(Math.max(0.0, m.alpha), 0.52);
       // Fast ease-out radial expansion: outer tip bursts out immediately, inner tail chases behind
       const outerT = 1.0 - Math.pow(1.0 - age, 3.0);
       const innerT = Math.pow(age, 1.35);
@@ -710,7 +714,7 @@ export class WireframeRenderer {
       const flashDur = isMajor ? 0.55 : 0.42;
       if (age < flashDur) {
         const flashR = (isMajor ? 0.08 : 0.048) * burstSizeScale * (1.0 - age / flashDur);
-        const flashA = Math.min(1.0, (1.0 - age / flashDur) * 1.15);
+        const flashA = Math.min(1.0, (1.0 - age / flashDur) * 1.25);
         pushSparkQuad(
           m.x - flashR, m.y, m.z,
           m.x + flashR, m.y, m.z,
@@ -767,7 +771,7 @@ export class WireframeRenderer {
         const startOffset = rng() * 0.020 * burstSizeScale;
         const tailChase = 0.76 + rng() * 0.20;
         const halfW = baseHalfW * (0.75 + rng() * 0.50) * raySizeVar;
-        const bright = 0.90 + rng() * 0.25;
+        const bright = 1.02 + rng() * 0.28;
 
         const rOuter = startOffset + maxR * rayScale * outerT;
         const rInner = startOffset + maxR * rayScale * Math.min(outerT * 0.88, innerT * tailChase);
@@ -780,14 +784,14 @@ export class WireframeRenderer {
           m.z + dz * rOuter,
           halfW * 0.42,
           halfW,
-          Math.min(1.25, r * bright),
-          Math.min(1.25, g * bright),
-          Math.min(1.25, b * bright),
-          isBladeClash ? fade * 0.58 : fade * 0.35,
-          Math.min(1.0, fade * 1.15),
-          Math.min(1.20, tailR * bright),
-          Math.min(1.20, tailG * bright),
-          Math.min(1.20, tailB * bright),
+          Math.min(1.42, r * bright),
+          Math.min(1.42, g * bright),
+          Math.min(1.42, b * bright),
+          isBladeClash ? fade * 0.64 : fade * 0.40,
+          Math.min(1.0, fade * 1.22),
+          Math.min(1.35, tailR * bright),
+          Math.min(1.35, tailG * bright),
+          Math.min(1.35, tailB * bright),
         );
       }
     }

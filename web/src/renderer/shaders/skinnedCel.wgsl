@@ -8,6 +8,7 @@ struct ObjectUniform {
   model: mat4x4<f32>,
   tint: vec4<f32>,      // rgb = subtle team tint, a = specular hint
   flags: vec4<f32>,     // x = useSkin, y = rimStrength, z = metallicHint, w = foilTapeTeam
+  shoeTint: vec4<f32>,  // rgb = archetype shoe tint color, a = blend strength (0 = disabled)
 };
 
 @group(0) @binding(0) var<uniform> camera: CameraUniform;
@@ -121,6 +122,14 @@ fn sampleCelSelfShadow(worldPos: vec3<f32>, n: vec3<f32>) -> f32 {
 fn fs_main(in: VertexOut) -> GBufferOut {
   let rawTex = textureSample(baseColorTex, baseColorSampler, in.uv).rgb;
   var flatBase = flattenAlbedo(rawTex, obj.flags.z) * obj.tint.rgb;
+  if (obj.shoeTint.a > 0.01) {
+    // Subtle archetype color tint on fencer shoes (floor = 0.0 m, ankle collar ~0.12 m)
+    let shoeMask = 1.0 - smoothstep(0.085, 0.135, in.worldPos.y);
+    if (shoeMask > 0.001) {
+      let shoeTarget = obj.shoeTint.rgb * 0.88 + vec3<f32>(0.10);
+      flatBase = mix(flatBase, shoeTarget, shoeMask * obj.shoeTint.a);
+    }
+  }
   if (abs(obj.flags.w) > 0.5 && in.localX > 0.72) {
     // Color the Foil tip tape crisp cel blue (P1) or red (P2)
     flatBase = select(

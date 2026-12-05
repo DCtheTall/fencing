@@ -27,13 +27,13 @@ fn vs_main(v: VertexIn) -> VertexOut {
 
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
-  // Deep saturated light-painting ribbon with soft edges and minimal white washout
-  let radial = exp(-in.vCross * in.vCross * 2.6);
-  let coreMix = radial * clamp(in.color.a * 0.18, 0.0, 0.16);
+  // Deep saturated light-painting ribbon with soft edges and luminous core
+  let radial = exp(-in.vCross * in.vCross * 2.5);
+  let coreMix = radial * clamp(in.color.a * 0.24, 0.0, 0.22);
   let col = mix(in.color.rgb, vec3<f32>(1.0, 0.99, 0.98), coreMix);
-  let alpha = clamp(in.color.a * radial * 1.10, 0.0, 0.94);
+  let alpha = clamp(in.color.a * radial * 1.18, 0.0, 0.96);
   if (alpha < 0.005) {
     discard;
   }
-  return vec4<f32>(col * (1.05 + 0.35 * radial), alpha);
+  return vec4<f32>(col * (1.18 + 0.45 * radial), alpha);
 }

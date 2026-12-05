@@ -333,11 +333,11 @@ impl BladeParams {
     /// Applies one of the 4 FIE-legal blade firmness presets calibrated for `weapon`.
     pub fn apply_firmness(&mut self, weapon: crate::Weapon, firmness: BladeFirmness) {
         let (forte, foible, damp, whip) = match (weapon, firmness) {
-            (crate::Weapon::Foil, BladeFirmness::Flexible) => (112.0, 0.08, 0.24, 2.35),
+            (crate::Weapon::Foil, BladeFirmness::Flexible) => (106.0, 0.072, 0.22, 2.60),
             (crate::Weapon::Foil, BladeFirmness::Medium) => (132.0, 0.10, 0.27, 2.05),
             (crate::Weapon::Foil, BladeFirmness::Firm) => (152.0, 0.12, 0.30, 1.80),
             (crate::Weapon::Foil, BladeFirmness::ExtraFirm) => (174.0, 0.15, 0.34, 1.55),
-            (crate::Weapon::Epee, BladeFirmness::Flexible) => (148.0, 0.10, 0.27, 2.05),
+            (crate::Weapon::Epee, BladeFirmness::Flexible) => (140.0, 0.09, 0.25, 2.28),
             (crate::Weapon::Epee, BladeFirmness::Medium) => (175.0, 0.12, 0.30, 1.80),
             (crate::Weapon::Epee, BladeFirmness::Firm) => (205.0, 0.15, 0.34, 1.52),
             (crate::Weapon::Epee, BladeFirmness::ExtraFirm) => (235.0, 0.18, 0.38, 1.28),
@@ -774,9 +774,39 @@ impl BladeState {
             (-total_rad / n_f, 0.0)
         };
 
-        for i in 0..self.segments {
+        // Snapshot elastic deviations & velocities for symmetric cross-sectional curvature coupling
+        let n = self.segments;
+        let mut ep = [0.0_f64; MAX_BLADE_SEGMENTS];
+        let mut ey = [0.0_f64; MAX_BLADE_SEGMENTS];
+        let mut prev_vp = [0.0_f64; MAX_BLADE_SEGMENTS];
+        let mut prev_vy = [0.0_f64; MAX_BLADE_SEGMENTS];
+        let mut k_bases = [0.0_f64; MAX_BLADE_SEGMENTS];
+        let mut bow_p = 0.0_f64;
+        let mut bow_y = 0.0_f64;
+        for i in 0..n {
+            ep[i] = self.bend_pitch[i] - rest_p;
+            ey[i] = self.bend_yaw[i] - rest_y;
+            prev_vp[i] = self.bend_vel_pitch[i];
+            prev_vy[i] = self.bend_vel_yaw[i];
+            k_bases[i] = self.hinge(i, params).k_base;
+            bow_p += ep[i];
+            bow_y += ey[i];
+        }
+        let bow_mag = (bow_p * bow_p + bow_y * bow_y).sqrt();
+        let (bow_dir_p, bow_dir_y) = if bow_mag > 0.04 {
+            (bow_p / bow_mag, bow_y / bow_mag)
+        } else {
+            (0.0, 0.0)
+        };
+        let bow_gain = if bow_mag > 0.04 {
+            clamp((bow_mag - 0.04) * 3.5, 0.0, 1.8)
+        } else {
+            0.0
+        };
+
+        for i in 0..n {
             let hg = self.hinge(i, params);
-            let k_base = hg.k_base;
+            let k_base = k_bases[i];
 
             let (k_pitch, k_yaw, zeta_pitch, zeta_yaw) = if is_sabre {
                 // Sabre flat-ribbon / Y-channel cutting blade cross-section:
@@ -794,14 +824,14 @@ impl BladeState {
                 // - Bending UP (positive pitch) offers noticeably more resistance
                 // - Bending SIDEWAYS (yaw) offers the highest resistance & damping
                 (
-                    if self.bend_pitch[i] - rest_p < 0.0 {
+                    if ep[i] < 0.0 {
                         k_base * 0.78
                     } else {
                         k_base * 1.22
                     },
                     k_base * 1.65,
                     (params.blade_damping
-                        * if self.bend_vel_pitch[i] < 0.0 {
+                        * if prev_vp[i] < 0.0 {
                             0.72
                         } else {
                             1.28
@@ -816,10 +846,69 @@ impl BladeState {
             let c_yaw = 2.0 * (k_yaw * hg.dyn_inertia).sqrt() * zeta_yaw;
 
             // Spring restoring torque toward resting arc `(rest_p, rest_y)` + directional damping
-            let spring_p =
-                -k_pitch * (self.bend_pitch[i] - rest_p) - c_pitch * self.bend_vel_pitch[i];
-            let spring_y =
-                -k_yaw * (self.bend_yaw[i] - rest_y) - c_yaw * self.bend_vel_yaw[i];
+            let spring_p = -k_pitch * ep[i] - c_pitch * prev_vp[i];
+            let spring_y = -k_yaw * ey[i] - c_yaw * prev_vy[i];
+
+            // Cross-sectional curvature continuity & inflection strain-gradient straightening torque:
+            // Couples adjacent joints across the blade cross-section so smooth C-curves flex naturally
+            // while opposite-sign inflections (S-curves / zig-zags) generate strong restoring torque.
+            let mut grad_p = 0.0_f64;
+            let mut grad_y = 0.0_f64;
+            if n > 1 {
+                let p_ratio = k_pitch / k_base.max(1e-6);
+                let y_ratio = k_yaw / k_base.max(1e-6);
+                for &nbr in &[i.wrapping_sub(1), i + 1] {
+                    if nbr < n {
+                        // Cross-sectional moment transfer across the joint is bounded by the
+                        // thinner adjacent section `min(k_i, k_nbr)`, preventing a flexible foible
+                        // from over-pulling a stiff forte while strongly resisting inflections.
+                        let k_joint = k_base.min(k_bases[nbr]);
+                        let diff_p = ep[nbr] - ep[i];
+                        let diff_y = ey[nbr] - ey[i];
+                        // Smooth, N-invariant inflection strain-gradient factor: zero-crossings during
+                        // a clean whip/flick stay silky smooth, while real opposite-sign S-curves &
+                        // zig-zags ramp rapidly to full cross-sectional straightening resistance.
+                        let opp_p = -ep[i] * ep[nbr];
+                        let inflect_p = if opp_p > 0.0 {
+                            clamp(opp_p.sqrt() * n_f * 12.0, 0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        let opp_y = -ey[i] * ey[nbr];
+                        let inflect_y = if opp_y > 0.0 {
+                            clamp(opp_y.sqrt() * n_f * 12.0, 0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        let g_p = 0.90 * inflect_p;
+                        let g_y = 0.90 * inflect_y;
+                        let kp_g = k_joint * p_ratio * g_p;
+                        let ky_g = k_joint * y_ratio * g_y;
+                        let cp_g = 2.0 * (kp_g * hg.dyn_inertia).sqrt() * 0.35;
+                        let cy_g = 2.0 * (ky_g * hg.dyn_inertia).sqrt() * 0.35;
+                        grad_p += kp_g * diff_p + cp_g * (prev_vp[nbr] - prev_vp[i]);
+                        grad_y += ky_g * diff_y + cy_g * (prev_vy[nbr] - prev_vy[i]);
+                    }
+                }
+            }
+
+            // Bowed-blade straightening torque: when the blade is actively bowed (e.g. coaxial thrust),
+            // resist any section bending opposite to the dominant bow direction (anti-S-curve).
+            let mut straight_p = 0.0_f64;
+            let mut straight_y = 0.0_f64;
+            if bow_gain > 0.0 {
+                let proj = ep[i] * bow_dir_p + ey[i] * bow_dir_y;
+                if proj < 0.0 {
+                    straight_p = k_pitch * bow_gain * (-proj) * bow_dir_p;
+                    straight_y = k_yaw * bow_gain * (-proj) * bow_dir_y;
+                }
+                let vel_proj = prev_vp[i] * bow_dir_p + prev_vy[i] * bow_dir_y;
+                if proj < 0.0 && vel_proj < 0.0 {
+                    let c_str = 0.35 * c_pitch;
+                    straight_p += c_str * (-vel_proj) * bow_dir_p;
+                    straight_y += c_str * (-vel_proj) * bow_dir_y;
+                }
+            }
 
             // Inertial whip reaction from wrist angular & linear acceleration (creates flicks!)
             let whip_p = -(root_alpha_p + linear_pitch_acc)
@@ -831,8 +920,8 @@ impl BladeState {
                 * hg.whip_weight
                 * params.whip_coupling;
 
-            let seg_alpha_p = (spring_p + whip_p) / hg.dyn_inertia;
-            let seg_alpha_y = (spring_y + whip_y) / hg.dyn_inertia;
+            let seg_alpha_p = (spring_p + grad_p + straight_p + whip_p) / hg.dyn_inertia;
+            let seg_alpha_y = (spring_y + grad_y + straight_y + whip_y) / hg.dyn_inertia;
 
             self.bend_vel_pitch[i] = clamp(
                 self.bend_vel_pitch[i] + seg_alpha_p * dt,
@@ -945,11 +1034,24 @@ impl BladeState {
         for i in 0..n {
             let hg = self.hinge(i, &dummy);
             if i <= last {
-                let w = (0.35 + 0.65 * hg.contact_compliance) * seg_scale;
-                let d_pitch = pitch_sign * strength * 0.14 * w;
+                // Smooth first-mode Euler bow weighting along 0..=last (mean ≈ 1.0, peak mid-foible)
+                let u = ((i as f64) + 0.5) / ((last as f64) + 1.0);
+                let arch_w = 0.65 + 0.55 * sin_cos_det(u * core::f64::consts::PI).0;
+                let w = (0.35 + 0.65 * hg.contact_compliance) * arch_w * seg_scale;
+                // If this joint was counter-bent opposite to the coaxial bow, straighten it strongly
+                // so axial compression forms a clean C-curve instead of an S-curve.
+                let oppose_p = if self.bend_pitch[i] * pitch_sign < 0.0 {
+                    -0.55 * self.bend_pitch[i]
+                } else {
+                    0.0
+                };
+                let d_pitch = pitch_sign * strength * 0.14 * w + oppose_p;
                 let d_yaw = lat_bias * strength * 0.08 * w;
                 self.bend_pitch[i] = clamp(self.bend_pitch[i] + d_pitch, -hg.max_bend, hg.max_bend);
                 self.bend_yaw[i] = clamp(self.bend_yaw[i] + d_yaw, -hg.max_bend, hg.max_bend);
+                if self.bend_vel_pitch[i] * pitch_sign < 0.0 {
+                    self.bend_vel_pitch[i] *= 0.35;
+                }
                 self.bend_vel_pitch[i] = clamp(
                     self.bend_vel_pitch[i] + pitch_sign * strength * 3.8 * w,
                     -hg.max_omega,
@@ -1391,6 +1493,47 @@ mod tests {
             "foible {:.3} vs forte {:.3}",
             d(&foible),
             d(&forte)
+        );
+    }
+
+    #[test]
+    fn sixteen_segment_blade_resists_s_curves_and_coaxial_zigzags() {
+        let params = BladeParams::default();
+        let n = 16;
+
+        // 1. Compare an S-curve (sign inversion at mid-blade) vs a smooth C-curve of equal bend.
+        let mut s_blade = BladeState::with_segments(1.0, WRIST, 0.0, n);
+        let mut c_blade = BladeState::with_segments(1.0, WRIST, 0.0, n);
+        for i in 0..n {
+            c_blade.bend_pitch[i] = 0.04;
+            s_blade.bend_pitch[i] = if i < n / 2 { 0.04 } else { -0.04 };
+        }
+        // Count sign-inversion jump at inflection after 6 substeps (~12.5 ms, before quarter-period)
+        for _ in 0..6 {
+            s_blade.step_substep(1.0, WRIST, 0.0, 0.0, &params, SUBSTEP_DT);
+            c_blade.step_substep(1.0, WRIST, 0.0, 0.0, &params, SUBSTEP_DT);
+        }
+        let s_inflection_jump = (s_blade.bend_pitch[n / 2] - s_blade.bend_pitch[n / 2 - 1]).abs();
+        assert!(
+            s_inflection_jump < 0.055,
+            "S-curve inflection jump should rapidly straighten (got {s_inflection_jump:.4})"
+        );
+        // C-curve retains smooth single-sign bow
+        assert!(c_blade.bend_pitch[..n].iter().all(|&b| b > 0.0));
+
+        // 2. Coaxial buckle on a blade with a slight opposing foible bend straightens into a C-curve.
+        let mut bx = BladeState::with_segments(1.0, WRIST, 0.0, n);
+        for i in 0..n {
+            bx.bend_pitch[i] = if i < n / 2 { 0.025 } else { -0.012 };
+        }
+        bx.apply_coaxial_buckle(1.0, n - 1, 1.2, Vec3::new(-1.0, 0.2, 0.0));
+        for _ in 0..10 {
+            bx.step_substep(1.0, WRIST, 0.0, 0.0, &params, SUBSTEP_DT);
+        }
+        let neg_count = bx.bend_pitch[..n].iter().filter(|&&b| b < -0.002).count();
+        assert_eq!(
+            neg_count, 0,
+            "Coaxial buckling must straighten opposing bends into a clean C-curve (neg={neg_count})"
         );
     }
 }

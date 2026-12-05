@@ -104,6 +104,8 @@ async function bootstrap(): Promise<void> {
     match.set_fencer_stats(1, p2Stats[0], p2Stats[1], p2Stats[2], p2Stats[3], p2Stats[4], p2Stats[5]);
     renderer.setFrenchGrip(0, p1FrenchGrip);
     renderer.setFrenchGrip(1, p2FrenchGrip);
+    renderer.setShoeColor(0, null);
+    renderer.setShoeColor(1, null);
     if (sandboxMode === "playground") {
       match.start_bout(42, boutScoreLimit, 180.0);
     } else {
@@ -389,6 +391,8 @@ async function bootstrap(): Promise<void> {
       }
       renderer.setFrenchGrip(0, Boolean(summary.p1FrenchGrip));
       renderer.setFrenchGrip(1, Boolean(summary.p2FrenchGrip));
+      renderer.setShoeColor(0, summary.p1ShoeColor ?? null);
+      renderer.setShoeColor(1, summary.p2ShoeColor ?? null);
       if (fileName) {
         lastReplayBaseName = fileName.replace(/\.replay\.json$/i, "").replace(/\.json$/i, "");
       } else {
@@ -638,7 +642,7 @@ async function bootstrap(): Promise<void> {
       }
       for (let i = activeMarkers.length - 1; i >= 0; i--) {
         const k = activeMarkers[i].kind;
-        const decay = k === "Tip Hit" || k === "Corps-a-Corps Halt" ? 2.8 : 4.2;
+        const decay = k === "Tip Hit" || k === "Corps-a-Corps Halt" ? 1.75 : 2.65;
         activeMarkers[i].alpha -= dt * decay;
         if (activeMarkers[i].alpha <= 0) {
           activeMarkers.splice(i, 1);
@@ -652,7 +656,7 @@ async function bootstrap(): Promise<void> {
       }
       for (let i = activeMarkers.length - 1; i >= 0; i--) {
         const k = activeMarkers[i].kind;
-        const decay = k === "Tip Hit" || k === "Corps-a-Corps Halt" ? 2.8 : 4.2;
+        const decay = k === "Tip Hit" || k === "Corps-a-Corps Halt" ? 1.75 : 2.65;
         activeMarkers[i].alpha -= dt * decay;
         if (activeMarkers[i].alpha <= 0) {
           activeMarkers.splice(i, 1);

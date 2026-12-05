@@ -46,7 +46,19 @@ class AimSolver:
     def estimate_zone_target(obs: ObservationView, zone: TargetZone) -> np.ndarray:
         """Estimates 3D ego-frame target coordinates relative to `my_guard`."""
         if zone == TargetZone.HAND:
-            return obs.opp_hand_pos.copy()
+            hand = obs.opp_hand_pos
+            # Aim just behind the bell guard onto the exposed wrist/forearm; if our guard is
+            # already close to theirs (< 0.68 m), shift onto the upper forearm/shoulder so
+            # we never pitch wildly at a bell guard 15 cm in front of our own hand.
+            if float(hand[0]) < 0.68:
+                return np.array(
+                    [max(0.78, float(hand[0]) + 0.24), float(hand[1]) + 0.02, float(hand[2]) * 0.75],
+                    dtype=np.float32,
+                )
+            return np.array(
+                [float(hand[0]) + 0.09, float(hand[1]) + 0.02, float(hand[2])],
+                dtype=np.float32,
+            )
 
         # Estimate opponent torso center X from distance and my arm extension
         # My guard sits roughly ~0.55..0.90 m ahead of my pelvis depending on arm extension.
@@ -62,15 +74,23 @@ class AimSolver:
         if zone == TargetZone.MASK:
             return np.array([dx, 0.20 + base_dy, torso_z], dtype=np.float32)
         if zone == TargetZone.CHEST:
-            return np.array([dx, -0.12 + base_dy, torso_z], dtype=np.float32)
+            return np.array([dx, -0.06 + base_dy, torso_z], dtype=np.float32)
         if zone == TargetZone.FLANK:
             flank_z = torso_z + (0.12 if obs.same_handed else -0.12)
             return np.array([dx, -0.30 + base_dy, flank_z], dtype=np.float32)
         if zone == TargetZone.FRONT_ARM:
             hand = obs.opp_hand_pos
-            return np.array([hand[0] + 0.14, hand[1] + 0.02, hand[2]], dtype=np.float32)
+            if float(hand[0]) < 0.58:
+                return np.array([dx, -0.06 + base_dy, torso_z], dtype=np.float32)
+            return np.array(
+                [max(0.78, float(hand[0]) + 0.15), max(-0.08, float(hand[1]) + 0.02), float(hand[2]) * 0.85],
+                dtype=np.float32,
+            )
         if zone == TargetZone.FOOT:
-            return np.array([dx - 0.15, -1.18 - _stance_height_delta(obs.my_stance) - my_line_y, torso_z], dtype=np.float32)
+            return np.array(
+                [max(0.68, dx - 0.12), -0.92 - _stance_height_delta(obs.my_stance) - my_line_y, torso_z],
+                dtype=np.float32,
+            )
         # Default: TargetZone.TORSO (center mass of torso lamé, ~1.09 m world height)
         return np.array([dx, -0.22 + base_dy, torso_z], dtype=np.float32)
 
@@ -81,21 +101,25 @@ class AimSolver:
         target_rel: np.ndarray,
         line: GuardLine | None = None,
         lead_ticks: float = 0.0,
+        flat_reach: bool = False,
     ) -> tuple[GuardLine, float, float]:
         """Solves `(guard_line, wrist_pitch, wrist_yaw)` in `[-1, 1]` to point blade at `target_rel`.
 
         `target_rel` is in ego coordinates relative to `obs`'s *current* guard. If `line` differs
         from `obs.my_line`, the solver automatically compensates for the guard's `(dy, dz)` shift.
+        When `flat_reach=True`, clamps pitch so horizontal reach stays >= 97% of full blade length.
         """
         chosen_line = line if line is not None else obs.my_line
         cur_ly, cur_lz = GUARD_LINE_OFFSETS.get(obs.my_line, (0.02, 0.16))
         new_ly, new_lz = GUARD_LINE_OFFSETS.get(chosen_line, (0.02, 0.16))
 
-        tx = max(0.18, float(target_rel[0]) - obs.closing_speed_mps * (lead_ticks / 60.0))
+        tx = max(0.35, float(target_rel[0]) - obs.closing_speed_mps * (lead_ticks / 60.0))
         ty = float(target_rel[1]) - (new_ly - cur_ly)
         tz = float(target_rel[2]) - (new_lz - cur_lz)
 
         pitch_rad = math.atan2(ty, tx) - _LINE_PITCH_BIAS.get(chosen_line, 0.0)
+        if flat_reach:
+            pitch_rad = max(-0.20, min(0.20, pitch_rad))
         yaw_rad = math.atan2(tz, tx)
 
         max_up, max_down, max_yaw = WEAPON_WRIST_ROM[obs.weapon]
@@ -116,11 +140,36 @@ class AimSolver:
         line: GuardLine | None = None,
         lead_ticks: float = 0.0,
         offset_yz: tuple[float, float] = (0.0, 0.0),
+        flat_reach: bool = False,
     ) -> tuple[GuardLine, float, float]:
         pt = cls.estimate_zone_target(obs, zone)
         pt[1] += offset_yz[0]
         pt[2] += offset_yz[1]
-        return cls.aim_at_point(obs, pt, line=line, lead_ticks=lead_ticks)
+        return cls.aim_at_point(obs, pt, line=line, lead_ticks=lead_ticks, flat_reach=flat_reach)
+
+    @staticmethod
+    def counter_opposition_line(obs: ObservationView) -> GuardLine:
+        """Selects the matching-line counter-opposition guard for Épée/Foil single-light exchanges.
+
+        For same-handed fencers, matching the opponent's high line (`Sixte` vs `Sixte`,
+        `Quarte` vs `Quarte`) creates an angled opposition wedge that deflects deep lunges
+        instead of trading parallel double touches. For opposite-handed fencers, crosses
+        to the mirrored high line (`Sixte` <-> `Quarte`).
+        """
+        ol = obs.opp_line
+        if obs.same_handed:
+            if ol in (GuardLine.SIXTE, GuardLine.QUARTE, GuardLine.OCTAVE, GuardLine.SEPTIME):
+                return ol
+            return GuardLine.SIXTE
+        if ol == GuardLine.SIXTE:
+            return GuardLine.QUARTE
+        if ol == GuardLine.QUARTE:
+            return GuardLine.SIXTE
+        if ol == GuardLine.OCTAVE:
+            return GuardLine.SEPTIME
+        if ol == GuardLine.SEPTIME:
+            return GuardLine.OCTAVE
+        return GuardLine.QUARTE
 
     @staticmethod
     def best_parry_line(obs: ObservationView) -> GuardLine:
@@ -130,10 +179,10 @@ class AimSolver:
         vel_y = float(obs.opp_tip_vel[1])
 
         if obs.weapon == Weapon.SABRE:
-            # High downward head cut -> Quinte (5)
-            if tip_y > 0.22 or (tip_y > 0.10 and vel_y < -2.0):
+            # High downward head cut -> Quinte (5) early!
+            if tip_y > 0.14 or (tip_y > 0.02 and vel_y < -1.5):
                 return GuardLine.QUINTE
-            if tip_y < -0.14:
+            if tip_y < -0.18:
                 return GuardLine.SECONDE
             return GuardLine.QUARTE if tip_z < 0.0 else GuardLine.TIERCE
 

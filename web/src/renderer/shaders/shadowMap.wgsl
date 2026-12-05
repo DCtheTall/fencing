@@ -8,6 +8,7 @@ struct ObjectUniform {
   model: mat4x4<f32>,
   tint: vec4<f32>,
   flags: vec4<f32>, // x = useSkin
+  shoeTint: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> camera: CameraUniform;
