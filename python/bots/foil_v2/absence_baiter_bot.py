@@ -90,16 +90,17 @@ class AbsenceBaiterBot(FencerAgent):
         dist = obs.distance_m
         pref_line = GuardLine.QUARTE if obs.same_handed else GuardLine.SIXTE
 
-        # 1. Close infighting
+        # 1. Close infighting: retreat to re-open, or extend decisively if pinned near rear wall
         if dist < 1.48:
             line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.TORSO, line=pref_line)
+            pinned = obs.rear_wall_margin_m < 1.15
             return RawAction(
-                footwork=self.safe_footwork(Footwork.RETREAT, obs),
-                arm=Arm.RETRACT,
+                footwork=self.safe_footwork(Footwork.ADVANCE if pinned else Footwork.RETREAT, obs),
+                arm=Arm.EXTEND if (pinned or dist >= 1.32) else Arm.RETRACT,
                 line=line,
                 wrist_pitch=pitch,
                 wrist_yaw=yaw,
-                stance=Stance.STANDARD,
+                stance=Stance.DEEP if pinned else Stance.STANDARD,
             )
 
         # 2. Never abort our own lunge/flèche mid-drive when we have RoW

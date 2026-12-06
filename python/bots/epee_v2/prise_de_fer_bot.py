@@ -90,12 +90,13 @@ class PriseDeFerBot(FencerAgent):
         transport_line = GuardLine.OCTAVE if obs.same_handed else GuardLine.SEPTIME
         match_line = AimSolver.counter_opposition_line(obs)
 
-        # 1. Close-quarters infighting: heavy Deep stand-your-ground remise
+        # 1. Close-quarters infighting: decisive flank remise or step back to hitting distance (never stalemate)
         if dist < 1.46:
             line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.FLANK, line=transport_line, flat_reach=True)
+            pinned = obs.rear_wall_margin_m < 1.15
             return RawAction(
-                footwork=Footwork.IDLE,
-                arm=Arm.RETRACT,
+                footwork=self.safe_footwork(Footwork.ADVANCE if pinned else Footwork.RETREAT, obs),
+                arm=Arm.EXTEND if (pinned or dist >= 1.30) else Arm.RETRACT,
                 line=line,
                 wrist_pitch=pitch,
                 wrist_yaw=yaw,

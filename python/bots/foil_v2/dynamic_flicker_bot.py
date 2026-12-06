@@ -57,6 +57,8 @@ class DynamicFlickerBot(FencerAgent):
         self._delay_ticks: int = 0
         self._plan: str = "compound_feint"
         self._plan_timer: int = 0
+        self._close_ticks: int = 0
+        self._breakout_ticks: int = 0
 
     def _pick_plan(self) -> None:
         r = self.rng.random()
@@ -73,10 +75,14 @@ class DynamicFlickerBot(FencerAgent):
 
     def on_reset(self, seed: int, side: int) -> None:
         self._cooldown = 0
+        self._close_ticks = 0
+        self._breakout_ticks = 0
         self._pick_plan()
 
     def on_touch_reset(self, obs: ObservationView) -> None:
         self._cooldown = 0
+        self._close_ticks = 0
+        self._breakout_ticks = 0
         self._pick_plan()
 
     def decide(self, obs: ObservationView) -> Skill | RawAction | None:
@@ -90,25 +96,69 @@ class DynamicFlickerBot(FencerAgent):
         dist = obs.distance_m
         pref_line = GuardLine.QUARTE
 
-        # 1. Close-quarters infighting (`< 1.56 m`): ducking ParryRiposte vs opp RoW, else decisive finish!
+        # 1. Close-quarters infighting (`< 1.56 m`): active flick/remise + clean stalemate breaker
+        if self._breakout_ticks > 0:
+            self._breakout_ticks -= 1
+            if dist >= 1.85:
+                self._breakout_ticks = 0
+            else:
+                line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.TORSO, line=pref_line)
+                return RawAction(
+                    footwork=self.safe_footwork(Footwork.RETREAT, obs),
+                    arm=Arm.EXTEND if obs.have_row else Arm.NEUTRAL,
+                    line=line,
+                    wrist_pitch=pitch * 0.6,
+                    wrist_yaw=yaw * 0.6,
+                    stance=Stance.DEEP if obs.my_stamina > 0.36 else Stance.STANDARD,
+                )
+
         if dist < 1.56:
+            self._close_ticks += 1
             if obs.opp_has_row and (not self.runner.is_busy or self.runner.active_name != "ParryRiposte"):
                 return ParryRiposte(
                     parry_line=None,
                     riposte_target=TargetZone.TORSO,
                     use_duck=(obs.my_stamina > 0.36),
-                    max_parry_ticks=8,
+                    max_parry_ticks=7,
                     extend_on_parry=False,
                 )
-            line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.TORSO, line=pref_line)
+            # Stalemate breaker: after ~0.3s in close range without a touch, break distance or force finish
+            if self._close_ticks >= 18:
+                self._close_ticks = 0
+                if obs.rear_wall_margin_m > 1.15:
+                    self._breakout_ticks = 12
+                    line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.TORSO, line=pref_line)
+                    return RawAction(
+                        footwork=self.safe_footwork(Footwork.RETREAT, obs),
+                        arm=Arm.NEUTRAL,
+                        line=line,
+                        wrist_pitch=pitch * 0.5,
+                        wrist_yaw=yaw * 0.5,
+                        stance=Stance.STANDARD,
+                    )
+                if not self.runner.is_busy:
+                    return Flick(target=TargetZone.TORSO, lunge=False, windup_ticks=2)
+            # Active infighting: quick standing flick or angulated close remise (never freeze IDLE + RETRACT)
+            if not self.runner.is_busy and dist >= 1.32 and self._close_ticks in (2, 10):
+                return Flick(target=TargetZone.TORSO, lunge=False, windup_ticks=2)
+            alt_close = GuardLine.SIXTE if ((self._close_ticks // 5) % 2 == 0) else GuardLine.QUARTE
+            line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.TORSO, line=alt_close)
+            if dist < 1.32 and obs.rear_wall_margin_m > 0.90:
+                fw_close = self.safe_footwork(Footwork.RETREAT, obs)
+                arm_close = Arm.RETRACT
+            else:
+                fw_close = self.safe_footwork(Footwork.ADVANCE if dist > 1.38 else Footwork.RETREAT, obs)
+                arm_close = Arm.EXTEND
             return RawAction(
-                footwork=self.safe_footwork(Footwork.ADVANCE if dist > 1.38 else Footwork.IDLE, obs),
-                arm=Arm.RETRACT if dist < 1.38 else Arm.EXTEND,
+                footwork=fw_close,
+                arm=arm_close,
                 line=line,
                 wrist_pitch=pitch,
                 wrist_yaw=yaw,
-                stance=Stance.DUCK if obs.my_stamina > 0.38 else Stance.DEEP,
+                stance=Stance.DUCK if (obs.my_stamina > 0.40 and self._close_ticks < 10) else Stance.DEEP,
             )
+        else:
+            self._close_ticks = 0
 
         # 2. Never abort our own attack mid-drive when we have RoW
         if self.runner.is_busy and obs.my_footwork_code in (4, 5, 7) and not obs.opp_has_row:

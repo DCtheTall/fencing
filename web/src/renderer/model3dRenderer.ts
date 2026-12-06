@@ -718,6 +718,7 @@ export class Model3DRenderer {
 
   private fencerAsset: GpuGlbAsset | null = null;
   private maleFencerAsset: GpuGlbAsset | null = null;
+  private animeFencerAsset: GpuGlbAsset | null = null;
   private epeeAsset: GpuGlbAsset | null = null;
   private epeeFrenchAsset: GpuGlbAsset | null = null;
   private foilAsset: GpuGlbAsset | null = null;
@@ -728,6 +729,9 @@ export class Model3DRenderer {
   private maleFencerSlots: [DrawSlot, DrawSlot] | null = null;
   private maleFoilFencerSlots: [DrawSlot, DrawSlot] | null = null;
   private maleSabreFencerSlots: [DrawSlot, DrawSlot] | null = null;
+  private animeFencerSlots: [DrawSlot, DrawSlot] | null = null;
+  private animeFoilFencerSlots: [DrawSlot, DrawSlot] | null = null;
+  private animeSabreFencerSlots: [DrawSlot, DrawSlot] | null = null;
   private fencerGender: FencerGender = "female";
   private epeeSlots: [DrawSlot, DrawSlot] | null = null;
   private epeeFrenchSlots: [DrawSlot, DrawSlot] | null = null;
@@ -940,20 +944,37 @@ export class Model3DRenderer {
   }
 
   public async loadAssets(): Promise<void> {
-    const [fencerParsed, epeeParsed, epeeFrenchParsed, foilParsed, sabreParsed, foilFencerTex, sabreFencerTex] = await Promise.all([
+    const [
+      fencerParsed,
+      animeParsed,
+      epeeParsed,
+      epeeFrenchParsed,
+      foilParsed,
+      sabreParsed,
+      foilFencerTex,
+      sabreFencerTex,
+      animeEpeeTex,
+      animeFoilTex,
+      animeSabreTex,
+    ] = await Promise.all([
       loadGlb("/models/fencer_epee.glb?v=6"),
+      loadGlb("/models/fencer_epee_anime.glb?v=2"),
       loadGlb("/models/weapon_epee.glb?v=3"),
       loadGlb("/models/weapon_epee_french.glb?v=1"),
       loadGlb("/models/weapon_foil.glb?v=6"),
       loadGlb("/models/weapon_sabre.glb?v=3"),
       this.loadImageTexture("/models/fencer_foil_tex.jpg?v=1"),
       this.loadImageTexture("/models/fencer_sabre_tex.jpg?v=1"),
+      this.loadImageTexture("/models/fencer_epee_anime_tex.jpg?v=2"),
+      this.loadImageTexture("/models/fencer_foil_anime_tex.jpg?v=3"),
+      this.loadImageTexture("/models/fencer_sabre_anime_tex.jpg?v=2"),
     ]);
     straightenWeaponBlade(epeeParsed.positions, 0.078);
     straightenWeaponBlade(epeeFrenchParsed.positions, 0.078);
     straightenWeaponBlade(foilParsed.positions, 0.088);
     straightenWeaponBlade(sabreParsed.positions, 0.056);
-    this.fencerAsset = this.uploadGlb(fencerParsed, 28);
+    this.fencerAsset = this.uploadGlb(fencerParsed, 0);
+    this.animeFencerAsset = this.uploadGlb(animeParsed, 0);
     this.epeeAsset = this.uploadGlb(epeeParsed);
     this.epeeFrenchAsset = this.uploadGlb(epeeFrenchParsed);
     this.foilAsset = this.uploadGlb(foilParsed);
@@ -969,6 +990,18 @@ export class Model3DRenderer {
     this.sabreFencerSlots = [
       this.createDrawSlot(sabreFencerTex),
       this.createDrawSlot(sabreFencerTex),
+    ];
+    this.animeFencerSlots = [
+      this.createDrawSlot(animeEpeeTex),
+      this.createDrawSlot(animeEpeeTex),
+    ];
+    this.animeFoilFencerSlots = [
+      this.createDrawSlot(animeFoilTex),
+      this.createDrawSlot(animeFoilTex),
+    ];
+    this.animeSabreFencerSlots = [
+      this.createDrawSlot(animeSabreTex),
+      this.createDrawSlot(animeSabreTex),
     ];
     this.epeeSlots = [
       this.createDrawSlot(this.epeeAsset.texture),
@@ -988,7 +1021,7 @@ export class Model3DRenderer {
     ];
     if (this.fencerGender === "male") {
       const [maleParsed, maleFoilTex, maleSabreTex] = await Promise.all([
-        loadGlb("/models/fencer_epee_male.glb?v=1"),
+        loadGlb("/models/fencer_epee_male.glb?v=2"),
         this.loadImageTexture("/models/fencer_foil_male_tex.jpg?v=1"),
         this.loadImageTexture("/models/fencer_sabre_male_tex.jpg?v=1"),
       ]);
@@ -1621,7 +1654,15 @@ export class Model3DRenderer {
     pass.setPipeline(pipeline);
     pass.setBindGroup(0, cameraGroup);
 
-    // 1. Draw Skinned Fencers (realistic 3D respects ?gender=male|female; cel-shaded ignores it)
+    // 1. Draw Skinned Fencers:
+    //    - cel-shaded (`useCelNormals`) uses the androgynous anime fencer model (ignoring ?gender=)
+    //    - realistic 3D respects ?gender=male|female
+    const useAnime =
+      useCelNormals &&
+      this.animeFencerAsset !== null &&
+      this.animeFencerSlots !== null &&
+      this.animeFoilFencerSlots !== null &&
+      this.animeSabreFencerSlots !== null;
     const useMale =
       !useCelNormals &&
       this.fencerGender === "male" &&
@@ -1629,7 +1670,7 @@ export class Model3DRenderer {
       this.maleFencerSlots !== null &&
       this.maleFoilFencerSlots !== null &&
       this.maleSabreFencerSlots !== null;
-    const fa = useMale ? this.maleFencerAsset! : this.fencerAsset;
+    const fa = useAnime ? this.animeFencerAsset! : useMale ? this.maleFencerAsset! : this.fencerAsset;
     pass.setVertexBuffer(0, fa.posBuffer);
     pass.setVertexBuffer(1, useCelNormals ? fa.celNormBuffer : fa.normBuffer);
     pass.setVertexBuffer(2, fa.uvBuffer);
@@ -1637,17 +1678,23 @@ export class Model3DRenderer {
     pass.setVertexBuffer(4, fa.weightBuffer);
     pass.setIndexBuffer(fa.indexBuffer, "uint32");
 
-    const activeFencerSlots = useMale
+    const activeFencerSlots = useAnime
       ? this.activeWeapon === "foil"
-        ? this.maleFoilFencerSlots!
+        ? this.animeFoilFencerSlots!
         : this.activeWeapon === "sabre"
-          ? this.maleSabreFencerSlots!
-          : this.maleFencerSlots!
-      : this.activeWeapon === "foil"
-        ? this.foilFencerSlots
-        : this.activeWeapon === "sabre"
-          ? this.sabreFencerSlots
-          : this.fencerSlots;
+          ? this.animeSabreFencerSlots!
+          : this.animeFencerSlots!
+      : useMale
+        ? this.activeWeapon === "foil"
+          ? this.maleFoilFencerSlots!
+          : this.activeWeapon === "sabre"
+            ? this.maleSabreFencerSlots!
+            : this.maleFencerSlots!
+        : this.activeWeapon === "foil"
+          ? this.foilFencerSlots
+          : this.activeWeapon === "sabre"
+            ? this.sabreFencerSlots
+            : this.fencerSlots;
     const solvedHands: Array<{
       palmPos: Vec3;
       handBasis: [Vec3, Vec3, Vec3];
@@ -1818,7 +1865,7 @@ export class Model3DRenderer {
         },
         {
           view: this.celNormDepthTex.createView(),
-          clearValue: { r: 0, g: 0, b: 0, a: 100.0 },
+          clearValue: { r: 0, g: 0, b: 100.0, a: 0.0 },
           loadOp: "clear",
           storeOp: "store",
         },

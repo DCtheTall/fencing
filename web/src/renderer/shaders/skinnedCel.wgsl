@@ -36,9 +36,20 @@ struct VertexOut {
 };
 
 struct GBufferOut {
-  @location(0) colorMask: vec4<f32>,  // rgb = 3-tone cel color, a = 1.0 foreground mask
-  @location(1) normDepth: vec4<f32>,  // rgb = world normal, a = linear distance from camera (meters)
+  @location(0) colorMask: vec4<f32>,  // rgb = cel color (lit + 2-tone shadows + 1-tone spec), a = 1.0 foreground mask
+  @location(1) normDepth: vec4<f32>,  // rg = octahedral world normal, b = linear distance (m), a = continuous lighting
 };
+
+fn encodeOct(n: vec3<f32>) -> vec2<f32> {
+  let invL1 = 1.0 / max(abs(n.x) + abs(n.y) + abs(n.z), 1e-5);
+  var p = n.xy * invL1;
+  if (n.z < 0.0) {
+    let sx = select(-1.0, 1.0, p.x >= 0.0);
+    let sy = select(-1.0, 1.0, p.y >= 0.0);
+    p = vec2<f32>((1.0 - abs(p.y)) * sx, (1.0 - abs(p.x)) * sy);
+  }
+  return p;
+}
 
 @vertex
 fn vs_main(v: VertexIn) -> VertexOut {
@@ -71,33 +82,6 @@ fn vs_main(v: VertexIn) -> VertexOut {
   return out;
 }
 
-fn flattenAlbedo(raw: vec3<f32>, isSteel: f32) -> vec3<f32> {
-  if (isSteel > 0.5) {
-    // Flatten steel weapon texture into crisp uniform cel steel
-    return vec3<f32>(0.76, 0.80, 0.86);
-  }
-
-  let luma = dot(raw, vec3<f32>(0.299, 0.587, 0.114));
-  let maxC = max(raw.r, max(raw.g, raw.b));
-  let minC = min(raw.r, min(raw.g, raw.b));
-  let sat = (maxC - minC) / max(maxC, 0.001);
-
-  // Detect warm skin tone (non-sword off-hand)
-  let skinMask = smoothstep(0.14, 0.24, sat) * smoothstep(0.03, 0.08, raw.r - raw.b);
-
-  // Original balanced flattened material buckets
-  let flatCharcoal = vec3<f32>(0.17, 0.19, 0.23);
-  let flatMidGrey = vec3<f32>(0.50, 0.53, 0.58);
-  let flatWhite = vec3<f32>(0.95, 0.96, 0.98);
-  let flatSkin = vec3<f32>(0.85, 0.64, 0.52);
-
-  let midBlend = smoothstep(0.18, 0.26, luma);
-  let whiteBlend = smoothstep(0.42, 0.52, luma);
-  let neutral = mix(mix(flatCharcoal, flatMidGrey, midBlend), flatWhite, whiteBlend);
-
-  return mix(neutral, flatSkin, skinMask);
-}
-
 fn sampleCelSelfShadow(worldPos: vec3<f32>, n: vec3<f32>) -> f32 {
   let lp = camera.lightViewProj * vec4<f32>(worldPos + n * 0.024, 1.0);
   let ndc = lp.xyz / lp.w;
@@ -121,45 +105,67 @@ fn sampleCelSelfShadow(worldPos: vec3<f32>, n: vec3<f32>) -> f32 {
 @fragment
 fn fs_main(in: VertexOut) -> GBufferOut {
   let rawTex = textureSample(baseColorTex, baseColorSampler, in.uv).rgb;
-  var flatBase = flattenAlbedo(rawTex, obj.flags.z) * obj.tint.rgb;
+  let albedo = select(rawTex, vec3<f32>(0.76, 0.80, 0.86), obj.flags.z > 0.5);
+  var baseCol = albedo * obj.tint.rgb;
   if (obj.shoeTint.a > 0.01) {
     // Subtle archetype color tint on fencer shoes (floor = 0.0 m, ankle collar ~0.12 m)
     let shoeMask = 1.0 - smoothstep(0.085, 0.135, in.worldPos.y);
     if (shoeMask > 0.001) {
       let shoeTarget = obj.shoeTint.rgb * 0.88 + vec3<f32>(0.10);
-      flatBase = mix(flatBase, shoeTarget, shoeMask * obj.shoeTint.a);
+      baseCol = mix(baseCol, shoeTarget, shoeMask * obj.shoeTint.a);
     }
   }
   if (abs(obj.flags.w) > 0.5 && in.localX > 0.72) {
     // Color the Foil tip tape crisp cel blue (P1) or red (P2)
-    flatBase = select(
+    baseCol = select(
       vec3<f32>(0.92, 0.24, 0.22), // P2 Red
       vec3<f32>(0.18, 0.58, 0.96), // P1 Blue
       obj.flags.w > 0.0,
     );
   }
-  // Slightly soften contrast before applying 2-tone cel shading
-  let softened = clamp((flatBase - vec3<f32>(0.5)) * 0.86 + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
   let n = normalize(in.worldNormal);
 
-  // Single crisp directional key light + cast self-shadow for clean 2-tone cel shading
+  // Continuous lighting field (used by post-pass continuous Laplacian edge detection)
   let keyDir = normalize(vec3<f32>(0.35, 0.78, 0.52));
+  let fillDir = normalize(vec3<f32>(-0.55, 0.42, -0.35));
+  let viewDir = normalize(camera.eyePos.xyz - in.worldPos);
+  let halfVec = normalize(keyDir + viewDir);
   let ndl = dot(n, keyDir);
+  let ndh = max(dot(n, halfVec), 0.0);
   let shadow = sampleCelSelfShadow(in.worldPos, n);
 
-  // Strict 2-tone cel shading: only deepest shadows or cast self-shadows drop to a clean midtone
-  let isLit = (ndl > -0.10) && (shadow > 0.45);
-  let tone = select(
-    vec3<f32>(0.76, 0.79, 0.85), // Midtone shadow (darkest band)
-    vec3<f32>(1.00, 1.00, 0.99), // Clean lit tone
-    isLit,
-  );
+  let contDiffuse = (ndl * 0.5 + 0.5) * mix(0.32, 1.0, shadow);
+  let contFill = max(dot(n, fillDir), 0.0) * 0.16;
+  let contSpec = pow(ndh, 28.0) * shadow * 0.35;
+  let contLight = clamp(contDiffuse + contFill + contSpec, 0.0, 1.0);
 
-  let celColor = clamp(softened * tone, vec3<f32>(0.0), vec3<f32>(1.0));
+  // Cel shading: Lit + Two-Tone Shadows (mid-shadow & deep core shadow)
+  let shade = ndl * mix(0.28, 1.0, shadow) - (1.0 - shadow) * 0.32;
+  let isLit = (shade > 0.10) && (shadow > 0.50);
+  let isMidShadow = (shade > -0.24) && (shadow > 0.18);
+
+  var tone = vec3<f32>(0.58, 0.63, 0.74); // Shadow tone 2: deep cool anime core shadow
+  if (isLit) {
+    tone = vec3<f32>(1.00, 1.00, 0.99);   // Clean lit base
+  } else if (isMidShadow) {
+    tone = vec3<f32>(0.79, 0.82, 0.89);   // Shadow tone 1: cool anime mid-shadow
+  }
+
+  // One-tone crisp specular highlight (quantized single band on lit surfaces)
+  let specPow = select(32.0, 20.0, obj.flags.z > 0.5);
+  let specVal = pow(ndh, specPow) * shadow;
+  let specMask = select(0.0, smoothstep(0.46, 0.52, specVal), isLit);
+  let specStrength = select(0.16, 0.32, obj.flags.z > 0.5);
+
+  let celColor = clamp(
+    baseCol * tone + vec3<f32>(1.0, 1.0, 0.98) * (specMask * specStrength),
+    vec3<f32>(0.0),
+    vec3<f32>(1.0),
+  );
   let linearDist = distance(camera.eyePos.xyz, in.worldPos);
 
   var out: GBufferOut;
   out.colorMask = vec4<f32>(celColor, 1.0);
-  out.normDepth = vec4<f32>(n, linearDist);
+  out.normDepth = vec4<f32>(encodeOct(n), linearDist, contLight);
   return out;
 }

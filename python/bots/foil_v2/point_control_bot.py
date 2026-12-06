@@ -89,12 +89,13 @@ class PointControlBot(FencerAgent):
         pref_line = GuardLine.SIXTE if obs.same_handed else GuardLine.QUARTE
         alt_line = GuardLine.QUARTE if pref_line == GuardLine.SIXTE else GuardLine.SIXTE
 
-        # 1. Close infighting: retract arm and press torso lamé cleanly
+        # 1. Close infighting: step out to hitting distance or extend cleanly into torso lamé (never stalemate)
         if dist < 1.48:
             line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.TORSO, line=GuardLine.QUARTE)
+            pinned = obs.rear_wall_margin_m < 1.15
             return RawAction(
-                footwork=self.safe_footwork(Footwork.RETREAT if obs.opp_has_row else Footwork.IDLE, obs),
-                arm=Arm.RETRACT,
+                footwork=self.safe_footwork(Footwork.ADVANCE if pinned else Footwork.RETREAT, obs),
+                arm=Arm.EXTEND if (pinned or dist >= 1.32) else Arm.RETRACT,
                 line=line,
                 wrist_pitch=pitch,
                 wrist_yaw=yaw,
