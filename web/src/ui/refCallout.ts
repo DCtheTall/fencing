@@ -46,7 +46,8 @@ function formatRowPhrase(owner: number | null, reason: string): string | null {
 export class RefCalloutOverlay {
   private readonly root: HTMLElement;
   private enabled = true;
-  private holding = false;
+  private active = false;
+  private holdAtEnGarde = false;
 
   // Phrase history for the active touch
   private history: PhraseEvent[] = [];
@@ -71,7 +72,7 @@ export class RefCalloutOverlay {
   }
 
   public isHolding(): boolean {
-    return this.enabled && this.holding;
+    return this.enabled && this.active && this.holdAtEnGarde;
   }
 
   public setEnabled(on: boolean): void {
@@ -100,7 +101,8 @@ export class RefCalloutOverlay {
 
   private clearDisplay(): void {
     this.clearTimers();
-    this.holding = false;
+    this.active = false;
+    this.holdAtEnGarde = false;
     this.root.classList.remove("fading");
     this.root.innerHTML = "";
   }
@@ -153,8 +155,12 @@ export class RefCalloutOverlay {
       }
       this.history = [];
     } else if (!halted && this.wasHalted) {
-      // Returned to En Garde / Fence for the next touch: reset phrase buffer
+      // Returned to En Garde at the lines for the next touch:
+      // pause right here if the referee callout is still finishing!
       this.history = [];
+      if (this.active) {
+        this.holdAtEnGarde = true;
+      }
     }
 
     this.lastTick = snap.tick;
@@ -230,7 +236,8 @@ export class RefCalloutOverlay {
 
   private playSequence(calls: string[]): void {
     this.clearDisplay();
-    this.holding = true;
+    this.active = true;
+    this.holdAtEnGarde = false;
 
     calls.forEach((text, i) => {
       const id = window.setTimeout(() => {
