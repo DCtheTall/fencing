@@ -3,11 +3,16 @@ import skinnedCelShaderCode from "./shaders/skinnedCel.wgsl?raw";
 import celOutlineShaderCode from "./shaders/celOutline.wgsl?raw";
 import shadowMapShaderCode from "./shaders/shadowMap.wgsl?raw";
 import arenaFloorShaderCode from "./shaders/arenaFloor.wgsl?raw";
+import arenaPropsShaderCode from "./shaders/arenaProps.wgsl?raw";
+import arenaBackdropShaderCode from "./shaders/arenaBackdrop.wgsl?raw";
+import { buildArenaPropsMesh, buildBackdropCylinderMesh } from "./arenaGeometry";
+import { type DynamicPointLight } from "./bladeTrailRenderer";
 import { loadGlb, type ParsedGlbMesh } from "./glbLoader";
 
 const MAX_JOINTS = 96;
+const MAX_DYN_LIGHTS = 12;
 const OBJ_UNIFORM_BYTES = 112; // model (64) + tint (16) + flags (16) + shoeTint (16)
-const CAMERA_UNIFORM_BYTES = 144; // viewProj (64) + lightViewProj (64) + eyePos (16)
+const CAMERA_UNIFORM_BYTES = 576; // viewProj(64) + lightViewProj(64) + eyePos(16) + p1Light(16) + p2Light(16) + envParams(16) + dynLightPos[12](192) + dynLightCol[12](192)
 const SHADOW_MAP_SIZE = 1024;
 
 export type FencerGender = "female" | "male";
@@ -705,8 +710,20 @@ export class Model3DRenderer {
   private celPipeline: GPURenderPipeline;
   private shadowPipeline: GPURenderPipeline;
   private floorPipeline: GPURenderPipeline;
+  private arenaPropsPipeline: GPURenderPipeline;
+  private arenaPropsBuffer: GPUBuffer;
+  private arenaPropsVertCount: number;
+  private backdropPipeline: GPURenderPipeline;
+  private backdropBindGroupLayout: GPUBindGroupLayout;
+  private backdropBindGroup: GPUBindGroup | null = null;
+  private backdropBuffer: GPUBuffer;
+  private backdropVertCount: number;
   private outlinePipeline: GPURenderPipeline;
   private outlineBindGroupLayout: GPUBindGroupLayout;
+  private p1TouchLight: [number, number, number, number] = [0.16, 0.38, 0.65, 0.0];
+  private p2TouchLight: [number, number, number, number] = [0.16, 0.38, 0.65, 0.0];
+  public overheadLightEnabled = true;
+  private dynLights: DynamicPointLight[] = [];
   private cameraBuffer: GPUBuffer;
   private cameraBindGroup: GPUBindGroup;
   private shadowCameraBindGroup: GPUBindGroup;
@@ -886,6 +903,76 @@ export class Model3DRenderer {
       depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
     });
 
+    // Procedural 3D arena props (raised podium skirting, split Left/Right LEDs, referee desk + repeater lamps)
+    const propsMesh = buildArenaPropsMesh();
+    this.arenaPropsVertCount = propsMesh.vertexCount;
+    this.arenaPropsBuffer = device.createBuffer({
+      size: propsMesh.data.byteLength,
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(this.arenaPropsBuffer, 0, propsMesh.data.buffer as ArrayBuffer);
+
+    const propsShader = device.createShaderModule({ code: arenaPropsShaderCode });
+    this.arenaPropsPipeline = device.createRenderPipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [cameraBindGroupLayout] }),
+      vertex: {
+        module: propsShader,
+        entryPoint: "vs_main",
+        buffers: [
+          {
+            arrayStride: 40,
+            attributes: [
+              { shaderLocation: 0, offset: 0, format: "float32x3" },
+              { shaderLocation: 1, offset: 12, format: "float32x3" },
+              { shaderLocation: 2, offset: 24, format: "float32x3" },
+              { shaderLocation: 3, offset: 36, format: "float32" },
+            ],
+          },
+        ],
+      },
+      fragment: { module: propsShader, entryPoint: "fs_main", targets: [{ format }] },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
+    });
+
+    // Curved 360° Grand Palais architectural backdrop cylinder
+    const backdropMesh = buildBackdropCylinderMesh();
+    this.backdropVertCount = backdropMesh.vertexCount;
+    this.backdropBuffer = device.createBuffer({
+      size: backdropMesh.data.byteLength,
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(this.backdropBuffer, 0, backdropMesh.data.buffer as ArrayBuffer);
+
+    this.backdropBindGroupLayout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
+      ],
+    });
+    const backdropShader = device.createShaderModule({ code: arenaBackdropShaderCode });
+    this.backdropPipeline = device.createRenderPipeline({
+      layout: device.createPipelineLayout({
+        bindGroupLayouts: [cameraBindGroupLayout, this.backdropBindGroupLayout],
+      }),
+      vertex: {
+        module: backdropShader,
+        entryPoint: "vs_main",
+        buffers: [
+          {
+            arrayStride: 20,
+            attributes: [
+              { shaderLocation: 0, offset: 0, format: "float32x3" },
+              { shaderLocation: 1, offset: 12, format: "float32x2" },
+            ],
+          },
+        ],
+      },
+      fragment: { module: backdropShader, entryPoint: "fs_main", targets: [{ format }] },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "less-equal" },
+    });
+
     this.outlineBindGroupLayout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
@@ -926,6 +1013,33 @@ export class Model3DRenderer {
     this.shoeColors[idx] = rgb ? [rgb[0], rgb[1], rgb[2]] : null;
   }
 
+  /**
+   * Updates live Olympic touch indicator lights (Left = Red, Right = Green, Off-Target = White)
+   * which drive the podium edge LEDs, referee desk repeater lamps, reflective floor bounce,
+   * and reactive rim/under-light on the fencers.
+   */
+  public setTouchLights(p1Valid: boolean, p2Valid: boolean, p1Off: boolean, p2Off: boolean): void {
+    if (p1Valid) {
+      this.p1TouchLight = [1.0, 0.16, 0.16, 1.0];
+    } else if (p1Off) {
+      this.p1TouchLight = [0.95, 0.97, 1.0, 0.85];
+    } else {
+      this.p1TouchLight = [0.16, 0.38, 0.65, 0.0];
+    }
+
+    if (p2Valid) {
+      this.p2TouchLight = [0.12, 0.94, 0.48, 1.0];
+    } else if (p2Off) {
+      this.p2TouchLight = [0.95, 0.97, 1.0, 0.85];
+    } else {
+      this.p2TouchLight = [0.16, 0.38, 0.65, 0.0];
+    }
+  }
+
+  public setDynamicLights(lights: DynamicPointLight[]): void {
+    this.dynLights = lights;
+  }
+
   private async loadImageTexture(url: string): Promise<GPUTexture> {
     const resp = await fetch(url);
     if (!resp.ok) {
@@ -956,6 +1070,7 @@ export class Model3DRenderer {
       animeEpeeTex,
       animeFoilTex,
       animeSabreTex,
+      backdropTex,
     ] = await Promise.all([
       loadGlb("/models/fencer_epee.glb?v=6"),
       loadGlb("/models/fencer_epee_anime.glb?v=2"),
@@ -968,7 +1083,15 @@ export class Model3DRenderer {
       this.loadImageTexture("/models/fencer_epee_anime_tex.jpg?v=2"),
       this.loadImageTexture("/models/fencer_foil_anime_tex.jpg?v=3"),
       this.loadImageTexture("/models/fencer_sabre_anime_tex.jpg?v=2"),
+      this.loadImageTexture("/textures/grand_palais_backdrop.jpg?v=1"),
     ]);
+    this.backdropBindGroup = this.device.createBindGroup({
+      layout: this.backdropBindGroupLayout,
+      entries: [
+        { binding: 0, resource: backdropTex.createView() },
+        { binding: 1, resource: this.sampler },
+      ],
+    });
     straightenWeaponBlade(epeeParsed.positions, 0.078);
     straightenWeaponBlade(epeeFrenchParsed.positions, 0.078);
     straightenWeaponBlade(foilParsed.positions, 0.088);
@@ -1643,6 +1766,40 @@ export class Model3DRenderer {
     this.cameraScratch[33] = 2.0;
     this.cameraScratch[34] = 5.5;
     this.cameraScratch[35] = 1.0;
+    this.cameraScratch[36] = this.p1TouchLight[0];
+    this.cameraScratch[37] = this.p1TouchLight[1];
+    this.cameraScratch[38] = this.p1TouchLight[2];
+    this.cameraScratch[39] = this.p1TouchLight[3];
+    this.cameraScratch[40] = this.p2TouchLight[0];
+    this.cameraScratch[41] = this.p2TouchLight[1];
+    this.cameraScratch[42] = this.p2TouchLight[2];
+    this.cameraScratch[43] = this.p2TouchLight[3];
+    const p1X = poses.length >= 1 ? poses[0].pose.pelvis[0] : -2.0;
+    const p2X = poses.length >= 2 ? poses[1].pose.pelvis[0] : p1X + 4.0;
+    const dynCount = Math.min(MAX_DYN_LIGHTS, this.dynLights.length);
+    this.cameraScratch[44] = this.overheadLightEnabled ? 1.0 : 0.0;
+    this.cameraScratch[45] = dynCount;
+    this.cameraScratch[46] = p1X;
+    this.cameraScratch[47] = p2X;
+    for (let i = 0; i < MAX_DYN_LIGHTS; i++) {
+      const posOff = 48 + i * 4;
+      const colOff = 96 + i * 4;
+      if (i < dynCount) {
+        const l = this.dynLights[i];
+        const rad = Math.max(0.25, l.radius);
+        this.cameraScratch[posOff + 0] = l.x;
+        this.cameraScratch[posOff + 1] = l.y;
+        this.cameraScratch[posOff + 2] = l.z;
+        this.cameraScratch[posOff + 3] = l.intensity;
+        this.cameraScratch[colOff + 0] = l.r;
+        this.cameraScratch[colOff + 1] = l.g;
+        this.cameraScratch[colOff + 2] = l.b;
+        this.cameraScratch[colOff + 3] = 1.0 / (rad * rad);
+      } else {
+        this.cameraScratch[posOff + 3] = 0.0;
+        this.cameraScratch[colOff + 3] = 1.0;
+      }
+    }
     this.device.queue.writeBuffer(
       this.cameraBuffer,
       0,
@@ -1829,9 +1986,23 @@ export class Model3DRenderer {
 
   public drawArenaFloor(pass: GPURenderPassEncoder): void {
     if (!this.ready) return;
+    // 1. Curved Grand Palais architectural backdrop
+    if (this.backdropBindGroup) {
+      pass.setPipeline(this.backdropPipeline);
+      pass.setBindGroup(0, this.cameraBindGroup);
+      pass.setBindGroup(1, this.backdropBindGroup);
+      pass.setVertexBuffer(0, this.backdropBuffer);
+      pass.draw(this.backdropVertCount);
+    }
+    // 2. Reflective navy arena floor (Y = -0.28) + raised podium top & brushed metallic piste (Y = 0.0)
     pass.setPipeline(this.floorPipeline);
     pass.setBindGroup(0, this.cameraBindGroup);
-    pass.draw(6);
+    pass.draw(12);
+    // 3. Raised podium skirting, reactive Left/Right LED strips, and centered referee scoring desk
+    pass.setPipeline(this.arenaPropsPipeline);
+    pass.setBindGroup(0, this.cameraBindGroup);
+    pass.setVertexBuffer(0, this.arenaPropsBuffer);
+    pass.draw(this.arenaPropsVertCount);
   }
 
   public draw(

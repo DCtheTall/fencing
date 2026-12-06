@@ -316,83 +316,164 @@ input[type="range"] {
 .scoreboard-bar {
   pointer-events: auto;
   position: fixed;
-  top: 14px;
+  bottom: 22px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 14px;
-  padding: 8px 16px;
-  border-radius: 10px;
-  background: rgba(11, 16, 26, 0.88);
-  border: 1px solid rgba(94, 231, 246, 0.3);
-  backdrop-filter: blur(8px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  z-index: 20;
 }
 
-.sb-side {
+.sb-weapon-pill {
+  padding: 6px 34px 5px;
+  border-radius: 8px 8px 0 0;
+  background: rgba(11, 16, 26, 0.90);
+  border: 1px solid rgba(110, 145, 185, 0.30);
+  border-bottom: none;
+  backdrop-filter: blur(10px);
+  font-size: 13px;
+  font-weight: 750;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #dce8f8;
+}
+
+.sb-main {
+  display: flex;
+  align-items: stretch;
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(11, 16, 26, 0.88);
+  border: 1px solid rgba(110, 145, 185, 0.30);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
+}
+
+.sb-plate {
   display: flex;
   align-items: center;
+  gap: 20px;
+  padding: 12px 22px;
+  min-width: 268px;
+  position: relative;
+  transition: background 0.12s ease;
+}
+
+.sb-plate-left {
+  border-left: 5px solid #ff3b3b;
+  justify-content: space-between;
+}
+
+.sb-plate-right {
+  border-right: 5px solid #22e584;
+  justify-content: space-between;
+}
+
+.sb-plate-left.touch-active {
+  background: linear-gradient(90deg, rgba(255, 59, 59, 0.22), rgba(11, 16, 26, 0.0));
+}
+
+.sb-plate-right.touch-active {
+  background: linear-gradient(270deg, rgba(34, 229, 132, 0.22), rgba(11, 16, 26, 0.0));
+}
+
+.sb-plate-info {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+  min-width: 158px;
 }
 
-.sb-lamp {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
+.sb-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sb-side-name {
+  font-size: 17px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  color: #e8f0fa;
+}
+
+.sb-touch-tag {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: rgba(155, 178, 205, 0.42);
+  transition: color 0.1s ease, text-shadow 0.1s ease;
+}
+
+.sb-plate-left.touch-active .sb-touch-tag {
+  color: #ff7a7a;
+  text-shadow: 0 0 8px rgba(255, 59, 59, 0.8);
+}
+
+.sb-plate-right.touch-active .sb-touch-tag {
+  color: #7affba;
+  text-shadow: 0 0 8px rgba(34, 229, 132, 0.8);
+}
+
+.sb-light-bar {
+  height: 8px;
+  width: 100%;
+  border-radius: 4px;
   background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  transition: background 0.08s, box-shadow 0.08s;
+  transition: background 0.08s ease, box-shadow 0.08s ease;
 }
 
-.sb-lamp.lit-p1 {
-  background: #36f59f;
-  box-shadow: 0 0 14px #36f59f;
+.sb-light-bar.bar-left {
+  background: rgba(255, 59, 59, 0.22);
 }
 
-.sb-lamp.lit-p2 {
-  background: #ff5d52;
-  box-shadow: 0 0 14px #ff5d52;
+.sb-light-bar.bar-right {
+  background: rgba(34, 229, 132, 0.22);
 }
 
-.sb-lamp.lit-off {
+.sb-light-bar.lit-p1 {
+  background: #ff3b3b;
+  box-shadow: 0 0 14px #ff3b3b, 0 0 6px #ff8a8a;
+}
+
+.sb-light-bar.lit-p2 {
+  background: #22e584;
+  box-shadow: 0 0 14px #22e584, 0 0 6px #96ffcb;
+}
+
+.sb-light-bar.lit-off {
   background: #f5f9ff;
   box-shadow: 0 0 14px #ffffff;
 }
 
 .sb-score {
-  font-size: 22px;
-  font-weight: 750;
+  font-size: 36px;
+  font-weight: 800;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  min-width: 28px;
+  font-variant-numeric: tabular-nums;
+  min-width: 46px;
   text-align: center;
-}
-
-.sb-score.p1 {
-  color: #5ee7f6;
-}
-
-.sb-score.p2 {
-  color: #ff9c6e;
+  color: #f4f8ff;
 }
 
 .sb-center {
-  text-align: center;
-  min-width: 150px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 24px;
+  border-left: 1px solid rgba(110, 145, 185, 0.24);
+  border-right: 1px solid rgba(110, 145, 185, 0.24);
+  background: rgba(6, 10, 18, 0.55);
+  min-width: 128px;
 }
 
 .sb-clock {
-  font-size: 16px;
-  font-weight: 700;
+  font-size: 30px;
+  font-weight: 750;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
   color: #f0f6fc;
-}
-
-.sb-phase {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: #8ea5bf;
-  margin-top: 2px;
+  letter-spacing: 0.03em;
 }

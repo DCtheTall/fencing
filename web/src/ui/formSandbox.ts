@@ -230,6 +230,7 @@ export interface SandboxCallbacks {
   onTargetDistanceChange: (dist: number) => void;
   onPostureDummyChange: (mode: PostureDummyMode) => void;
   onDepthPrepassToggle: (enabled: boolean) => void;
+  onOverheadLightToggle: (enabled: boolean) => void;
   onFormTuningChange: (tuning: FormTuning) => void;
   onBladeTuningChange: (tuning: BladeTuning) => void;
   onBalanceTuningChange: (tuning: BalanceTuning) => void;
@@ -306,17 +307,31 @@ export class FormSandboxUI {
   ) {
     container.innerHTML = `
       <div id="scoreboard-bar" class="scoreboard-bar">
-        <div class="sb-side">
-          <div id="sb-lamp-p1" class="sb-lamp"></div>
-          <div id="sb-score-p1" class="sb-score p1">0</div>
-        </div>
-        <div class="sb-center">
-          <div id="sb-clock" class="sb-clock">3:00</div>
-          <div id="sb-phase" class="sb-phase">ÉPÉE • FENCE</div>
-        </div>
-        <div class="sb-side">
-          <div id="sb-score-p2" class="sb-score p2">0</div>
-          <div id="sb-lamp-p2" class="sb-lamp"></div>
+        <div id="sb-phase" class="sb-weapon-pill">ÉPÉE</div>
+        <div class="sb-main">
+          <div id="sb-side-p1" class="sb-plate sb-plate-left">
+            <div class="sb-plate-info">
+              <div class="sb-label-row">
+                <span class="sb-side-name">RED</span>
+                <span class="sb-touch-tag">TOUCH</span>
+              </div>
+              <div id="sb-lamp-p1" class="sb-light-bar bar-left"></div>
+            </div>
+            <div id="sb-score-p1" class="sb-score p1">0</div>
+          </div>
+          <div class="sb-center">
+            <div id="sb-clock" class="sb-clock">3:00</div>
+          </div>
+          <div id="sb-side-p2" class="sb-plate sb-plate-right">
+            <div id="sb-score-p2" class="sb-score p2">0</div>
+            <div class="sb-plate-info">
+              <div class="sb-label-row">
+                <span class="sb-touch-tag">TOUCH</span>
+                <span class="sb-side-name">GREEN</span>
+              </div>
+              <div id="sb-lamp-p2" class="sb-light-bar bar-right"></div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -517,7 +532,13 @@ export class FormSandboxUI {
           </div>
         </div>
         <div class="section" style="margin-top:0;padding-top:0;border-top:none;margin-bottom:10px">
-          <div class="section-title">Render Geometry</div>
+          <div class="section-title" style="display:flex;justify-content:space-between;align-items:center">
+            <span>Render Geometry</span>
+            <label class="toggle-inline" style="text-transform:none;letter-spacing:0">
+              <input type="checkbox" id="chk-overhead-light" checked />
+              Overhead Light
+            </label>
+          </div>
           <div class="btn-row" id="wire-btns">
             <button data-wire="model3d" class="active">3D Model</button>
             <button data-wire="cel3d">Cel Shaded</button>
@@ -740,6 +761,13 @@ export class FormSandboxUI {
 
     const chkDepth = container.querySelector("#chk-depth") as HTMLInputElement;
     chkDepth.addEventListener("change", () => cb.onDepthPrepassToggle(chkDepth.checked));
+    const chkOverheadLight = container.querySelector("#chk-overhead-light") as HTMLInputElement;
+    const initLightsOff = new URLSearchParams(window.location.search).get("lights") === "0";
+    if (initLightsOff) {
+      chkOverheadLight.checked = false;
+      cb.onOverheadLightToggle(false);
+    }
+    chkOverheadLight.addEventListener("change", () => cb.onOverheadLightToggle(chkOverheadLight.checked));
 
     // Build Balance & Posture Sliders
     this.buildSliders(
@@ -1107,42 +1135,23 @@ export class FormSandboxUI {
   }
 
   public updateHud(snap: HudSnapshot): void {
-    // Scoreboard top bar
+    // Olympic broadcast bottom-center scoreboard (Left = Red, Right = Green, Off-Target = White)
     this.sbEls.p1Score.textContent = String(snap.p1Score);
     this.sbEls.p2Score.textContent = String(snap.p2Score);
     this.sbEls.p1Lamp.classList.toggle("lit-p1", snap.p1Light);
     this.sbEls.p1Lamp.classList.toggle("lit-off", !snap.p1Light && snap.p1OffTarget);
     this.sbEls.p2Lamp.classList.toggle("lit-p2", snap.p2Light);
     this.sbEls.p2Lamp.classList.toggle("lit-off", !snap.p2Light && snap.p2OffTarget);
+    this.sbEls.p1Lamp.closest(".sb-plate")?.classList.toggle("touch-active", snap.p1Light || snap.p1OffTarget);
+    this.sbEls.p2Lamp.closest(".sb-plate")?.classList.toggle("touch-active", snap.p2Light || snap.p2OffTarget);
+
     const totalSec = Math.max(0, Math.ceil(snap.boutClockSecs));
     const mins = Math.floor(totalSec / 60);
     const secs = totalSec % 60;
     this.sbEls.clock.textContent = `${mins}:${String(secs).padStart(2, "0")}`;
     const hasRow = snap.weapon === "foil" || snap.weapon === "sabre";
     const weaponTag = snap.weapon === "foil" ? "FOIL" : snap.weapon === "sabre" ? "SABRE" : "ÉPÉE";
-    const rowTag =
-      hasRow && snap.matchPhase === "Fence"
-        ? snap.rowOwner === 0
-          ? ` • RoW: P1 (${snap.rowReason})`
-          : snap.rowOwner === 1
-            ? ` • RoW: P2 (${snap.rowReason})`
-            : " • RoW: Neutral"
-        : "";
-    const prioTag =
-      snap.priorityFencer === 0
-        ? " • ★ P1 PRIORITY"
-        : snap.priorityFencer === 1
-          ? " • ★ P2 PRIORITY"
-          : "";
-    this.sbEls.phase.textContent = `${weaponTag} (${snap.scoreLimit}T) • ${snap.matchPhase}${rowTag}${prioTag}`;
-    this.sbEls.phase.style.color =
-      snap.priorityFencer !== null
-        ? "#ffcf5c"
-        : hasRow && snap.rowOwner !== null
-          ? snap.rowOwner === 0
-            ? "#5ee7f6"
-            : "#ff8c7a"
-          : "";
+    this.sbEls.phase.textContent = weaponTag;
 
     // Side telemetry
     this.statEls.phase.textContent = snap.matchPhase;
@@ -1161,7 +1170,7 @@ export class FormSandboxUI {
             ? `P2 (${snap.rowReason})`
             : snap.rowReason;
       this.statEls.row.style.color =
-        snap.rowOwner === 0 ? "#5ee7f6" : snap.rowOwner === 1 ? "#ff8c7a" : "#9cb2cc";
+        snap.rowOwner === 0 ? "#ff6b6b" : snap.rowOwner === 1 ? "#36f59f" : "#9cb2cc";
     } else {
       this.statEls.row.textContent = "N/A (Épée)";
       this.statEls.row.style.color = "#6c7f99";

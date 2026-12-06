@@ -60,6 +60,17 @@ function extractBladeTips(bones: Float32Array, boneCount: number): [Vec3 | null,
   return [p1Tip, p2Tip];
 }
 
+export interface DynamicPointLight {
+  x: number;
+  y: number;
+  z: number;
+  r: number;
+  g: number;
+  b: number;
+  intensity: number;
+  radius: number;
+}
+
 /**
  * Renders smooth, speed-reactive additive light-painting ribbons trailing each fencer's blade tip.
  * Faster tip velocity produces brighter, wider incandescent trails; Catmull-Rom spline subdivision
@@ -124,6 +135,50 @@ export class BladeTrailRenderer {
       size: this.vertexScratch.byteLength,
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
     });
+  }
+
+  /**
+   * Samples up to `perTeam` sparse point lights along each active blade light-painting ribbon
+   * so the glowing trails can act as real dynamic light sources in the scene without heavy compute.
+   */
+  public getSparseLights(perTeam: number = 4): DynamicPointLight[] {
+    const nowMs = performance.now();
+    const teamColors: [Vec3, Vec3] = [
+      [1.0, 0.18, 0.16], // P1 (Left) Red
+      [0.14, 0.96, 0.50], // P2 (Right) Green
+    ];
+    const lights: DynamicPointLight[] = [];
+
+    for (let team = 0; team < 2; team++) {
+      const buf = this.trails[team];
+      const n = buf.length;
+      if (n < 2) continue;
+      const [cr, cg, cb] = teamColors[team];
+
+      const count = Math.min(perTeam, n);
+      for (let k = 0; k < count; k++) {
+        // k = 0 -> freshest glowing head (n - 1), k = count - 1 -> older tail
+        const frac = count === 1 ? 0 : k / (count - 1);
+        const idx = Math.max(0, Math.min(n - 1, Math.round((n - 1) * (1.0 - frac * 0.78))));
+        const s = buf[idx];
+        const ageFrac = Math.min(1.0, Math.max(0.0, (nowMs - s.timeMs) / MAX_TRAIL_AGE_MS));
+        const life = 1.0 - ageFrac;
+        const speedNorm = Math.min(1.0, Math.max(0.0, (s.speed - 0.12) / 2.2));
+        const intensity = Math.min(1.35, (0.20 + 1.05 * Math.pow(speedNorm, 0.7)) * Math.pow(life, 0.85));
+        if (intensity < 0.04) continue;
+        lights.push({
+          x: s.x,
+          y: s.y,
+          z: s.z,
+          r: cr,
+          g: cg,
+          b: cb,
+          intensity,
+          radius: 1.9 + 0.9 * speedNorm,
+        });
+      }
+    }
+    return lights;
   }
 
   private pushSample(team: 0 | 1, rawTip: Vec3 | null, nowMs: number, dtSec: number): void {
@@ -198,10 +253,10 @@ export class BladeTrailRenderer {
     this.pushSample(0, p1Tip, nowMs, dtSec);
     this.pushSample(1, p2Tip, nowMs, dtSec);
 
-    // Deeply saturated team light-painting hues matching HUD score colors
+    // Deeply saturated team light-painting hues matching Olympic HUD score colors (Left = Red, Right = Green)
     const teamColors: [Vec3, Vec3] = [
-      [0.04, 0.56, 1.00], // P1 rich electric blue
-      [1.00, 0.14, 0.12], // P2 rich crimson red
+      [1.00, 0.16, 0.14], // P1 (Left) Olympic crimson red
+      [0.10, 0.92, 0.46], // P2 (Right) Olympic emerald green
     ];
 
     let vertCount = 0;

@@ -575,6 +575,9 @@ async function bootstrap(): Promise<void> {
     onDepthPrepassToggle: (enabled) => {
       renderer.enableDepthPrepass = enabled;
     },
+    onOverheadLightToggle: (enabled) => {
+      renderer.setOverheadLight(enabled);
+    },
     onFormTuningChange: applyFormTuning,
     onBladeTuningChange: applyBladeTuning,
     onBalanceTuningChange: applyBalanceTuning,
@@ -672,6 +675,7 @@ async function bootstrap(): Promise<void> {
 
     const snap = match.hud_snapshot() as HudSnapshot;
     ui.updateHud(snap);
+    renderer.setTouchLights(snap.p1Light, snap.p2Light, snap.p1OffTarget, snap.p2OffTarget);
     const showMidpoint =
       camera.mode !== "shoulder" &&
       (sandboxMode === "playground" ||

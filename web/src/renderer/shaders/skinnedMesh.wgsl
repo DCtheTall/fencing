@@ -2,6 +2,11 @@ struct CameraUniform {
   viewProj: mat4x4<f32>,
   lightViewProj: mat4x4<f32>,
   eyePos: vec4<f32>,
+  p1Light: vec4<f32>,
+  p2Light: vec4<f32>,
+  envParams: vec4<f32>,
+  dynLightPos: array<vec4<f32>, 12>,
+  dynLightCol: array<vec4<f32>, 12>,
 };
 
 struct ObjectUniform {
@@ -99,10 +104,10 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     }
   }
   if (abs(obj.flags.w) > 0.5 && in.localX > 0.72) {
-    // Color the Foil white tip tape (last ~16 cm, FIE t.52) blue for P1 or red for P2
+    // Color the Foil white tip tape (last ~16 cm, FIE t.52) red for P1 (Left) or green for P2 (Right)
     let tapeCol = select(
-      vec3<f32>(0.92, 0.22, 0.20), // P2 Red
-      vec3<f32>(0.16, 0.54, 0.96), // P1 Blue
+      vec3<f32>(0.14, 0.84, 0.44), // P2 Right Green
+      vec3<f32>(0.94, 0.22, 0.20), // P1 Left Red
       obj.flags.w > 0.0,
     );
     let texLuma = dot(albedo, vec3<f32>(0.299, 0.587, 0.114));
@@ -111,8 +116,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
   let n = normalize(in.worldNormal);
   let v = normalize(camera.eyePos.xyz - in.worldPos);
 
-  // Clean 3-point studio arena lighting (overhead key with cast self-shadowing, cool rim, warm floor bounce)
-  let keyDir = normalize(vec3<f32>(0.35, 0.78, 0.52));
+  // Virtual Curtain overhead 5000K arena lighting + cool Grand Palais rim + reactive LED touch bounce
+  let keyDir = normalize(vec3<f32>(0.18, 0.92, 0.35));
   let fillDir = normalize(vec3<f32>(-0.55, 0.40, -0.60));
   let rimDir = normalize(vec3<f32>(0.0, 0.55, -0.85));
 
@@ -121,18 +126,57 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
   let ndlFill = max(dot(n, fillDir), 0.0);
   let hemi = 0.5 + 0.5 * n.y;
 
-  let diffuse = albedo * (0.26 + 0.16 * hemi + 0.68 * ndlKey + 0.24 * ndlFill);
+  let overhead = camera.envParams.x;
+  let darkMode = 1.0 - overhead;
+  let diffuse = albedo * (0.26 + 0.16 * hemi + 0.72 * ndlKey + 0.22 * ndlFill) * mix(0.06, 1.0, overhead);
 
-  // Specular highlight (sharper for steel weapons & mask mesh)
+  // Specular highlight kept ON even when overhead diffuse is OFF to preserve sleek fencer form!
   let hKey = normalize(keyDir + v);
   let shininess = mix(24.0, 72.0, obj.flags.z);
   let spec = pow(max(dot(n, hKey), 0.0), shininess) * obj.tint.a * shadow;
 
-  // Subtle Fresnel rim for silhouette clarity against the dark background
+  // Subtle indigo-violet Fresnel rim for silhouette clarity against the Grand Palais nave
   let fresnel = pow(1.0 - max(dot(n, v), 0.0), 3.0) * obj.flags.y;
-  let rimCol = vec3<f32>(0.55, 0.78, 1.0) * fresnel * (0.35 + 0.65 * max(dot(n, rimDir), 0.0));
+  let rimCol = vec3<f32>(0.50, 0.68, 1.0) * fresnel * (0.35 + 0.65 * max(dot(n, rimDir), 0.0)) * mix(0.45, 1.0, overhead);
 
-  let col = diffuse + vec3<f32>(1.0, 0.98, 0.95) * spec + rimCol;
+  // Real reactive touch bounce light from the Left (Red) / Right (Green) podium & desk LEDs
+  let bounceUp = clamp(0.45 - 0.55 * n.y, 0.0, 1.0) * (1.0 - smoothstep(0.0, 2.0, in.worldPos.y));
+  let leftWeight = smoothstep(2.5, -2.5, in.worldPos.x);
+  let rightWeight = smoothstep(-2.5, 2.5, in.worldPos.x);
+  let touchBounce =
+    camera.p1Light.rgb * camera.p1Light.a * (0.35 + 0.65 * leftWeight) * (0.06 + 0.10 * bounceUp) +
+    camera.p2Light.rgb * camera.p2Light.a * (0.35 + 0.65 * rightWeight) * (0.06 + 0.10 * bounceUp);
+
+  // Dim under-fencer uplights when overhead light is OFF
+  let dUp1 = length(in.worldPos - vec3<f32>(camera.envParams.z, 0.02, 0.0));
+  let dUp2 = length(in.worldPos - vec3<f32>(camera.envParams.w, 0.02, 0.0));
+  let underFactor = (exp(-dUp1 * dUp1 * 0.55) + exp(-dUp2 * dUp2 * 0.55)) * clamp(0.55 - 0.65 * n.y, 0.12, 1.0);
+  let underGlow = albedo * vec3<f32>(0.20, 0.32, 0.54) * underFactor * darkMode * 0.36;
+
+  // Sparse light-painting blade trails & spark bursts as subtle dynamic point lights
+  var dynLightAcc = vec3<f32>(0.0);
+  let dynGain = mix(0.34, 0.06, overhead);
+  let numDyn = u32(camera.envParams.y);
+  for (var i = 0u; i < 12u; i = i + 1u) {
+    if (i >= numDyn) {
+      break;
+    }
+    let lp = camera.dynLightPos[i];
+    let lc = camera.dynLightCol[i];
+    let toL = lp.xyz - in.worldPos;
+    let d2 = dot(toL, toL);
+    let atten = max(0.0, 1.0 - d2 * lc.w);
+    if (atten > 0.001) {
+      let lDir = toL * inverseSqrt(max(d2, 1e-4));
+      let ndlDyn = max(dot(n, lDir), 0.0) * 0.80 + 0.20;
+      let hDyn = normalize(lDir + v);
+      let specDyn = pow(max(dot(n, hDyn), 0.0), 24.0) * 0.55;
+      let power = atten * atten * lp.w * dynGain;
+      dynLightAcc += (albedo * ndlDyn + vec3<f32>(specDyn)) * lc.rgb * power;
+    }
+  }
+
+  let col = diffuse + vec3<f32>(1.0, 0.98, 0.96) * spec + rimCol + touchBounce + underGlow + dynLightAcc;
   // Soft filmic tone clamp to keep white 800N uniforms crisp without blowing out
   let mapped = col / (col + vec3<f32>(0.45)) * 1.38;
   return vec4<f32>(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);

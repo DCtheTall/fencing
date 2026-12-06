@@ -524,6 +524,14 @@ export class WireframeRenderer {
     this.model3d.setShoeColor(idx, rgb);
   }
 
+  public setTouchLights(p1Valid: boolean, p2Valid: boolean, p1Off: boolean, p2Off: boolean): void {
+    this.model3d.setTouchLights(p1Valid, p2Valid, p1Off, p2Off);
+  }
+
+  public setOverheadLight(enabled: boolean): void {
+    this.model3d.overheadLightEnabled = enabled;
+  }
+
   private createDepthTexture(w: number, h: number): GPUTexture {
     return this.device.createTexture({
       size: [w, h],
@@ -692,15 +700,15 @@ export class WireframeRenderer {
       let tailB = 0.08;
       if (isTouch) {
         if (m.team === 1) {
-          // P2 vivid crimson red (bright & saturated)
-          r = 1.0;
-          g = 0.18;
-          b = 0.14;
+          // P2 (Right) vivid Olympic emerald green
+          r = 0.12;
+          g = 0.94;
+          b = 0.48;
         } else {
-          // P1 vivid electric blue (bright & saturated)
-          r = 0.06;
-          g = 0.62;
-          b = 1.0;
+          // P1 (Left) vivid Olympic crimson red
+          r = 1.0;
+          g = 0.16;
+          b = 0.14;
         }
         tailR = r;
         tailG = g;
@@ -809,6 +817,31 @@ export class WireframeRenderer {
         markerVerts * SPARK_FLOATS_PER_VERT * 4,
       );
     }
+
+    // Feed sparse light-painting blade trail samples + live spark bursts into the 3D lighting model
+    const dynLights = this.bladeTrails.getSparseLights(4);
+    let sparkLightsAdded = 0;
+    for (const m of markers) {
+      if (sparkLightsAdded >= 4 || m.alpha <= 0.04) continue;
+      const isClash =
+        m.kind === "Blade Contact" || m.kind === "Blade Beat" || m.kind === "Guard Block";
+      const isHit = m.kind === "Tip Hit";
+      const lr = isClash ? 1.0 : isHit ? (m.team === 1 ? 0.12 : 1.0) : 0.85;
+      const lg = isClash ? 0.90 : isHit ? (m.team === 1 ? 0.94 : 0.16) : 0.92;
+      const lb = isClash ? 0.58 : isHit ? (m.team === 1 ? 0.48 : 0.14) : 1.0;
+      dynLights.push({
+        x: m.x,
+        y: m.y,
+        z: m.z,
+        r: lr,
+        g: lg,
+        b: lb,
+        intensity: Math.min(1.25, m.alpha * (isClash ? 1.2 : 0.85)),
+        radius: isClash ? 2.8 : 2.3,
+      });
+      sparkLightsAdded++;
+    }
+    this.model3d.setDynamicLights(dynLights);
 
     const encoder = this.device.createCommandEncoder();
 

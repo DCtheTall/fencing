@@ -2,6 +2,11 @@ struct CameraUniform {
   viewProj: mat4x4<f32>,
   lightViewProj: mat4x4<f32>,
   eyePos: vec4<f32>,
+  p1Light: vec4<f32>,
+  p2Light: vec4<f32>,
+  envParams: vec4<f32>,             // x = overheadLight (0..1), y = numDynLights, z = p1X, w = p2X
+  dynLightPos: array<vec4<f32>, 12>, // xyz = pos, w = intensity
+  dynLightCol: array<vec4<f32>, 12>, // rgb = col, w = invRadiusSq
 };
 
 struct ObjectUniform {
@@ -116,17 +121,17 @@ fn fs_main(in: VertexOut) -> GBufferOut {
     }
   }
   if (abs(obj.flags.w) > 0.5 && in.localX > 0.72) {
-    // Color the Foil tip tape crisp cel blue (P1) or red (P2)
+    // Color the Foil tip tape crisp Olympic red (P1 Left) or green (P2 Right)
     baseCol = select(
-      vec3<f32>(0.92, 0.24, 0.22), // P2 Red
-      vec3<f32>(0.18, 0.58, 0.96), // P1 Blue
+      vec3<f32>(0.14, 0.84, 0.44), // P2 Right Green
+      vec3<f32>(0.94, 0.22, 0.20), // P1 Left Red
       obj.flags.w > 0.0,
     );
   }
   let n = normalize(in.worldNormal);
 
-  // Continuous lighting field (used by post-pass continuous Laplacian edge detection)
-  let keyDir = normalize(vec3<f32>(0.35, 0.78, 0.52));
+  // Continuous lighting field (Virtual Curtain overhead 5000K spotlight)
+  let keyDir = normalize(vec3<f32>(0.18, 0.92, 0.35));
   let fillDir = normalize(vec3<f32>(-0.55, 0.42, -0.35));
   let viewDir = normalize(camera.eyePos.xyz - in.worldPos);
   let halfVec = normalize(keyDir + viewDir);
@@ -144,21 +149,61 @@ fn fs_main(in: VertexOut) -> GBufferOut {
   let isLit = (shade > 0.10) && (shadow > 0.50);
   let isMidShadow = (shade > -0.24) && (shadow > 0.18);
 
-  var tone = vec3<f32>(0.58, 0.63, 0.74); // Shadow tone 2: deep cool anime core shadow
+  var tone = vec3<f32>(0.56, 0.61, 0.75); // Shadow tone 2: cool indigo anime core shadow
   if (isLit) {
-    tone = vec3<f32>(1.00, 1.00, 0.99);   // Clean lit base
+    tone = vec3<f32>(1.00, 1.00, 0.99);   // Clean 5000K lit base
   } else if (isMidShadow) {
-    tone = vec3<f32>(0.79, 0.82, 0.89);   // Shadow tone 1: cool anime mid-shadow
+    tone = vec3<f32>(0.78, 0.81, 0.90);   // Shadow tone 1: cool anime mid-shadow
   }
 
-  // One-tone crisp specular highlight (quantized single band on lit surfaces)
+  // One-tone crisp specular highlight (kept ON even when overhead diffuse is OFF to preserve form!)
+  let overhead = camera.envParams.x;
   let specPow = select(32.0, 20.0, obj.flags.z > 0.5);
   let specVal = pow(ndh, specPow) * shadow;
-  let specMask = select(0.0, smoothstep(0.46, 0.52, specVal), isLit);
-  let specStrength = select(0.16, 0.32, obj.flags.z > 0.5);
+  let specMask = select(0.0, smoothstep(0.46, 0.52, specVal), isLit || (overhead < 0.5 && ndl > 0.05));
+  let specStrength = select(0.16, 0.32, obj.flags.z > 0.5) * mix(0.95, 1.0, overhead);
 
+  // Reactive Red / Green / White bounce light from podium edge & referee touch indicators
+  let bounceUp = clamp(0.45 - 0.55 * n.y, 0.0, 1.0) * (1.0 - smoothstep(0.0, 2.0, in.worldPos.y));
+  let leftWeight = smoothstep(2.5, -2.5, in.worldPos.x);
+  let rightWeight = smoothstep(-2.5, 2.5, in.worldPos.x);
+  let touchBounce =
+    camera.p1Light.rgb * camera.p1Light.a * (0.35 + 0.65 * leftWeight) * (0.06 + 0.10 * bounceUp) +
+    camera.p2Light.rgb * camera.p2Light.a * (0.35 + 0.65 * rightWeight) * (0.06 + 0.10 * bounceUp);
+
+  // Dim under-fencer uplights when overhead light is OFF so fencers keep readable silhouette & form
+  let darkMode = 1.0 - overhead;
+  let dUp1 = length(in.worldPos - vec3<f32>(camera.envParams.z, 0.02, 0.0));
+  let dUp2 = length(in.worldPos - vec3<f32>(camera.envParams.w, 0.02, 0.0));
+  let underFactor = (exp(-dUp1 * dUp1 * 0.55) + exp(-dUp2 * dUp2 * 0.55)) * clamp(0.55 - 0.65 * n.y, 0.12, 1.0);
+  let underGlow = baseCol * vec3<f32>(0.20, 0.32, 0.54) * underFactor * darkMode * 0.34;
+
+  // Sparse light-painting blade trails & spark bursts as subtle dynamic point lights
+  var dynLightAcc = vec3<f32>(0.0);
+  let dynGain = mix(0.32, 0.06, overhead);
+  let numDyn = u32(camera.envParams.y);
+  for (var i = 0u; i < 12u; i = i + 1u) {
+    if (i >= numDyn) {
+      break;
+    }
+    let lp = camera.dynLightPos[i];
+    let lc = camera.dynLightCol[i];
+    let toL = lp.xyz - in.worldPos;
+    let d2 = dot(toL, toL);
+    let atten = max(0.0, 1.0 - d2 * lc.w);
+    if (atten > 0.001) {
+      let lDir = toL * inverseSqrt(max(d2, 1e-4));
+      let ndlDyn = max(dot(n, lDir), 0.0) * 0.78 + 0.22;
+      let hDyn = normalize(lDir + viewDir);
+      let specDyn = pow(max(dot(n, hDyn), 0.0), 18.0) * 0.45;
+      let power = atten * atten * lp.w * dynGain;
+      dynLightAcc += (baseCol * ndlDyn + vec3<f32>(specDyn)) * lc.rgb * power;
+    }
+  }
+
+  let baseTone = tone * mix(0.06, 1.0, overhead);
   let celColor = clamp(
-    baseCol * tone + vec3<f32>(1.0, 1.0, 0.98) * (specMask * specStrength),
+    baseCol * baseTone + vec3<f32>(1.0, 1.0, 0.98) * (specMask * specStrength) + touchBounce + underGlow + dynLightAcc,
     vec3<f32>(0.0),
     vec3<f32>(1.0),
   );
