@@ -18,6 +18,8 @@ const STEP_DELAY_MS = 320;
 const HOLD_AFTER_ALL_MS = 1000;
 const FADE_OUT_MS = 260;
 const MAX_CALLS = 4;
+const TOUCH_PAUSE_TICKS = 60;
+const CORPS_PAUSE_TICKS = 45;
 
 function sideLabel(owner: number | null): string {
   if (owner === 0) return "LEFT";
@@ -46,8 +48,8 @@ function formatRowPhrase(owner: number | null, reason: string): string | null {
 export class RefCalloutOverlay {
   private readonly root: HTMLElement;
   private enabled = true;
-  private active = false;
-  private holdAtEnGarde = false;
+  private holding = false;
+  private pauseAtTick: number | null = null;
 
   // Phrase history for the active touch
   private history: PhraseEvent[] = [];
@@ -72,7 +74,13 @@ export class RefCalloutOverlay {
   }
 
   public isHolding(): boolean {
-    return this.enabled && this.active && this.holdAtEnGarde;
+    if (!this.enabled || !this.holding) return false;
+    return this.pauseAtTick === null || this.lastTick >= this.pauseAtTick;
+  }
+
+  /** Returns the pre-En-Garde halt tick to clamp replay/sim stepping to while callouts finish. */
+  public getPauseAtTick(): number | null {
+    return this.enabled && this.holding ? this.pauseAtTick : null;
   }
 
   public setEnabled(on: boolean): void {
@@ -101,8 +109,8 @@ export class RefCalloutOverlay {
 
   private clearDisplay(): void {
     this.clearTimers();
-    this.active = false;
-    this.holdAtEnGarde = false;
+    this.holding = false;
+    this.pauseAtTick = null;
     this.root.classList.remove("fading");
     this.root.innerHTML = "";
   }
@@ -150,17 +158,16 @@ export class RefCalloutOverlay {
       if (this.enabled) {
         const calls = this.buildCallSequence(snap, p1Delta, p2Delta);
         if (calls.length > 0) {
-          this.playSequence(calls);
+          const pauseTicks = snap.matchPhase.toUpperCase().includes("CORPS")
+            ? CORPS_PAUSE_TICKS
+            : TOUCH_PAUSE_TICKS;
+          this.playSequence(calls, snap.tick + pauseTicks - 1);
         }
       }
       this.history = [];
     } else if (!halted && this.wasHalted) {
-      // Returned to En Garde at the lines for the next touch:
-      // pause right here if the referee callout is still finishing!
+      // Returned to En Garde / Fence for the next touch: reset phrase buffer
       this.history = [];
-      if (this.active) {
-        this.holdAtEnGarde = true;
-      }
     }
 
     this.lastTick = snap.tick;
@@ -234,10 +241,10 @@ export class RefCalloutOverlay {
     return calls;
   }
 
-  private playSequence(calls: string[]): void {
+  private playSequence(calls: string[], pauseAtTick: number): void {
     this.clearDisplay();
-    this.active = true;
-    this.holdAtEnGarde = false;
+    this.holding = true;
+    this.pauseAtTick = pauseAtTick;
 
     calls.forEach((text, i) => {
       const id = window.setTimeout(() => {

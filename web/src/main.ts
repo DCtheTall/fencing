@@ -640,7 +640,11 @@ async function bootstrap(): Promise<void> {
     const refHolding = ui.isRefCalloutHolding();
 
     if (sandboxMode === "replay") {
-      const nextTick = refHolding ? null : theater.advance(dt);
+      let nextTick = refHolding ? null : theater.advance(dt);
+      const clampTick = ui.getRefPauseAtTick();
+      if (nextTick !== null && clampTick !== null && nextTick > clampTick) {
+        nextTick = theater.seek(clampTick);
+      }
       if (nextTick !== null) {
         match.seek_replay(nextTick);
         ui.setReplayTick(nextTick, theater.totalTicks);

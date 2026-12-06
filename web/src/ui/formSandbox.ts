@@ -1147,6 +1147,10 @@ export class FormSandboxUI {
     return this.refCallout.isHolding();
   }
 
+  public getRefPauseAtTick(): number | null {
+    return this.refCallout.getPauseAtTick();
+  }
+
   public activateModeTab(mode: SandboxMode): void {
     const btn = document.querySelector<HTMLButtonElement>(`#mode-btns button[data-mode="${mode}"]`);
     btn?.click();
