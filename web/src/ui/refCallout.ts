@@ -15,7 +15,7 @@ interface PhraseEvent {
 }
 
 const STEP_DELAY_MS = 320;
-const HOLD_AFTER_ALL_MS = 1400;
+const HOLD_AFTER_ALL_MS = 1000;
 const FADE_OUT_MS = 260;
 const MAX_CALLS = 4;
 
@@ -46,6 +46,7 @@ function formatRowPhrase(owner: number | null, reason: string): string | null {
 export class RefCalloutOverlay {
   private readonly root: HTMLElement;
   private enabled = true;
+  private holding = false;
 
   // Phrase history for the active touch
   private history: PhraseEvent[] = [];
@@ -67,6 +68,10 @@ export class RefCalloutOverlay {
 
   public isEnabled(): boolean {
     return this.enabled;
+  }
+
+  public isHolding(): boolean {
+    return this.enabled && this.holding;
   }
 
   public setEnabled(on: boolean): void {
@@ -95,6 +100,7 @@ export class RefCalloutOverlay {
 
   private clearDisplay(): void {
     this.clearTimers();
+    this.holding = false;
     this.root.classList.remove("fading");
     this.root.innerHTML = "";
   }
@@ -224,6 +230,7 @@ export class RefCalloutOverlay {
 
   private playSequence(calls: string[]): void {
     this.clearDisplay();
+    this.holding = true;
 
     calls.forEach((text, i) => {
       const id = window.setTimeout(() => {

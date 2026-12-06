@@ -1143,6 +1143,10 @@ export class FormSandboxUI {
     this.replayRecordBtn.classList.toggle("active", recording);
   }
 
+  public isRefCalloutHolding(): boolean {
+    return this.refCallout.isHolding();
+  }
+
   public activateModeTab(mode: SandboxMode): void {
     const btn = document.querySelector<HTMLButtonElement>(`#mode-btns button[data-mode="${mode}"]`);
     btn?.click();

@@ -637,8 +637,10 @@ async function bootstrap(): Promise<void> {
     const dt = Math.min((now - lastTime) / 1000, 0.1);
     lastTime = now;
 
+    const refHolding = ui.isRefCalloutHolding();
+
     if (sandboxMode === "replay") {
-      const nextTick = theater.advance(dt);
+      const nextTick = refHolding ? null : theater.advance(dt);
       if (nextTick !== null) {
         match.seek_replay(nextTick);
         ui.setReplayTick(nextTick, theater.totalTicks);
@@ -662,7 +664,7 @@ async function bootstrap(): Promise<void> {
           activeMarkers.splice(i, 1);
         }
       }
-    } else if (!paused) {
+    } else if (!paused && !refHolding) {
       accumulator += dt * playbackSpeed;
       while (accumulator >= FIXED_DT) {
         stepOnce();
