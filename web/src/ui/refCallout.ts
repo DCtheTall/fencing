@@ -99,6 +99,8 @@ export class RefCalloutOverlay {
     this.lastTick = -1;
     this.lastRowOwner = null;
     this.lastRowReason = "Neutral";
+    this.lastP1Score = 0;
+    this.lastP2Score = 0;
     this.wasHalted = false;
     this.boutStartCalled = false;
     this.clearDisplay();
@@ -230,21 +232,28 @@ export class RefCalloutOverlay {
     }
 
     // Foil / Sabre: include up to 2–3 preceding RoW phrase actions + final verdict (max 4 total)
+    const phaseP1 = phase.includes("P1");
+    const phaseP2 = phase.includes("P2");
     const isOffTarget =
       phase.includes("OFF-TARGET") ||
-      ((snap.p1OffTarget || snap.p2OffTarget) && p1Delta === 0 && p2Delta === 0);
+      ((snap.p1OffTarget || snap.p2OffTarget) && p1Delta === 0 && p2Delta === 0 && !phaseP1 && !phaseP2);
     const isSimultaneous =
       phase.includes("SIMULTANEOUS") ||
-      (!isOffTarget && p1Delta === 0 && p2Delta === 0 && (snap.p1Light || snap.p2Light || phase === "HALT"));
+      (!isOffTarget &&
+        !phaseP1 &&
+        !phaseP2 &&
+        p1Delta === 0 &&
+        p2Delta === 0 &&
+        (snap.p1Light || snap.p2Light || phase === "HALT"));
 
     const verdict: string[] = [];
     if (isSimultaneous) {
       verdict.push("SIMULTANEOUS!", "NO TOUCH!");
     } else if (isOffTarget) {
       verdict.push("OFF-TARGET!", "NO TOUCH!");
-    } else if (p1Delta > 0 || (snap.p1Light && !snap.p2Light)) {
+    } else if (p1Delta > 0 || phaseP1 || (snap.p1Light && !snap.p2Light)) {
       verdict.push("TOUCH LEFT!");
-    } else if (p2Delta > 0 || (snap.p2Light && !snap.p1Light)) {
+    } else if (p2Delta > 0 || phaseP2 || (snap.p2Light && !snap.p1Light)) {
       verdict.push("TOUCH RIGHT!");
     } else {
       return [];

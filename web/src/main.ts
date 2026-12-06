@@ -668,11 +668,18 @@ async function bootstrap(): Promise<void> {
           activeMarkers.splice(i, 1);
         }
       }
-    } else if (!paused && !refHolding) {
-      accumulator += dt * playbackSpeed;
-      while (accumulator >= FIXED_DT) {
-        stepOnce();
-        accumulator -= FIXED_DT;
+    } else if (!paused) {
+      if (!refHolding) {
+        accumulator += dt * playbackSpeed;
+        while (accumulator >= FIXED_DT) {
+          stepOnce();
+          accumulator -= FIXED_DT;
+          const clampTick = ui.getRefPauseAtTick();
+          if (clampTick !== null && match.tick() >= clampTick) {
+            accumulator = 0;
+            break;
+          }
+        }
       }
       for (let i = activeMarkers.length - 1; i >= 0; i--) {
         const k = activeMarkers[i].kind;
