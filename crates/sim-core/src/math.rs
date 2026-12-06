@@ -399,3 +399,72 @@ impl Default for Fnv1a64 {
         Self::new()
     }
 }
+
+/// Deterministic 1D C2-smooth value noise in `[-1.0, 1.0]` using quintic Perlin fade.
+#[inline]
+pub fn smooth_noise_1d(t: f64, seed: u64) -> f64 {
+    let f = t.floor();
+    let i0 = f as i64;
+    let frac = t - f;
+    let u = frac * frac * frac * (frac * (frac * 6.0 - 15.0) + 10.0);
+    let v0 = deterministic_signed_unit(i0 as u64, seed);
+    let v1 = deterministic_signed_unit(i0.wrapping_add(1) as u64, seed);
+    lerp(v0, v1, u)
+}
+
+/// Deterministic second-order damped spring dynamics:
+/// `y'' = (x + k3 * x' - y - k1 * y') / k2`
+/// parameterized by natural frequency `f_hz`, damping ratio `zeta`, and initial response `r`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SecondOrderSpring {
+    pub y: f64,
+    pub yd: f64,
+    pub xp: f64,
+}
+
+impl SecondOrderSpring {
+    #[inline]
+    pub const fn new(initial: f64) -> Self {
+        Self {
+            y: initial,
+            yd: 0.0,
+            xp: initial,
+        }
+    }
+
+    #[inline]
+    pub fn reset(&mut self, val: f64) {
+        self.y = val;
+        self.yd = 0.0;
+        self.xp = val;
+    }
+
+    #[inline]
+    pub fn impulse(&mut self, delta_yd: f64) {
+        self.yd += delta_yd;
+    }
+
+    /// Advances the spring by `dt` seconds toward target `x` with frequency `f_hz`,
+    /// damping ratio `zeta`, and initial response `r`.
+    #[inline]
+    pub fn update(&mut self, dt: f64, x: f64, f_hz: f64, zeta: f64, r: f64) -> f64 {
+        if dt <= 1e-9 || f_hz <= 1e-6 {
+            return self.y;
+        }
+        let xd = (x - self.xp) / dt;
+        self.xp = x;
+
+        let pi_f = PI * f_hz;
+        let tau_f = TAU * f_hz;
+        let k1 = zeta / pi_f;
+        let k2 = 1.0 / (tau_f * tau_f);
+        let k3 = (r * zeta) / tau_f;
+
+        // Stability clamp for semi-implicit Euler integration
+        let k2_stable = k2.max(dt * dt * 0.5 + dt * k1 * 0.5).max(dt * k1);
+
+        self.y += dt * self.yd;
+        self.yd += dt * (x + k3 * xd - self.y - k1 * self.yd) / k2_stable;
+        self.y
+    }
+}

@@ -3062,7 +3062,9 @@ mod tests {
             fast_m.fencers[0].leg_stamina < tank_m.fencers[0].leg_stamina - 0.015,
             "Lower stamina efficiency must burn more stamina during footwork"
         );
-        // Reset both to 0.40 stamina so neither hits the 1.0 ceiling during the 120-tick regen check
+        // Reset to en-garde center at 0.40 stamina so neither hits the 1.0 ceiling or grazes P2 during the regen check
+        fast_m.reset_en_garde_center();
+        tank_m.reset_en_garde_center();
         fast_m.fencers[0].leg_stamina = 0.40;
         tank_m.fencers[0].leg_stamina = 0.40;
         for _ in 0..120 {
@@ -3071,7 +3073,11 @@ mod tests {
         }
         assert!(
             tank_m.fencers[0].leg_stamina > fast_m.fencers[0].leg_stamina + 0.015,
-            "Higher regen stat must recover stamina faster"
+            "Higher regen stat must recover stamina faster (tank={:.4} scores={:?}, fast={:.4} scores={:?})",
+            tank_m.fencers[0].leg_stamina,
+            tank_m.scores,
+            fast_m.fencers[0].leg_stamina,
+            fast_m.scores
         );
     }
 }

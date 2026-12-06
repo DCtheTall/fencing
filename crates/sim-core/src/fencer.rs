@@ -3,7 +3,10 @@
 
 use crate::blade::{clamp_wrist_ellipse, BladeParams, BladeState, MAX_WRIST_PITCH};
 use crate::input::{ArmCmd, FootworkCmd, GuardLine, InputState, StanceDepth};
-use crate::math::{clamp, lerp, sin_cos_det, smoothstep, solve_two_bone_ik, Fnv1a64, Vec3};
+use crate::math::{
+    clamp, lerp, sin_cos_det, smooth_noise_1d, smoothstep, solve_two_bone_ik, Fnv1a64,
+    SecondOrderSpring, Vec3,
+};
 
 /// Regulation fencing piste dimensions (meters).
 pub const PISTE_HALF_LENGTH: f64 = 7.0;
@@ -616,6 +619,19 @@ pub struct FencerState {
     pub french_grip: bool,
     /// Per-fencer zero-sum weighted 6-stat profile.
     pub stats: FencerStats,
+
+    /// Organic procedural motion state (deterministic second-order springs, recoil & micro-motion).
+    pub anim_time: f64,
+    pub prev_root_vx: f64,
+    pub hip_y_spring: SecondOrderSpring,
+    pub torso_lean_spring: SecondOrderSpring,
+    pub torso_yaw_spring: SecondOrderSpring,
+    pub off_arm_spring: SecondOrderSpring,
+    pub recoil_yaw_spring: SecondOrderSpring,
+    pub recoil_shoulder_y_spring: SecondOrderSpring,
+    pub head_y_spring: SecondOrderSpring,
+    pub prev_arm_deflection: Vec3,
+    pub bounce_offset_y: f64,
 }
 
 impl FencerState {
@@ -744,6 +760,10 @@ impl FencerState {
         self.stance_change_dir = 0;
         self.hip_y = self.stance_hip_y();
         self.torso_lean = self.stance_torso_lean();
+        self.hip_y_spring.reset(self.hip_y);
+        self.torso_lean_spring.reset(self.torso_lean);
+        self.head_y_spring
+            .reset(self.hip_y + TORSO_LEN + NECK_LEN);
         let (f_off, r_off) = self.stance_foot_offsets();
         self.front_foot_x = clamp_piste_x(self.root_x + self.facing * f_off);
         self.rear_foot_x = clamp_piste_x(self.root_x + self.facing * r_off);
@@ -821,6 +841,17 @@ impl FencerState {
             precision_jitter: 0.0,
             prev_pose: SkeletonPose::default(),
             pose: SkeletonPose::default(),
+            anim_time: 0.0,
+            prev_root_vx: 0.0,
+            hip_y_spring: SecondOrderSpring::new(EN_GARDE_HIP_Y),
+            torso_lean_spring: SecondOrderSpring::new(0.08),
+            torso_yaw_spring: SecondOrderSpring::new(1.02),
+            off_arm_spring: SecondOrderSpring::new(0.0),
+            recoil_yaw_spring: SecondOrderSpring::new(0.0),
+            recoil_shoulder_y_spring: SecondOrderSpring::new(0.0),
+            head_y_spring: SecondOrderSpring::new(EN_GARDE_HIP_Y + TORSO_LEN + NECK_LEN),
+            prev_arm_deflection: Vec3::ZERO,
+            bounce_offset_y: 0.0,
         };
         f.solve_skeleton();
         f.prev_pose = f.pose;
@@ -952,6 +983,14 @@ impl FencerState {
         let base_hip_y = self.stance_hip_y();
         let base_lean = self.stance_torso_lean();
         let (stance_front_off, stance_rear_off) = self.stance_foot_offsets();
+        let noise_seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        self.anim_time += dt;
+
+        // Target pelvis & torso posture produced by footwork state machine, then filtered
+        // through second-order spring dynamics for organic weight, anticipation, and settle.
+        let mut target_hip_y = base_hip_y;
+        let mut target_lean = base_lean;
+        let mut target_yaw = 1.02;
 
         // 1. Update footwork state machine
         match self.footwork {
@@ -971,8 +1010,8 @@ impl FencerState {
                     self.front_foot_lift += (0.0 - self.front_foot_lift) * settle_alpha;
                     self.rear_foot_lift += (0.0 - self.rear_foot_lift) * settle_alpha;
                     // Athletic weight-load knee dip during the direction-change plant
-                    self.hip_y += ((base_hip_y - 0.03) - self.hip_y) * settle_alpha;
-                    self.torso_lean += (base_lean - self.torso_lean) * settle_alpha;
+                    target_hip_y = base_hip_y - 0.032;
+                    target_lean = base_lean;
 
                     if remaining <= 0.0 {
                         self.last_step_dir = 0.0;
@@ -1046,7 +1085,10 @@ impl FencerState {
 
                         let lift_p = clamp(elapsed / max_hold, 0.0, 1.0);
                         let (sin_lift, _) = sin_cos_det(lift_p * core::f64::consts::PI);
-                        let lift_h = 0.052 * sin_lift.max(0.0);
+                        let lift_mod = 1.0
+                            + 0.14 * smooth_noise_1d(self.anim_time * 2.9, noise_seed ^ 0x3333)
+                            + clamp(self.root_vx.abs() * 0.055, 0.0, 0.16);
+                        let lift_h = 0.052 * lift_mod * sin_lift.max(0.0);
 
                         if dir > 0.0 {
                             self.front_foot_x =
@@ -1063,12 +1105,9 @@ impl FencerState {
                         }
 
                         // Hips drop slightly deeper during long sweeping steps to keep leg reach authentic
-                        let target_hip_y = lerp(base_hip_y - 0.015, (base_hip_y - 0.12).max(0.58), hold_t);
-                        let target_lean = base_lean + dir * lerp(0.03, 0.09, hold_t);
-                        let body_alpha = clamp(20.0 * dt, 0.0, 1.0);
-                        self.hip_y += (target_hip_y - self.hip_y) * body_alpha;
-                        self.torso_lean += (target_lean - self.torso_lean) * body_alpha;
-                        self.torso_yaw += (1.02 - self.torso_yaw) * body_alpha;
+                        target_hip_y = lerp(base_hip_y - 0.015, (base_hip_y - 0.12).max(0.58), hold_t);
+                        target_lean = base_lean + dir * lerp(0.03, 0.09, hold_t);
+                        target_yaw = 1.02;
 
                         let still_holding = (cmd_dir - dir).abs() < 0.5 && cmd_dir != 0.0;
                         let finished_reach = (elapsed >= MIN_STEP_HOLD_SECS && !still_holding)
@@ -1144,7 +1183,10 @@ impl FencerState {
                         self.rear_foot_x = lerp(start_rear_x, end_rear, s);
 
                         let (sin_lift, _) = sin_cos_det(p * core::f64::consts::PI);
-                        let trail_lift = 0.038 * sin_lift.max(0.0);
+                        let trail_mod = 1.0
+                            + 0.14 * smooth_noise_1d(self.anim_time * 3.3, noise_seed ^ 0x5555)
+                            + clamp(self.root_vx.abs() * 0.05, 0.0, 0.15);
+                        let trail_lift = 0.038 * trail_mod * sin_lift.max(0.0);
                         if dir > 0.0 {
                             self.front_foot_lift = 0.0;
                             self.rear_foot_lift = trail_lift;
@@ -1153,10 +1195,9 @@ impl FencerState {
                             self.rear_foot_lift = 0.0;
                         }
 
-                        let body_alpha = clamp(18.0 * dt, 0.0, 1.0);
-                        self.hip_y += (base_hip_y - self.hip_y) * body_alpha;
-                        self.torso_lean += (base_lean - self.torso_lean) * body_alpha;
-                        self.torso_yaw += (1.02 - self.torso_yaw) * body_alpha;
+                        target_hip_y = base_hip_y;
+                        target_lean = base_lean;
+                        target_yaw = 1.02;
 
                         if progress >= 1.0 {
                             self.front_foot_lift = 0.0;
@@ -1223,9 +1264,9 @@ impl FencerState {
 
                 // Deep lunges sink pelvis into a deep front-loaded squat (0.84 m -> 0.46 m) with forward CoM lean
                 let d_smooth = smoothstep(depth);
-                self.hip_y = lerp(base_hip_y, 0.46, d_smooth);
-                self.torso_lean = lerp(base_lean, base_lean.max(0.36), d_smooth);
-                self.torso_yaw = lerp(1.02, 1.10, d_smooth);
+                target_hip_y = lerp(base_hip_y, 0.46, d_smooth);
+                target_lean = lerp(base_lean, base_lean.max(0.36), d_smooth);
+                target_yaw = lerp(1.02, 1.10, d_smooth);
 
                 let still_holding = input.footwork == FootworkCmd::Lunge;
                 let finished_drive =
@@ -1257,8 +1298,9 @@ impl FencerState {
                 hold_time += dt;
                 self.root_vx = 0.0;
                 let d_smooth = smoothstep(depth);
-                self.hip_y = lerp(base_hip_y, 0.46, d_smooth);
-                self.torso_lean = lerp(base_lean, base_lean.max(0.36), d_smooth);
+                target_hip_y = lerp(base_hip_y, 0.46, d_smooth);
+                target_lean = lerp(base_lean, base_lean.max(0.36), d_smooth);
+                target_yaw = lerp(1.02, 1.10, d_smooth);
                 self.front_foot_lift = 0.0;
                 self.rear_foot_lift = 0.0;
 
@@ -1333,9 +1375,9 @@ impl FencerState {
                 self.front_foot_lift = 0.05 * sin_lift.max(0.0);
                 self.rear_foot_lift = 0.0;
 
-                self.hip_y = lerp(start_hip_y, base_hip_y, s);
-                self.torso_lean = lerp(start_lean, base_lean, s);
-                self.torso_yaw = lerp(start_yaw, 1.02, s);
+                target_hip_y = lerp(start_hip_y, base_hip_y, s);
+                target_lean = lerp(start_lean, base_lean, s);
+                target_yaw = lerp(start_yaw, 1.02, s);
 
                 if progress >= 1.0 {
                     self.footwork = FootworkState::EnGarde;
@@ -1380,9 +1422,9 @@ impl FencerState {
                 self.front_foot_lift = (0.11 * c_wave).max(0.0);
                 self.rear_foot_lift = (0.11 * (-c_wave)).max(0.0);
 
-                self.hip_y = lerp(0.84, 0.78, smoothstep((p * 3.0).min(1.0)));
-                self.torso_lean = 0.38;
-                self.torso_yaw = 0.72;
+                target_hip_y = lerp(0.84, 0.78, smoothstep((p * 3.0).min(1.0)));
+                target_lean = 0.38;
+                target_yaw = 0.72;
 
                 if timer >= dur {
                     self.footwork = FootworkState::EnGarde;
@@ -1398,7 +1440,127 @@ impl FencerState {
             }
         }
 
-        // 2. Update sword arm extension & guard line smoothly
+        // 1b. Second-order dynamics for pelvis & torso + stance-width coupling + en-garde bounce + fatigue
+        let root_ax = if dt > 1e-6 {
+            clamp((self.root_vx - self.prev_root_vx) / dt, -28.0, 28.0)
+        } else {
+            0.0
+        };
+        self.prev_root_vx = self.root_vx;
+
+        let tired = clamp((0.60 - self.leg_stamina) / 0.60, 0.0, 1.0);
+        let freq_mult = lerp(1.0, 0.80, tired);
+        let zeta_mult = lerp(1.0, 0.90, tired);
+
+        // Pelvis naturally drops slightly as foot spread widens during steps and rises during narrow weight transfer
+        let cur_width = (self.front_foot_x - self.rear_foot_x).abs();
+        let ref_width = (stance_front_off - stance_rear_off).abs();
+        let width_drop = match self.footwork {
+            FootworkState::LungeDrive { .. } | FootworkState::LungeHold { .. } => 0.0,
+            _ => clamp((cur_width - ref_width) * 0.055, -0.015, 0.028),
+        };
+
+        // Low-amplitude en-garde bounce (pauses cleanly when extending, parrying Quinte, lunging, flèching, or planting)
+        let bounce_gate = if input.arm == ArmCmd::Neutral && self.guard_line != GuardLine::Quinte {
+            match self.footwork {
+                FootworkState::EnGarde => 1.0,
+                FootworkState::StepReach { .. } | FootworkState::StepClose { .. } => 0.45,
+                _ => 0.0,
+            }
+        } else {
+            0.0
+        };
+        let stance_bounce_amp = match self.stance {
+            StanceDepth::High => 0.005,
+            StanceDepth::Standard => 0.009,
+            StanceDepth::Deep => 0.012,
+            StanceDepth::Duck => 0.004,
+        } * lerp(1.0, 0.45, tired);
+        let bounce_freq = 2.45 + 0.14 * smooth_noise_1d(self.anim_time * 0.35, noise_seed ^ 0x1111);
+        let (s_bounce, _) = sin_cos_det(self.anim_time * core::f64::consts::TAU * bounce_freq);
+        let bounce_y = bounce_gate * stance_bounce_amp * s_bounce;
+        self.bounce_offset_y += (bounce_y - self.bounce_offset_y) * clamp(14.0 * dt, 0.0, 1.0);
+
+        // Forward acceleration leans torso subtly into motion; braking braces slightly upright
+        let lean_accel_bias = clamp((self.facing * root_ax) * 0.0012, -0.018, 0.018);
+        // Fast spring during explosive lunge drive so trajectory stays crisp; slower near-critically
+        // damped spring during steps, direction changes, and recovery for noticeable physical mass.
+        let (hip_f, lean_f, yaw_f) = match self.footwork {
+            FootworkState::LungeDrive { .. } | FootworkState::LungeHold { .. } => (24.0, 24.0, 18.0),
+            _ => (3.8, 3.4, 4.2),
+        };
+        self.hip_y = clamp(
+            self.hip_y_spring.update(
+                dt,
+                target_hip_y - width_drop + bounce_y,
+                hip_f * freq_mult,
+                0.90 * zeta_mult,
+                0.0,
+            ),
+            0.42,
+            1.08,
+        );
+        self.torso_lean = clamp(
+            self.torso_lean_spring.update(
+                dt,
+                target_lean + lean_accel_bias,
+                lean_f * freq_mult,
+                0.92 * zeta_mult,
+                0.0,
+            ),
+            -0.15,
+            0.62,
+        );
+        self.torso_yaw = clamp(
+            self.torso_yaw_spring.update(
+                dt,
+                target_yaw,
+                yaw_f * freq_mult,
+                0.90 * zeta_mult,
+                0.0,
+            ),
+            0.45,
+            1.45,
+        );
+
+        // Off-arm counterbalance spring driven by lunge depth + horizontal torso acceleration
+        let base_off_arm = match self.footwork {
+            FootworkState::LungeDrive { depth, .. } => smoothstep(depth),
+            FootworkState::LungeHold { depth, .. } => smoothstep(depth),
+            FootworkState::Recovering {
+                progress, depth, ..
+            } => smoothstep(depth) * (1.0 - smoothstep(progress)),
+            FootworkState::Fleche { .. } => 0.88,
+            _ => 0.0,
+        };
+        let off_arm_target = clamp(base_off_arm + (self.facing * root_ax) * 0.032, -0.35, 1.25);
+        self.off_arm_spring
+            .update(dt, off_arm_target, 3.2 * freq_mult, 0.72, 0.0);
+
+        // Route blade parry/bind impulse into upper-spine yaw & shoulder dip recoil springs
+        let defl_delta = self.blade.arm_deflection - self.prev_arm_deflection;
+        self.prev_arm_deflection = self.blade.arm_deflection;
+        if dt > 1e-6 {
+            let lat_imp = clamp((defl_delta.z * self.lat_sign()) * 18.0, -0.55, 0.55);
+            let vert_imp = clamp((defl_delta.y - defl_delta.x.abs() * 0.35) * 6.0, -0.22, 0.22);
+            self.recoil_yaw_spring.impulse(lat_imp);
+            self.recoil_shoulder_y_spring.impulse(vert_imp);
+        }
+        self.recoil_yaw_spring
+            .update(dt, 0.0, 4.2 * freq_mult, 0.72, 0.0);
+        self.recoil_shoulder_y_spring
+            .update(dt, 0.0, 4.5 * freq_mult, 0.74, 0.0);
+
+        // Soft head vertical stabilization spring so mask tracks level over hip bob
+        self.head_y_spring.update(
+            dt,
+            self.hip_y + TORSO_LEN + NECK_LEN,
+            3.8 * freq_mult,
+            0.90,
+            0.0,
+        );
+
+        // 2. Update sword arm extension & guard line crisply so tactical parries/binds stay exact
         let mut target_ext = match input.arm {
             ArmCmd::Extend => 1.0,
             ArmCmd::Retract => 0.0,
@@ -1742,9 +1904,6 @@ impl FencerState {
         self.rear_foot_x += (desired_rear_x - self.rear_foot_x) * settle;
         self.front_foot_lift += (0.0 - self.front_foot_lift) * settle;
         self.rear_foot_lift += (0.0 - self.rear_foot_lift) * settle;
-        self.hip_y += (self.stance_hip_y() - self.hip_y) * settle;
-        self.torso_lean += (self.stance_torso_lean() - self.torso_lean) * settle;
-        self.torso_yaw += (1.02 - self.torso_yaw) * settle;
     }
 
     /// Computes exact 3D joint positions via analytic 2-bone IK.
@@ -1755,25 +1914,57 @@ impl FencerState {
         let right = Vec3::new(0.0, 0.0, self.lat_sign());
 
         let pelvis = Vec3::new(self.root_x, self.hip_y, self.root_z);
+        let noise_seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        let tired = clamp((0.60 - self.leg_stamina) / 0.60, 0.0, 1.0);
+        let breath_freq = lerp(0.42, 0.68, tired);
+        let breath_amp = lerp(0.004, 0.015, tired);
+        let (s_breath, _) = sin_cos_det(self.anim_time * core::f64::consts::TAU * breath_freq);
+        let breath_lift = breath_amp * s_breath;
 
         // Torso spine leans slightly toward opponent
         let (sin_lean, cos_lean) = sin_cos_det(self.torso_lean);
         let spine_dir = fwd.scale(sin_lean) + up.scale(cos_lean);
-        let chest = pelvis + spine_dir.scale(TORSO_LEN);
-        let neck = chest + up.scale(NECK_LEN);
-        let head_top = neck + up.scale(MASK_HEIGHT);
+        let base_chest = pelvis + spine_dir.scale(TORSO_LEN);
+        let chest = base_chest + up.scale(breath_lift);
+        // Soft head stabilization: damp rapid vertical pelvis bob at the neck and keep mask level
+        let raw_neck = base_chest + up.scale(NECK_LEN);
+        let neck_y_delta = if self.guard_line == GuardLine::Quinte {
+            0.0
+        } else {
+            clamp((self.head_y_spring.y - raw_neck.y) * 0.45, -0.012, 0.006)
+        };
+        let neck = Vec3::new(raw_neck.x, raw_neck.y + neck_y_delta, raw_neck.z);
+        let head_counter_pitch = clamp(-0.35 * (self.torso_lean - EN_GARDE_TORSO_LEAN), -0.18, 0.14);
+        let (sh, ch) = sin_cos_det(head_counter_pitch);
+        let head_top = neck + (fwd.scale(sh) + up.scale(ch)).scale(MASK_HEIGHT);
 
-        // Deep arm retraction naturally opens the torso slightly so the upper arm clears the ribs
+        // Deep arm retraction naturally opens the torso slightly so the upper arm clears the ribs;
+        // blade parry/bind recoil subtly torques the upper spine visually while keeping the
+        // tactical wrist anchor rock-solid on the active guard line.
         let retract_blend = clamp((0.35 - self.arm_extension) / 0.35, 0.0, 1.0);
-        let effective_yaw = self.torso_yaw - 0.16 * retract_blend;
+        let recoil_yaw = clamp(self.recoil_yaw_spring.y, -0.09, 0.09);
+        let recoil_shoulder_y = clamp(self.recoil_shoulder_y_spring.y, -0.022, 0.022);
+        let base_yaw = self.torso_yaw - 0.16 * retract_blend;
+        let (sin_byaw, cos_byaw) = sin_cos_det(base_yaw);
+        let base_shoulder_axis = fwd.scale(sin_byaw) + right.scale(cos_byaw);
+        let effective_yaw = base_yaw + recoil_yaw;
         let (sin_yaw, cos_yaw) = sin_cos_det(effective_yaw);
         let shoulder_axis = fwd.scale(sin_yaw) + right.scale(cos_yaw);
 
         let front_hip = pelvis + shoulder_axis.scale(PELVIS_HALF_WIDTH);
         let rear_hip = pelvis - shoulder_axis.scale(PELVIS_HALF_WIDTH);
-        let sword_shoulder =
-            chest + shoulder_axis.scale(SHOULDER_HALF_WIDTH) + fwd.scale(-0.03 * retract_blend);
-        let off_shoulder = chest - shoulder_axis.scale(SHOULDER_HALF_WIDTH);
+        // Isolate sword hand from leg bounce ("quiet hand, bouncy legs"): keep the weapon point
+        // steady on target while the hips and knees bounce organically underneath.
+        let base_sword_shoulder = base_chest
+            + base_shoulder_axis.scale(SHOULDER_HALF_WIDTH)
+            + fwd.scale(-0.03 * retract_blend)
+            - up.scale(self.bounce_offset_y * 0.85);
+        let sword_shoulder = chest
+            + shoulder_axis.scale(SHOULDER_HALF_WIDTH)
+            + fwd.scale(-0.03 * retract_blend)
+            + up.scale(recoil_shoulder_y + breath_lift * 0.35);
+        let off_shoulder =
+            chest - shoulder_axis.scale(SHOULDER_HALF_WIDTH) + up.scale(breath_lift * 0.35);
 
         // Desired foot ankle positions
         let front_ankle_target = Vec3::new(
@@ -1787,8 +1978,9 @@ impl FencerState {
             self.root_z - self.lat_sign() * 0.06,
         );
 
-        // Analytic 2-bone IK for legs (keep clamped ankles so thigh/shin never stretch)
-        let front_knee_pole = fwd.scale(0.95) + right.scale(0.25);
+        // Analytic 2-bone IK for legs with smooth 1D noise micro-variation on knee flare
+        let knee_n = 0.055 * smooth_noise_1d(self.anim_time * 1.35, noise_seed ^ 0x7777);
+        let front_knee_pole = fwd.scale(0.95) + right.scale(0.25 + knee_n);
         let (front_knee, front_ankle) = solve_two_bone_ik(
             front_hip,
             front_ankle_target,
@@ -1798,7 +1990,7 @@ impl FencerState {
         );
 
         // Rear knee bends outward along rear foot direction (-right + slightly back)
-        let rear_knee_pole = right.scale(-0.85) + fwd.scale(-0.35);
+        let rear_knee_pole = right.scale(-0.85 - knee_n) + fwd.scale(-0.35);
         let (rear_knee, rear_ankle) = solve_two_bone_ik(
             rear_hip,
             rear_ankle_target,
@@ -1858,7 +2050,7 @@ impl FencerState {
             up.scale(wide_p * 0.10 * follow_scale) + right.scale(wide_y * 0.12 * follow_scale);
 
         let retract_outside_offset = right.scale(-0.04 * outside_retract);
-        let base_wrist_target = sword_shoulder
+        let base_wrist_target = base_sword_shoulder
             + fwd.scale(reach)
             + up.scale(self.line_y)
             + right.scale(self.line_lat)
@@ -1876,9 +2068,12 @@ impl FencerState {
         // Inside-line retraction drops the upper arm straight down outside the torso along shoulder_axis
         let inside_retract_pole = up.scale(-0.92) + shoulder_axis.scale(0.65);
         let retract_elbow_pole = outside_retract_pole.lerp(inside_retract_pole, inside_blend);
+        let elbow_n = 0.045 * smooth_noise_1d(self.anim_time * 1.15, noise_seed ^ 0x9999);
         let sword_elbow_pole = normal_elbow_pole
             .lerp(retract_elbow_pole, retract_blend)
-            .lerp(quinte_elbow_pole, quinte_blend);
+            .lerp(quinte_elbow_pole, quinte_blend)
+            + right.scale(elbow_n + recoil_yaw * 0.6)
+            + up.scale(recoil_shoulder_y * 2.5);
         let (sword_elbow, sword_wrist) = solve_two_bone_ik(
             sword_shoulder,
             wrist_target,
@@ -1887,20 +2082,20 @@ impl FencerState {
             sword_elbow_pole,
         );
 
-        // Off-arm (rear balance arm): raised scorpion pose in en garde, whips back & down in lunge
-        let lunge_blend = match self.footwork {
-            FootworkState::LungeDrive { depth, .. } => smoothstep(depth),
-            FootworkState::LungeHold { depth, .. } => smoothstep(depth),
-            FootworkState::Recovering {
-                progress, depth, ..
-            } => smoothstep(depth) * (1.0 - smoothstep(progress)),
-            FootworkState::Fleche { .. } => 0.85,
-            _ => 0.0,
-        };
+        // Off-arm (rear balance arm): momentum-coupled second-order counterbalance.
+        // Negative drive (retreat/braking) tucks slightly inward; positive drive (advance/lunge)
+        // whips backward and downward to conserve angular momentum.
+        let off_drive = clamp(self.off_arm_spring.y, -0.35, 1.20);
         let off_hand_en_garde =
             off_shoulder + fwd.scale(-0.28) + up.scale(0.24) + right.scale(-0.10);
         let off_hand_lunge = off_shoulder + fwd.scale(-0.48) + up.scale(-0.14) + right.scale(-0.16);
-        let off_hand_target = off_hand_en_garde.lerp(off_hand_lunge, lunge_blend);
+        let off_hand_tuck = off_shoulder + fwd.scale(-0.18) + up.scale(0.18) + right.scale(-0.04);
+        let off_hand_target = if off_drive >= 0.0 {
+            off_hand_en_garde.lerp(off_hand_lunge, off_drive.min(1.0))
+                + fwd.scale(-0.06 * (off_drive - 1.0).max(0.0))
+        } else {
+            off_hand_en_garde.lerp(off_hand_tuck, (-off_drive / 0.35).min(1.0))
+        };
         let off_elbow_pole = fwd.scale(-0.7) + up.scale(-0.6) + right.scale(-0.3);
         let (off_elbow, off_hand) = solve_two_bone_ik(
             off_shoulder,
@@ -2082,6 +2277,10 @@ impl FencerState {
             h.write_u8(1);
         }
         self.stats.hash_into(h);
+        h.write_f64(self.anim_time);
+        h.write_f64(self.hip_y_spring.yd);
+        h.write_f64(self.off_arm_spring.y);
+        h.write_f64(self.recoil_yaw_spring.y);
     }
 }
 
