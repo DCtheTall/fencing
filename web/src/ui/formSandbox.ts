@@ -503,10 +503,18 @@ export class FormSandboxUI {
       <div class="panel panel-right">
         <div class="panel-header">
           <h2 id="tuning-title">Blade Physics Tuning</h2>
-          <label class="toggle-inline">
-            <input type="checkbox" id="chk-depth" checked />
-            Occlusion
-          </label>
+          <div class="panel-header-actions">
+            <label class="toggle-inline">
+              <input type="checkbox" id="chk-depth" checked />
+              Occlusion
+            </label>
+            <button id="btn-settings-close" class="panel-close-btn" type="button" title="Close Settings" aria-label="Close Settings">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
         </div>
         <div class="section" style="margin-top:0;padding-top:0;border-top:none;margin-bottom:10px">
           <div class="section-title">Render Geometry</div>
@@ -537,7 +545,34 @@ export class FormSandboxUI {
           <div id="stats-sliders" class="sliders"></div>
         </div>
       </div>
+
+      <button
+        id="btn-settings-toggle"
+        class="settings-gear-btn"
+        type="button"
+        title="Settings"
+        aria-label="Toggle Settings"
+        aria-expanded="false"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3.2"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
     `;
+
+    // Hide settings panels by default (allow ?settings=1 to start open)
+    const startOpen = new URLSearchParams(window.location.search).get("settings") === "1";
+    const gearBtn = container.querySelector("#btn-settings-toggle") as HTMLButtonElement;
+    const closeBtn = container.querySelector("#btn-settings-close") as HTMLButtonElement;
+    const setSettingsOpen = (open: boolean) => {
+      container.classList.toggle("settings-hidden", !open);
+      gearBtn.classList.toggle("open", open);
+      gearBtn.setAttribute("aria-expanded", String(open));
+    };
+    setSettingsOpen(startOpen);
+    gearBtn.addEventListener("click", () => setSettingsOpen(true));
+    closeBtn.addEventListener("click", () => setSettingsOpen(false));
 
     this.scoreboardBar = container.querySelector("#scoreboard-bar") as HTMLElement;
     this.sbEls = {
