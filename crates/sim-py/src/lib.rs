@@ -602,6 +602,115 @@ impl ParallelFencingEnv {
         Ok((obs_arr, rew_arr, done_arr, info))
     }
 
+    /// Steps all parallel environments `n_steps` ticks inside a single Rayon pass,
+    /// accumulating touch rewards and termination flags across the frame-skip window.
+    #[allow(clippy::type_complexity)]
+    fn step_n<'py>(
+        &mut self,
+        py: Python<'py>,
+        actions: PyReadonlyArray3<'py, f32>,
+        n_steps: usize,
+    ) -> PyResult<(
+        Bound<'py, PyArray3<f32>>,
+        Bound<'py, PyArray2<f32>>,
+        Bound<'py, PyArray1<bool>>,
+    )> {
+        let shape = actions.shape();
+        let act_dim = if shape.len() == 3
+            && shape[0] == self.num_envs
+            && shape[1] == 2
+            && (shape[2] == 5 || shape[2] == 6)
+        {
+            shape[2]
+        } else {
+            return Err(PyValueError::new_err(format!(
+                "expected actions shape ({}, 2, 5) or ({}, 2, 6), got {:?}",
+                self.num_envs, self.num_envs, shape
+            )));
+        };
+        let act_slice = actions
+            .as_slice()
+            .map_err(|_| PyValueError::new_err("actions array must be contiguous C-order float32"))?;
+
+        let steps = n_steps.max(1);
+        let mut obs = vec![0.0_f32; self.num_envs * 2 * OBS_DIM];
+        let mut rewards = vec![0.0_f32; self.num_envs * 2];
+        let mut dones = vec![false; self.num_envs];
+
+        py.detach(|| {
+            self.slots
+                .par_iter_mut()
+                .zip(act_slice.par_chunks_exact(2 * act_dim))
+                .zip(obs.par_chunks_exact_mut(2 * OBS_DIM))
+                .zip(rewards.par_chunks_exact_mut(2))
+                .zip(dones.par_iter_mut())
+                .for_each(|((((slot, act_env), out_obs), out_rew), out_done)| {
+                    let i1 = decode_action(&act_env[0..act_dim]);
+                    let i2 = decode_action(&act_env[act_dim..2 * act_dim]);
+                    let mut r0 = 0.0_f32;
+                    let mut r1 = 0.0_f32;
+                    let mut any_done = false;
+
+                    for _ in 0..steps {
+                        let prev_scores = slot.state.scores;
+                        slot.state.step(i1, i2);
+                        let d0 = (slot.state.scores[0].saturating_sub(prev_scores[0])) as f32;
+                        let d1 = (slot.state.scores[1].saturating_sub(prev_scores[1])) as f32;
+                        r0 += d0 - d1;
+                        r1 += d1 - d0;
+                        if matches!(slot.state.phase, MatchPhase::MatchOver { .. }) {
+                            any_done = true;
+                            break;
+                        }
+                    }
+
+                    out_rew[0] = r0;
+                    out_rew[1] = r1;
+                    *out_done = any_done;
+                    write_ego_observation(&slot.state, 0, &mut out_obs[0..OBS_DIM]);
+                    write_ego_observation(&slot.state, 1, &mut out_obs[OBS_DIM..2 * OBS_DIM]);
+                });
+        });
+
+        let obs_arr = numpy::ndarray::Array3::from_shape_vec((self.num_envs, 2, OBS_DIM), obs)
+            .expect("valid obs shape")
+            .into_pyarray(py);
+        let rew_arr = numpy::ndarray::Array2::from_shape_vec((self.num_envs, 2), rewards)
+            .expect("valid rewards shape")
+            .into_pyarray(py);
+        let done_arr = numpy::ndarray::Array1::from_vec(dones).into_pyarray(py);
+        Ok((obs_arr, rew_arr, done_arr))
+    }
+
+    /// Instantly resets only the specified slot indices to their requested starting distances (m),
+    /// leaving all other active slots untouched. Returns `(len(indices), 2, OBS_DIM)` obs.
+    fn reset_slots<'py>(
+        &mut self,
+        py: Python<'py>,
+        indices: Vec<usize>,
+        distances: Vec<f32>,
+    ) -> PyResult<Bound<'py, PyArray3<f32>>> {
+        if indices.len() != distances.len() {
+            return Err(PyValueError::new_err("indices and distances must have the same length"));
+        }
+        let m = indices.len();
+        let mut obs = vec![0.0_f32; m * 2 * OBS_DIM];
+        for (k, (&idx, &dist)) in indices.iter().zip(distances.iter()).enumerate() {
+            let slot = self
+                .slots
+                .get_mut(idx)
+                .ok_or_else(|| PyValueError::new_err(format!("slot index {idx} out of range")))?;
+            slot.episode = slot.episode.wrapping_add(1);
+            slot.state.reset_at_distance(dist as f64);
+            let base = k * 2 * OBS_DIM;
+            write_ego_observation(&slot.state, 0, &mut obs[base..base + OBS_DIM]);
+            write_ego_observation(&slot.state, 1, &mut obs[base + OBS_DIM..base + 2 * OBS_DIM]);
+        }
+        let arr = numpy::ndarray::Array3::from_shape_vec((m, 2, OBS_DIM), obs)
+            .expect("valid obs shape");
+        Ok(arr.into_pyarray(py))
+    }
+
     /// Exports the recorded `.replay.json` bytes for `env_idx` (requires `record_replays=True`).
     fn export_replay(&self, env_idx: usize) -> PyResult<Vec<u8>> {
         let slot = self

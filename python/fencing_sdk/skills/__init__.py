@@ -22,6 +22,15 @@ from fencing_sdk.skills.footwork import (
     StaminaRecover,
     Step,
 )
+from fencing_sdk.skills.neural import (
+    NeuralBoxLaunch,
+    NeuralEsquiveVoid,
+    NeuralFlecheBurst,
+    NeuralFootworkSkill,
+    NeuralMicroSpacing,
+    NeuralPullShort,
+    NeuralSkyhookCounter,
+)
 from fencing_sdk.skills.tactical import BeatAttack, CloseQuartersInfight, FeintDisengage, ParryRiposte, StopHit
 
 __all__ = [
@@ -50,4 +59,11 @@ __all__ = [
     "FeintDisengage",
     "ParryRiposte",
     "StopHit",
+    "NeuralFootworkSkill",
+    "NeuralMicroSpacing",
+    "NeuralPullShort",
+    "NeuralBoxLaunch",
+    "NeuralFlecheBurst",
+    "NeuralEsquiveVoid",
+    "NeuralSkyhookCounter",
 ]

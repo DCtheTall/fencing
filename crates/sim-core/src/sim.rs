@@ -495,6 +495,38 @@ impl MatchState {
         self.phase = MatchPhase::Fence;
     }
 
+    /// Instant micro-episode reset placing P1 at `-distance_m/2` and P2 at `+distance_m/2`
+    /// with full stamina and clean `Fence` phase (for high-throughput Stage 1 RL training).
+    pub fn reset_at_distance(&mut self, distance_m: f64) {
+        let half = (distance_m.clamp(0.55, 11.0)) * 0.5;
+        let n = self.blade_segments();
+        self.fencers[0] = FencerState::with_blade_segments(1.0, -half, n);
+        self.fencers[1] = FencerState::with_blade_segments(-1.0, half, n);
+        if self.weapon == Weapon::Sabre {
+            self.fencers[0].set_sabre_en_garde();
+            self.fencers[1].set_sabre_en_garde();
+        }
+        for i in 0..2 {
+            if self.handedness[i] < 0.0 {
+                self.fencers[i].set_handedness(true);
+            }
+            if self.french_grip[i] && self.weapon == Weapon::Epee {
+                self.fencers[i].set_french_grip(true);
+            }
+            self.fencers[i].stats = self.fencer_stats[i];
+            self.fencers[i].leg_stamina = 1.0;
+            self.fencers[i].stance_cooldown = 0.0;
+        }
+        self.corps_a_corps_timer = 0.0;
+        self.in_corps_a_corps = false;
+        self.scoring_lights = [false, false];
+        self.off_target_lights = [false, false];
+        self.scores = [0, 0];
+        self.bout_clock_secs = self.bout_config.bout_duration_secs;
+        self.foil_row.reset();
+        self.phase = MatchPhase::Fence;
+    }
+
     /// Weapon-aware human-readable match phase label for HUDs and rendered overlays.
     pub fn phase_label(&self) -> &'static str {
         match (self.phase, self.priority_fencer) {

@@ -181,6 +181,17 @@ class ObservationView:
         return self.raw[39:42]
 
     @property
+    def opp_tip_y(self) -> float:
+        """Approximate world height (m) of opponent's blade tip (self guard ~1.24 m + ego dy)."""
+        base_y = 1.24 + (0.08 if self.my_stance == Stance.HIGH else (-0.12 if self.my_stance == Stance.DEEP else (-0.20 if self.my_stance == Stance.DUCK else 0.0)))
+        return base_y + float(self.raw[40])
+
+    @property
+    def blade_contact(self) -> bool:
+        """True when blades are in close contact or active bind leverage."""
+        return self.blade_gap_m < 0.14 or self.my_bind_loss > 0.05 or self.opp_bind_loss > 0.05
+
+    @property
     def opp_forte(self) -> np.ndarray:
         return self.raw[30:33]
 
