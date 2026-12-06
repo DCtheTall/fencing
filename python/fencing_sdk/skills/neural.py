@@ -20,6 +20,18 @@ DEFAULT_FOOTWORK_CKPT = (
     / "skills_v0_footwork_evasion"
     / "skills_v0_footwork_evasion_policy.ts.pt"
 )
+DEFAULT_BLADE_DEFENSE_CKPT = (
+    _REPO_ROOT
+    / "checkpoints"
+    / "skills_v0_blade_defense"
+    / "skills_v0_blade_defense_policy.ts.pt"
+)
+DEFAULT_OFFENSE_CKPT = (
+    _REPO_ROOT
+    / "checkpoints"
+    / "skills_v0_offense_execution"
+    / "skills_v0_offense_execution_policy.ts.pt"
+)
 _WEAPON_TO_IDX = {"epee": 0, "foil": 1, "sabre": 2}
 
 
@@ -317,3 +329,310 @@ class NeuralSkyhookCounter(NeuralFootworkSkill):
             min_stamina=min_stamina,
             **kwargs,
         )
+
+
+# ---------------------------------------------------------------------------
+# Group B — Blade Defense & Contact (7 skills, 16-segment blade)
+# ---------------------------------------------------------------------------
+
+
+class NeuralBladeDefenseSkill(NeuralFootworkSkill):
+    """Base `Skill` executing a frozen Group B (`skills_v0_blade_defense`) policy at 15 Hz."""
+
+    name: str = "NeuralBladeDefenseSkill"
+    NUM_SKILLS: int = 7
+    HIDDEN_DIM: int = 192
+    FRAME_SKIP: int = 4
+
+    def __init__(
+        self,
+        local_skill_id: int,
+        goal: Sequence[float],
+        duration_ticks: int = 36,
+        min_stamina: float = 0.20,
+        ckpt_path: Path | str = DEFAULT_BLADE_DEFENSE_CKPT,
+        **kwargs,
+    ) -> None:
+        kwargs.setdefault("footwork_only", False)
+        super().__init__(
+            local_skill_id=local_skill_id,
+            goal=goal,
+            duration_ticks=duration_ticks,
+            min_stamina=min_stamina,
+            ckpt_path=ckpt_path,
+            **kwargs,
+        )
+
+
+class NeuralActiveParry(NeuralBladeDefenseSkill):
+    """#2 Active_Parry_Deflect: active parry deflection with immediate riposte."""
+
+    name = "NeuralActiveParry"
+
+    def __init__(
+        self,
+        parry_side: float = 1.0,
+        height_bias: float = 0.0,
+        riposte_urgency: float = 0.85,
+        duration_ticks: int = 32,
+        **kwargs,
+    ) -> None:
+        super().__init__(
+            local_skill_id=0,
+            goal=(parry_side, height_bias, riposte_urgency),
+            duration_ticks=duration_ticks,
+            **kwargs,
+        )
+
+
+class NeuralBladeBeat(NeuralBladeDefenseSkill):
+    """#4 Blade_Beat_Takeover: crisp blade beat to seize Right-of-Way / clear line."""
+
+    name = "NeuralBladeBeat"
+
+    def __init__(
+        self,
+        beat_side: float = 1.0,
+        intensity: float = 0.85,
+        duration_ticks: int = 32,
+        **kwargs,
+    ) -> None:
+        super().__init__(
+            local_skill_id=1,
+            goal=(beat_side, intensity),
+            duration_ticks=duration_ticks,
+            **kwargs,
+        )
+
+
+class NeuralOppositionBind(NeuralBladeDefenseSkill):
+    """#8 Opposition_Bind_Drive: diagonal forte-on-foible opposition bind & drive."""
+
+    name = "NeuralOppositionBind"
+
+    def __init__(
+        self,
+        bind_line: float = 1.0,
+        drive_pressure: float = 0.85,
+        duration_ticks: int = 44,
+        **kwargs,
+    ) -> None:
+        super().__init__(
+            local_skill_id=2,
+            goal=(bind_line, drive_pressure),
+            duration_ticks=duration_ticks,
+            **kwargs,
+        )
+
+
+class NeuralPointInLine(NeuralBladeDefenseSkill):
+    """#9 Point_In_Line_Hold: steady extended Point-in-Line threat resisting beats."""
+
+    name = "NeuralPointInLine"
+
+    def __init__(
+        self,
+        threat_intensity: float = 0.80,
+        target_y_bias: float = 0.0,
+        duration_ticks: int = 40,
+        **kwargs,
+    ) -> None:
+        super().__init__(
+            local_skill_id=3,
+            goal=(threat_intensity, target_y_bias),
+            duration_ticks=duration_ticks,
+            **kwargs,
+        )
+
+
+class NeuralCircularParry(NeuralBladeDefenseSkill):
+    """#16 Circular_Counter_Parry: circular counter-parry catching feint-disengages."""
+
+    name = "NeuralCircularParry"
+
+    def __init__(
+        self,
+        sweep_dir: float = 1.0,
+        target_line: float = 0.0,
+        duration_ticks: int = 32,
+        **kwargs,
+    ) -> None:
+        super().__init__(
+            local_skill_id=4,
+            goal=(sweep_dir, target_line),
+            duration_ticks=duration_ticks,
+            **kwargs,
+        )
+
+
+class NeuralPriseDeFer(NeuralBladeDefenseSkill):
+    """#17 Prise_De_Fer_Transport: continuous blade-taking transport (envelopment/croisé)."""
+
+    name = "NeuralPriseDeFer"
+
+    def __init__(
+        self,
+        transport_mode: float = 1.0,
+        side_bias: float = 0.5,
+        duration_ticks: int = 48,
+        **kwargs,
+    ) -> None:
+        super().__init__(
+            local_skill_id=5,
+            goal=(transport_mode, side_bias),
+            duration_ticks=duration_ticks,
+            **kwargs,
+        )
+
+
+class NeuralYieldingParry(NeuralBladeDefenseSkill):
+    """#26 Yielding_Parry_Cede: cede under heavy bind pressure and slip counter-riposte."""
+
+    name = "NeuralYieldingParry"
+
+    def __init__(
+        self,
+        cede_side: float = 1.0,
+        counter_y: float = -0.05,
+        counter_z: float = 0.0,
+        duration_ticks: int = 36,
+        **kwargs,
+    ) -> None:
+        super().__init__(
+            local_skill_id=6,
+            goal=(cede_side, counter_y, counter_z),
+            duration_ticks=duration_ticks,
+            **kwargs,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Group C — Offensive Point, Flick & Edge Execution (11 skills, 16-segment)
+# ---------------------------------------------------------------------------
+
+
+class NeuralOffenseSkill(NeuralFootworkSkill):
+    """Base `Skill` executing a frozen Group C (`skills_v0_offense_execution`) policy at 15 Hz."""
+
+    name: str = "NeuralOffenseSkill"
+    NUM_SKILLS: int = 11
+    HIDDEN_DIM: int = 256
+    FRAME_SKIP: int = 4
+
+    def __init__(
+        self,
+        local_skill_id: int,
+        goal: Sequence[float],
+        duration_ticks: int = 28,
+        min_stamina: float = 0.20,
+        ckpt_path: Path | str = DEFAULT_OFFENSE_CKPT,
+        **kwargs,
+    ) -> None:
+        kwargs.setdefault("footwork_only", False)
+        super().__init__(
+            local_skill_id=local_skill_id,
+            goal=goal,
+            duration_ticks=duration_ticks,
+            min_stamina=min_stamina,
+            ckpt_path=ckpt_path,
+            **kwargs,
+        )
+
+
+class NeuralFeintDisengage(NeuralOffenseSkill):
+    """#3 Feint_Disengage_Evade: feint line A then disengage cleanly around opponent parry."""
+
+    name = "NeuralFeintDisengage"
+
+    def __init__(self, feint_line_bias: float = 1.0, target_y: float = -0.05, target_z: float = 0.0, duration_ticks: int = 28, **kwargs) -> None:
+        super().__init__(local_skill_id=0, goal=(feint_line_bias, target_y, target_z), duration_ticks=duration_ticks, **kwargs)
+
+
+class NeuralPrecisionThrust(NeuralOffenseSkill):
+    """#6 Precision_Thrust_360: direct high-velocity point thrust to goal `(y, z)`."""
+
+    name = "NeuralPrecisionThrust"
+
+    def __init__(self, target_y: float = -0.05, target_z: float = 0.0, commitment: float = 0.90, duration_ticks: int = 24, **kwargs) -> None:
+        super().__init__(local_skill_id=1, goal=(target_y, target_z, commitment), duration_ticks=duration_ticks, **kwargs)
+
+
+class NeuralAngledFlick(NeuralOffenseSkill):
+    """#7 Angled_Flick_Thrust: elastic curved wrist flick whipping over/around guard."""
+
+    name = "NeuralAngledFlick"
+
+    def __init__(self, target_y: float = 0.05, target_z: float = 0.0, whip_angle: float = 0.5, duration_ticks: int = 28, **kwargs) -> None:
+        super().__init__(local_skill_id=2, goal=(target_y, target_z, whip_angle), duration_ticks=duration_ticks, **kwargs)
+
+
+class NeuralLimbStopHit(NeuralOffenseSkill):
+    """#10 Limb_Stop_Hit_Snipe: shallow-distance stop-hit snipe onto advancing arm/wrist."""
+
+    name = "NeuralLimbStopHit"
+
+    def __init__(self, target_limb_idx: float = 0.0, max_ext_depth: float = 0.65, duration_ticks: int = 24, **kwargs) -> None:
+        super().__init__(local_skill_id=3, goal=(target_limb_idx, max_ext_depth), duration_ticks=duration_ticks, **kwargs)
+
+
+class NeuralEdgeCutArc(NeuralOffenseSkill):
+    """#12 Edge_Cut_Arc_360: high-velocity Sabre tangential cutting arc around guard."""
+
+    name = "NeuralEdgeCutArc"
+
+    def __init__(self, cut_zone_idx: float = 0.0, approach_angle: float = 0.0, duration_ticks: int = 24, **kwargs) -> None:
+        super().__init__(local_skill_id=4, goal=(cut_zone_idx, approach_angle), duration_ticks=duration_ticks, **kwargs)
+
+
+class NeuralCoupeCutOver(NeuralOffenseSkill):
+    """#18 Coupe_Cut_Over_Entry: cut-over clearing opponent tip before dropping into target."""
+
+    name = "NeuralCoupeCutOver"
+
+    def __init__(self, target_y: float = -0.05, target_z: float = 0.0, lift_clearance_m: float = 0.16, duration_ticks: int = 28, **kwargs) -> None:
+        super().__init__(local_skill_id=5, goal=(target_y, target_z, lift_clearance_m), duration_ticks=duration_ticks, **kwargs)
+
+
+class NeuralInfightingRemise(NeuralOffenseSkill):
+    """#19 Infighting_Close_Remise: tucked-elbow close-quarters remise before corps-à-corps."""
+
+    name = "NeuralInfightingRemise"
+
+    def __init__(self, target_y: float = -0.08, target_z: float = 0.0, elbow_tuck: float = 0.75, duration_ticks: int = 24, **kwargs) -> None:
+        super().__init__(local_skill_id=6, goal=(target_y, target_z, elbow_tuck), duration_ticks=duration_ticks, **kwargs)
+
+
+class NeuralDerobementEvade(NeuralOffenseSkill):
+    """#20 Derobement_Blade_Evade: evade sweeping beats/prises-de-fer while maintaining threat."""
+
+    name = "NeuralDerobementEvade"
+
+    def __init__(self, anchor_y: float = 0.0, anchor_z: float = 0.0, evasion_radius_m: float = 0.18, duration_ticks: int = 28, **kwargs) -> None:
+        super().__init__(local_skill_id=7, goal=(anchor_y, anchor_z, evasion_radius_m), duration_ticks=duration_ticks, **kwargs)
+
+
+class NeuralEpeeHandPick(NeuralOffenseSkill):
+    """#22 Epee_Bell_Guard_Hand_Pick: long-range Épée wrist/forearm pick clearing bell guard."""
+
+    name = "NeuralEpeeHandPick"
+
+    def __init__(self, hand_sector: float = 0.0, guard_clearance_m: float = 0.10, duration_ticks: int = 28, **kwargs) -> None:
+        super().__init__(local_skill_id=8, goal=(hand_sector, guard_clearance_m), duration_ticks=duration_ticks, **kwargs)
+
+
+class NeuralUnderGuardFlick(NeuralOffenseSkill):
+    """#23 Under_Guard_Flank_Flick: inverted upward flick underneath an elevated guard."""
+
+    name = "NeuralUnderGuardFlick"
+
+    def __init__(self, low_target_y: float = -0.20, low_target_z: float = 0.0, inversion_roll: float = 0.5, duration_ticks: int = 28, **kwargs) -> None:
+        super().__init__(local_skill_id=9, goal=(low_target_y, low_target_z, inversion_roll), duration_ticks=duration_ticks, **kwargs)
+
+
+class NeuralSabreWhipOver(NeuralOffenseSkill):
+    """#24 Sabre_Whip_Over_Parry_Cut: elastic foible whip-over cut beating Quinte/Tierce parries."""
+
+    name = "NeuralSabreWhipOver"
+
+    def __init__(self, over_parry_target: float = 0.5, whip_timing: float = 0.0, duration_ticks: int = 24, **kwargs) -> None:
+        super().__init__(local_skill_id=10, goal=(over_parry_target, whip_timing), duration_ticks=duration_ticks, **kwargs)

@@ -1,0 +1,108 @@
+{
+  "group": "skills_v0_blade_defense",
+  "obs_dim": 67,
+  "aug_obs_dim": 76,
+  "policy_in_dim": 92,
+  "hidden_dim": 192,
+  "frame_skip": 4,
+  "blade_segments": 16,
+  "skills": [
+    {
+      "local_id": 0,
+      "global_id": 2,
+      "name": "Active_Parry_Deflect",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "deflect_dir_z",
+        "deflect_dir_y",
+        "riposte_readiness"
+      ]
+    },
+    {
+      "local_id": 1,
+      "global_id": 4,
+      "name": "Blade_Beat_Takeover",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "beat_side",
+        "beat_impulse"
+      ]
+    },
+    {
+      "local_id": 2,
+      "global_id": 8,
+      "name": "Opposition_Bind_Drive",
+      "weapons": [
+        "foil",
+        "epee"
+      ],
+      "goal_names": [
+        "bind_line_norm",
+        "drive_commitment"
+      ]
+    },
+    {
+      "local_id": 3,
+      "global_id": 9,
+      "name": "Point_In_Line_Hold",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "retreat_speed",
+        "threat_anchor_y"
+      ]
+    },
+    {
+      "local_id": 4,
+      "global_id": 16,
+      "name": "Circular_Counter_Parry",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "rotation_dir",
+        "catch_line_norm"
+      ]
+    },
+    {
+      "local_id": 5,
+      "global_id": 17,
+      "name": "Prise_De_Fer_Transport",
+      "weapons": [
+        "foil",
+        "epee"
+      ],
+      "goal_names": [
+        "transport_type",
+        "target_quadrant_norm"
+      ]
+    },
+    {
+      "local_id": 6,
+      "global_id": 26,
+      "name": "Yielding_Parry_Cede",
+      "weapons": [
+        "foil",
+        "epee"
+      ],
+      "goal_names": [
+        "cede_release_line",
+        "riposte_y",
+        "riposte_z"
+      ]
+    }
+  ]
+}

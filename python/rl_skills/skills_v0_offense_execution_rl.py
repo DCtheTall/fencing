@@ -103,11 +103,20 @@ class GroupCMicroEnv:
         self.goals = np.zeros((self.num_envs, cfg.goal_dim), dtype=np.float32)
         self.step_count = np.zeros(self.num_envs, dtype=np.int64)
 
-        # Episode trackers for offense execution criteria
+        # Episode trackers for offense execution criteria (prevent reward hacking!)
         self.ep_blade_caught = np.zeros(self.num_envs, dtype=bool)
         self.ep_coupe_cleared = np.zeros(self.num_envs, dtype=bool)
         self.ep_derobe_ticks = np.zeros(self.num_envs, dtype=np.int64)
         self.ep_got_hit = np.zeros(self.num_envs, dtype=bool)
+        self.ep_flicked = np.zeros(self.num_envs, dtype=bool)
+        self.ep_last_flick_step = np.full(self.num_envs, -999, dtype=np.int64)
+        self.ep_under_flick = np.zeros(self.num_envs, dtype=bool)
+        self.ep_last_under_flick_step = np.full(self.num_envs, -999, dtype=np.int64)
+        self.ep_whip_cut = np.zeros(self.num_envs, dtype=bool)
+        self.ep_last_whip_step = np.full(self.num_envs, -999, dtype=np.int64)
+        self.ep_last_cut_step = np.full(self.num_envs, -999, dtype=np.int64)
+        self.ep_min_tip_z = np.full(self.num_envs, 9.0, dtype=np.float32)
+        self.ep_max_tip_z = np.full(self.num_envs, -9.0, dtype=np.float32)
 
         self.opp_guard_line = self.rng.integers(0, 4, size=self.num_envs)
         self.opp_react_tick = self.rng.integers(3, 10, size=self.num_envs)
@@ -171,6 +180,15 @@ class GroupCMicroEnv:
         self.ep_coupe_cleared[idxs] = False
         self.ep_derobe_ticks[idxs] = 0
         self.ep_got_hit[idxs] = False
+        self.ep_flicked[idxs] = False
+        self.ep_last_flick_step[idxs] = -999
+        self.ep_under_flick[idxs] = False
+        self.ep_last_under_flick_step[idxs] = -999
+        self.ep_whip_cut[idxs] = False
+        self.ep_last_whip_step[idxs] = -999
+        self.ep_last_cut_step[idxs] = -999
+        self.ep_min_tip_z[idxs] = 9.0
+        self.ep_max_tip_z[idxs] = -9.0
         self.opp_guard_line[idxs] = self.rng.integers(0, 4, size=len(idxs))
         self.opp_react_tick[idxs] = self.rng.integers(3, 10, size=len(idxs))
 
@@ -202,12 +220,14 @@ class GroupCMicroEnv:
             act[m1, 0] = np.where((diff[m1] > 0.35) & ((t[m1] // 4) % 2 == 0), 2.0, 0.0)
             act[m1, 1] = np.where((diff[m1] > 0.7) & (dist[m1] < 1.8), 1.0, 0.0)
 
-        # Skill 2: Angled_Flick_Thrust — tight high-line Sixte/Quarte guard occluding straight thrusts
+        # Skill 2: Angled_Flick_Thrust — tight active high-line guard tracking P1 to block straight thrusts
         m2 = self.slot_skill == 2
         if np.any(m2):
-            act[m2, 2] = np.where(self.opp_guard_line[m2] % 2 == 0, 0.0, 1.0)
-            act[m2, 1] = np.where(diff[m2] > 0.3, 1.0, 0.0)
-            act[m2, 3] = 0.12
+            track_line = np.where(p1_tip_z[m2] < 0.0, 0.0, 1.0)
+            act[m2, 2] = np.where(diff[m2] > 0.25, track_line, np.where(self.opp_guard_line[m2] % 2 == 0, 0.0, 1.0))
+            act[m2, 1] = 1.0
+            act[m2, 3] = 0.14
+            act[m2, 4] = np.where(act[m2, 2] == 0.0, 0.08, -0.22)
             act[m2, 5] = np.where(diff[m2] > 0.5, 3.0, 1.0)  # Deep/Duck tight guard
 
         # Skill 3: Limb_Stop_Hit_Snipe — advancing preparation attacker
@@ -268,12 +288,13 @@ class GroupCMicroEnv:
             act[m9, 3] = 0.35
             act[m9, 5] = 2.0  # High stance / high guard
 
-        # Skill 10: Sabre_Whip_Over_Parry_Cut — Quinte / Tierce Sabre parry wall
+        # Skill 10: Sabre_Whip_Over_Parry_Cut — active Quinte / Tierce / Quarte Sabre parry wall
         m10 = self.slot_skill == 10
         if np.any(m10):
-            act[m10, 2] = np.where(self.opp_guard_line[m10] % 2 == 0, 4.0, 7.0)  # Quinte or Tierce
-            act[m10, 0] = np.where((diff[m10] > 0.5) & (dist[m10] < 1.80), 2.0, 0.0)
-            act[m10, 1] = np.where((diff[m10] > 0.75) & (t[m10] > 8), 1.0, 0.0)
+            p1_tip_y = self.obs_p2[m10, 40]
+            act[m10, 2] = np.where(p1_tip_y > 0.08, 4.0, np.where(p1_tip_z[m10] < 0.0, 0.0, 7.0))
+            act[m10, 0] = np.where((diff[m10] > 0.35) & (dist[m10] < 1.85), 2.0, 0.0)
+            act[m10, 1] = np.where((diff[m10] > 0.50) & (t[m10] > 6), 1.0, 0.0)
 
         return act
 
@@ -341,6 +362,9 @@ class GroupCMicroEnv:
         opp_tip = self.obs_p1[:, 39:42]
         my_tip_vel = self.obs_p1[:, 55:58] * 15.0
         opp_hand = self.obs_p1[:, 61:64]
+        # True physical 3D elastic blade bend: tip deflection off the 1/4-forte root tangent (meters)
+        my_p14 = self.obs_p1[:, 18:21]
+        blade_bend = np.linalg.norm(my_tip - 4.0 * my_p14, axis=-1)
 
         rew = np.zeros(self.num_envs, dtype=np.float32)
         success = np.zeros(self.num_envs, dtype=bool)
@@ -349,13 +373,20 @@ class GroupCMicroEnv:
         rew -= np.where(my_stamina < 0.25, 0.008, 0.0)
         rew -= np.where(rear_wall < 0.85, 0.015, 0.0)
 
-        # --- Skill 0: Feint_Disengage_Evade ---
+        # --- Skill 0: Feint_Disengage_Evade (MUST switch lateral sides cleanly around parry!) ---
         m0 = self.slot_skill == 0
         if np.any(m0):
             self.ep_blade_caught[m0] |= (my_bl[m0] > 0.08)
+            self.ep_min_tip_z[m0] = np.minimum(self.ep_min_tip_z[m0], my_tip[m0, 2])
+            self.ep_max_tip_z[m0] = np.maximum(self.ep_max_tip_z[m0], my_tip[m0, 2])
+            switched = (self.ep_max_tip_z[m0] - self.ep_min_tip_z[m0]) > 0.16
             rew[m0] -= np.where(my_bl[m0] > 0.08, 0.06, 0.0)
-            rew[m0] += np.where(scored[m0] & (~got_hit[m0]), 1.1 + speed_bonus[m0], 0.0) - np.where(got_hit[m0], 0.55, 0.0)
-            success[m0] = scored[m0] & (~got_hit[m0]) & (~self.ep_blade_caught[m0])
+            rew[m0] += np.where(
+                scored[m0] & (~got_hit[m0]) & switched & (~self.ep_blade_caught[m0]),
+                1.25 + speed_bonus[m0],
+                np.where(scored[m0] & (~got_hit[m0]), -0.10, 0.0),
+            ) - np.where(got_hit[m0], 0.55, 0.0)
+            success[m0] = scored[m0] & (~got_hit[m0]) & switched & (~self.ep_blade_caught[m0])
 
         # --- Skill 1: Precision_Thrust_360 ---
         m1 = self.slot_skill == 1
@@ -365,32 +396,54 @@ class GroupCMicroEnv:
             rew[m1] += np.where(scored[m1] & (~got_hit[m1]), 1.0 + speed_bonus[m1], 0.0) - np.where(got_hit[m1], 0.55, 0.0)
             success[m1] = scored[m1] & (~got_hit[m1])
 
-        # --- Skill 2: Angled_Flick_Thrust ---
+        # --- Skill 2: Angled_Flick_Thrust (MUST bend blade & whip right before touch, not straight pick!) ---
         m2 = self.slot_skill == 2
         if np.any(m2):
-            whip_spd = np.abs(my_tip_vel[m2, 1])
-            rew[m2] += 0.02 * np.clip(whip_spd / 8.0, 0.0, 1.0)
+            whip_spd = np.linalg.norm(my_tip_vel[m2, 1:3], axis=-1)
+            did_flick = (blade_bend[m2] > 0.065) & (whip_spd > 5.0) & (my_arm[m2] > 0.50)
+            first_fl = did_flick & (~self.ep_flicked[m2])
+            self.ep_flicked[m2] |= did_flick
+            self.ep_last_flick_step[m2] = np.where(did_flick, self.step_count[m2], self.ep_last_flick_step[m2])
+            recent_flick = (self.step_count[m2] - self.ep_last_flick_step[m2]) <= 5
+            rew[m2] += np.where(first_fl, 0.30, 0.0)
+            rew[m2] += 0.025 * np.clip(blade_bend[m2] / 0.12, 0.0, 1.0)
             rew[m2] -= np.where(my_bl[m2] > 0.10, 0.05, 0.0)
-            rew[m2] += np.where(scored[m2] & (~got_hit[m2]), 1.2 + speed_bonus[m2], 0.0) - np.where(got_hit[m2], 0.55, 0.0)
-            success[m2] = scored[m2] & (~got_hit[m2])
+            rew[m2] += np.where(
+                scored[m2] & (~got_hit[m2]) & recent_flick,
+                1.30 + speed_bonus[m2],
+                np.where(scored[m2] & (~got_hit[m2]), -0.10, 0.0),
+            ) - np.where(got_hit[m2], 0.55, 0.0)
+            success[m2] = scored[m2] & (~got_hit[m2]) & recent_flick
 
-        # --- Skill 3: Limb_Stop_Hit_Snipe ---
+        # --- Skill 3: Limb_Stop_Hit_Snipe (MUST stay shallow >= 1.72 m, no deep body lunge!) ---
         m3 = self.slot_skill == 3
         if np.any(m3):
             tip_to_hand = np.linalg.norm(my_tip[m3] - opp_hand[m3], axis=-1)
+            shallow = dist[m3] >= 1.72
             rew[m3] += 0.04 * np.exp(-((tip_to_hand / 0.30) ** 2))
-            rew[m3] -= np.where(dist[m3] < 1.60, 0.04, 0.0)  # Avoid over-committing deep
-            rew[m3] += np.where(scored[m3] & (~got_hit[m3]), 1.15, 0.0) - np.where(got_hit[m3], 0.60, 0.0)
-            success[m3] = scored[m3] & (~got_hit[m3])
+            rew[m3] -= np.where(~shallow, 0.05, 0.0)
+            rew[m3] += np.where(
+                scored[m3] & (~got_hit[m3]) & shallow,
+                1.25,
+                np.where(scored[m3] & (~got_hit[m3]), 0.0, 0.0),
+            ) - np.where(got_hit[m3], 0.60, 0.0)
+            success[m3] = scored[m3] & (~got_hit[m3]) & shallow
 
-        # --- Skill 4: Edge_Cut_Arc_360 ---
+        # --- Skill 4: Edge_Cut_Arc_360 (MUST deliver touch with a recent tangential cutting arc!) ---
         m4 = self.slot_skill == 4
         if np.any(m4):
-            tang_spd = np.linalg.norm(my_tip_vel[m4], axis=-1)
-            rew[m4] += 0.02 * np.clip(tang_spd / 10.0, 0.0, 1.0)
+            tang_spd = np.linalg.norm(my_tip_vel[m4, 1:3], axis=-1)
+            did_cut = tang_spd > 6.5
+            self.ep_last_cut_step[m4] = np.where(did_cut, self.step_count[m4], self.ep_last_cut_step[m4])
+            recent_cut = (self.step_count[m4] - self.ep_last_cut_step[m4]) <= 4
+            rew[m4] += 0.02 * np.clip(tang_spd / 12.0, 0.0, 1.0)
             rew[m4] -= np.where(my_bl[m4] > 0.12, 0.06, 0.0)
-            rew[m4] += np.where(scored[m4] & (~got_hit[m4]), 1.1 + speed_bonus[m4], 0.0) - np.where(got_hit[m4], 0.55, 0.0)
-            success[m4] = scored[m4] & (~got_hit[m4])
+            rew[m4] += np.where(
+                scored[m4] & (~got_hit[m4]) & recent_cut,
+                1.20 + speed_bonus[m4],
+                np.where(scored[m4] & (~got_hit[m4]), -0.10, 0.0),
+            ) - np.where(got_hit[m4], 0.55, 0.0)
+            success[m4] = scored[m4] & (~got_hit[m4]) & recent_cut
 
         # --- Skill 5: Coupe_Cut_Over_Entry ---
         m5 = self.slot_skill == 5
@@ -398,9 +451,13 @@ class GroupCMicroEnv:
             cleared = (my_tip[m5, 1] > opp_tip[m5, 1] + self.goals[m5, 2]) & (my_bl[m5] < 0.05)
             first_cl = cleared & (~self.ep_coupe_cleared[m5])
             self.ep_coupe_cleared[m5] |= cleared
-            rew[m5] += np.where(first_cl, 0.25, 0.0)
+            rew[m5] += np.where(first_cl, 0.30, 0.0)
             rew[m5] -= np.where(my_bl[m5] > 0.08, 0.05, 0.0)
-            rew[m5] += np.where(scored[m5] & (~got_hit[m5]), 1.15, 0.0) - np.where(got_hit[m5], 0.55, 0.0)
+            rew[m5] += np.where(
+                scored[m5] & (~got_hit[m5]) & self.ep_coupe_cleared[m5],
+                1.25,
+                np.where(scored[m5] & (~got_hit[m5]), -0.10, 0.0),
+            ) - np.where(got_hit[m5], 0.55, 0.0)
             success[m5] = scored[m5] & (~got_hit[m5]) & self.ep_coupe_cleared[m5]
 
         # --- Skill 6: Infighting_Close_Remise ---
@@ -410,43 +467,76 @@ class GroupCMicroEnv:
             rew[m6] += np.where(scored[m6] & (~got_hit[m6]), 1.2 + speed_bonus[m6], 0.0) - np.where(got_hit[m6], 0.55, 0.0)
             success[m6] = scored[m6] & (~got_hit[m6])
 
-        # --- Skill 7: Derobement_Blade_Evade ---
+        # --- Skill 7: Derobement_Blade_Evade (MUST avoid opponent blade contact!) ---
         m7 = self.slot_skill == 7
         if np.any(m7):
             clean = (my_arm[m7] > 0.80) & (my_bl[m7] < 0.04)
             self.ep_blade_caught[m7] |= (my_bl[m7] >= 0.06)
             self.ep_derobe_ticks[m7] += clean.astype(np.int64)
             rew[m7] += np.where(clean, 0.04, -0.05)
-            rew[m7] += np.where(scored[m7] & (~got_hit[m7]), 1.1, 0.0) - np.where(got_hit[m7], 0.55, 0.0)
-            success[m7] = (scored[m7] & (~got_hit[m7])) | ((self.step_count[m7] >= self.slot_max_steps[m7]) & (self.ep_derobe_ticks[m7] >= 16) & (~self.ep_blade_caught[m7]) & (~self.ep_got_hit[m7]))
+            rew[m7] += np.where(
+                scored[m7] & (~got_hit[m7]) & (~self.ep_blade_caught[m7]),
+                1.20,
+                np.where(scored[m7] & (~got_hit[m7]), -0.10, 0.0),
+            ) - np.where(got_hit[m7], 0.55, 0.0)
+            success[m7] = (scored[m7] & (~got_hit[m7]) & (~self.ep_blade_caught[m7])) | (
+                (self.step_count[m7] >= self.slot_max_steps[m7])
+                & (self.ep_derobe_ticks[m7] >= 16)
+                & (~self.ep_blade_caught[m7])
+                & (~self.ep_got_hit[m7])
+            )
 
-        # --- Skill 8: Epee_Bell_Guard_Hand_Pick ---
+        # --- Skill 8: Epee_Bell_Guard_Hand_Pick (MUST stay out of deep body-lunge range & pick hand!) ---
         m8 = self.slot_skill == 8
         if np.any(m8):
             tip_to_hand = np.linalg.norm(my_tip[m8] - opp_hand[m8], axis=-1)
+            hand_pick = (dist[m8] >= 1.82) & (tip_to_hand < 0.42)
             rew[m8] += 0.05 * np.exp(-((tip_to_hand / 0.25) ** 2))
             rew[m8] -= np.where(my_bl[m8] > 0.08, 0.06, 0.0)
-            rew[m8] -= np.where(dist[m8] < 1.80, 0.04, 0.0)
-            rew[m8] += np.where(scored[m8] & (~got_hit[m8]), 1.25, 0.0) - np.where(got_hit[m8], 0.60, 0.0)
-            success[m8] = scored[m8] & (~got_hit[m8])
+            rew[m8] -= np.where(dist[m8] < 1.82, 0.05, 0.0)
+            rew[m8] += np.where(
+                scored[m8] & (~got_hit[m8]) & hand_pick,
+                1.30,
+                np.where(scored[m8] & (~got_hit[m8]), -0.10, 0.0),
+            ) - np.where(got_hit[m8], 0.60, 0.0)
+            success[m8] = scored[m8] & (~got_hit[m8]) & hand_pick
 
-        # --- Skill 9: Under_Guard_Flank_Flick ---
+        # --- Skill 9: Under_Guard_Flank_Flick (MUST drop under guard with recent upward curved flick!) ---
         m9 = self.slot_skill == 9
         if np.any(m9):
-            up_whip = my_tip_vel[m9, 1] > 1.5
-            rew[m9] += np.where(up_whip & (my_tip[m9, 1] < 0.0), 0.03, 0.0)
+            did_under = (my_tip[m9, 1] < -0.08) & (my_tip_vel[m9, 1] > 3.0) & (blade_bend[m9] > 0.055)
+            first_u = did_under & (~self.ep_under_flick[m9])
+            self.ep_under_flick[m9] |= did_under
+            self.ep_last_under_flick_step[m9] = np.where(did_under, self.step_count[m9], self.ep_last_under_flick_step[m9])
+            recent_under = (self.step_count[m9] - self.ep_last_under_flick_step[m9]) <= 5
+            rew[m9] += np.where(first_u, 0.30, 0.0)
+            rew[m9] += np.where((my_tip[m9, 1] < 0.0) & (my_tip_vel[m9, 1] > 2.0), 0.03, 0.0)
             rew[m9] -= np.where(my_bl[m9] > 0.08, 0.05, 0.0)
-            rew[m9] += np.where(scored[m9] & (~got_hit[m9]), 1.2 + speed_bonus[m9], 0.0) - np.where(got_hit[m9], 0.55, 0.0)
-            success[m9] = scored[m9] & (~got_hit[m9])
+            rew[m9] += np.where(
+                scored[m9] & (~got_hit[m9]) & recent_under,
+                1.30 + speed_bonus[m9],
+                np.where(scored[m9] & (~got_hit[m9]), -0.10, 0.0),
+            ) - np.where(got_hit[m9], 0.55, 0.0)
+            success[m9] = scored[m9] & (~got_hit[m9]) & recent_under
 
-        # --- Skill 10: Sabre_Whip_Over_Parry_Cut ---
+        # --- Skill 10: Sabre_Whip_Over_Parry_Cut (MUST whip foible over active parry right before touch!) ---
         m10 = self.slot_skill == 10
         if np.any(m10):
             whip_spd = np.linalg.norm(my_tip_vel[m10, 1:3], axis=-1)
-            rew[m10] += 0.025 * np.clip(whip_spd / 9.0, 0.0, 1.0)
+            did_whip = (blade_bend[m10] > 0.050) & (whip_spd > 6.5)
+            first_w = did_whip & (~self.ep_whip_cut[m10])
+            self.ep_whip_cut[m10] |= did_whip
+            self.ep_last_whip_step[m10] = np.where(did_whip, self.step_count[m10], self.ep_last_whip_step[m10])
+            recent_whip = (self.step_count[m10] - self.ep_last_whip_step[m10]) <= 4
+            rew[m10] += np.where(first_w, 0.30, 0.0)
+            rew[m10] += 0.025 * np.clip(whip_spd / 12.0, 0.0, 1.0)
             rew[m10] -= np.where(my_bl[m10] > 0.14, 0.05, 0.0)
-            rew[m10] += np.where(scored[m10] & (~got_hit[m10]), 1.2 + speed_bonus[m10], 0.0) - np.where(got_hit[m10], 0.55, 0.0)
-            success[m10] = scored[m10] & (~got_hit[m10])
+            rew[m10] += np.where(
+                scored[m10] & (~got_hit[m10]) & recent_whip,
+                1.30 + speed_bonus[m10],
+                np.where(scored[m10] & (~got_hit[m10]), -0.10, 0.0),
+            ) - np.where(got_hit[m10], 0.55, 0.0)
+            success[m10] = scored[m10] & (~got_hit[m10]) & recent_whip
 
         timeout = self.step_count >= self.slot_max_steps
         dones = sim_done | scored | got_hit | timeout

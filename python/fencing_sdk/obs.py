@@ -192,6 +192,11 @@ class ObservationView:
         return self.blade_gap_m < 0.14 or self.my_bind_loss > 0.05 or self.opp_bind_loss > 0.05
 
     @property
+    def my_blade_deflection(self) -> float:
+        """Alias for my_bind_loss (blade deflection / leverage loss under opponent contact)."""
+        return self.my_bind_loss
+
+    @property
     def opp_forte(self) -> np.ndarray:
         return self.raw[30:33]
 
