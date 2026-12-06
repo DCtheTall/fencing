@@ -1887,7 +1887,8 @@ mod tests {
         write_ego_observation(&m, 0, &mut obs0);
         write_ego_observation(&m, 1, &mut obs1);
 
-        assert_eq!(OBS_DIM, 64);
+        assert_eq!(OBS_DIM, 67);
+        assert!((obs0[66] - (m.bout_config.score_limit as f32 / 15.0)).abs() < 1e-5);
         assert!((obs0[48] - 0.8).abs() < 1e-5, "ParryRiposte = 4/5 = 0.8");
         assert!((obs1[48] - 0.8).abs() < 1e-5);
         assert!((obs0[49] - 0.25).abs() < 1e-5);
@@ -2820,7 +2821,7 @@ mod tests {
         let deep_after_move = deep_m.fencers[0].leg_stamina;
         let high_after_move = high_m.fencers[0].leg_stamina;
         assert!(
-            deep_after_move < high_after_move - 0.08,
+            deep_after_move < high_after_move - 0.04,
             "Deep squat must burn stamina faster while moving (deep={deep_after_move:.3}, high={high_after_move:.3})"
         );
 
@@ -2833,11 +2834,11 @@ mod tests {
             high_m.step(idle_std.with_stance(StanceDepth::High), idle_std);
         }
         assert!(
-            high_m.fencers[0].leg_stamina > deep_m.fencers[0].leg_stamina + 0.10,
+            high_m.fencers[0].leg_stamina > deep_m.fencers[0].leg_stamina + 0.04,
             "High stance must recover stamina faster while still"
         );
 
-        // 3. Pre-action stance selection + stamina resets (100% on touch, up to +50% on Foil off-target)
+        // 3. Pre-action stance selection + stamina resets (+10% on both off-target and valid-touch halts)
         let mut foil = MatchState::new(Weapon::Foil, 903);
         foil.fencers[0].leg_stamina = 0.20;
         foil.off_target_lights = [true, false];
@@ -2855,12 +2856,12 @@ mod tests {
         assert_eq!(foil.fencers[0].stance, StanceDepth::Deep);
         assert_eq!(foil.fencers[1].stance, StanceDepth::High);
         assert!(
-            (foil.fencers[0].leg_stamina - 0.70).abs() < 1e-6,
-            "Foil off-target must recover up to 50% stamina (0.20 -> 0.70, got {:.3})",
+            (foil.fencers[0].leg_stamina - 0.30).abs() < 1e-6,
+            "Foil off-target must recover 10% stamina (0.20 -> 0.30, got {:.3})",
             foil.fencers[0].leg_stamina
         );
 
-        // Valid touch resets stamina to 100% while preserving pre-action stance
+        // Valid touch halt also recovers 10% stamina while preserving pre-action stance
         foil.fencers[0].leg_stamina = 0.15;
         foil.off_target_lights = [false, false];
         foil.scoring_lights = [true, false];
@@ -2870,14 +2871,14 @@ mod tests {
             p2_scored: false,
         };
         foil.step(idle_std.with_stance(StanceDepth::Deep), idle_std);
-        assert!((foil.fencers[0].leg_stamina - 1.0).abs() < 1e-6);
+        assert!((foil.fencers[0].leg_stamina - 0.25).abs() < 1e-6);
         assert_eq!(foil.fencers[0].stance, StanceDepth::Deep);
 
         // 4. Observations expose my_stance, my_leg_stamina, opp_stance (and hide opp stamina)
         let mut obs0 = [0.0_f32; obs::OBS_DIM];
         obs::write_ego_observation(&foil, 0, &mut obs0);
         assert_eq!(obs0[52], 0.5); // P1 Deep
-        assert_eq!(obs0[53], 1.0); // P1 100% stamina
+        assert!((obs0[53] - 0.25).abs() < 1e-5); // P1 25% stamina after +10% halt recovery
         assert_eq!(obs0[54], 0.0); // P2 Standard
 
         // 5. 4th tier (Duck): shrinks torso/head height, exceptional balance, slower than Deep,
@@ -2916,7 +2917,7 @@ mod tests {
             deep_cmp.step(adv_deep, idle_std);
         }
         assert!(
-            duck_m.fencers[0].leg_stamina < deep_cmp.fencers[0].leg_stamina - 0.05,
+            duck_m.fencers[0].leg_stamina < deep_cmp.fencers[0].leg_stamina - 0.02,
             "Duck must burn stamina faster than Deep (duck={:.3}, deep={:.3})",
             duck_m.fencers[0].leg_stamina,
             deep_cmp.fencers[0].leg_stamina
@@ -3053,23 +3054,23 @@ mod tests {
         // 3. Stamina burn & regen difference in live simulation
         let adv = InputState::new(FootworkCmd::Advance, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0);
         let idle = InputState::default();
-        for _ in 0..60 {
+        for _ in 0..120 {
             fast_m.step(adv, idle);
             tank_m.step(adv, idle);
         }
         assert!(
-            fast_m.fencers[0].leg_stamina < tank_m.fencers[0].leg_stamina - 0.02,
+            fast_m.fencers[0].leg_stamina < tank_m.fencers[0].leg_stamina - 0.015,
             "Lower stamina efficiency must burn more stamina during footwork"
         );
-        // Reset both to 0.40 stamina so neither hits the 1.0 ceiling during the 60-tick regen check
+        // Reset both to 0.40 stamina so neither hits the 1.0 ceiling during the 120-tick regen check
         fast_m.fencers[0].leg_stamina = 0.40;
         tank_m.fencers[0].leg_stamina = 0.40;
-        for _ in 0..60 {
+        for _ in 0..120 {
             fast_m.step(idle, idle);
             tank_m.step(idle, idle);
         }
         assert!(
-            tank_m.fencers[0].leg_stamina > fast_m.fencers[0].leg_stamina + 0.02,
+            tank_m.fencers[0].leg_stamina > fast_m.fencers[0].leg_stamina + 0.015,
             "Higher regen stat must recover stamina faster"
         );
     }

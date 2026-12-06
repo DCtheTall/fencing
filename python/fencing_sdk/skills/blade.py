@@ -281,3 +281,70 @@ class SabreCut(Skill):
             wrist_yaw=max(-1.0, min(1.0, yaw)),
             stance=st,
         ), status
+
+
+class DefensiveParry(Skill):
+    """Single-tempo adaptive parry (auto-selects optimal line from opponent tip/line).
+
+    Finishes (`DONE`) as soon as blade contact is made or `max_ticks` elapse, letting
+    the caller chain into any custom riposte (`Flick`, `SabreCut`, `Lunge`, etc.).
+    """
+
+    name = "DefensiveParry"
+
+    def __init__(
+        self,
+        parry_line: GuardLine | None = None,
+        use_duck: bool = False,
+        retreat: bool = False,
+        max_ticks: int = 10,
+    ) -> None:
+        super().__init__()
+        self.parry_line = parry_line
+        self.use_duck = use_duck
+        self.retreat = retreat
+        self.max_ticks = max_ticks
+
+    def step(self, obs: ObservationView) -> tuple[RawAction, SkillStatus]:
+        if self.parry_line is not None:
+            line = self.parry_line
+        elif obs.weapon == Weapon.SABRE and obs.opp_tip_y > 1.38:
+            line = GuardLine.QUINTE
+        else:
+            line = AimSolver.counter_opposition_line(obs)
+        st = Stance.DUCK if (self.use_duck and obs.my_stamina > 0.36) else Stance.DEEP
+        fw = Footwork.RETREAT if (self.retreat and obs.rear_wall_margin_m > 1.25) else Footwork.IDLE
+        done = obs.blade_contact or self.ticks + 1 >= self.max_ticks
+        return RawAction(
+            footwork=fw,
+            arm=Arm.NEUTRAL,
+            line=line,
+            wrist_pitch=0.12 if line == GuardLine.QUINTE else 0.0,
+            wrist_yaw=0.0,
+            stance=st,
+        ), (SkillStatus.DONE if done else SkillStatus.RUNNING)
+
+
+class BeatPrep(Skill):
+    """Crisp forte blade-beat preparation to disrupt Point-in-Line or high guard before attacking."""
+
+    name = "BeatPrep"
+
+    def __init__(self, beat_line: GuardLine = GuardLine.QUARTE, advance: bool = True, max_ticks: int = 8) -> None:
+        super().__init__()
+        self.beat_line = beat_line
+        self.advance = advance
+        self.max_ticks = max_ticks
+
+    def step(self, obs: ObservationView) -> tuple[RawAction, SkillStatus]:
+        line, pitch, yaw = AimSolver.aim_at_point(obs, obs.opp_foible, line=self.beat_line)
+        fw = Footwork.ADVANCE if (self.advance and obs.distance_m > 1.75) else Footwork.IDLE
+        done = obs.blade_contact or self.ticks + 1 >= self.max_ticks
+        return RawAction(
+            footwork=fw,
+            arm=Arm.NEUTRAL if self.ticks < 2 else Arm.EXTEND,
+            line=line,
+            wrist_pitch=max(-1.0, min(1.0, pitch * 0.7)),
+            wrist_yaw=max(-1.0, min(1.0, yaw * 0.85)),
+            stance=Stance.DEEP if obs.my_stamina > 0.35 else Stance.STANDARD,
+        ), (SkillStatus.DONE if done else SkillStatus.RUNNING)

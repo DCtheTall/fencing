@@ -1,0 +1,250 @@
+"""PointControlBot (Foil v2) — Alessio Foconi archetype (Italian School Technician).
+
+Extra-firm straight blade (`0.0 cm`) with strong torque (`13`) and agility (`12`).
+Mixes Foconi's classical Italian Foil playbook: patient tempo checks (`CheckStep`),
+razor-sharp dynamic `Sixte`/`Quarte` `ParryRiposte`, occasional close-range flick-ripostes,
+structured `BeatAttack`, small `Disengage`, and surgical torso lunges.
+"""
+
+from __future__ import annotations
+
+from fencing_sdk import (
+    AimSolver,
+    Arm,
+    BeatAttack,
+    BladeFirmness,
+    CheckStep,
+    Disengage,
+    FencerAgent,
+    FencerStats,
+    Flick,
+    Footwork,
+    GuardLine,
+    Loadout,
+    Lunge,
+    ObservationView,
+    ParryRiposte,
+    RawAction,
+    RowReason,
+    Skill,
+    StaminaRecover,
+    Stance,
+    TargetZone,
+    Weapon,
+)
+
+
+class PointControlBot(FencerAgent):
+    """Archetype 1 (Foil): Alessio Foconi — Point-Control Technician (Royal Blue shoes)."""
+
+    name = "PointControlBot"
+
+    def __init__(self, left_handed: bool = False) -> None:
+        super().__init__(
+            loadout=Loadout(
+                weapon=Weapon.FOIL,
+                left_handed=left_handed,
+                french_grip=False,
+                firmness=BladeFirmness.EXTRA_FIRM,
+                rest_arc_cm=0.0,
+                initial_stance=Stance.STANDARD,
+                stats=FencerStats.from_60pt(13, 5, 9, 12, 11, 10),
+                shoe_color=(0.22, 0.45, 0.92),
+            )
+        )
+        self._cooldown: int = 0
+        self._plan: str = "italian_tempo"
+        self._plan_timer: int = 0
+        self._delay_ticks: int = 0
+
+    def _pick_plan(self) -> None:
+        r = self.rng.random()
+        if r < 0.30:
+            self._plan = "italian_tempo"
+        elif r < 0.58:
+            self._plan = "beat_pressure"
+        elif r < 0.80:
+            self._plan = "false_attack_check"
+        else:
+            self._plan = "disengage_snipe"
+        self._plan_timer = int(self.rng.integers(24, 48))
+        self._delay_ticks = int(self.rng.integers(0, 7))
+
+    def on_reset(self, seed: int, side: int) -> None:
+        self._cooldown = 0
+        self._pick_plan()
+
+    def on_touch_reset(self, obs: ObservationView) -> None:
+        self._cooldown = 0
+        self._pick_plan()
+
+    def decide(self, obs: ObservationView) -> Skill | RawAction | None:
+        if self._cooldown > 0:
+            self._cooldown -= 1
+        if self._plan_timer > 0:
+            self._plan_timer -= 1
+        else:
+            self._pick_plan()
+
+        dist = obs.distance_m
+        pref_line = GuardLine.SIXTE if obs.same_handed else GuardLine.QUARTE
+        alt_line = GuardLine.QUARTE if pref_line == GuardLine.SIXTE else GuardLine.SIXTE
+
+        # 1. Close infighting (`< 1.52 m`): tight Foconi ParryRiposte vs opp RoW, else active riposte/flick!
+        if dist < 1.52:
+            if obs.opp_has_row and (not self.runner.is_busy or self.runner.active_name != "ParryRiposte"):
+                return ParryRiposte(
+                    parry_line=None,
+                    riposte_target=TargetZone.TORSO,
+                    use_duck=(obs.my_stamina > 0.36),
+                    max_parry_ticks=8,
+                    extend_on_parry=False,
+                )
+            if not self.runner.is_busy and dist >= 1.32 and obs.have_row and self._cooldown == 0:
+                self._cooldown = 10
+                return Flick(target=TargetZone.TORSO, lunge=False, windup_ticks=2)
+            line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.TORSO, line=GuardLine.QUARTE)
+            pinned = obs.rear_wall_margin_m < 1.15
+            return RawAction(
+                footwork=self.safe_footwork(Footwork.ADVANCE if pinned else Footwork.RETREAT, obs),
+                arm=Arm.EXTEND if (pinned or dist >= 1.32) else Arm.RETRACT,
+                line=line,
+                wrist_pitch=pitch,
+                wrist_yaw=yaw,
+                stance=Stance.DEEP if obs.my_stamina > 0.38 else Stance.STANDARD,
+            )
+
+        # 2. Never abort our own lunge mid-drive when we have RoW
+        if self.runner.is_busy and obs.my_footwork_code in (4, 5, 7) and not obs.opp_has_row:
+            return None
+
+        # 3. Punish opponent recovery immediately (attack-no!) with surgical Lunge!
+        if obs.opp_recovering and 1.52 <= dist <= 2.72 and self._cooldown == 0:
+            self._cooldown = int(self.rng.integers(10, 15))
+            return Lunge(
+                target=TargetZone.TORSO, depth=0.86, line=pref_line, stance=Stance.DEEP, pre_extend_ticks=1
+            )
+
+        # 4. Opponent holds Point-in-Line: advance and BeatAttack to break it!
+        if obs.opp_has_row and obs.row_reason == RowReason.POINT_IN_LINE:
+            if not self.runner.is_busy:
+                if dist <= 2.48:
+                    self._cooldown = 12
+                    return BeatAttack(finish_target=TargetZone.TORSO, beat_line=pref_line, lunge=True)
+                line, pitch, yaw = AimSolver.aim_at_point(obs, obs.opp_foible, line=pref_line)
+                return RawAction(
+                    footwork=self.safe_footwork(Footwork.ADVANCE, obs),
+                    arm=Arm.NEUTRAL,
+                    line=line,
+                    wrist_pitch=pitch * 0.5,
+                    wrist_yaw=yaw * 0.6,
+                    stance=Stance.DEEP if obs.my_stamina > 0.42 else Stance.STANDARD,
+                )
+            return None
+
+        # 5. Opponent has Right-of-Way: pull short if far, else crisp dynamic ParryRiposte!
+        if obs.opp_has_row or (obs.opp_lunging and not obs.have_row):
+            if obs.opp_lunging and dist > 2.08 and obs.rear_wall_margin_m > 1.45:
+                line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.TORSO, line=pref_line)
+                return RawAction(
+                    footwork=self.safe_footwork(Footwork.RETREAT, obs),
+                    arm=Arm.NEUTRAL,
+                    line=line,
+                    wrist_pitch=pitch * 0.4,
+                    wrist_yaw=yaw * 0.5,
+                    stance=Stance.DEEP if obs.my_stamina > 0.42 else Stance.STANDARD,
+                )
+            if dist < 2.25:
+                if not self.runner.is_busy or self.runner.active_name != "ParryRiposte":
+                    self._cooldown = 8
+                    return ParryRiposte(
+                        parry_line=None,
+                        riposte_target=TargetZone.TORSO,
+                        use_duck=(dist < 1.82 and obs.my_stamina > 0.42),
+                        max_parry_ticks=10,
+                        extend_on_parry=False,
+                    )
+            else:
+                line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.TORSO, line=pref_line)
+                return RawAction(
+                    footwork=self.safe_footwork(Footwork.RETREAT, obs),
+                    arm=Arm.NEUTRAL,
+                    line=line,
+                    wrist_pitch=pitch * 0.5,
+                    wrist_yaw=yaw * 0.5,
+                    stance=Stance.DEEP if obs.my_stamina > 0.42 else Stance.STANDARD,
+                )
+
+        if self.runner.is_busy:
+            return None
+
+        # 5b. Italian tempo economy: recover leg stamina in High/Standard outside measure
+        if obs.my_stamina < 0.34 and dist > 2.26 and not obs.opp_has_row:
+            return StaminaRecover(resume_stamina=0.52, safe_dist_m=2.48, danger_dist_m=2.08, line=pref_line, max_ticks=28)
+
+        # 5c. Exploit fatigued opponent slowdown with high-torque BeatAttack or surgical Lunge!
+        if self.tempo.opp_is_fatigued and 1.56 <= dist <= 2.38 and self._cooldown == 0 and obs.my_stamina > 0.36:
+            self._cooldown = int(self.rng.integers(10, 14))
+            if obs.blade_gap_m < 0.42:
+                return BeatAttack(finish_target=TargetZone.TORSO, beat_line=pref_line, lunge=True)
+            return Lunge(target=TargetZone.TORSO, depth=0.86, line=pref_line, stance=Stance.DEEP, pre_extend_ticks=0)
+
+        # 6. Foconi's mixed offensive neutral & RoW finishes (1.52 - 2.48 m, zero dead zone!)
+        if 1.52 <= dist <= 2.48 and self._cooldown == 0:
+            if obs.have_row:
+                self._cooldown = int(self.rng.integers(10, 14))
+                # Foconi's signature crisp riposte or close flick when opponent crowds inside 1.90 m
+                if dist <= 1.82 and self.rng.random() < 0.20:
+                    return Flick(target=TargetZone.TORSO, lunge=False, windup_ticks=2)
+                fin_line = pref_line if self.rng.random() < 0.65 else alt_line
+                return Lunge(
+                    target=TargetZone.TORSO, depth=0.86, line=fin_line, stance=Stance.DEEP, pre_extend_ticks=0
+                )
+
+            if self._delay_ticks > 0 and dist > 2.08:
+                self._delay_ticks -= 1
+            else:
+                self._cooldown = int(self.rng.integers(9, 14))
+                self._delay_ticks = int(self.rng.integers(0, 3))
+                if self._plan == "false_attack_check" and dist > 2.12 and self.rng.random() < 0.40:
+                    self._cooldown = int(self.rng.integers(7, 10))
+                    return CheckStep(forward_first=True, stance=Stance.DEEP)
+                if dist < 1.85 and obs.blade_gap_m < 0.40:
+                    return BeatAttack(finish_target=TargetZone.TORSO, beat_line=pref_line, lunge=(dist > 1.66))
+                if self._plan == "beat_pressure" and obs.blade_gap_m < 0.38:
+                    return BeatAttack(finish_target=TargetZone.TORSO, beat_line=pref_line, lunge=True)
+                if self._plan == "disengage_snipe":
+                    return Disengage(around="under", finish_target=TargetZone.TORSO, lunge=True)
+                roll = self.rng.random()
+                if roll < 0.36 and obs.blade_gap_m < 0.38:
+                    return BeatAttack(finish_target=TargetZone.TORSO, beat_line=pref_line, lunge=True)
+                if roll < 0.64:
+                    return Disengage(around="under", finish_target=TargetZone.TORSO, lunge=True)
+                return Lunge(
+                    target=TargetZone.TORSO,
+                    depth=0.86,
+                    line=pref_line if self.rng.random() < 0.5 else alt_line,
+                    stance=Stance.DEEP,
+                    pre_extend_ticks=1,
+                )
+
+        # 7. Controlled Italian measure (~2.18 m) with subtle plan-driven spacing
+        bounce = 0.14 if ((self.tick // 20) % 2 == 0) else -0.12
+        base_dist = 2.24 if self._plan == "false_attack_check" else 2.16
+        target_dist = base_dist + bounce
+        fw = Footwork.IDLE
+        if dist > target_dist + 0.10:
+            fw = self.safe_footwork(Footwork.ADVANCE, obs)
+        elif dist < target_dist - 0.10:
+            fw = self.safe_footwork(Footwork.RETREAT, obs)
+
+        idle_line = pref_line if self._plan != "disengage_snipe" else alt_line
+        line, pitch, yaw = AimSolver.aim_at_zone(obs, TargetZone.TORSO, line=idle_line)
+        return RawAction(
+            footwork=fw,
+            arm=Arm.NEUTRAL,
+            line=line,
+            wrist_pitch=pitch * 0.5,
+            wrist_yaw=yaw * 0.5,
+            stance=Stance.DEEP if (dist < 2.20 and obs.my_stamina > 0.48) else Stance.STANDARD,
+        )

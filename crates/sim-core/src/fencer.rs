@@ -904,7 +904,8 @@ impl FencerState {
             }
         }
 
-        // Leg stamina: burns while moving (fastest in Duck, then Deep), recovers while standing still
+        // Leg stamina: slowed bout-scale drain & regen so early overuse carries into late-bout fatigue.
+        // Burns while moving (fastest in Duck, then Deep), recovers slowly while standing still
         // (fastest in High; holding the extreme Duck crouch slowly drains stamina even while still).
         // Blade contact and binds never consume leg stamina.
         let burn_mult = self.stats.stamina_burn_mult();
@@ -912,28 +913,28 @@ impl FencerState {
         match self.footwork {
             FootworkState::EnGarde => {
                 let net_rate = match self.stance {
-                    StanceDepth::High => 0.26 * regen_mult,
-                    StanceDepth::Standard => 0.14 * regen_mult,
-                    StanceDepth::Deep => 0.06 * regen_mult,
-                    StanceDepth::Duck => -0.08 * burn_mult,
+                    StanceDepth::High => 0.065 * regen_mult,
+                    StanceDepth::Standard => 0.035 * regen_mult,
+                    StanceDepth::Deep => 0.012 * regen_mult,
+                    StanceDepth::Duck => -0.055 * burn_mult,
                 };
                 self.leg_stamina = clamp(self.leg_stamina + net_rate * dt, 0.0, 1.0);
             }
             FootworkState::LungeDrive { .. } | FootworkState::Fleche { .. } => {
                 let drain_rate = match self.stance {
-                    StanceDepth::Duck => 0.44,
-                    StanceDepth::Deep => 0.30,
-                    StanceDepth::Standard => 0.16,
-                    StanceDepth::High => 0.10,
+                    StanceDepth::Duck => 0.26,
+                    StanceDepth::Deep => 0.18,
+                    StanceDepth::Standard => 0.10,
+                    StanceDepth::High => 0.06,
                 } * burn_mult;
                 self.leg_stamina = (self.leg_stamina - drain_rate * dt).max(0.0);
             }
             _ => {
                 let drain_rate = match self.stance {
-                    StanceDepth::Duck => 0.34,
-                    StanceDepth::Deep => 0.22,
-                    StanceDepth::Standard => 0.10,
-                    StanceDepth::High => 0.05,
+                    StanceDepth::Duck => 0.22,
+                    StanceDepth::Deep => 0.14,
+                    StanceDepth::Standard => 0.065,
+                    StanceDepth::High => 0.032,
                 } * burn_mult;
                 self.leg_stamina = (self.leg_stamina - drain_rate * dt).max(0.0);
             }
@@ -1683,6 +1684,7 @@ impl FencerState {
             return false;
         }
         if cmd == FootworkCmd::Lunge {
+            self.leg_stamina = (self.leg_stamina - 0.055 * self.stats.stamina_burn_mult()).max(0.0);
             self.footwork = FootworkState::LungeDrive {
                 elapsed: 0.0,
                 depth: 0.0,
@@ -1693,6 +1695,7 @@ impl FencerState {
             return true;
         }
         if cmd == FootworkCmd::Fleche {
+            self.leg_stamina = (self.leg_stamina - 0.095 * self.stats.stamina_burn_mult()).max(0.0);
             self.footwork = FootworkState::Fleche {
                 timer: 0.0,
                 stride_phase: 0.0,

@@ -220,3 +220,53 @@ class ShiftStance(Skill):
         return RawAction(
             footwork=Footwork.IDLE, arm=Arm.NEUTRAL, line=obs.my_line, stance=self.target_stance
         ), (SkillStatus.DONE if done else SkillStatus.RUNNING)
+
+
+class StaminaRecover(Skill):
+    """Paces outside striking measure in `HIGH` or `STANDARD` stance to rebuild leg stamina cleanly.
+
+    Automatically aborts (`DONE`) as soon as `obs.my_stamina >= resume_stamina`, the opponent
+    closes inside `danger_dist_m`, or `max_ticks` elapse.
+    """
+
+    name = "StaminaRecover"
+
+    def __init__(
+        self,
+        resume_stamina: float = 0.55,
+        safe_dist_m: float = 2.48,
+        danger_dist_m: float = 2.08,
+        stance: Stance = Stance.HIGH,
+        line: GuardLine | None = None,
+        max_ticks: int = 36,
+    ) -> None:
+        super().__init__()
+        self.resume_stamina = resume_stamina
+        self.safe_dist_m = safe_dist_m
+        self.danger_dist_m = danger_dist_m
+        self.stance = stance
+        self.line = line
+        self.max_ticks = max_ticks
+
+    def step(self, obs: ObservationView) -> tuple[RawAction, SkillStatus]:
+        dist = obs.distance_m
+        if (
+            obs.my_stamina >= self.resume_stamina
+            or dist <= self.danger_dist_m
+            or obs.opp_lunging
+            or self.ticks + 1 >= self.max_ticks
+        ):
+            return RawAction(
+                footwork=Footwork.IDLE,
+                arm=Arm.NEUTRAL,
+                line=self.line if self.line is not None else obs.my_line,
+                stance=Stance.STANDARD,
+            ), SkillStatus.DONE
+
+        fw = Footwork.RETREAT if (dist < self.safe_dist_m and obs.rear_wall_margin_m > 1.35) else Footwork.IDLE
+        return RawAction(
+            footwork=fw,
+            arm=Arm.NEUTRAL,
+            line=self.line if self.line is not None else obs.my_line,
+            stance=self.stance if fw == Footwork.IDLE else Stance.STANDARD,
+        ), SkillStatus.RUNNING

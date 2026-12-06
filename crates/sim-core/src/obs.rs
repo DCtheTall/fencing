@@ -20,9 +20,10 @@ use crate::sim::MatchState;
 
 /// Ego-centric observation vector length per fencer.
 ///
-/// Expanded from `61` to `64` to append opponent sword-hand (`opp.pose.sword_wrist`) 3D position
-/// relative to `my_guard` in ego frame (`obs[61..64]`, useful for Épée hand/wrist targeting).
-pub const OBS_DIM: usize = 64;
+/// Expanded from `64` to `67` to append absolute `my_score / 15.0`, `opp_score / 15.0`,
+/// and `score_limit / 15.0` (`obs[64..67]`) for score-aware bout strategy (e.g., avoiding
+/// doubles when trailing in Épée or dumping stamina on La Belle).
+pub const OBS_DIM: usize = 67;
 
 /// Number of blade points sampled per fencer (independent of the configured segment count).
 pub const OBS_BLADE_SAMPLES: usize = 4;
@@ -140,6 +141,11 @@ pub fn write_ego_observation(state: &MatchState, idx: usize, out: &mut [f32]) {
     push(opp_hand_rel.x * f);
     push(opp_hand_rel.y);
     push(opp_hand_rel.z * lat);
+
+    // [64..67]: absolute scores & bout score limit (normalized by 15.0)
+    push((state.scores[idx] as f64) / 15.0);
+    push((state.scores[1 - idx] as f64) / 15.0);
+    push((state.bout_config.score_limit as f64) / 15.0);
 
     debug_assert_eq!(k, OBS_DIM);
 }

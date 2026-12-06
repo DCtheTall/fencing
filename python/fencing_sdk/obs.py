@@ -1,4 +1,4 @@
-"""Zero-copy typed observation wrappers (`ObservationView` and `BatchObservationView`) for 64-dim ego obs."""
+"""Zero-copy typed observation wrappers (`ObservationView` and `BatchObservationView`) for 67-dim ego obs."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from fencing_sdk.types import (
 )
 
 PISTE_HALF_LENGTH = 7.0
-OBS_DIM = 64
+OBS_DIM = 67
 
 
 def _decode_stance(val: float) -> Stance:
@@ -291,9 +291,50 @@ class ObservationView:
             return self.raw[61:64]
         return self.opp_forte
 
+    @property
+    def my_score(self) -> int:
+        """My absolute touch count in the current bout."""
+        if len(self.raw) >= 67:
+            return int(round(float(self.raw[64]) * 15.0))
+        return max(0, self.score_diff)
+
+    @property
+    def opp_score(self) -> int:
+        """Opponent's absolute touch count in the current bout."""
+        if len(self.raw) >= 67:
+            return int(round(float(self.raw[65]) * 15.0))
+        return max(0, -self.score_diff)
+
+    @property
+    def score_limit(self) -> int:
+        """Bout target score (e.g. 5 for Poules, 15 for Direct Elimination)."""
+        if len(self.raw) >= 67:
+            return max(1, int(round(float(self.raw[66]) * 15.0)))
+        return 15
+
+    @property
+    def touches_to_win(self) -> int:
+        """Touches I still need to win the bout."""
+        return max(0, self.score_limit - self.my_score)
+
+    @property
+    def opp_touches_to_win(self) -> int:
+        """Touches opponent still needs to win the bout."""
+        return max(0, self.score_limit - self.opp_score)
+
+    @property
+    def is_trailing(self) -> bool:
+        """True when behind on score (`my_score < opp_score`)."""
+        return self.my_score < self.opp_score
+
+    @property
+    def is_la_belle(self) -> bool:
+        """True on sudden-death tie at `score_limit - 1` (e.g. 14-14 or 4-4)."""
+        return self.my_score == self.score_limit - 1 and self.opp_score == self.score_limit - 1
+
 
 class BatchObservationView:
-    """Vectorized NumPy view over `(N, 64)` ego observations for fast RL & parallel bot pools."""
+    """Vectorized NumPy view over `(N, 67)` ego observations for fast RL & parallel bot pools."""
 
     def __init__(self, raw: np.ndarray) -> None:
         self.raw = np.asarray(raw, dtype=np.float32)

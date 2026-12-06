@@ -4,6 +4,7 @@ from fencing_sdk.agent import FencerAgent, run_stdio_ipc_agent
 from fencing_sdk.aim import AimSolver
 from fencing_sdk.eval import BoutTelemetry, run_match, run_round_robin
 from fencing_sdk.obs import BatchObservationView, OBS_DIM, ObservationView
+from fencing_sdk.tempo import TempoObserver
 from fencing_sdk.rl import (
     ActionAdapter,
     FencingGymEnv,
@@ -19,8 +20,11 @@ from fencing_sdk.skills import (
     AimAt,
     Beat,
     BeatAttack,
+    BeatPrep,
     BindTransport,
     CheckStep,
+    CloseQuartersInfight,
+    DefensiveParry,
     Disengage,
     FeintDisengage,
     Fleche,
@@ -35,6 +39,7 @@ from fencing_sdk.skills import (
     Skill,
     SkillRunner,
     SkillStatus,
+    StaminaRecover,
     Step,
     StopHit,
 )
@@ -80,6 +85,7 @@ __all__ = [
     "ObservationView",
     "BatchObservationView",
     "AimSolver",
+    "TempoObserver",
     # Skills & Agent
     "Skill",
     "SkillStatus",
@@ -91,14 +97,18 @@ __all__ = [
     "Fleche",
     "Recover",
     "ShiftStance",
+    "StaminaRecover",
     "AimAt",
     "PointInLine",
     "Beat",
+    "BeatPrep",
     "BindTransport",
+    "DefensiveParry",
     "Disengage",
     "Flick",
     "SabreCut",
     "BeatAttack",
+    "CloseQuartersInfight",
     "FeintDisengage",
     "ParryRiposte",
     "StopHit",

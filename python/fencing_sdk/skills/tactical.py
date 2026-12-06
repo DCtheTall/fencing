@@ -251,3 +251,60 @@ class StopHit(Skill):
         return RawAction(
             footwork=fw, arm=Arm.EXTEND, line=line, wrist_pitch=pitch, wrist_yaw=yaw, stance=stance
         ), status
+
+
+class CloseQuartersInfight(Skill):
+    """Shared close-quarters infighting & stalemate-breaker skill (`dist < 1.58 m`).
+
+    Alternates angulated torso/flank extensions and cleanly breaks out to hitting distance
+    (or drives forward if pinned near the rear wall) so fencers never freeze in a stalemate.
+    """
+
+    name = "CloseQuartersInfight"
+
+    def __init__(
+        self,
+        target: TargetZone = TargetZone.TORSO,
+        line_a: GuardLine = GuardLine.QUARTE,
+        line_b: GuardLine = GuardLine.SIXTE,
+        use_duck: bool = False,
+        max_ticks: int = 14,
+    ) -> None:
+        super().__init__()
+        self.target = target
+        self.line_a = line_a
+        self.line_b = line_b
+        self.use_duck = use_duck
+        self.max_ticks = max_ticks
+
+    def step(self, obs: ObservationView) -> tuple[RawAction, SkillStatus]:
+        dist = obs.distance_m
+        if dist >= 1.72 or self.ticks + 1 >= self.max_ticks:
+            return RawAction(
+                footwork=Footwork.RETREAT if obs.rear_wall_margin_m > 1.20 else Footwork.IDLE,
+                arm=Arm.NEUTRAL,
+                line=self.line_a,
+                stance=Stance.STANDARD,
+            ), SkillStatus.DONE
+
+        alt_line = self.line_a if ((self.ticks // 4) % 2 == 0) else self.line_b
+        line, pitch, yaw = AimSolver.aim_at_zone(obs, self.target, line=alt_line)
+        pinned = obs.rear_wall_margin_m < 1.15
+        if self.ticks >= self.max_ticks - 5 and not pinned:
+            fw = Footwork.RETREAT
+            arm = Arm.EXTEND if obs.have_row else Arm.NEUTRAL
+        elif dist < 1.32 and not pinned:
+            fw = Footwork.RETREAT
+            arm = Arm.RETRACT
+        else:
+            fw = Footwork.ADVANCE if (pinned or dist > 1.38) else Footwork.RETREAT
+            arm = Arm.EXTEND
+        st = Stance.DUCK if (self.use_duck and obs.my_stamina > 0.38 and self.ticks < 8) else Stance.DEEP
+        return RawAction(
+            footwork=fw,
+            arm=arm,
+            line=line,
+            wrist_pitch=pitch,
+            wrist_yaw=yaw,
+            stance=st if obs.my_stamina > 0.30 else Stance.STANDARD,
+        ), SkillStatus.RUNNING

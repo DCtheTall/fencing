@@ -9,6 +9,7 @@ import numpy as np
 
 from fencing_sdk.obs import ObservationView
 from fencing_sdk.skills.base import Skill, SkillRunner
+from fencing_sdk.tempo import TempoObserver
 from fencing_sdk.types import Footwork, GuardLine, Loadout, MatchPhase, RawAction, Stance, Weapon
 
 
@@ -26,6 +27,7 @@ class FencerAgent(ABC):
         self.prevent_planting: bool = prevent_planting
         default_line = GuardLine.TIERCE if self.loadout.weapon == Weapon.SABRE else GuardLine.SIXTE
         self.runner = SkillRunner(default_stance=self.loadout.initial_stance, default_line=default_line)
+        self.tempo = TempoObserver()
         self.rng = np.random.default_rng(0)
         self.side: int = 0
         self.tick: int = 0
@@ -49,6 +51,7 @@ class FencerAgent(ABC):
         self._last_fwd_tick = -100
         self._last_back_tick = -100
         self.runner.clear()
+        self.tempo.reset()
         self.on_reset(seed, side)
 
     def safe_footwork(self, desired: Footwork, obs: ObservationView, wall_margin_m: float = 1.15) -> Footwork:
@@ -112,6 +115,7 @@ class FencerAgent(ABC):
 
         if self._last_phase != MatchPhase.FENCE and obs.phase == MatchPhase.FENCE:
             self.runner.clear()
+            self.tempo.reset_phrase()
             self._last_fwd_tick = -100
             self._last_back_tick = -100
             if self._last_phase == MatchPhase.TOUCH_SCORED:
@@ -128,6 +132,7 @@ class FencerAgent(ABC):
                     self.consec_doubles = 0
                 self._last_score_diff = obs.score_diff
         self._last_phase = obs.phase
+        self.tempo.update(obs)
 
         decision = self.decide(obs)
 
