@@ -48,7 +48,7 @@ GROUP_B_SKILLS: list[SkillSpec] = [
     SkillSpec(5,  17, "Prise_De_Fer_Transport",        ("foil", "epee"),          48, (1.9, 2.5), ("transport_mode", "side_bias")),
     SkillSpec(6,  26, "Yielding_Parry_Cede",           ("foil", "epee"),          38, (1.8, 2.3), ("cede_side", "counter_y", "counter_z")),
     SkillSpec(7,  28, "Low_Invitation_Parry_Riposte",  ("foil", "epee", "sabre"), 42, (2.1, 2.7), ("invite_depth", "riposte_urgency")),
-    SkillSpec(8,  29, "Infighting_Prime_Quinte_Parry", ("foil", "epee"),          32, (0.95, 1.35), ("guard_choice", "riposte_y")),
+    SkillSpec(8,  29, "Infighting_Prime_Quinte_Parry", ("foil", "epee"),          34, (1.25, 1.65), ("guard_choice", "riposte_y")),
     SkillSpec(9,  30, "Opposition_Counter_Hit_Shield", ("epee", "foil"),          34, (1.85, 2.45), ("shield_side", "counter_y")),
     SkillSpec(10, 31, "Low_Line_Sweep_Parry_Riposte",  ("foil", "epee", "sabre"), 38, (2.0, 2.6), ("sweep_line", "riposte_urgency")),
     SkillSpec(11, 32, "Extended_Counter_Parry_Riposte", ("foil", "epee", "sabre"), 36, (1.45, 1.95), ("counter_side", "riposte_urgency")),
@@ -296,13 +296,14 @@ class GroupBV1MicroEnv:
             act[m7, 3] = np.where(commit & is_sabre[m7], -0.68, 0.22)  # High-line head/chest attack into invited gap
             act[m7, 4] = np.where(self.opp_atk_line[m7] % 2 == 0, 0.06, -0.20)
 
-        # Skill 8: Infighting_Prime_Quinte_Parry — close-range thrust/flick attacker at 0.95-1.35 m
+        # Skill 8: Infighting_Prime_Quinte_Parry — close-range infighter retracting briefly then thrusting/flicking through P1's forte
         m8 = self.slot_skill == 8
         if np.any(m8):
-            act[m8, 0] = np.where(dist[m8] > 1.15, 1.0, 0.0)
-            act[m8, 1] = 1.0
+            thrust = t[m8] >= 2
+            act[m8, 0] = np.where(dist[m8] > 1.20, 1.0, 0.0)
+            act[m8, 1] = np.where(thrust, 1.0, 2.0)  # Tuck arm on ticks 0-1 so blade enters P1's Prime/Quinte guard cleanly
             act[m8, 2] = np.where(self.opp_atk_line[m8] % 2 == 0, 0.0, 1.0)
-            act[m8, 3] = np.where(t[m8] < 3, 0.45, -0.35)  # Close-range angled flick / thrust
+            act[m8, 3] = np.where(t[m8] < 4, 0.35, -0.25)
             act[m8, 4] = np.where(self.opp_atk_line[m8] % 2 == 0, 0.08, -0.22)
             act[m8, 5] = 1.0
 
