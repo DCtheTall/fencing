@@ -16,7 +16,9 @@ interface PhraseEvent {
 
 const STEP_DELAY_MS = 320;
 const HOLD_AFTER_ALL_MS = 1000;
-const FADE_OUT_MS = 260;
+const READY_STEP_DELAY_MS = 420;
+const READY_HOLD_MS = 550;
+const FADE_OUT_MS = 240;
 const MAX_CALLS = 4;
 const TOUCH_PAUSE_TICKS = 60;
 const CORPS_PAUSE_TICKS = 45;
@@ -59,6 +61,7 @@ export class RefCalloutOverlay {
   private lastP1Score = 0;
   private lastP2Score = 0;
   private wasHalted = false;
+  private boutStartCalled = false;
   private timers: number[] = [];
 
   constructor(container: HTMLElement) {
@@ -97,6 +100,7 @@ export class RefCalloutOverlay {
     this.lastRowOwner = null;
     this.lastRowReason = "Neutral";
     this.wasHalted = false;
+    this.boutStartCalled = false;
     this.clearDisplay();
   }
 
@@ -124,13 +128,26 @@ export class RefCalloutOverlay {
       this.lastP1Score = snap.p1Score;
       this.lastP2Score = snap.p2Score;
       this.wasHalted = this.isHaltPhase(snap.matchPhase);
+      this.boutStartCalled = snap.tick > 2;
       this.lastTick = snap.tick;
       this.clearDisplay();
+      if (this.enabled && !this.wasHalted && snap.tick <= 2 && snap.winner === null) {
+        this.boutStartCalled = true;
+        this.playSequence(["READY?!", "FENCE!"], snap.tick, READY_STEP_DELAY_MS, READY_HOLD_MS);
+      }
       return;
     }
 
     const halted = this.isHaltPhase(snap.matchPhase);
     const hasRow = snap.weapon === "foil" || snap.weapon === "sabre";
+
+    // Bout start callout ("READY?!" -> "FENCE!") at En Garde
+    if (!this.boutStartCalled && !halted && snap.winner === null) {
+      this.boutStartCalled = true;
+      if (this.enabled && snap.tick <= 2) {
+        this.playSequence(["READY?!", "FENCE!"], snap.tick, READY_STEP_DELAY_MS, READY_HOLD_MS);
+      }
+    }
 
     // Track RoW transitions while fencing is live (including lockout buildup)
     if (!halted && hasRow) {
@@ -166,8 +183,11 @@ export class RefCalloutOverlay {
       }
       this.history = [];
     } else if (!halted && this.wasHalted) {
-      // Returned to En Garde / Fence for the next touch: reset phrase buffer
+      // Returned to En Garde lines for the next touch: pause & call "READY?!" -> "FENCE!"
       this.history = [];
+      if (this.enabled && snap.winner === null) {
+        this.playSequence(["READY?!", "FENCE!"], snap.tick, READY_STEP_DELAY_MS, READY_HOLD_MS);
+      }
     }
 
     this.lastTick = snap.tick;
@@ -241,7 +261,12 @@ export class RefCalloutOverlay {
     return calls;
   }
 
-  private playSequence(calls: string[], pauseAtTick: number): void {
+  private playSequence(
+    calls: string[],
+    pauseAtTick: number,
+    stepDelayMs: number = STEP_DELAY_MS,
+    holdAfterAllMs: number = HOLD_AFTER_ALL_MS,
+  ): void {
     this.clearDisplay();
     this.holding = true;
     this.pauseAtTick = pauseAtTick;
@@ -255,17 +280,17 @@ export class RefCalloutOverlay {
         }
         el.textContent = text;
         this.root.appendChild(el);
-      }, i * STEP_DELAY_MS);
+      }, i * stepDelayMs);
       this.timers.push(id);
     });
 
-    const allShownAt = (calls.length - 1) * STEP_DELAY_MS;
+    const allShownAt = (calls.length - 1) * stepDelayMs;
     const fadeId = window.setTimeout(() => {
       this.root.classList.add("fading");
-    }, allShownAt + HOLD_AFTER_ALL_MS);
+    }, allShownAt + holdAfterAllMs);
     const clearId = window.setTimeout(() => {
       this.clearDisplay();
-    }, allShownAt + HOLD_AFTER_ALL_MS + FADE_OUT_MS);
+    }, allShownAt + holdAfterAllMs + FADE_OUT_MS);
     this.timers.push(fadeId, clearId);
   }
 }
