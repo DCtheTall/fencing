@@ -1,44 +1,17 @@
 import boneShaderCode from "./shaders/bone.wgsl?raw";
 import lineShaderCode from "./shaders/line.wgsl?raw";
 import prismShaderCode from "./shaders/prism.wgsl?raw";
-import bladeTrailShaderCode from "./shaders/bladeTrail.wgsl?raw";
 import { buildPisteLineVertices } from "./pisteGeometry";
 import { Model3DRenderer, type FencerGender } from "./model3dRenderer";
 export type { FencerGender };
 import { BladeTrailRenderer } from "./bladeTrailRenderer";
+import { SparkRenderer } from "./sparkRenderer";
 
 const MAX_BONES = 256;
 const BONE_BYTE_STRIDE = 32; // 8 * f32
 const MAX_PRISMS = 8;
 const PRISM_VERTS_PER_BODY = 8;
 const PRISM_VERT_STRIDE = 16; // 4 * f32 (pos: vec3, style: f32)
-const MAX_SPARK_QUADS = 768; // 768 glowing camera-facing quads (4608 vertices * 8 floats)
-const SPARK_FLOATS_PER_VERT = 8; // pos(3) + vCross(1) + color(4)
-
-// Fast deterministic PRNG (Mulberry32) for per-burst spark variation
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-// 12 evenly distributed 3D unit directions (icosahedron vertices) used as jittered base rays
-const SPARK_DIRS: ReadonlyArray<readonly [number, number, number]> = (() => {
-  const phi = (1 + Math.sqrt(5)) * 0.5;
-  const raw: Array<[number, number, number]> = [
-    [-1, phi, 0], [1, phi, 0], [-1, -phi, 0], [1, -phi, 0],
-    [0, -1, phi], [0, 1, phi], [0, -1, -phi], [0, 1, -phi],
-    [phi, 0, -1], [phi, 0, 1], [-phi, 0, -1], [-phi, 0, 1],
-  ];
-  return raw.map(([x, y, z]) => {
-    const l = Math.hypot(x, y, z);
-    return [x / l, y / l, z / l] as const;
-  });
-})();
 
 export interface ContactMarker {
   x: number;
@@ -46,7 +19,8 @@ export interface ContactMarker {
   z: number;
   alpha: number;
   seed?: number; // PRNG seed for organic per-burst spark randomization
-  team?: 0 | 1; // Scoring fencer for Tip Hit (0 = P1 blue, 1 = P2 red)
+  team?: 0 | 1; // Scoring fencer for Tip Hit (0 = P1 Left Red, 1 = P2 Right Green)
+  offTarget?: boolean; // True for Foil off-target hits (White)
   kind:
     | "Blade Beat"
     | "Blade Contact"
@@ -176,11 +150,10 @@ export class WireframeRenderer {
   private activeStyle: WireframeStyle = "model3d";
   private model3d: Model3DRenderer;
   private bladeTrails: BladeTrailRenderer;
+  private sparks: SparkRenderer;
 
   private pisteVertexBuffer: GPUBuffer;
   private pisteVertexCount: number;
-  private markerVertexBuffer: GPUBuffer;
-  private markerScratch = new Float32Array(MAX_SPARK_QUADS * 6 * SPARK_FLOATS_PER_VERT);
 
   private prismVertexBuffer: GPUBuffer;
   private prismWireIndexBuffer: GPUBuffer;
@@ -194,7 +167,6 @@ export class WireframeRenderer {
   private prismDepthPipeline: GPURenderPipeline;
   private prismWirePipeline: GPURenderPipeline;
   private pistePipeline: GPURenderPipeline;
-  private sparkPipeline: GPURenderPipeline;
 
   public enableDepthPrepass = true;
 
@@ -289,11 +261,6 @@ export class WireframeRenderer {
       piste.data.byteOffset,
       piste.data.byteLength,
     );
-
-    this.markerVertexBuffer = device.createBuffer({
-      size: this.markerScratch.byteLength,
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-    });
 
     // Oriented trapezoidal torso prism buffers (up to MAX_PRISMS bodies, 8 vertices each)
     this.prismVertexBuffer = device.createBuffer({
@@ -445,46 +412,12 @@ export class WireframeRenderer {
       depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
     });
 
-    const sparkModule = device.createShaderModule({ code: bladeTrailShaderCode });
-    this.sparkPipeline = device.createRenderPipeline({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [lineBindGroupLayout] }),
-      vertex: {
-        module: sparkModule,
-        entryPoint: "vs_main",
-        buffers: [
-          {
-            arrayStride: SPARK_FLOATS_PER_VERT * 4,
-            attributes: [
-              { shaderLocation: 0, offset: 0, format: "float32x3" },
-              { shaderLocation: 1, offset: 12, format: "float32" },
-              { shaderLocation: 2, offset: 16, format: "float32x4" },
-            ],
-          },
-        ],
-      },
-      fragment: {
-        module: sparkModule,
-        entryPoint: "fs_main",
-        targets: [
-          {
-            format,
-            blend: {
-              color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha", operation: "add" },
-              alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
-            },
-          },
-        ],
-      },
-      primitive: { topology: "triangle-list", cullMode: "none" },
-      // Render sparks cleanly on top of fencer/blade geometry so touches are never occluded by torso/mask
-      depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "always" },
-    });
-
     this.model3d = new Model3DRenderer(device, format, fencerGender);
     this.model3d.loadAssets().catch((err) => {
       console.error("[Model3DRenderer] Failed to load 3D GLB assets:", err);
     });
     this.bladeTrails = new BladeTrailRenderer(device, format, lineBindGroupLayout);
+    this.sparks = new SparkRenderer(device, format, lineBindGroupLayout);
   }
 
   public static async create(
@@ -557,6 +490,7 @@ export class WireframeRenderer {
     torsoFloatView?: Float32Array,
     torsoCount = 0,
     markers: ContactMarker[] = [],
+    eyePos: [number, number, number] = [0.0, 1.9, 5.5],
   ): void {
     const clampedBones = Math.min(boneCount, MAX_BONES);
     const clampedPrisms = Math.min(torsoCount, MAX_PRISMS);
@@ -580,267 +514,14 @@ export class WireframeRenderer {
       );
     }
 
-    // Build 3D wireframe octahedron/burst lines for active blade contact markers
-    let markerVerts = 0;
-    const maxSparkVerts = MAX_SPARK_QUADS * 6;
-    const pushSparkVert = (
-      x: number,
-      y: number,
-      z: number,
-      vCross: number,
-      r: number,
-      g: number,
-      b: number,
-      a: number,
-    ) => {
-      const off = markerVerts * SPARK_FLOATS_PER_VERT;
-      this.markerScratch[off + 0] = x;
-      this.markerScratch[off + 1] = y;
-      this.markerScratch[off + 2] = z;
-      this.markerScratch[off + 3] = vCross;
-      this.markerScratch[off + 4] = r;
-      this.markerScratch[off + 5] = g;
-      this.markerScratch[off + 6] = b;
-      this.markerScratch[off + 7] = a;
-      markerVerts++;
-    };
+    // Step ballistic steel embers & hit-confirm shockwave/star effects
+    this.sparks.step(markers);
 
-    // Approximate camera world position for spark quad billboarding
-    const camX = 0.0;
-    const camY = 1.9;
-    const camZ = 5.5;
-
-    const pushSparkQuad = (
-      x0: number,
-      y0: number,
-      z0: number,
-      x1: number,
-      y1: number,
-      z1: number,
-      w0: number,
-      w1: number,
-      r1: number,
-      g1: number,
-      b1: number,
-      a0: number,
-      a1: number,
-      r0 = r1,
-      g0 = g1,
-      b0 = b1,
-    ) => {
-      if (markerVerts + 6 > maxSparkVerts) return;
-      const rx = x1 - x0;
-      const ry = y1 - y0;
-      const rz = z1 - z0;
-      const mx = 0.5 * (x0 + x1);
-      const my = 0.5 * (y0 + y1);
-      const mz = 0.5 * (z0 + z1);
-      const vx = camX - mx;
-      const vy = camY - my;
-      const vz = camZ - mz;
-      // Cross(rayDir, toCam) -> billboard side vector perpendicular to spark streak
-      let sx = ry * vz - rz * vy;
-      let sy = rz * vx - rx * vz;
-      let sz = rx * vy - ry * vx;
-      const sl = Math.hypot(sx, sy, sz);
-      if (sl < 1e-5) {
-        sx = 0;
-        sy = 1;
-        sz = 0;
-      } else {
-        sx /= sl;
-        sy /= sl;
-        sz /= sl;
-      }
-
-      const l0x = x0 - sx * w0, l0y = y0 - sy * w0, l0z = z0 - sz * w0;
-      const r0x = x0 + sx * w0, r0y = y0 + sy * w0, r0z = z0 + sz * w0;
-      const l1x = x1 - sx * w1, l1y = y1 - sy * w1, l1z = z1 - sz * w1;
-      const r1x = x1 + sx * w1, r1y = y1 + sy * w1, r1z = z1 + sz * w1;
-
-      pushSparkVert(l0x, l0y, l0z, -1, r0, g0, b0, a0);
-      pushSparkVert(r0x, r0y, r0z, 1, r0, g0, b0, a0);
-      pushSparkVert(r1x, r1y, r1z, 1, r1, g1, b1, a1);
-
-      pushSparkVert(l0x, l0y, l0z, -1, r0, g0, b0, a0);
-      pushSparkVert(r1x, r1y, r1z, 1, r1, g1, b1, a1);
-      pushSparkVert(l1x, l1y, l1z, -1, r1, g1, b1, a1);
-    };
-
-    for (const m of markers) {
-      // Render fast radial sparks for blade contacts/guards (white), touches (team blue/red), and corps-a-corps (pink)
-      const isTouch = m.kind === "Tip Hit";
-      const isCorps = m.kind === "Corps-a-Corps Halt";
-      const isBladeClash =
-        m.kind === "Blade Contact" || m.kind === "Blade Beat" || m.kind === "Guard Block";
-      if (!isTouch && !isCorps && !isBladeClash) continue;
-
-      // PRNG per-burst state: randomize overall burst size ±15% (10-20% range) + 3D orientation & rays
-      const rng = mulberry32(
-        m.seed ?? (((m.x * 73856093) ^ (m.y * 19349663) ^ (m.z * 83492791)) >>> 0),
-      );
-      const burstSizeScale = 0.85 + rng() * 0.30; // 0.85x..1.15x (±15%) overall burst size variation
-
-      const isMajor = isTouch || isCorps;
-      const age = Math.min(1.0, Math.max(0.0, 1.0 - m.alpha));
-      const fade = Math.pow(Math.max(0.0, m.alpha), 0.52);
-      // Fast ease-out radial expansion: outer tip bursts out immediately, inner tail chases behind
-      const outerT = 1.0 - Math.pow(1.0 - age, 3.0);
-      const innerT = Math.pow(age, 1.35);
-      const maxR = (isMajor ? 0.38 : m.kind === "Blade Beat" ? 0.28 : 0.24) * burstSizeScale;
-      const baseHalfW = (isMajor ? 0.017 : 0.011) * burstSizeScale;
-
-      // Blade clashes: blazing white at peak brightness, cooling into incandescent yellow trails
-      const coolT = Math.min(1.0, age * 1.15);
-      let r = 1.0;
-      let g = 0.99 - 0.14 * coolT;
-      let b = 0.96 - 0.72 * coolT;
-      let tailR = 1.0;
-      let tailG = 0.74;
-      let tailB = 0.08;
-      if (isTouch) {
-        if (m.team === 1) {
-          // P2 (Right) vivid Olympic emerald green
-          r = 0.12;
-          g = 0.94;
-          b = 0.48;
-        } else {
-          // P1 (Left) vivid Olympic crimson red
-          r = 1.0;
-          g = 0.16;
-          b = 0.14;
-        }
-        tailR = r;
-        tailG = g;
-        tailB = b;
-      } else if (isCorps) {
-        // Corps-a-corps halt: vivid hot pink
-        r = 1.0;
-        g = 0.24;
-        b = 0.78;
-        tailR = r;
-        tailG = g;
-        tailB = b;
-      }
-
-      // Brief central impact flash star right at the contact/touch point
-      const flashDur = isMajor ? 0.55 : 0.42;
-      if (age < flashDur) {
-        const flashR = (isMajor ? 0.08 : 0.048) * burstSizeScale * (1.0 - age / flashDur);
-        const flashA = Math.min(1.0, (1.0 - age / flashDur) * 1.25);
-        pushSparkQuad(
-          m.x - flashR, m.y, m.z,
-          m.x + flashR, m.y, m.z,
-          flashR * 0.55, flashR * 0.55,
-          r, g, b, flashA, flashA,
-        );
-        pushSparkQuad(
-          m.x, m.y - flashR, m.z,
-          m.x, m.y + flashR, m.z,
-          flashR * 0.55, flashR * 0.55,
-          r, g, b, flashA, flashA,
-        );
-      }
-
-      const yaw = rng() * Math.PI * 2;
-      const pitch = (rng() - 0.5) * Math.PI;
-      const cy = Math.cos(yaw);
-      const sy = Math.sin(yaw);
-      const cp = Math.cos(pitch);
-      const sp = Math.sin(pitch);
-
-      // Richer hit-confirm burst (22-26 rays), corps-a-corps (14-16), blade clashes (10-13)
-      const rayCount = isTouch
-        ? 22 + Math.floor(rng() * 5)
-        : isCorps
-          ? 14 + Math.floor(rng() * 3)
-          : 10 + Math.floor(rng() * 4);
-      for (let i = 0; i < rayCount; i++) {
-        const [bx0, by0, bz0] = SPARK_DIRS[i % SPARK_DIRS.length];
-        // For second-layer rays (i >= 12), rotate by golden angle so all 22-26 rays spread evenly in 3D
-        const layerAngle = i >= SPARK_DIRS.length ? 2.399963 : 0.0;
-        const cl = Math.cos(layerAngle);
-        const sl = Math.sin(layerAngle);
-        const bx = bx0 * cl - bz0 * sl;
-        const by = by0;
-        const bz = bx0 * sl + bz0 * cl;
-        // Rotate base direction by random burst yaw + pitch
-        const py = by * cp - bz * sp;
-        const pz = by * sp + bz * cp;
-        const rx = bx * cy - pz * sy;
-        const rz = bx * sy + pz * cy;
-        // Add per-ray 3D angular jitter and re-normalize
-        const jx = rx + (rng() - 0.5) * 0.55;
-        const jy = py + (rng() - 0.5) * 0.55;
-        const jz = rz + (rng() - 0.5) * 0.55;
-        const jl = Math.hypot(jx, jy, jz) || 1.0;
-        const dx = jx / jl;
-        const dy = jy / jl;
-        const dz = jz / jl;
-
-        // Per-ray speed/length, start offset, tail chase, width, and brightness randomness
-        const raySizeVar = 0.85 + rng() * 0.30; // additional ±15% per-spark size variation
-        const rayScale = (0.60 + rng() * 0.72) * raySizeVar;
-        const startOffset = rng() * 0.020 * burstSizeScale;
-        const tailChase = 0.76 + rng() * 0.20;
-        const halfW = baseHalfW * (0.75 + rng() * 0.50) * raySizeVar;
-        const bright = 1.02 + rng() * 0.28;
-
-        const rOuter = startOffset + maxR * rayScale * outerT;
-        const rInner = startOffset + maxR * rayScale * Math.min(outerT * 0.88, innerT * tailChase);
-        pushSparkQuad(
-          m.x + dx * rInner,
-          m.y + dy * rInner,
-          m.z + dz * rInner,
-          m.x + dx * rOuter,
-          m.y + dy * rOuter,
-          m.z + dz * rOuter,
-          halfW * 0.42,
-          halfW,
-          Math.min(1.42, r * bright),
-          Math.min(1.42, g * bright),
-          Math.min(1.42, b * bright),
-          isBladeClash ? fade * 0.64 : fade * 0.40,
-          Math.min(1.0, fade * 1.22),
-          Math.min(1.35, tailR * bright),
-          Math.min(1.35, tailG * bright),
-          Math.min(1.35, tailB * bright),
-        );
-      }
-    }
-    if (markerVerts > 0) {
-      this.device.queue.writeBuffer(
-        this.markerVertexBuffer,
-        0,
-        this.markerScratch.buffer as ArrayBuffer,
-        0,
-        markerVerts * SPARK_FLOATS_PER_VERT * 4,
-      );
-    }
-
-    // Feed sparse light-painting blade trail samples + live spark bursts into the 3D lighting model
-    const dynLights = this.bladeTrails.getSparseLights(4);
-    let sparkLightsAdded = 0;
-    for (const m of markers) {
-      if (sparkLightsAdded >= 4 || m.alpha <= 0.04) continue;
-      const isClash =
-        m.kind === "Blade Contact" || m.kind === "Blade Beat" || m.kind === "Guard Block";
-      const isHit = m.kind === "Tip Hit";
-      const lr = isClash ? 1.0 : isHit ? (m.team === 1 ? 0.12 : 1.0) : 0.85;
-      const lg = isClash ? 0.90 : isHit ? (m.team === 1 ? 0.94 : 0.16) : 0.92;
-      const lb = isClash ? 0.58 : isHit ? (m.team === 1 ? 0.48 : 0.14) : 1.0;
-      dynLights.push({
-        x: m.x,
-        y: m.y,
-        z: m.z,
-        r: lr,
-        g: lg,
-        b: lb,
-        intensity: Math.min(1.25, m.alpha * (isClash ? 1.2 : 0.85)),
-        radius: isClash ? 2.8 : 2.3,
-      });
-      sparkLightsAdded++;
-    }
+    // Feed sparse light-painting blade trail samples + live spark/hit-confirm flashes into 3D lighting
+    const dynLights = [
+      ...this.bladeTrails.getSparseLights(4),
+      ...this.sparks.getDynamicLights(4),
+    ];
     this.model3d.setDynamicLights(dynLights);
 
     const encoder = this.device.createCommandEncoder();
@@ -951,13 +632,8 @@ export class WireframeRenderer {
       );
     }
 
-    // 6. Fast radial spark bursts (white on blade contact/guard block, team-colored on touch)
-    if (markerVerts > 0) {
-      pass.setPipeline(this.sparkPipeline);
-      pass.setBindGroup(0, this.lineBindGroup);
-      pass.setVertexBuffer(0, this.markerVertexBuffer);
-      pass.draw(markerVerts);
-    }
+    // 6. Ballistic steel clash sparks + hit-confirm shockwaves/stars
+    this.sparks.draw(pass, this.lineBindGroup, eyePos);
 
     pass.end();
     this.device.queue.submit([encoder.finish()]);

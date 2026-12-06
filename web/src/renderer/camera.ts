@@ -90,17 +90,21 @@ export class ArenaCamera {
     this.targetX += (focusX - this.targetX) * 0.12;
   }
 
-  public computeViewProj(aspect: number): Float32Array {
+  public getEyePos(): [number, number, number] {
     const yaw = this.orbitYaw;
     const pitch = this.orbitPitch;
     const dist = this.orbitDistance;
-
     const cp = Math.cos(pitch);
-    const eyeX = this.targetX + Math.sin(yaw) * cp * dist;
-    const eyeY = this.targetY + Math.sin(pitch) * dist;
-    const eyeZ = this.targetZ + Math.cos(yaw) * cp * dist;
+    return [
+      this.targetX + Math.sin(yaw) * cp * dist,
+      this.targetY + Math.sin(pitch) * dist,
+      this.targetZ + Math.cos(yaw) * cp * dist,
+    ];
+  }
 
-    const view = lookAt([eyeX, eyeY, eyeZ], [this.targetX, this.targetY, this.targetZ], [0, 1, 0]);
+  public computeViewProj(aspect: number): Float32Array {
+    const eye = this.getEyePos();
+    const view = lookAt(eye, [this.targetX, this.targetY, this.targetZ], [0, 1, 0]);
     const proj = perspectiveWebGPU((42 * Math.PI) / 180, aspect, 0.1, 60.0);
     return mulMat4(proj, view);
   }

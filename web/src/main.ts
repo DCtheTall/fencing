@@ -200,13 +200,18 @@ async function bootstrap(): Promise<void> {
           return;
         }
       }
+      const team: 0 | 1 = ev.p2U > ev.p1U ? 1 : 0;
+      const offTarget =
+        ev.kind === "Tip Hit" &&
+        (team === 0 ? !snap.p1Light && snap.p1OffTarget : !snap.p2Light && snap.p2OffTarget);
       activeMarkers.push({
         x: ev.x,
         y: ev.y,
         z: ev.z,
         alpha: 1.0,
         seed: nextSparkSeed(),
-        team: ev.p2U > ev.p1U ? 1 : 0,
+        team,
+        offTarget,
         kind: ev.kind,
       });
       if (activeMarkers.length > 24) {
@@ -698,7 +703,8 @@ async function bootstrap(): Promise<void> {
 
     const aspect = canvas.width / Math.max(1, canvas.height);
     const viewProj = camera.computeViewProj(aspect);
-    renderer.render(viewProj, boneView, boneCount, torsoView, torsoCount, activeMarkers);
+    const eyePos = camera.getEyePos();
+    renderer.render(viewProj, boneView, boneCount, torsoView, torsoCount, activeMarkers, eyePos);
 
     requestAnimationFrame(frame);
   };
