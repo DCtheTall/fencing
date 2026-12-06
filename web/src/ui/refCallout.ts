@@ -131,7 +131,7 @@ export class RefCalloutOverlay {
       this.boutStartCalled = snap.tick > 2;
       this.lastTick = snap.tick;
       this.clearDisplay();
-      if (this.enabled && !this.wasHalted && snap.tick <= 2 && snap.winner === null) {
+      if (this.enabled && !this.wasHalted && snap.tick <= 2 && snap.winner == null) {
         this.boutStartCalled = true;
         this.playSequence(["READY?!", "FENCE!"], snap.tick, READY_STEP_DELAY_MS, READY_HOLD_MS);
       }
@@ -142,7 +142,7 @@ export class RefCalloutOverlay {
     const hasRow = snap.weapon === "foil" || snap.weapon === "sabre";
 
     // Bout start callout ("READY?!" -> "FENCE!") at En Garde
-    if (!this.boutStartCalled && !halted && snap.winner === null) {
+    if (!this.boutStartCalled && !halted && snap.winner == null) {
       this.boutStartCalled = true;
       if (this.enabled && snap.tick <= 2) {
         this.playSequence(["READY?!", "FENCE!"], snap.tick, READY_STEP_DELAY_MS, READY_HOLD_MS);
@@ -183,9 +183,9 @@ export class RefCalloutOverlay {
       }
       this.history = [];
     } else if (!halted && this.wasHalted) {
-      // Returned to En Garde lines for the next touch: pause & call "READY?!" -> "FENCE!"
+      // Returned to En Garde lines for the next touch (after touch, off-target, simultaneous, or corps-a-corps)
       this.history = [];
-      if (this.enabled && snap.winner === null) {
+      if (this.enabled && snap.winner == null) {
         this.playSequence(["READY?!", "FENCE!"], snap.tick, READY_STEP_DELAY_MS, READY_HOLD_MS);
       }
     }
@@ -230,8 +230,12 @@ export class RefCalloutOverlay {
     }
 
     // Foil / Sabre: include up to 2–3 preceding RoW phrase actions + final verdict (max 4 total)
-    const isSimultaneous = phase.includes("SIMULTANEOUS");
-    const isOffTarget = phase.includes("OFF-TARGET") || ((snap.p1OffTarget || snap.p2OffTarget) && p1Delta === 0 && p2Delta === 0);
+    const isOffTarget =
+      phase.includes("OFF-TARGET") ||
+      ((snap.p1OffTarget || snap.p2OffTarget) && p1Delta === 0 && p2Delta === 0);
+    const isSimultaneous =
+      phase.includes("SIMULTANEOUS") ||
+      (!isOffTarget && p1Delta === 0 && p2Delta === 0 && (snap.p1Light || snap.p2Light || phase === "HALT"));
 
     const verdict: string[] = [];
     if (isSimultaneous) {
