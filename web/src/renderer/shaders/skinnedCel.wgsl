@@ -178,9 +178,9 @@ fn fs_main(in: VertexOut) -> GBufferOut {
   let underFactor = (exp(-dUp1 * dUp1 * 0.55) + exp(-dUp2 * dUp2 * 0.55)) * clamp(0.55 - 0.65 * n.y, 0.12, 1.0);
   let underGlow = baseCol * vec3<f32>(0.20, 0.32, 0.54) * underFactor * darkMode * 0.34;
 
-  // Sparse light-painting blade trails & spark bursts as subtle dynamic point lights
+  // Sparse light-painting blade trails & spark bursts: 2-tone cel-banded + subtle smooth blend
   var dynLightAcc = vec3<f32>(0.0);
-  let dynGain = mix(0.32, 0.06, overhead);
+  let dynGain = mix(0.34, 0.06, overhead);
   let numDyn = u32(camera.envParams.y);
   for (var i = 0u; i < 12u; i = i + 1u) {
     if (i >= numDyn) {
@@ -193,11 +193,20 @@ fn fs_main(in: VertexOut) -> GBufferOut {
     let atten = max(0.0, 1.0 - d2 * lc.w);
     if (atten > 0.001) {
       let lDir = toL * inverseSqrt(max(d2, 1e-4));
-      let ndlDyn = max(dot(n, lDir), 0.0) * 0.78 + 0.22;
+      let ndlRaw = max(dot(n, lDir), 0.0);
+      let rawIntensity = (ndlRaw * 0.85 + 0.15) * atten * atten * lp.w;
+      // Crisp 2-tone anime cel bands (mid-band + bright band) with very subtle smooth shading (18%)
+      let celBand =
+        smoothstep(0.06, 0.09, rawIntensity) * 0.42 +
+        smoothstep(0.24, 0.28, rawIntensity) * 0.58;
+      let diffFactor = mix(celBand, rawIntensity, 0.18);
+
       let hDyn = normalize(lDir + viewDir);
-      let specDyn = pow(max(dot(n, hDyn), 0.0), 18.0) * 0.45;
-      let power = atten * atten * lp.w * dynGain;
-      dynLightAcc += (baseCol * ndlDyn + vec3<f32>(specDyn)) * lc.rgb * power;
+      let specRaw = pow(max(dot(n, hDyn), 0.0), 18.0) * atten * atten * lp.w;
+      let specCel = smoothstep(0.18, 0.22, specRaw) * 0.48;
+      let specFactor = mix(specCel, specRaw * 0.45, 0.18);
+
+      dynLightAcc += (baseCol * diffFactor + vec3<f32>(specFactor)) * lc.rgb * dynGain;
     }
   }
 

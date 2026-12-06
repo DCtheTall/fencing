@@ -129,6 +129,9 @@ struct ReplayFileJson {
     p1_shoe_color: Option<[f32; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     p2_shoe_color: Option<[f32; 3]>,
+    /// Halt-resume half-separation (FIE t.22.5 = `1.75`; omitted in legacy replays -> `1.15`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    halt_resume_half_sep: Option<f64>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -593,6 +596,7 @@ impl WasmMatch {
             p2_rest_arc_cm: self.state.fencer_blade_overrides[1].map(|b| b.rest_arc_cm).unwrap_or(0.0),
             p1_shoe_color: None,
             p2_shoe_color: None,
+            halt_resume_half_sep: Some(self.state.halt_resume_half_sep),
             final_hash: format!("{:016x}", self.replay.final_hash),
             scores: self.state.scores,
             frames,
@@ -611,6 +615,11 @@ impl WasmMatch {
             file.seed,
             file.blade_segments,
         );
+        // Legacy FNC1 replays without `haltResumeHalfSep` replay bit-identically with 1.15 m half-sep
+        sim_state.halt_resume_half_sep = file
+            .halt_resume_half_sep
+            .filter(|v| v.is_finite() && *v >= 0.5 && *v <= 3.0)
+            .unwrap_or(sim_core::sim::LEGACY_HALT_RESUME_HALF_SEP);
         if file.p1_left_handed {
             sim_state.set_handedness(0, true);
         }
@@ -861,5 +870,23 @@ mod tests {
             m.state_hash_hex()
         );
         assert!(m.replay.verify_from_scratch());
+    }
+
+    #[test]
+    fn fie_halt_resume_distance_new_vs_legacy_replay() {
+        // 1. All new sims default to FIE t.22.5 halt-resume distance (1.75 m half-sep -> 3.50 m)
+        let m = WasmMatch::new(77);
+        assert!((m.state.halt_resume_half_sep - sim_core::sim::FIE_HALT_RESUME_HALF_SEP).abs() < 1e-9);
+        let new_json = m.export_replay_json();
+        assert!(new_json.contains("\"haltResumeHalfSep\":1.75"));
+
+        // 2. Prior FNC1 replays (omitting `haltResumeHalfSep`) deserialize with correction OFF (legacy 1.15 m)
+        let legacy_json = new_json.replace("\"haltResumeHalfSep\":1.75,", "");
+        assert!(!legacy_json.contains("haltResumeHalfSep"));
+        let parsed: ReplayFileJson = serde_json::from_str(&legacy_json).unwrap();
+        let resolved = parsed
+            .halt_resume_half_sep
+            .unwrap_or(sim_core::sim::LEGACY_HALT_RESUME_HALF_SEP);
+        assert!((resolved - sim_core::sim::LEGACY_HALT_RESUME_HALF_SEP).abs() < 1e-9);
     }
 }

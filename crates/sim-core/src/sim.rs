@@ -193,7 +193,19 @@ pub struct MatchState {
     pub fencer_blade_overrides: [Option<BladeParams>; 2],
     /// Recorded per-fencer FIE blade firmness preset (for replay serialization & weapon switching).
     pub fencer_firmness: [Option<BladeFirmness>; 2],
+    /// Half-separation (meters) used when resuming en-garde after a no-score halt (Foil off-target
+    /// or corps-à-corps). Defaults to `FIE_HALT_RESUME_HALF_SEP` (`1.75 m` -> `3.50 m` apart, FIE t.22.5);
+    /// prior `FNC1` replays omit this field and load with `LEGACY_HALT_RESUME_HALF_SEP` (`1.15 m`).
+    pub halt_resume_half_sep: f64,
 }
+
+/// FIE Article t.22.5 compliant halt-resume half-separation (`1.75 m` -> `3.50 m` center-to-center),
+/// ensuring extended arms + 0.90 m blades in Point-in-Line (`~3.30 m` combined reach) cannot make contact.
+pub const FIE_HALT_RESUME_HALF_SEP: f64 = 1.75;
+
+/// Legacy halt-resume half-separation (`1.15 m` -> `2.30 m`) preserved for bit-exact playback of
+/// prior `FNC1` replays recorded before the FIE t.22.5 fix.
+pub const LEGACY_HALT_RESUME_HALF_SEP: f64 = 1.15;
 
 impl MatchState {
     pub fn new(weapon: Weapon, seed: u64) -> Self {
@@ -250,6 +262,7 @@ impl MatchState {
             fencer_stats: [FencerStats::default(); 2],
             fencer_blade_overrides: [None, None],
             fencer_firmness: [None, None],
+            halt_resume_half_sep: FIE_HALT_RESUME_HALF_SEP,
         }
     }
 
@@ -424,7 +437,7 @@ impl MatchState {
     pub fn reset_en_garde_at_with_stamina(&mut self, mid_x: f64, stamina_recovery: f64) {
         let prev_stances = [self.fencers[0].stance, self.fencers[1].stance];
         let prev_stamina = [self.fencers[0].leg_stamina, self.fencers[1].leg_stamina];
-        let half_sep = 1.15;
+        let half_sep = self.halt_resume_half_sep;
         let rear_foot_margin = EN_GARDE_REAR_OFFSET.abs() + 0.18;
         let safe_mid = clamp(
             mid_x,

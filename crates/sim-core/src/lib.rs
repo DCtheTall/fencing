@@ -2511,9 +2511,14 @@ mod tests {
         m.step(idle, idle);
         assert_eq!(m.phase, MatchPhase::Fence);
         let mid_after = 0.5 * (m.fencers[0].root_x + m.fencers[1].root_x);
+        let sep_after = (m.fencers[1].root_x - m.fencers[0].root_x).abs();
         assert!(
             (mid_after - 2.8).abs() < 1e-6,
             "Foil off-target must resume en garde centered where the touch occurred (got mid={mid_after:.4})"
+        );
+        assert!(
+            sep_after >= 3.49,
+            "FIE t.22.5: Foil off-target resume distance must prevent extended Point-in-Line tip contact (got sep={sep_after:.4} m)"
         );
         for f in &m.fencers {
             assert!(f.front_foot_x.abs() <= fencer::PISTE_HALF_LENGTH);

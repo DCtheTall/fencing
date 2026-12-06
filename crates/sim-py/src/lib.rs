@@ -126,6 +126,8 @@ struct ReplayFileJson {
     p1_shoe_color: Option<[f32; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     p2_shoe_color: Option<[f32; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    halt_resume_half_sep: Option<f64>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -764,6 +766,7 @@ impl ParallelFencingEnv {
             p2_rest_arc_cm: slot.state.fencer_blade_overrides[1].map(|b| b.rest_arc_cm).unwrap_or(0.0),
             p1_shoe_color: self.shoe_colors[0],
             p2_shoe_color: self.shoe_colors[1],
+            halt_resume_half_sep: Some(slot.state.halt_resume_half_sep),
             final_hash: format!("{:016x}", slot.replay.final_hash),
             scores: slot.state.scores,
             frames: slot

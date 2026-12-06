@@ -102,8 +102,10 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
   let ledRInt = mix(0.09, 0.52, clamp(camera.p2Light.a, 0.0, 1.0));
 
   // Sparse light-painting blade trails & sparks illuminating the piste & reflective floor
+  // In cel3d mode (camera.eyePos.w > 0.5), quantize into 2-tone cel pools + subtle smooth falloff.
+  let isCelMode = camera.eyePos.w > 0.5;
   var dynFloorLight = vec3<f32>(0.0);
-  let dynGain = mix(0.30, 0.05, overhead);
+  let dynGain = mix(0.32, 0.05, overhead);
   let numDyn = u32(camera.envParams.y);
   for (var i = 0u; i < 12u; i = i + 1u) {
     if (i >= numDyn) {
@@ -118,8 +120,17 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
       let lDir = toL * inverseSqrt(max(d2, 1e-4));
       let ndl = max(lDir.y, 0.08);
       let hDyn = normalize(lDir + viewDir);
-      let specDyn = pow(max(hDyn.y, 0.0), 22.0) * 0.55;
-      dynFloorLight += lc.rgb * (ndl * 0.42 + specDyn) * atten * atten * lp.w * dynGain;
+      let specRaw = pow(max(hDyn.y, 0.0), 22.0) * 0.55;
+      let smoothVal = (ndl * 0.42 + specRaw) * atten * atten * lp.w;
+      if (isCelMode) {
+        let celPool =
+          smoothstep(0.045, 0.070, smoothVal) * 0.38 +
+          smoothstep(0.16, 0.195, smoothVal) * 0.62;
+        let celVal = mix(celPool * 0.55, smoothVal, 0.18);
+        dynFloorLight += lc.rgb * celVal * dynGain;
+      } else {
+        dynFloorLight += lc.rgb * smoothVal * dynGain;
+      }
     }
   }
 

@@ -1765,7 +1765,7 @@ export class Model3DRenderer {
     this.cameraScratch[32] = midX;
     this.cameraScratch[33] = 2.0;
     this.cameraScratch[34] = 5.5;
-    this.cameraScratch[35] = 1.0;
+    this.cameraScratch[35] = useCelNormals ? 1.0 : 0.0;
     this.cameraScratch[36] = this.p1TouchLight[0];
     this.cameraScratch[37] = this.p1TouchLight[1];
     this.cameraScratch[38] = this.p1TouchLight[2];
