@@ -669,15 +669,19 @@ class GroupCMicroEnv:
             rew[m13] += np.where(ok13, 1.30 + speed_bonus[m13], np.where(scored[m13] & (~got_hit[m13]), -0.10, 0.0)) - np.where(got_hit[m13], 0.55, 0.0)
             success[m13] = ok13
 
-        # --- Skill 14: Coule_Glide_Pressure_Entry (one-time glide bonus + drive/disengage to touch!) ---
+        # --- Skill 14: Coule_Glide_Pressure_Entry (one-time glide bonus + drive forward to touch!) ---
         m14 = self.slot_skill == 14
         if np.any(m14):
             gliding = (blade_gap[m14] < 0.18) & (my_bl[m14] < 0.25) & (my_arm[m14] > 0.50)
             prev_c = self.ep_coule_ticks[m14].copy()
             self.ep_coule_ticks[m14] += gliding.astype(np.int64)
             first_coule = (prev_c < 2) & (self.ep_coule_ticks[m14] >= 2)
+            has_coule = self.ep_coule_ticks[m14] >= 2
+            closing_m14 = self.obs_p1[m14, 1] * 5.0
             rew[m14] += np.where(first_coule, 0.30, 0.0)
-            ok14 = scored[m14] & (~got_hit[m14]) & (self.ep_coule_ticks[m14] >= 2)
+            rew[m14] += np.where(has_coule, 0.025 * np.clip(closing_m14 / 3.0, -0.6, 1.0), 0.0)
+            rew[m14] -= np.where(timeout[m14] & (~scored[m14]), 0.25, 0.0)
+            ok14 = scored[m14] & (~got_hit[m14]) & has_coule
             rew[m14] += np.where(ok14, 1.30 + speed_bonus[m14], np.where(scored[m14] & (~got_hit[m14]), -0.10, 0.0)) - np.where(got_hit[m14], 0.55, 0.0)
             success[m14] = ok14
 
