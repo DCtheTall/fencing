@@ -208,31 +208,34 @@ class GroupBV1MicroEnv:
         t = self.step_count
         act[:, 2] = np.where(is_sabre, 7.0, 1.0)
 
-        # Skill 0: Active_Parry_Deflect — immediate incoming thrusts / Sabre cuts
+        # Skill 0: Active_Parry_Deflect — mix of stationary-then-lunge & advancing incoming thrusts / Sabre cuts
         m0 = self.slot_skill == 0
         if np.any(m0):
             go = t[m0] >= self.opp_atk_tick[m0]
-            act[m0, 0] = np.where(go & (dist[m0] < 2.5), 3.0, 1.0)
+            adv_first = (self.opp_atk_line[m0] < 2)
+            act[m0, 0] = np.where(go & (dist[m0] < 2.5), 3.0, np.where(adv_first, 1.0, 0.0))
             act[m0, 1] = 1.0
             act[m0, 2] = np.where(is_sabre[m0], np.where(self.opp_atk_line[m0] % 2 == 0, 0.0, 7.0), self.opp_atk_line[m0].astype(np.float32))
             act[m0, 3] = np.where(go & is_sabre[m0], -0.70, np.where(self.opp_atk_line[m0] >= 2, -0.22, 0.12))
             act[m0, 4] = np.where(self.opp_atk_line[m0] % 2 == 0, 0.06, -0.22)
 
-        # Skill 1: Blade_Beat_Takeover — extended centerline guard / PiL
+        # Skill 1: Blade_Beat_Takeover — mix of stationary PiL (50%) and advancing extended guard (50%)
         m1 = self.slot_skill == 1
         if np.any(m1):
             evade = (diff[m1] > 0.6) & (t[m1] % 5 == 0)
             in_q = (self.opp_atk_line[m1] % 2) == 0
-            act[m1, 0] = np.where(dist[m1] > 2.2, 1.0, 0.0)
+            adv_mode = self.opp_atk_line[m1] >= 2
+            act[m1, 0] = np.where((adv_mode & (dist[m1] > 1.85)) | (dist[m1] > 2.25), 1.0, 0.0)
             act[m1, 1] = 1.0
             act[m1, 2] = np.where(evade, 0.0, np.where(in_q, 0.0, np.where(is_sabre[m1], 7.0, 1.0)))
             act[m1, 4] = np.where(evade, -0.35 * diff[m1], np.where(in_q, 0.06, -0.22))
 
-        # Skill 2: Opposition_Bind_Drive — counter-extending guard threatening P1's torso
+        # Skill 2: Opposition_Bind_Drive — mix of stationary extended guard (50%) and advancing pressure (50%)
         m2 = self.slot_skill == 2
         if np.any(m2):
             in_quarte = (self.opp_atk_line[m2] % 2) == 0
-            act[m2, 0] = np.where((dist[m2] < 2.15) & (diff[m2] > 0.4), 1.0, 0.0)
+            adv_mode = self.opp_atk_line[m2] >= 2
+            act[m2, 0] = np.where(adv_mode & (dist[m2] > 1.70), 1.0, 0.0)
             act[m2, 1] = 1.0
             act[m2, 2] = np.where(in_quarte, 0.0, 1.0)
             act[m2, 4] = np.where(in_quarte, 0.06, -0.24)
@@ -260,12 +263,13 @@ class GroupBV1MicroEnv:
             act[m4, 3] = np.where(phase2, np.where(is_sabre[m4], -0.55, -0.20), 0.25)
             act[m4, 4] = np.where(phase2, 0.35, -0.35) * (0.5 + 0.5 * diff[m4])
 
-        # Skill 5: Prise_De_Fer_Transport — rigid extended Point-in-Line / guard threatening centerline
+        # Skill 5: Prise_De_Fer_Transport — mix of stationary PiL (50%) and advancing extended guard (50%)
         m5 = self.slot_skill == 5
         if np.any(m5):
             resist = diff[m5] > 0.5
             in_q = (self.opp_atk_line[m5] % 2) == 0
-            act[m5, 0] = np.where(dist[m5] > 2.2, 1.0, 0.0)
+            adv_mode = self.opp_atk_line[m5] >= 2
+            act[m5, 0] = np.where((adv_mode & (dist[m5] > 1.80)) | (dist[m5] > 2.25), 1.0, 0.0)
             act[m5, 1] = 1.0
             act[m5, 2] = np.where(in_q, 0.0, 1.0)
             act[m5, 4] = np.where(in_q, 0.06, -0.24)

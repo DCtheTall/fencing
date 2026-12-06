@@ -255,13 +255,14 @@ class GroupCMicroEnv:
             act[m1, 0] = np.where((diff[m1] > 0.35) & ((t[m1] // 4) % 2 == 0), 2.0, 0.0)
             act[m1, 1] = np.where((diff[m1] > 0.7) & (dist[m1] < 1.8), 1.0, 0.0)
 
-        # Skill 2: Angled_Flick_Thrust — tight active high-line guard + Épée counter-extension threat at high diff
+        # Skill 2: Angled_Flick_Thrust — moving high-line guard + Épée counter-extension threat at high diff
         m2 = self.slot_skill == 2
         if np.any(m2):
             track_line = np.where(p1_tip_z[m2] < 0.0, 0.0, 1.0)
             is_epee_m2 = self.slot_weapon[m2] == 0
             epee_stop = is_epee_m2 & (diff[m2] > 0.60) & (dist[m2] < 1.75)
-            act[m2, 0] = np.where(epee_stop, 3.0, 0.0)  # Counter-extending Épée stop-hit if P1 dives too deep
+            ret = (diff[m2] > 0.35) & (dist[m2] < 2.05) & ((t[m2] // 3) % 2 == 0)
+            act[m2, 0] = np.where(epee_stop, 3.0, np.where(ret, 2.0, 0.0))
             act[m2, 2] = np.where(diff[m2] > 0.25, track_line, np.where(self.opp_guard_line[m2] % 2 == 0, 0.0, 1.0))
             act[m2, 1] = 1.0
             act[m2, 3] = np.where(epee_stop, 0.04, 0.14)
@@ -284,10 +285,11 @@ class GroupCMicroEnv:
             act[m4, 0] = np.where((diff[m4] > 0.45) & (dist[m4] < 1.85), 2.0, 0.0)
             act[m4, 1] = np.where((diff[m4] > 0.7) & (t[m4] > 9), 1.0, 0.0)
 
-        # Skill 5: Coupe_Cut_Over_Entry — lateral Quarte/Sixte/Tierce parry
+        # Skill 5: Coupe_Cut_Over_Entry — moving lateral Quarte/Sixte/Tierce parry
         m5 = self.slot_skill == 5
         if np.any(m5):
             sw = (t[m5] >= self.opp_react_tick[m5]) & (diff[m5] > 0.3)
+            act[m5, 0] = np.where((diff[m5] > 0.35) & (dist[m5] < 1.90), 2.0, np.where((diff[m5] > 0.55) & (dist[m5] > 2.20), 1.0, 0.0))
             act[m5, 2] = np.where(sw, 0.0, np.where(is_sabre[m5], 7.0, 1.0))
             act[m5, 1] = 1.0
             act[m5, 4] = np.where(sw, -0.30, 0.20)
@@ -309,18 +311,19 @@ class GroupCMicroEnv:
             act[m7, 2] = np.where(beat_dir < 0, 0.0, np.where(is_sabre[m7], 7.0, 1.0))
             act[m7, 4] = beat_dir * (0.35 + 0.45 * diff[m7])
 
-        # Skill 8: Epee_Bell_Guard_Hand_Pick — dynamically shifting Épée guard
+        # Skill 8: Epee_Bell_Guard_Hand_Pick — dynamically shifting & spacing Épée guard
         m8 = self.slot_skill == 8
         if np.any(m8):
             shift = (t[m8] // 5) % 2 == 0
             act[m8, 2] = np.where(shift, 1.0, 0.0)
             act[m8, 1] = 1.0
             act[m8, 3] = np.where(shift, 0.15 * diff[m8], -0.15 * diff[m8])
-            act[m8, 0] = np.where((diff[m8] > 0.6) & (dist[m8] < 1.90), 3.0, 0.0)
+            act[m8, 0] = np.where((diff[m8] > 0.6) & (dist[m8] < 1.90), 3.0, np.where((diff[m8] > 0.35) & ((t[m8] // 4) % 2 == 0), 2.0, 0.0))
 
-        # Skill 9: Under_Guard_Flank_Flick — elevated high Sixte/Quarte guard
+        # Skill 9: Under_Guard_Flank_Flick — moving elevated high Sixte/Quarte guard
         m9 = self.slot_skill == 9
         if np.any(m9):
+            act[m9, 0] = np.where((diff[m9] > 0.35) & (dist[m9] < 2.00) & ((t[m9] // 3) % 2 == 0), 2.0, 0.0)
             act[m9, 2] = np.where(self.opp_guard_line[m9] % 2 == 0, 0.0, 1.0)
             act[m9, 1] = 1.0
             act[m9, 3] = 0.35
