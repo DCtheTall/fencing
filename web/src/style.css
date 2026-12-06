@@ -477,3 +477,68 @@ input[type="range"] {
   color: #f0f6fc;
   letter-spacing: 0.03em;
 }
+
+/* Sequential Referee RoW Callout Overlay (Bangers, white text + bold black stroke) */
+.ref-callout-layer {
+  position: fixed;
+  top: 16%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  opacity: 1;
+  transition: opacity 0.24s ease-out;
+}
+
+.ref-callout-layer.disabled {
+  display: none;
+}
+
+.ref-callout-layer.fading {
+  opacity: 0;
+}
+
+.ref-call-line {
+  font-family: "Bangers", Impact, "Arial Black", sans-serif;
+  font-size: clamp(36px, 4.4vw, 56px);
+  line-height: 1.02;
+  letter-spacing: 0.06em;
+  color: #ffffff;
+  -webkit-text-stroke: 3px #000000;
+  paint-order: stroke fill;
+  text-shadow:
+    0 5px 0 #000000,
+    3px 3px 0 #000000,
+    -2px -2px 0 #000000,
+    2px -2px 0 #000000,
+    -2px 2px 0 #000000,
+    0 10px 22px rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+  user-select: none;
+  animation: ref-call-pop 0.22s cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+
+.ref-call-line.ref-call-verdict {
+  font-size: clamp(44px, 5.4vw, 68px);
+  -webkit-text-stroke: 3.5px #000000;
+  margin-top: 2px;
+}
+
+@keyframes ref-call-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.55) translateY(14px) rotate(-2deg);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.07) translateY(-2px) rotate(0.6deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0) rotate(0deg);
+  }
+}

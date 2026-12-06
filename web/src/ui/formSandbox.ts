@@ -2,6 +2,7 @@ import type { CameraMode } from "../renderer/camera";
 import type { WireframeStyle } from "../renderer/wireframePipeline";
 import type { ReplayLoadSummary } from "../replay/theater";
 import { ARM, FOOTWORK, GUARD_LINE, STANCE_DEPTH } from "../input/controller";
+import { RefCalloutOverlay } from "./refCallout";
 
 export type SandboxMode = "playground" | "replay" | "posture" | "blade" | "form";
 export type WeaponMode = "epee" | "foil" | "sabre";
@@ -298,6 +299,8 @@ export class FormSandboxUI {
   private onBladeTuningChangeCb!: (tuning: BladeTuning) => void;
   private segmentsInput!: HTMLInputElement;
   private segmentsVal!: HTMLElement;
+  private refCallout!: RefCalloutOverlay;
+  private refCallToggleBtn!: HTMLButtonElement;
 
   constructor(
     container: HTMLElement,
@@ -369,6 +372,9 @@ export class FormSandboxUI {
             <button id="btn-pause">Pause</button>
             <button id="btn-step">+1 Tick</button>
             <button id="btn-reset">Reset (R)</button>
+          </div>
+          <div class="btn-row" style="margin-top:6px">
+            <button id="btn-ref-calls" class="active">Ref Calls: ON</button>
           </div>
         </div>
 
@@ -638,6 +644,14 @@ export class FormSandboxUI {
     };
 
     this.pauseBtn = container.querySelector("#btn-pause") as HTMLButtonElement;
+    this.refCallout = new RefCalloutOverlay(container);
+    this.refCallToggleBtn = container.querySelector("#btn-ref-calls") as HTMLButtonElement;
+    this.refCallToggleBtn.addEventListener("click", () => {
+      const next = !this.refCallout.isEnabled();
+      this.refCallout.setEnabled(next);
+      this.refCallToggleBtn.classList.toggle("active", next);
+      this.refCallToggleBtn.textContent = next ? "Ref Calls: ON" : "Ref Calls: OFF";
+    });
     this.lineButtons = Array.from(container.querySelectorAll<HTMLButtonElement>("#line-btns button"));
     this.stanceButtons = Array.from(container.querySelectorAll<HTMLButtonElement>("#stance-btns button"));
     this.camButtons = Array.from(container.querySelectorAll<HTMLButtonElement>("#cam-btns button"));
@@ -1152,6 +1166,9 @@ export class FormSandboxUI {
     const hasRow = snap.weapon === "foil" || snap.weapon === "sabre";
     const weaponTag = snap.weapon === "foil" ? "FOIL" : snap.weapon === "sabre" ? "SABRE" : "ÉPÉE";
     this.sbEls.phase.textContent = weaponTag;
+
+    // Update sequential Bangers referee RoW callout overlay
+    this.refCallout.update(snap);
 
     // Side telemetry
     this.statEls.phase.textContent = snap.matchPhase;
