@@ -1395,8 +1395,9 @@ export class Model3DRenderer {
     const lFootRestPos = getRest("mixamorig:LeftFoot");
     const lToeRestPos = getRest("mixamorig:LeftToeBase");
 
-    // Uniform linear height scale derived from live sim-core torso length (`0.50 m` at 1.80 m default)
-    const bodyScale = Math.max(0.85, Math.min(1.20, dist(pose.pelvis, pose.chest) / 0.50));
+    // Uniform linear height scale derived from rigid thigh bone length (`THIGH_LEN = 0.44 m` at 1.80 m;
+    // immune to chest breathing lift so the 3D model never pulses in idle).
+    const bodyScale = Math.max(0.85, Math.min(1.20, dist(pose.frontHip, pose.frontKnee) / 0.44));
 
     // Rigidly place child sockets on the seamless torso frame (zero hip/armpit tearing)
     const xformTorso = (p: Vec3): Vec3 =>
