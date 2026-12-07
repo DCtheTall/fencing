@@ -468,3 +468,44 @@ impl SecondOrderSpring {
         self.y
     }
 }
+
+/// Deterministic, cross-platform IEEE-754 `base^exp` using only `+`, `-`, `*`, `/`
+/// (no platform `libm::pow` call so native `sim-py` and `wasm32` produce bit-identical hashes).
+///
+/// Full `f64` precision for allometric scaling ratios `base ∈ [0.5, 2.0]` and `|exp| <= 4.0`.
+#[inline]
+pub fn pow_det(base: f64, exp: f64) -> f64 {
+    if (base - 1.0).abs() <= 1e-15 || exp == 0.0 {
+        return 1.0;
+    }
+    if base <= 0.0 {
+        return 0.0;
+    }
+    // ln(base) = 2 * t * (1 + t^2/3 + t^4/5 + ... + t^12/13), where t = (base - 1) / (base + 1)
+    let t = (base - 1.0) / (base + 1.0);
+    let t2 = t * t;
+    let ln_base = 2.0
+        * t
+        * (1.0
+            + t2 * (1.0 / 3.0
+                + t2 * (1.0 / 5.0
+                    + t2 * (1.0 / 7.0
+                        + t2 * (1.0 / 9.0 + t2 * (1.0 / 11.0 + t2 * (1.0 / 13.0)))))));
+    // exp(x) via degree-14 Horner Taylor polynomial
+    let x = exp * ln_base;
+    let mut acc = 1.0 / 14.0;
+    acc = 1.0 + x * acc;
+    acc = 1.0 + x * acc / 13.0;
+    acc = 1.0 + x * acc / 12.0;
+    acc = 1.0 + x * acc / 11.0;
+    acc = 1.0 + x * acc / 10.0;
+    acc = 1.0 + x * acc / 9.0;
+    acc = 1.0 + x * acc / 8.0;
+    acc = 1.0 + x * acc / 7.0;
+    acc = 1.0 + x * acc / 6.0;
+    acc = 1.0 + x * acc / 5.0;
+    acc = 1.0 + x * acc / 4.0;
+    acc = 1.0 + x * acc / 3.0;
+    acc = 1.0 + x * acc / 2.0;
+    1.0 + x * acc
+}

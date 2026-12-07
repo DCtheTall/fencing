@@ -15,15 +15,14 @@
 //! switching `GuardLine` shifts `my_guard` laterally by up to `~0.34 m` and shifts the reported
 //! opponent blade coordinates `obs[30..42]` by the opposite amount.
 
-use crate::fencer::PISTE_HALF_LENGTH;
+use crate::fencer::{DEFAULT_FENCER_HEIGHT_M, PISTE_HALF_LENGTH};
 use crate::sim::MatchState;
 
 /// Ego-centric observation vector length per fencer.
 ///
-/// Expanded from `64` to `67` to append absolute `my_score / 15.0`, `opp_score / 15.0`,
-/// and `score_limit / 15.0` (`obs[64..67]`) for score-aware bout strategy (e.g., avoiding
-/// doubles when trailing in Épée or dumping stamina on La Belle).
-pub const OBS_DIM: usize = 67;
+/// Expanded from `67` to `69` to append `my_height_norm = (H_me - 1.80) / 0.20` and
+/// `opp_height_norm = (H_opp - 1.80) / 0.20` (`obs[67..69]`) per the v6 biomechanics spec.
+pub const OBS_DIM: usize = 69;
 
 /// Number of blade points sampled per fencer (independent of the configured segment count).
 pub const OBS_BLADE_SAMPLES: usize = 4;
@@ -146,6 +145,10 @@ pub fn write_ego_observation(state: &MatchState, idx: usize, out: &mut [f32]) {
     push((state.scores[idx] as f64) / 15.0);
     push((state.scores[1 - idx] as f64) / 15.0);
     push((state.bout_config.score_limit as f64) / 15.0);
+
+    // [67..69]: v6 biomechanical height attributes (normalized around 1.80 m reference)
+    push((me.height_m - DEFAULT_FENCER_HEIGHT_M) / 0.20);
+    push((opp.height_m - DEFAULT_FENCER_HEIGHT_M) / 0.20);
 
     debug_assert_eq!(k, OBS_DIM);
 }

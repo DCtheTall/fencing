@@ -15,7 +15,8 @@ use sim_core::math::splitmix64;
 use sim_core::{
     write_ego_observation, ArmCmd, BladeFirmness, BladeParams, BoutConfig, FencerStats,
     FootworkCmd, GuardLine, InputState, MatchPhase, MatchState, ReplayLog, StanceDepth, Weapon,
-    DEFAULT_BLADE_SEGMENTS, MAX_BLADE_SEGMENTS, MIN_BLADE_SEGMENTS, OBS_DIM,
+    DEFAULT_BLADE_SEGMENTS, DEFAULT_FENCER_HEIGHT_M, MAX_BLADE_SEGMENTS, MIN_BLADE_SEGMENTS,
+    OBS_DIM,
 };
 
 #[inline]
@@ -115,6 +116,10 @@ struct ReplayFileJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     p2_stats: Option<[f64; 6]>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    p1_height_m: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    p2_height_m: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     p1_firmness: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     p2_firmness: Option<&'static str>,
@@ -154,6 +159,7 @@ pub struct ParallelFencingEnv {
     handedness: [bool; 2],
     french_grip: [bool; 2],
     fencer_stats: [FencerStats; 2],
+    fencer_heights: [f64; 2],
     fencer_firmness: [Option<BladeFirmness>; 2],
     fencer_rest_arc: [f64; 2],
     shoe_colors: [Option<[f32; 3]>; 2],
@@ -185,7 +191,9 @@ impl ParallelFencingEnv {
         p1_rest_arc_cm = 0.0,
         p2_rest_arc_cm = 0.0,
         p1_shoe_color = None,
-        p2_shoe_color = None
+        p2_shoe_color = None,
+        p1_height_m = DEFAULT_FENCER_HEIGHT_M,
+        p2_height_m = DEFAULT_FENCER_HEIGHT_M
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -212,6 +220,8 @@ impl ParallelFencingEnv {
         p2_rest_arc_cm: f64,
         p1_shoe_color: Option<[f32; 3]>,
         p2_shoe_color: Option<[f32; 3]>,
+        p1_height_m: f64,
+        p2_height_m: f64,
     ) -> PyResult<Self> {
         if num_envs == 0 {
             return Err(PyValueError::new_err("num_envs must be >= 1"));
@@ -252,6 +262,7 @@ impl ParallelFencingEnv {
             p1_stats.map(FencerStats::normalized).unwrap_or_default(),
             p2_stats.map(FencerStats::normalized).unwrap_or_default(),
         ];
+        let fencer_heights = [p1_height_m, p2_height_m];
         let fencer_firmness = [
             p1_firmness.and_then(BladeFirmness::from_str_opt),
             p2_firmness.and_then(BladeFirmness::from_str_opt),
@@ -281,6 +292,12 @@ impl ParallelFencingEnv {
             }
             if !fencer_stats[1].is_default() {
                 st.set_fencer_stats(1, fencer_stats[1].to_array());
+            }
+            if (fencer_heights[0] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
+                st.set_fencer_height(0, fencer_heights[0]);
+            }
+            if (fencer_heights[1] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
+                st.set_fencer_height(1, fencer_heights[1]);
             }
             if let Some(f) = fencer_firmness[0] {
                 st.set_fencer_blade_firmness(0, f);
@@ -314,6 +331,7 @@ impl ParallelFencingEnv {
             handedness: [p1_left_handed, p2_left_handed],
             french_grip: [p1_french_grip, p2_french_grip],
             fencer_stats,
+            fencer_heights,
             fencer_firmness,
             fencer_rest_arc,
             shoe_colors: [p1_shoe_color, p2_shoe_color],
@@ -347,6 +365,7 @@ impl ParallelFencingEnv {
         let handedness = self.handedness;
         let french_grip = self.french_grip;
         let fencer_stats = self.fencer_stats;
+        let fencer_heights = self.fencer_heights;
         let fencer_firmness = self.fencer_firmness;
         let fencer_rest_arc = self.fencer_rest_arc;
 
@@ -379,6 +398,12 @@ impl ParallelFencingEnv {
                     }
                     if !fencer_stats[1].is_default() {
                         st.set_fencer_stats(1, fencer_stats[1].to_array());
+                    }
+                    if (fencer_heights[0] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
+                        st.set_fencer_height(0, fencer_heights[0]);
+                    }
+                    if (fencer_heights[1] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
+                        st.set_fencer_height(1, fencer_heights[1]);
                     }
                     if let Some(f) = fencer_firmness[0] {
                         st.set_fencer_blade_firmness(0, f);
@@ -454,6 +479,7 @@ impl ParallelFencingEnv {
         let handedness = self.handedness;
         let french_grip = self.french_grip;
         let fencer_stats = self.fencer_stats;
+        let fencer_heights = self.fencer_heights;
         let fencer_firmness = self.fencer_firmness;
         let fencer_rest_arc = self.fencer_rest_arc;
 
@@ -549,6 +575,12 @@ impl ParallelFencingEnv {
                             }
                             if !fencer_stats[1].is_default() {
                                 st.set_fencer_stats(1, fencer_stats[1].to_array());
+                            }
+                            if (fencer_heights[0] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
+                                st.set_fencer_height(0, fencer_heights[0]);
+                            }
+                            if (fencer_heights[1] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
+                                st.set_fencer_height(1, fencer_heights[1]);
                             }
                             if let Some(f) = fencer_firmness[0] {
                                 st.set_fencer_blade_firmness(0, f);
@@ -760,6 +792,16 @@ impl ParallelFencingEnv {
             } else {
                 Some(slot.state.fencer_stats[1].to_array())
             },
+            p1_height_m: if (slot.state.fencer_heights[0] - DEFAULT_FENCER_HEIGHT_M).abs() <= 1e-9 {
+                None
+            } else {
+                Some(slot.state.fencer_heights[0])
+            },
+            p2_height_m: if (slot.state.fencer_heights[1] - DEFAULT_FENCER_HEIGHT_M).abs() <= 1e-9 {
+                None
+            } else {
+                Some(slot.state.fencer_heights[1])
+            },
             p1_firmness: slot.state.fencer_firmness[0].map(|f| f.as_str()),
             p2_firmness: slot.state.fencer_firmness[1].map(|f| f.as_str()),
             p1_rest_arc_cm: slot.state.fencer_blade_overrides[0].map(|b| b.rest_arc_cm).unwrap_or(0.0),
@@ -781,6 +823,17 @@ impl ParallelFencingEnv {
                 .collect(),
         };
         serde_json::to_vec(&file).map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    /// Updates physical fencer heights (`[1.60, 2.05] m`) for a specific environment slot.
+    fn set_env_heights(&mut self, env_idx: usize, p1_height_m: f64, p2_height_m: f64) -> PyResult<(f64, f64)> {
+        let slot = self
+            .slots
+            .get_mut(env_idx)
+            .ok_or_else(|| PyValueError::new_err("env_idx out of range"))?;
+        let h0 = slot.state.set_fencer_height(0, p1_height_m);
+        let h1 = slot.state.set_fencer_height(1, p2_height_m);
+        Ok((h0, h1))
     }
 
     fn state_hash(&self, env_idx: usize) -> PyResult<String> {

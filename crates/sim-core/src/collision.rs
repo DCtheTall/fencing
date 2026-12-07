@@ -145,14 +145,21 @@ pub struct BodyCapsule {
 }
 
 /// Builds the 10 swept anatomical capsules (torso, mask, 4 arm segments, 4 leg segments) for a fencer.
+/// Capsule radii scale linearly with `curr.body_scale` (and segment lengths already scale linearly),
+/// producing exact $s^2$ target hitbox surface area scaling per the v6 biomechanics spec.
 pub fn fencer_body_capsules(prev: &SkeletonPose, curr: &SkeletonPose) -> [BodyCapsule; 10] {
+    let s = if curr.body_scale > 0.0 {
+        curr.body_scale
+    } else {
+        1.0
+    };
     [
         BodyCapsule {
             prev_a: prev.pelvis,
             prev_b: prev.chest,
             curr_a: curr.pelvis,
             curr_b: curr.chest,
-            radius: 0.145,
+            radius: 0.145 * s,
             zone: TargetZone::Torso,
         },
         BodyCapsule {
@@ -160,7 +167,7 @@ pub fn fencer_body_capsules(prev: &SkeletonPose, curr: &SkeletonPose) -> [BodyCa
             prev_b: prev.head_top,
             curr_a: curr.neck,
             curr_b: curr.head_top,
-            radius: 0.105,
+            radius: 0.105 * s,
             zone: TargetZone::Mask,
         },
         BodyCapsule {
@@ -168,7 +175,7 @@ pub fn fencer_body_capsules(prev: &SkeletonPose, curr: &SkeletonPose) -> [BodyCa
             prev_b: prev.sword_elbow,
             curr_a: curr.sword_shoulder,
             curr_b: curr.sword_elbow,
-            radius: 0.055,
+            radius: 0.055 * s,
             zone: TargetZone::Arm,
         },
         BodyCapsule {
@@ -176,7 +183,7 @@ pub fn fencer_body_capsules(prev: &SkeletonPose, curr: &SkeletonPose) -> [BodyCa
             prev_b: prev.sword_wrist,
             curr_a: curr.sword_elbow,
             curr_b: curr.sword_wrist,
-            radius: 0.045,
+            radius: 0.045 * s,
             zone: TargetZone::Arm,
         },
         BodyCapsule {
@@ -184,7 +191,7 @@ pub fn fencer_body_capsules(prev: &SkeletonPose, curr: &SkeletonPose) -> [BodyCa
             prev_b: prev.off_elbow,
             curr_a: curr.off_shoulder,
             curr_b: curr.off_elbow,
-            radius: 0.052,
+            radius: 0.052 * s,
             zone: TargetZone::Arm,
         },
         BodyCapsule {
@@ -192,7 +199,7 @@ pub fn fencer_body_capsules(prev: &SkeletonPose, curr: &SkeletonPose) -> [BodyCa
             prev_b: prev.off_hand,
             curr_a: curr.off_elbow,
             curr_b: curr.off_hand,
-            radius: 0.042,
+            radius: 0.042 * s,
             zone: TargetZone::Arm,
         },
         BodyCapsule {
@@ -200,7 +207,7 @@ pub fn fencer_body_capsules(prev: &SkeletonPose, curr: &SkeletonPose) -> [BodyCa
             prev_b: prev.front_knee,
             curr_a: curr.front_hip,
             curr_b: curr.front_knee,
-            radius: 0.075,
+            radius: 0.075 * s,
             zone: TargetZone::Leg,
         },
         BodyCapsule {
@@ -208,7 +215,7 @@ pub fn fencer_body_capsules(prev: &SkeletonPose, curr: &SkeletonPose) -> [BodyCa
             prev_b: prev.front_ankle,
             curr_a: curr.front_knee,
             curr_b: curr.front_ankle,
-            radius: 0.058,
+            radius: 0.058 * s,
             zone: TargetZone::Leg,
         },
         BodyCapsule {
@@ -216,7 +223,7 @@ pub fn fencer_body_capsules(prev: &SkeletonPose, curr: &SkeletonPose) -> [BodyCa
             prev_b: prev.rear_knee,
             curr_a: curr.rear_hip,
             curr_b: curr.rear_knee,
-            radius: 0.075,
+            radius: 0.075 * s,
             zone: TargetZone::Leg,
         },
         BodyCapsule {
@@ -224,7 +231,7 @@ pub fn fencer_body_capsules(prev: &SkeletonPose, curr: &SkeletonPose) -> [BodyCa
             prev_b: prev.rear_ankle,
             curr_a: curr.rear_knee,
             curr_b: curr.rear_ankle,
-            radius: 0.058,
+            radius: 0.058 * s,
             zone: TargetZone::Leg,
         },
     ]
@@ -913,7 +920,7 @@ pub fn resolve_sabre_finger_guard_collisions(
 pub fn resolve_body_collision(f0: &mut FencerState, f1: &mut FencerState) -> bool {
     let (_, _, c0, c1, dist_sq) =
         closest_points_segments(f0.pose.pelvis, f0.pose.chest, f1.pose.pelvis, f1.pose.chest);
-    let min_sep = TORSO_CAPSULE_RADIUS * 2.0;
+    let min_sep = TORSO_CAPSULE_RADIUS * (f0.height_scale() + f1.height_scale());
     let dist = dist_sq.sqrt();
 
     if dist < min_sep {

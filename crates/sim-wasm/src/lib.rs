@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use sim_core::{
     compute_sparring_input, ArmCmd, BalanceParams, BladeFirmness, BladeParams, BoneInstance,
     BoutConfig, EventKind, FootworkCmd, FormParams, GuardLine, InputState, MatchState, PrismVertex,
-    ReplayLog, SparringMode, StanceDepth, Weapon, DEFAULT_BLADE_SEGMENTS,
+    ReplayLog, SparringMode, StanceDepth, Weapon, DEFAULT_BLADE_SEGMENTS, DEFAULT_FENCER_HEIGHT_M,
 };
 use wasm_bindgen::prelude::*;
 
@@ -117,6 +117,10 @@ struct ReplayFileJson {
     p1_stats: Option<[f64; 6]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     p2_stats: Option<[f64; 6]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    p1_height_m: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    p2_height_m: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     p1_firmness: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -258,6 +262,15 @@ impl WasmMatch {
             ],
         );
         norm.to_array().to_vec()
+    }
+
+    /// Sets physical fencer height in meters (`[1.60, 2.05]`, default `1.80 m`) for fencer `idx`.
+    /// Returns the clamped height in meters and refreshes skeleton/torso buffers immediately.
+    pub fn set_fencer_height(&mut self, idx: usize, height_m: f64) -> f64 {
+        let clamped = self.state.set_fencer_height(idx, height_m);
+        self.state.write_bones(&mut self.bones);
+        self.state.write_torso_prisms(&mut self.torso_verts);
+        clamped
     }
 
     pub fn reset(&mut self, seed: u32) {
@@ -590,6 +603,16 @@ impl WasmMatch {
             } else {
                 Some(self.state.fencer_stats[1].to_array())
             },
+            p1_height_m: if (self.state.fencer_heights[0] - DEFAULT_FENCER_HEIGHT_M).abs() <= 1e-9 {
+                None
+            } else {
+                Some(self.state.fencer_heights[0])
+            },
+            p2_height_m: if (self.state.fencer_heights[1] - DEFAULT_FENCER_HEIGHT_M).abs() <= 1e-9 {
+                None
+            } else {
+                Some(self.state.fencer_heights[1])
+            },
             p1_firmness: self.state.fencer_firmness[0].map(|f| f.as_str().to_string()),
             p2_firmness: self.state.fencer_firmness[1].map(|f| f.as_str().to_string()),
             p1_rest_arc_cm: self.state.fencer_blade_overrides[0].map(|b| b.rest_arc_cm).unwrap_or(0.0),
@@ -637,6 +660,12 @@ impl WasmMatch {
         }
         if let Some(s) = file.p2_stats {
             sim_state.set_fencer_stats(1, s);
+        }
+        if let Some(h) = file.p1_height_m {
+            sim_state.set_fencer_height(0, h);
+        }
+        if let Some(h) = file.p2_height_m {
+            sim_state.set_fencer_height(1, h);
         }
         if let Some(ref f) = file.p1_firmness {
             if let Some(firm) = BladeFirmness::from_str_opt(f) {

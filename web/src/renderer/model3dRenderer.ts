@@ -296,10 +296,14 @@ function writeFrameDeltaMatrix(
   pLive: Vec3,
   bLive: [Vec3, Vec3, Vec3],
   axialScale = 1.0,
+  uniformScale = 1.0,
 ): void {
   const [rx0, ry0, rz0] = bRest;
-  const [lx0Raw, ly0, lz0] = bLive;
-  const lx0 = axialScale === 1.0 ? lx0Raw : scale(lx0Raw, axialScale);
+  const [lx0Raw, ly0Raw, lz0Raw] = bLive;
+  const sx = axialScale * uniformScale;
+  const lx0 = sx === 1.0 ? lx0Raw : scale(lx0Raw, sx);
+  const ly0 = uniformScale === 1.0 ? ly0Raw : scale(ly0Raw, uniformScale);
+  const lz0 = uniformScale === 1.0 ? lz0Raw : scale(lz0Raw, uniformScale);
   // R = L * R0^T where columns of L are [lx0, ly0, lz0] and rows of R0^T are [rx0, ry0, rz0]
   // R[row][col] = lx0[row]*rx0[col] + ly0[row]*ry0[col] + lz0[row]*rz0[col]
   const r00 = lx0[0] * rx0[0] + ly0[0] * ry0[0] + lz0[0] * rz0[0];
@@ -346,16 +350,17 @@ function transformPointByFrameDelta(
   bRest: [Vec3, Vec3, Vec3],
   pLive: Vec3,
   bLive: [Vec3, Vec3, Vec3],
+  uniformScale = 1.0,
 ): Vec3 {
   const [rx0, ry0, rz0] = bRest;
   const [lx0, ly0, lz0] = bLive;
   const dx = p[0] - pRest[0];
   const dy = p[1] - pRest[1];
   const dz = p[2] - pRest[2];
-  // Project delta onto rest basis, then reconstruct in live basis
-  const cx = dx * rx0[0] + dy * rx0[1] + dz * rx0[2];
-  const cy = dx * ry0[0] + dy * ry0[1] + dz * ry0[2];
-  const cz = dx * rz0[0] + dy * rz0[1] + dz * rz0[2];
+  // Project delta onto rest basis, apply uniform height scale, then reconstruct in live basis
+  const cx = (dx * rx0[0] + dy * rx0[1] + dz * rx0[2]) * uniformScale;
+  const cy = (dx * ry0[0] + dy * ry0[1] + dz * ry0[2]) * uniformScale;
+  const cz = (dx * rz0[0] + dy * rz0[1] + dz * rz0[2]) * uniformScale;
   return [
     pLive[0] + cx * lx0[0] + cy * ly0[0] + cz * lz0[0],
     pLive[1] + cx * lx0[1] + cy * ly0[1] + cz * lz0[1],
@@ -1390,9 +1395,12 @@ export class Model3DRenderer {
     const lFootRestPos = getRest("mixamorig:LeftFoot");
     const lToeRestPos = getRest("mixamorig:LeftToeBase");
 
+    // Uniform linear height scale derived from live sim-core torso length (`0.50 m` at 1.80 m default)
+    const bodyScale = Math.max(0.85, Math.min(1.20, dist(pose.pelvis, pose.chest) / 0.50));
+
     // Rigidly place child sockets on the seamless torso frame (zero hip/armpit tearing)
     const xformTorso = (p: Vec3): Vec3 =>
-      transformPointByFrameDelta(p, hipsRestPos, torsoBasisRest, pose.pelvis, torsoBasisLive);
+      transformPointByFrameDelta(p, hipsRestPos, torsoBasisRest, pose.pelvis, torsoBasisLive, bodyScale);
 
     const neckLivePos = xformTorso(neckRestPos);
     const rArmLivePos = xformTorso(rArmRestPos);
@@ -1410,7 +1418,7 @@ export class Model3DRenderer {
     const neckDirLive = norm(sub(pose.headTop, pose.neck), torsoUp);
     const neckBasisLive = makeBasis(neckDirLive, neckFwd);
     const headBasisLive = makeBasis(neckDirLive, headFwd);
-    const headLivePos = add(neckLivePos, scale(neckDirLive, dist(neckRestPos, headRestPos)));
+    const headLivePos = add(neckLivePos, scale(neckDirLive, dist(neckRestPos, headRestPos) * bodyScale));
 
     // --- Sword Arm (RIGHT arm in Mixamo, rest dir -X, elbow flex hinge = cross(upper, fore) -> +Y in rest) ---
     // Pin the 3D weapon's bell guard to the EXACT real-world `sim-core` `pose.bladeNodes[0]` so
@@ -1477,16 +1485,16 @@ export class Model3DRenderer {
       sub(guardWorld, scale(wbx, fwdBx)),
       add(scale(wby, upBy), scale(wbz, latBz)),
     );
-    // Invert rest palm offset `[-0.073, -0.015, 0]` (`+0.073 * hx - 0.015 * hz`) to get exact wrist position
+    // Invert scaled rest palm offset `[-0.073 * s, -0.015 * s, 0]` to get exact wrist position
     const rHandLivePos = add(
-      sub(palmTarget, scale(rHandLive[0], 0.073)),
-      scale(rHandLive[2], 0.015),
+      sub(palmTarget, scale(rHandLive[0], 0.073 * bodyScale)),
+      scale(rHandLive[2], 0.015 * bodyScale),
     );
     const rForeLiveDir = norm(sub(rHandLivePos, rForeLivePos), rForeApproxDir);
     const rForeLive = makeBasis(rForeLiveDir, rForeLiveRaw[1]);
     const rUpperScale = Math.max(
       0.80,
-      Math.min(1.25, dist(rArmLivePos, rForeLivePos) / Math.max(1e-4, dist(rArmRestPos, rForeRestPos))),
+      Math.min(1.25, dist(rArmLivePos, rForeLivePos) / Math.max(1e-4, dist(rArmRestPos, rForeRestPos) * bodyScale)),
     );
     // For pistol-grip weapons (Épée / Foil), align the right thumb straight forward along the blade
     // resting on top of the grip, while keeping the thumb base seamlessly anchored to the hand.
@@ -1498,13 +1506,14 @@ export class Model3DRenderer {
       rHandRest,
       rHandLivePos,
       rHandLive,
+      bodyScale,
     );
     const rThumbLiveDir = norm(add(wbx, scale(wby, 0.08)), wbx);
     const rThumbLive = makeBasis(rThumbLiveDir, rHandLive[2]);
 
     const rForeScale = Math.max(
       0.80,
-      Math.min(1.25, dist(rForeLivePos, rHandLivePos) / Math.max(1e-4, dist(rForeRestPos, rHandRestPos))),
+      Math.min(1.25, dist(rForeLivePos, rHandLivePos) / Math.max(1e-4, dist(rForeRestPos, rHandRestPos) * bodyScale)),
     );
 
     // --- Off Arm (LEFT arm in Mixamo, rest dir +X, elbow flex hinge = cross(fore, upper) -> +Y in rest) ---
@@ -1532,8 +1541,8 @@ export class Model3DRenderer {
     const lHandPalmLive = sub(scale(lfy, cos30), scale(lfx, sin30));
     const lHandLive = makeBasis(lHandDirLive, lHandPalmLive);
 
-    const lForeLivePos = add(lArmLivePos, scale(lUpperLiveDir, dist(lArmRestPos, lForeRestPos)));
-    const lHandLivePos = add(lForeLivePos, scale(lForeLiveDir, dist(lForeRestPos, lHandRestPos)));
+    const lForeLivePos = add(lArmLivePos, scale(lUpperLiveDir, dist(lArmRestPos, lForeRestPos) * bodyScale));
+    const lHandLivePos = add(lForeLivePos, scale(lForeLiveDir, dist(lForeRestPos, lHandRestPos) * bodyScale));
 
     // --- Front Leg (RIGHT leg in Mixamo) aligned with front foot forward direction (zero knee/ankle twist) ---
     const frontFootFwd = norm(
@@ -1551,8 +1560,8 @@ export class Model3DRenderer {
     const rFootRest = makeBasis(restFwd, restUp);
     const rFootLive = makeBasis(frontFootFwd, [0, 1, 0]);
 
-    const rLegLivePos = add(rUpLegLivePos, scale(rThighLiveDir, dist(rUpLegRestPos, rLegRestPos)));
-    const rFootLivePos = add(rLegLivePos, scale(rShinLiveDir, dist(rLegRestPos, rFootRestPos)));
+    const rLegLivePos = add(rUpLegLivePos, scale(rThighLiveDir, dist(rUpLegRestPos, rLegRestPos) * bodyScale));
+    const rFootLivePos = add(rLegLivePos, scale(rShinLiveDir, dist(rLegRestPos, rFootRestPos) * bodyScale));
 
     // --- Rear Leg (LEFT leg in Mixamo) aligned with rear foot forward direction (zero knee/ankle twist) ---
     const rearFootFwd = norm(
@@ -1569,8 +1578,8 @@ export class Model3DRenderer {
     const lFootRest = makeBasis(sub(lToeRestPos, lFootRestPos), restUp);
     const lFootLive = makeBasis(sub(pose.rearToe, pose.rearAnkle), [0, 1, 0]);
 
-    const lLegLivePos = add(lUpLegLivePos, scale(lThighLiveDir, dist(lUpLegRestPos, lLegRestPos)));
-    const lFootLivePos = add(lLegLivePos, scale(lShinLiveDir, dist(lLegRestPos, lFootRestPos)));
+    const lLegLivePos = add(lUpLegLivePos, scale(lThighLiveDir, dist(lUpLegRestPos, lLegRestPos) * bodyScale));
+    const lFootLivePos = add(lLegLivePos, scale(lShinLiveDir, dist(lLegRestPos, lFootRestPos) * bodyScale));
 
     const names = asset.parsed.jointNames;
     for (let j = 0; j < names.length && j < MAX_JOINTS; j++) {
@@ -1586,43 +1595,43 @@ export class Model3DRenderer {
         name === "mixamorig:LeftShoulder"
       ) {
         // Unified rigid torso core (zero waist/chest/clavicle stretching or pinching)
-        writeFrameDeltaMatrix(out, off, hipsRestPos, torsoBasisRest, pose.pelvis, torsoBasisLive);
+        writeFrameDeltaMatrix(out, off, hipsRestPos, torsoBasisRest, pose.pelvis, torsoBasisLive, 1.0, bodyScale);
       } else if (name === "mixamorig:Neck") {
-        writeFrameDeltaMatrix(out, off, neckRestPos, torsoBasisRest, neckLivePos, neckBasisLive);
+        writeFrameDeltaMatrix(out, off, neckRestPos, torsoBasisRest, neckLivePos, neckBasisLive, 1.0, bodyScale);
       } else if (name === "mixamorig:Head" || name === "mixamorig:HeadTop_End") {
-        writeFrameDeltaMatrix(out, off, headRestPos, torsoBasisRest, headLivePos, headBasisLive);
+        writeFrameDeltaMatrix(out, off, headRestPos, torsoBasisRest, headLivePos, headBasisLive, 1.0, bodyScale);
       } else if (name === "mixamorig:RightArm") {
-        writeFrameDeltaMatrix(out, off, rArmRestPos, rArmRest, rArmLivePos, rArmLive, rUpperScale);
+        writeFrameDeltaMatrix(out, off, rArmRestPos, rArmRest, rArmLivePos, rArmLive, rUpperScale, bodyScale);
       } else if (name === "mixamorig:RightForeArm") {
-        writeFrameDeltaMatrix(out, off, rForeRestPos, rForeRest, rForeLivePos, rForeLive, rForeScale);
+        writeFrameDeltaMatrix(out, off, rForeRestPos, rForeRest, rForeLivePos, rForeLive, rForeScale, bodyScale);
       } else if (
         (this.activeWeapon === "epee" || this.activeWeapon === "foil") &&
         !useFrench &&
         name.startsWith("mixamorig:RightHandThumb")
       ) {
-        writeFrameDeltaMatrix(out, off, rThumb1RestPos, rThumbRest, rThumb1LivePos, rThumbLive);
+        writeFrameDeltaMatrix(out, off, rThumb1RestPos, rThumbRest, rThumb1LivePos, rThumbLive, 1.0, bodyScale);
       } else if (name.startsWith("mixamorig:RightHand")) {
-        writeFrameDeltaMatrix(out, off, rHandRestPos, rHandRest, rHandLivePos, rHandLive);
+        writeFrameDeltaMatrix(out, off, rHandRestPos, rHandRest, rHandLivePos, rHandLive, 1.0, bodyScale);
       } else if (name === "mixamorig:LeftArm") {
-        writeFrameDeltaMatrix(out, off, lArmRestPos, lArmRest, lArmLivePos, lArmLive);
+        writeFrameDeltaMatrix(out, off, lArmRestPos, lArmRest, lArmLivePos, lArmLive, 1.0, bodyScale);
       } else if (name === "mixamorig:LeftForeArm") {
-        writeFrameDeltaMatrix(out, off, lForeRestPos, lForeRest, lForeLivePos, lForeLive);
+        writeFrameDeltaMatrix(out, off, lForeRestPos, lForeRest, lForeLivePos, lForeLive, 1.0, bodyScale);
       } else if (name.startsWith("mixamorig:LeftHand")) {
-        writeFrameDeltaMatrix(out, off, lHandRestPos, lHandRest, lHandLivePos, lHandLive);
+        writeFrameDeltaMatrix(out, off, lHandRestPos, lHandRest, lHandLivePos, lHandLive, 1.0, bodyScale);
       } else if (name === "mixamorig:RightUpLeg") {
-        writeFrameDeltaMatrix(out, off, rUpLegRestPos, rUpLegRest, rUpLegLivePos, rUpLegLive);
+        writeFrameDeltaMatrix(out, off, rUpLegRestPos, rUpLegRest, rUpLegLivePos, rUpLegLive, 1.0, bodyScale);
       } else if (name === "mixamorig:RightLeg") {
-        writeFrameDeltaMatrix(out, off, rLegRestPos, rLegRest, rLegLivePos, rLegLive);
+        writeFrameDeltaMatrix(out, off, rLegRestPos, rLegRest, rLegLivePos, rLegLive, 1.0, bodyScale);
       } else if (name.startsWith("mixamorig:RightFoot") || name.startsWith("mixamorig:RightToe")) {
-        writeFrameDeltaMatrix(out, off, rFootRestPos, rFootRest, rFootLivePos, rFootLive);
+        writeFrameDeltaMatrix(out, off, rFootRestPos, rFootRest, rFootLivePos, rFootLive, 1.0, bodyScale);
       } else if (name === "mixamorig:LeftUpLeg") {
-        writeFrameDeltaMatrix(out, off, lUpLegRestPos, lUpLegRest, lUpLegLivePos, lUpLegLive);
+        writeFrameDeltaMatrix(out, off, lUpLegRestPos, lUpLegRest, lUpLegLivePos, lUpLegLive, 1.0, bodyScale);
       } else if (name === "mixamorig:LeftLeg") {
-        writeFrameDeltaMatrix(out, off, lLegRestPos, lLegRest, lLegLivePos, lLegLive);
+        writeFrameDeltaMatrix(out, off, lLegRestPos, lLegRest, lLegLivePos, lLegLive, 1.0, bodyScale);
       } else if (name.startsWith("mixamorig:LeftFoot") || name.startsWith("mixamorig:LeftToe")) {
-        writeFrameDeltaMatrix(out, off, lFootRestPos, lFootRest, lFootLivePos, lFootLive);
+        writeFrameDeltaMatrix(out, off, lFootRestPos, lFootRest, lFootLivePos, lFootLive, 1.0, bodyScale);
       } else {
-        writeFrameDeltaMatrix(out, off, hipsRestPos, torsoBasisRest, pose.pelvis, torsoBasisLive);
+        writeFrameDeltaMatrix(out, off, hipsRestPos, torsoBasisRest, pose.pelvis, torsoBasisLive, 1.0, bodyScale);
       }
     }
 
@@ -1639,6 +1648,7 @@ export class Model3DRenderer {
       rHandRest,
       rHandLivePos,
       rHandLive,
+      bodyScale,
     );
 
     return { palmPos: rPalmCenterLive, handBasis: rHandLive };

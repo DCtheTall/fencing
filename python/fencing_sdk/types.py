@@ -191,6 +191,7 @@ class Loadout:
     initial_stance: Stance = Stance.STANDARD
     stats: FencerStats = field(default_factory=FencerStats)
     shoe_color: tuple[float, float, float] | None = None
+    height_m: float = 1.80
 
     def effective_french_grip(self) -> bool:
         return self.french_grip and self.weapon == Weapon.EPEE

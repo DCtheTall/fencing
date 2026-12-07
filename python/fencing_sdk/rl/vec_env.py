@@ -50,6 +50,8 @@ def _make_sim_env(
             p2_rest_arc_cm=p2_loadout.rest_arc_cm,
             p1_shoe_color=list(p1_loadout.shoe_color) if p1_loadout.shoe_color is not None else None,
             p2_shoe_color=list(p2_loadout.shoe_color) if p2_loadout.shoe_color is not None else None,
+            p1_height_m=p1_loadout.height_m,
+            p2_height_m=p2_loadout.height_m,
         )
     except TypeError:
         return sim_py.ParallelFencingEnv(**kwargs)

@@ -209,6 +209,7 @@ export interface SandboxCallbacks {
   onHandednessChange: (fencerIdx: 0 | 1, leftHanded: boolean) => void;
   onFrenchGripChange: (fencerIdx: 0 | 1, frenchGrip: boolean) => void;
   onFencerStatsChange: (fencerIdx: 0 | 1, rawStats: number[]) => number[];
+  onFencerHeightChange?: (fencerIdx: 0 | 1, heightM: number) => number;
   onStartBout: (scoreLimit: number) => void;
   onSparringChange: (mode: SparringOpponent) => void;
   onExportReplay: () => void;
@@ -424,6 +425,21 @@ export class FormSandboxUI {
               <button data-grip="french">P2: French</button>
             </div>
           </div>
+          <div class="sliders" style="margin:6px 0 8px;gap:5px">
+            <label class="slider-row">
+              <div class="slider-head"><span>P1 Height</span><span id="p1-height-val" class="slider-val">1.80 m</span></div>
+              <input type="range" id="p1-height-slider" min="1.60" max="2.05" step="0.01" value="1.80" />
+            </label>
+            <label class="slider-row">
+              <div class="slider-head"><span>P2 Height</span><span id="p2-height-val" class="slider-val">1.80 m</span></div>
+              <input type="range" id="p2-height-slider" min="1.60" max="2.05" step="0.01" value="1.80" />
+            </label>
+            <div class="btn-row" id="height-preset-btns">
+              <button data-hpreset="1.66,1.96" type="button">1.66 vs 1.96</button>
+              <button data-hpreset="1.80,1.80" type="button" class="active">1.80 vs 1.80</button>
+              <button data-hpreset="1.96,1.66" type="button">1.96 vs 1.66</button>
+            </div>
+          </div>
           <div class="btn-row" id="sparring-btns">
             <button data-spar="0">Idle Dummy</button>
             <button data-spar="1" class="active">Reactive Guard</button>
@@ -606,6 +622,10 @@ export class FormSandboxUI {
             <button data-spreset="endurance">Flick/End</button>
           </div>
           <div id="stats-sliders" class="sliders"></div>
+          <label class="slider-row" style="margin-top:8px">
+            <div class="slider-head"><span>Height (v6 Biomech)</span><span id="fencer-height-val" class="slider-val">1.80 m</span></div>
+            <input type="range" id="fencer-height-slider" min="1.60" max="2.05" step="0.01" value="1.80" />
+          </label>
         </div>
       </div>
 
@@ -1116,9 +1136,47 @@ export class FormSandboxUI {
       statsHost.appendChild(row);
       statsEls.push({ input, valSpan });
     }
+    const fencerHeightsState: [number, number] = [1.80, 1.80];
+    const heightSlider = container.querySelector("#fencer-height-slider") as HTMLInputElement;
+    const heightValSpan = container.querySelector("#fencer-height-val") as HTMLElement;
+    const p1HeightSlider = container.querySelector("#p1-height-slider") as HTMLInputElement;
+    const p1HeightVal = container.querySelector("#p1-height-val") as HTMLElement;
+    const p2HeightSlider = container.querySelector("#p2-height-slider") as HTMLInputElement;
+    const p2HeightVal = container.querySelector("#p2-height-val") as HTMLElement;
+    const heightPresetBtns = Array.from(container.querySelectorAll<HTMLButtonElement>("#height-preset-btns button"));
+    const syncAllHeightUis = () => {
+      const [h0, h1] = fencerHeightsState;
+      p1HeightSlider.value = h0.toFixed(2);
+      p1HeightVal.textContent = `${h0.toFixed(2)} m`;
+      p2HeightSlider.value = h1.toFixed(2);
+      p2HeightVal.textContent = `${h1.toFixed(2)} m`;
+      const activeH = fencerHeightsState[activeStatFencer];
+      heightSlider.value = activeH.toFixed(2);
+      heightValSpan.textContent = `${activeH.toFixed(2)} m`;
+      for (const b of heightPresetBtns) {
+        const [ph0, ph1] = (b.dataset.hpreset ?? "").split(",").map(Number);
+        b.classList.toggle("active", Math.abs(ph0 - h0) < 0.005 && Math.abs(ph1 - h1) < 0.005);
+      }
+    };
+    const applyHeight = (idx: 0 | 1, h: number) => {
+      const applied = cb.onFencerHeightChange ? cb.onFencerHeightChange(idx, h) : h;
+      fencerHeightsState[idx] = applied;
+      syncAllHeightUis();
+    };
+    heightSlider.addEventListener("input", () => applyHeight(activeStatFencer, Number(heightSlider.value)));
+    p1HeightSlider.addEventListener("input", () => applyHeight(0, Number(p1HeightSlider.value)));
+    p2HeightSlider.addEventListener("input", () => applyHeight(1, Number(p2HeightSlider.value)));
+    for (const b of heightPresetBtns) {
+      b.addEventListener("click", () => {
+        const [ph0, ph1] = (b.dataset.hpreset ?? "1.80,1.80").split(",").map(Number);
+        applyHeight(0, ph0);
+        applyHeight(1, ph1);
+      });
+    }
     wireGroup("#stats-fencer-btns", (b) => {
       activeStatFencer = (Number(b.dataset.sfencer) === 1 ? 1 : 0) as 0 | 1;
       syncStatSliders(fencerStatsState[activeStatFencer]);
+      syncAllHeightUis();
     });
     wireGroup("#stats-preset-btns", (b) => {
       const preset = statPresets[b.dataset.spreset ?? "balanced"] ?? statPresets.balanced;

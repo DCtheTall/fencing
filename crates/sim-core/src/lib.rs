@@ -21,7 +21,8 @@ pub use collision::{
 };
 pub use fencer::{
     BalanceParams, BoneInstance, FencerState, FencerStats, FootworkState, FormParams, PrismVertex,
-    SkeletonPose, FENCER_STAT_WEIGHTS,
+    SkeletonPose, DEFAULT_FENCER_HEIGHT_M, FENCER_STAT_WEIGHTS, MAX_FENCER_HEIGHT_M,
+    MIN_FENCER_HEIGHT_M,
 };
 pub use input::{ArmCmd, FootworkCmd, GuardLine, InputState, StanceDepth};
 pub use math::{Fnv1a64, Quat, Vec3};
@@ -1887,7 +1888,7 @@ mod tests {
         write_ego_observation(&m, 0, &mut obs0);
         write_ego_observation(&m, 1, &mut obs1);
 
-        assert_eq!(OBS_DIM, 67);
+        assert_eq!(OBS_DIM, 69);
         assert!((obs0[66] - (m.bout_config.score_limit as f32 / 15.0)).abs() < 1e-5);
         assert!((obs0[48] - 0.8).abs() < 1e-5, "ParryRiposte = 4/5 = 0.8");
         assert!((obs1[48] - 0.8).abs() < 1e-5);
@@ -3083,6 +3084,122 @@ mod tests {
             tank_m.scores,
             fast_m.fencers[0].leg_stamina,
             fast_m.scores
+        );
+    }
+
+    #[test]
+    fn v6_height_biomechanics_allometric_scaling_and_constant_weapons() {
+        let mut std_m = MatchState::new(Weapon::Epee, 601);
+        let mut short_m = MatchState::new(Weapon::Epee, 601);
+        let mut tall_m = MatchState::new(Weapon::Epee, 601);
+
+        // 1. Default height is 1.80 m and produces identical hash when set explicitly to 1.80 m
+        assert!((std_m.fencers[0].height_m - DEFAULT_FENCER_HEIGHT_M).abs() < 1e-12);
+        let h_before = std_m.state_hash();
+        std_m.set_fencer_height(0, 1.80);
+        assert_eq!(h_before, std_m.state_hash());
+
+        // Set Compact (1.66 m, s = 0.9222) and Tall (1.96 m, s = 1.0889)
+        assert!((short_m.set_fencer_height(0, 1.66) - 1.66).abs() < 1e-9);
+        assert!((tall_m.set_fencer_height(0, 1.96) - 1.96).abs() < 1e-9);
+
+        // 2. Observations expose normalized heights at obs[67..69]
+        let mut obs_s = [0.0_f32; OBS_DIM];
+        let mut obs_t = [0.0_f32; OBS_DIM];
+        write_ego_observation(&short_m, 0, &mut obs_s);
+        write_ego_observation(&tall_m, 0, &mut obs_t);
+        assert!((obs_s[67] - ((1.66 - 1.80) / 0.20) as f32).abs() < 1e-4);
+        assert!(obs_s[68].abs() < 1e-4);
+        assert!((obs_t[67] - ((1.96 - 1.80) / 0.20) as f32).abs() < 1e-4);
+
+        // 3. Limb scale s^1.00 while FIE blade length stays strictly constant
+        let s_short = 1.66 / 1.80;
+        let s_tall = 1.96 / 1.80;
+        let torso_std = (std_m.fencers[0].pose.chest - std_m.fencers[0].pose.pelvis).length();
+        let torso_short = (short_m.fencers[0].pose.chest - short_m.fencers[0].pose.pelvis).length();
+        let torso_tall = (tall_m.fencers[0].pose.chest - tall_m.fencers[0].pose.pelvis).length();
+        assert!((torso_short / torso_std - s_short).abs() < 1e-3);
+        assert!((torso_tall / torso_std - s_tall).abs() < 1e-3);
+
+        let blade_len = |m: &MatchState| {
+            let b = &m.fencers[0].blade;
+            (b.tip() - b.nodes[0]).length()
+        };
+        assert!((blade_len(&short_m) - blade_len(&std_m)).abs() < 1e-3);
+        assert!((blade_len(&tall_m) - blade_len(&std_m)).abs() < 1e-3);
+
+        // 4. Hitbox surface area scales as exact s^2.00
+        let capsule_area = |m: &MatchState| -> f64 {
+            let caps = fencer_body_capsules(&m.fencers[0].prev_pose, &m.fencers[0].pose);
+            caps.iter()
+                .map(|c| {
+                    let l = (c.curr_b - c.curr_a).length();
+                    2.0 * core::f64::consts::PI * c.radius * l
+                        + 4.0 * core::f64::consts::PI * c.radius * c.radius
+                })
+                .sum()
+        };
+        let area_std = capsule_area(&std_m);
+        let area_short = capsule_area(&short_m);
+        let area_tall = capsule_area(&tall_m);
+        assert!((area_short / area_std - s_short * s_short).abs() < 0.015);
+        assert!((area_tall / area_std - s_tall * s_tall).abs() < 0.015);
+
+        // 5. Direction-change delay scales as s^+1.10 (compact quicker, tall slower) & pow_det matches powf
+        for &b in &[0.85_f64, s_short, 1.0, s_tall, 1.15] {
+            for &e in &[-1.10_f64, -0.45, 0.35, 0.75, 1.10] {
+                assert!((crate::math::pow_det(b, e) - b.powf(e)).abs() < 1e-13);
+            }
+        }
+        assert!(
+            (short_m.fencers[0].direction_delay_mult() / std_m.fencers[0].direction_delay_mult()
+                - s_short.powf(1.10))
+            .abs()
+                < 1e-6
+        );
+        assert!(
+            (tall_m.fencers[0].direction_delay_mult() / std_m.fencers[0].direction_delay_mult()
+                - s_tall.powf(1.10))
+            .abs()
+                < 1e-6
+        );
+
+        // 6. Stamina burn (s^+0.75) & regen (s^-0.45): compact burns less and recovers faster
+        let adv = InputState::new(FootworkCmd::Advance, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0);
+        let idle = InputState::default();
+        for _ in 0..90 {
+            short_m.step(adv, idle);
+            tall_m.step(adv, idle);
+        }
+        assert!(
+            short_m.fencers[0].leg_stamina > tall_m.fencers[0].leg_stamina + 0.005,
+            "Compact fencer must burn less stamina than tall fencer"
+        );
+        short_m.reset_en_garde_center();
+        tall_m.reset_en_garde_center();
+        short_m.fencers[0].leg_stamina = 0.50;
+        tall_m.fencers[0].leg_stamina = 0.50;
+        for _ in 0..120 {
+            short_m.step(idle, idle);
+            tall_m.step(idle, idle);
+        }
+        assert!(
+            short_m.fencers[0].leg_stamina > tall_m.fencers[0].leg_stamina + 0.002,
+            "Compact fencer must regenerate stamina faster than tall fencer"
+        );
+
+        // 7. Balance stability (s^-0.90): under identical wild swinging, compact stays stabler than tall
+        short_m.reset_en_garde_center();
+        tall_m.reset_en_garde_center();
+        for t in 0..45 {
+            let yaw = if (t / 4) % 2 == 0 { 1.0 } else { -1.0 };
+            let swing = InputState::new(FootworkCmd::Idle, ArmCmd::Extend, GuardLine::Sixte, 0.0, yaw);
+            short_m.step(swing, idle);
+            tall_m.step(swing, idle);
+        }
+        assert!(
+            short_m.fencers[0].com_offset_ratio < tall_m.fencers[0].com_offset_ratio,
+            "Compact fencer must have lower CoM instability than tall fencer under wild swings"
         );
     }
 }

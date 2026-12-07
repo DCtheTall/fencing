@@ -1,4 +1,4 @@
-"""Zero-copy typed observation wrappers (`ObservationView` and `BatchObservationView`) for 67-dim ego obs."""
+"""Zero-copy typed observation wrappers (`ObservationView` and `BatchObservationView`) for 69-dim ego obs."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from fencing_sdk.types import (
 )
 
 PISTE_HALF_LENGTH = 7.0
-OBS_DIM = 67
+OBS_DIM = 69
 
 
 def _decode_stance(val: float) -> Stance:
@@ -348,9 +348,33 @@ class ObservationView:
         """True on sudden-death tie at `score_limit - 1` (e.g. 14-14 or 4-4)."""
         return self.my_score == self.score_limit - 1 and self.opp_score == self.score_limit - 1
 
+    @property
+    def my_height_norm(self) -> float:
+        """Normalized own height `(H_me - 1.80) / 0.20` (`0.0` at 1.80 m default)."""
+        if len(self.raw) >= 69:
+            return float(self.raw[67])
+        return 0.0
+
+    @property
+    def opp_height_norm(self) -> float:
+        """Normalized opponent height `(H_opp - 1.80) / 0.20` (`0.0` at 1.80 m default)."""
+        if len(self.raw) >= 69:
+            return float(self.raw[68])
+        return 0.0
+
+    @property
+    def my_height_m(self) -> float:
+        """Own physical height in meters (`default = 1.80 m`)."""
+        return 1.80 + 0.20 * self.my_height_norm
+
+    @property
+    def opp_height_m(self) -> float:
+        """Opponent physical height in meters (`default = 1.80 m`)."""
+        return 1.80 + 0.20 * self.opp_height_norm
+
 
 class BatchObservationView:
-    """Vectorized NumPy view over `(N, 67)` ego observations for fast RL & parallel bot pools."""
+    """Vectorized NumPy view over `(N, 69)` ego observations for fast RL & parallel bot pools."""
 
     def __init__(self, raw: np.ndarray) -> None:
         self.raw = np.asarray(raw, dtype=np.float32)

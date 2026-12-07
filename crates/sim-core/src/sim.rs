@@ -13,7 +13,7 @@ use crate::collision::{
 };
 use crate::fencer::{
     BalanceParams, BoneInstance, FencerState, FencerStats, FormParams, PrismVertex,
-    EN_GARDE_REAR_OFFSET, EN_GARDE_X, PISTE_HALF_LENGTH,
+    DEFAULT_FENCER_HEIGHT_M, EN_GARDE_REAR_OFFSET, EN_GARDE_X, PISTE_HALF_LENGTH,
 };
 use crate::input::{FootworkCmd, InputState};
 use crate::math::{clamp, splitmix64, Fnv1a64, Vec3};
@@ -189,6 +189,8 @@ pub struct MatchState {
     pub french_grip: [bool; 2],
     /// Per-fencer zero-sum weighted 6-stat customization profiles.
     pub fencer_stats: [FencerStats; 2],
+    /// Per-fencer physical height in meters (`[1.60, 2.05]`, default `1.80 m`).
+    pub fencer_heights: [f64; 2],
     /// Optional per-fencer blade parameter overrides (e.g., distinct FIE firmness presets or resting arcs).
     pub fencer_blade_overrides: [Option<BladeParams>; 2],
     /// Recorded per-fencer FIE blade firmness preset (for replay serialization & weapon switching).
@@ -260,6 +262,7 @@ impl MatchState {
             handedness: [1.0, 1.0],
             french_grip: [false, false],
             fencer_stats: [FencerStats::default(); 2],
+            fencer_heights: [DEFAULT_FENCER_HEIGHT_M; 2],
             fencer_blade_overrides: [None, None],
             fencer_firmness: [None, None],
             halt_resume_half_sep: FIE_HALT_RESUME_HALF_SEP,
@@ -328,6 +331,17 @@ impl MatchState {
         norm
     }
 
+    /// Sets physical fencer height in meters (`[1.60, 2.05]`, default `1.80 m`) for fencer `idx`.
+    pub fn set_fencer_height(&mut self, idx: usize, height_m: f64) -> f64 {
+        if idx < 2 {
+            let clamped = self.fencers[idx].set_height_m(height_m);
+            self.fencer_heights[idx] = clamped;
+            clamped
+        } else {
+            DEFAULT_FENCER_HEIGHT_M
+        }
+    }
+
     pub fn reset(&mut self, seed: u64) {
         let weapon = self.weapon;
         let params = self.params;
@@ -337,6 +351,7 @@ impl MatchState {
         let handedness = self.handedness;
         let french_grip = self.french_grip;
         let fencer_stats = self.fencer_stats;
+        let fencer_heights = self.fencer_heights;
         let fencer_blade_overrides = self.fencer_blade_overrides;
         let fencer_firmness = self.fencer_firmness;
         *self = Self::with_params(
@@ -359,6 +374,9 @@ impl MatchState {
             if !fencer_stats[i].is_default() {
                 self.fencer_stats[i] = fencer_stats[i];
                 self.fencers[i].stats = fencer_stats[i];
+            }
+            if (fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
+                self.set_fencer_height(i, fencer_heights[i]);
             }
         }
     }
@@ -422,6 +440,9 @@ impl MatchState {
                 self.fencers[idx].set_french_grip(true);
             }
             self.fencers[idx].stats = self.fencer_stats[idx];
+            if (self.fencer_heights[idx] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
+                self.fencers[idx].set_height_m(self.fencer_heights[idx]);
+            }
             self.corps_a_corps_timer = 0.0;
             self.in_corps_a_corps = false;
             self.scoring_lights = [false, false];
@@ -459,6 +480,9 @@ impl MatchState {
                 self.fencers[i].set_french_grip(true);
             }
             self.fencers[i].stats = self.fencer_stats[i];
+            if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
+                self.fencers[i].set_height_m(self.fencer_heights[i]);
+            }
             self.fencers[i].set_pre_action_stance(prev_stances[i]);
             self.fencers[i].leg_stamina = (prev_stamina[i] + stamina_recovery).min(1.0);
             self.fencers[i].stance_cooldown = 0.0;
@@ -496,6 +520,9 @@ impl MatchState {
                 self.fencers[i].set_french_grip(true);
             }
             self.fencers[i].stats = self.fencer_stats[i];
+            if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
+                self.fencers[i].set_height_m(self.fencer_heights[i]);
+            }
             self.fencers[i].set_pre_action_stance(prev_stances[i]);
             self.fencers[i].leg_stamina = (prev_stamina[i] + 0.10).min(1.0);
             self.fencers[i].stance_cooldown = 0.0;
@@ -527,6 +554,9 @@ impl MatchState {
                 self.fencers[i].set_french_grip(true);
             }
             self.fencers[i].stats = self.fencer_stats[i];
+            if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
+                self.fencers[i].set_height_m(self.fencer_heights[i]);
+            }
             self.fencers[i].leg_stamina = 1.0;
             self.fencers[i].stance_cooldown = 0.0;
         }
