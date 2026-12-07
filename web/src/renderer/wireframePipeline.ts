@@ -499,17 +499,23 @@ export class WireframeRenderer {
     this.pixelArtEnabled = enabled;
   }
 
+  public setFencerGender(gender: FencerGender): void {
+    this.model3d.setFencerGender(gender);
+  }
+
   public getVisualSettings(): {
     style: WireframeStyle;
     pixelArt: boolean;
     overheadLight: boolean;
     lightsaber: boolean;
+    fencerGender: FencerGender;
   } {
     return {
       style: this.activeStyle,
       pixelArt: this.pixelArtEnabled,
       overheadLight: this.model3d.overheadLightEnabled,
       lightsaber: this.model3d.lightsaberModeEnabled,
+      fencerGender: this.model3d.getFencerGender(),
     };
   }
 

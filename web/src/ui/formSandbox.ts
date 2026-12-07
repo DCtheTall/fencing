@@ -269,6 +269,12 @@ export class FormSandboxUI {
   private compactScrubWrap: HTMLElement;
   private compactScrub: HTMLInputElement;
   private compactTimeLabel: HTMLElement;
+  private wireButtons: HTMLButtonElement[];
+  private chkOverheadLightEl: HTMLInputElement;
+  private saberRowEl: HTMLElement;
+  private chkLightsaberEl: HTMLInputElement;
+  private pixelArtRowEl: HTMLElement;
+  private chkPixelArtEl: HTMLInputElement;
   private activeMode: SandboxMode = "playground";
   private livePaused = false;
   private replayPlaying = false;
@@ -778,6 +784,9 @@ export class FormSandboxUI {
 
     const pixelArtRow = container.querySelector("#pixelart-toggle-row") as HTMLElement;
     const chkPixelArt = container.querySelector("#chk-pixelart") as HTMLInputElement;
+    this.pixelArtRowEl = pixelArtRow;
+    this.chkPixelArtEl = chkPixelArt;
+    this.wireButtons = Array.from(container.querySelectorAll<HTMLButtonElement>("#wire-btns button"));
     const syncPixelArtVisibility = (style: WireframeStyle) => {
       pixelArtRow.style.display = style === "cel3d" || style === "model3d" ? "flex" : "none";
     };
@@ -901,6 +910,9 @@ export class FormSandboxUI {
     const chkOverheadLight = container.querySelector("#chk-overhead-light") as HTMLInputElement;
     const saberRow = container.querySelector("#lightsaber-toggle-row") as HTMLElement;
     const chkLightsaber = container.querySelector("#chk-lightsaber") as HTMLInputElement;
+    this.chkOverheadLightEl = chkOverheadLight;
+    this.saberRowEl = saberRow;
+    this.chkLightsaberEl = chkLightsaber;
     const params = new URLSearchParams(window.location.search);
     const initLightsOff = params.get("lights") === "0";
     const initSaber = params.get("saber") === "1";
@@ -1338,6 +1350,22 @@ export class FormSandboxUI {
   public activateModeTab(mode: SandboxMode): void {
     const btn = document.querySelector<HTMLButtonElement>(`#mode-btns button[data-mode="${mode}"]`);
     btn?.click();
+  }
+
+  public syncVisualSettings(s: {
+    style: WireframeStyle;
+    pixelArt: boolean;
+    overheadLight: boolean;
+    lightsaber: boolean;
+  }): void {
+    for (const btn of this.wireButtons) {
+      btn.classList.toggle("active", btn.dataset.wire === s.style);
+    }
+    this.pixelArtRowEl.style.display = s.style === "cel3d" || s.style === "model3d" ? "flex" : "none";
+    this.chkPixelArtEl.checked = s.pixelArt;
+    this.chkOverheadLightEl.checked = s.overheadLight;
+    this.saberRowEl.style.display = s.overheadLight ? "none" : "flex";
+    this.chkLightsaberEl.checked = s.lightsaber;
   }
 
   public updateHud(snap: HudSnapshot): void {

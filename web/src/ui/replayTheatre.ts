@@ -1,4 +1,21 @@
 /** Replay Theatre browser UI: lists replays by version from `/api/replays` and loads selected bouts. */
+import type { FencerGender, WireframeStyle } from "../renderer/wireframePipeline";
+
+export interface TheatreVisualSettings {
+  style: WireframeStyle;
+  pixelArt: boolean;
+  overheadLight: boolean;
+  lightsaber: boolean;
+  fencerGender: FencerGender;
+}
+
+export interface TheatreVisualCallbacks {
+  onStyleChange: (style: WireframeStyle) => void;
+  onGenderChange: (gender: FencerGender) => void;
+  onPixelArtChange: (enabled: boolean) => void;
+  onOverheadLightChange: (enabled: boolean) => void;
+  onLightsaberChange: (enabled: boolean) => void;
+}
 
 export interface ReplayLibraryEntry {
   path: string;
@@ -54,6 +71,12 @@ export class ReplayTheatreBrowser {
   private renderBtn: HTMLButtonElement;
   private renderProgressWrap: HTMLElement;
   private renderProgressFill: HTMLElement;
+  private styleButtons: HTMLButtonElement[];
+  private genderRow: HTMLElement;
+  private genderButtons: HTMLButtonElement[];
+  private chkPixelArt: HTMLInputElement;
+  private chkLights: HTMLInputElement;
+  private chkSaber: HTMLInputElement;
 
   private versions: ReplayLibraryVersion[] = [];
   private selectedVersion = "";
@@ -72,6 +95,7 @@ export class ReplayTheatreBrowser {
     container: HTMLElement,
     onSelectReplay: (json: string, fileName: string) => void,
     onRenderHeadless?: () => void,
+    visualCb?: TheatreVisualCallbacks,
   ) {
     this.onSelectReplay = onSelectReplay;
     this.onRenderHeadless = onRenderHeadless;
@@ -108,6 +132,23 @@ export class ReplayTheatreBrowser {
         </div>
         <div id="theatre-status" class="theatre-status"></div>
         <div id="theatre-list" class="theatre-list"></div>
+        <div class="theatre-visuals">
+          <div class="theatre-visuals-label">Model &amp; Shader</div>
+          <div class="btn-row" id="theatre-style-btns">
+            <button data-tstyle="model3d" type="button" class="active">3D</button>
+            <button data-tstyle="cel3d" type="button">Cel</button>
+            <button data-tstyle="octaTaper" type="button">Wire</button>
+          </div>
+          <div class="btn-row" id="theatre-gender-btns">
+            <button data-tgender="female" type="button" class="active">Female</button>
+            <button data-tgender="male" type="button">Male</button>
+          </div>
+          <div class="theatre-toggles">
+            <label class="toggle-inline" style="color:#93e5ff"><input type="checkbox" id="theatre-chk-pixel" /> Pixel Art</label>
+            <label class="toggle-inline"><input type="checkbox" id="theatre-chk-lights" checked /> Lights</label>
+            <label class="toggle-inline" style="color:#ff9e9e"><input type="checkbox" id="theatre-chk-saber" /> Saber</label>
+          </div>
+        </div>
         <div class="theatre-render-row">
           <button id="btn-theatre-render" class="theatre-render-btn" type="button" disabled title="Render the loaded replay to a headless 1280×720 canvas and download .webm for ffmpeg">
             Render Video (.webm)
@@ -137,6 +178,12 @@ export class ReplayTheatreBrowser {
     this.renderBtn = this.root.querySelector("#btn-theatre-render") as HTMLButtonElement;
     this.renderProgressWrap = this.root.querySelector("#theatre-render-progress") as HTMLElement;
     this.renderProgressFill = this.root.querySelector("#theatre-render-fill") as HTMLElement;
+    this.styleButtons = Array.from(this.root.querySelectorAll<HTMLButtonElement>("#theatre-style-btns button"));
+    this.genderRow = this.root.querySelector("#theatre-gender-btns") as HTMLElement;
+    this.genderButtons = Array.from(this.root.querySelectorAll<HTMLButtonElement>("#theatre-gender-btns button"));
+    this.chkPixelArt = this.root.querySelector("#theatre-chk-pixel") as HTMLInputElement;
+    this.chkLights = this.root.querySelector("#theatre-chk-lights") as HTMLInputElement;
+    this.chkSaber = this.root.querySelector("#theatre-chk-saber") as HTMLInputElement;
 
     this.pillBtn.addEventListener("click", () => this.setDrawerOpen(true));
     this.root.querySelector("#btn-theatre-collapse")?.addEventListener("click", () => this.setDrawerOpen(false));
@@ -168,6 +215,40 @@ export class ReplayTheatreBrowser {
     this.prevBtn.addEventListener("click", () => this.stepBout(-1));
     this.nextBtn.addEventListener("click", () => this.stepBout(1));
     this.renderBtn.addEventListener("click", () => this.onRenderHeadless?.());
+
+    for (const btn of this.styleButtons) {
+      btn.addEventListener("click", () => {
+        visualCb?.onStyleChange(btn.dataset.tstyle as WireframeStyle);
+      });
+    }
+    for (const btn of this.genderButtons) {
+      btn.addEventListener("click", () => {
+        visualCb?.onGenderChange(btn.dataset.tgender as FencerGender);
+      });
+    }
+    this.chkPixelArt.addEventListener("change", () => {
+      visualCb?.onPixelArtChange(this.chkPixelArt.checked);
+    });
+    this.chkLights.addEventListener("change", () => {
+      visualCb?.onOverheadLightChange(this.chkLights.checked);
+    });
+    this.chkSaber.addEventListener("change", () => {
+      visualCb?.onLightsaberChange(this.chkSaber.checked);
+    });
+  }
+
+  public syncVisualSettings(s: TheatreVisualSettings): void {
+    const activeStyleBtn = s.style === "model3d" || s.style === "cel3d" ? s.style : "octaTaper";
+    for (const btn of this.styleButtons) {
+      btn.classList.toggle("active", btn.dataset.tstyle === activeStyleBtn);
+    }
+    this.genderRow.style.display = s.style === "model3d" ? "flex" : "none";
+    for (const btn of this.genderButtons) {
+      btn.classList.toggle("active", btn.dataset.tgender === s.fencerGender);
+    }
+    this.chkPixelArt.checked = s.pixelArt;
+    this.chkLights.checked = s.overheadLight;
+    this.chkSaber.checked = s.lightsaber && !s.overheadLight;
   }
 
   public setReplayAvailable(available: boolean): void {

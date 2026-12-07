@@ -754,6 +754,7 @@ export class Model3DRenderer {
   private animeFoilFencerSlots: [DrawSlot, DrawSlot] | null = null;
   private animeSabreFencerSlots: [DrawSlot, DrawSlot] | null = null;
   private fencerGender: FencerGender = "female";
+  private maleLoadPromise: Promise<void> | null = null;
   private epeeSlots: [DrawSlot, DrawSlot] | null = null;
   private epeeFrenchSlots: [DrawSlot, DrawSlot] | null = null;
   private foilSlots: [DrawSlot, DrawSlot] | null = null;
@@ -1058,6 +1059,48 @@ export class Model3DRenderer {
     this.activeWeapon = weapon;
   }
 
+  public getFencerGender(): FencerGender {
+    return this.fencerGender;
+  }
+
+  public setFencerGender(gender: FencerGender): void {
+    this.fencerGender = gender;
+    if (gender === "male" && !this.maleFencerAsset) {
+      void this.ensureMaleAssets();
+    }
+  }
+
+  private ensureMaleAssets(): Promise<void> {
+    if (this.maleFencerAsset) return Promise.resolve();
+    if (!this.maleLoadPromise) {
+      this.maleLoadPromise = Promise.all([
+        loadGlb("/models/fencer_epee_male.glb?v=5"),
+        this.loadImageTexture("/models/fencer_foil_male_tex.jpg?v=1"),
+        this.loadImageTexture("/models/fencer_sabre_male_tex.jpg?v=1"),
+      ])
+        .then(([maleParsed, maleFoilTex, maleSabreTex]) => {
+          this.maleFencerAsset = this.uploadGlb(maleParsed, 0);
+          this.maleFencerSlots = [
+            this.createDrawSlot(this.maleFencerAsset.texture),
+            this.createDrawSlot(this.maleFencerAsset.texture),
+          ];
+          this.maleFoilFencerSlots = [
+            this.createDrawSlot(maleFoilTex),
+            this.createDrawSlot(maleFoilTex),
+          ];
+          this.maleSabreFencerSlots = [
+            this.createDrawSlot(maleSabreTex),
+            this.createDrawSlot(maleSabreTex),
+          ];
+        })
+        .catch((err) => {
+          this.maleLoadPromise = null;
+          console.error("[Model3DRenderer] Failed to load male fencer assets:", err);
+        });
+    }
+    return this.maleLoadPromise;
+  }
+
   public setFrenchGrip(idx: 0 | 1, enabled: boolean): void {
     this.frenchGrip[idx] = enabled;
   }
@@ -1196,24 +1239,7 @@ export class Model3DRenderer {
       this.createDrawSlot(this.sabreAsset.texture),
     ];
     if (this.fencerGender === "male") {
-      const [maleParsed, maleFoilTex, maleSabreTex] = await Promise.all([
-        loadGlb("/models/fencer_epee_male.glb?v=5"),
-        this.loadImageTexture("/models/fencer_foil_male_tex.jpg?v=1"),
-        this.loadImageTexture("/models/fencer_sabre_male_tex.jpg?v=1"),
-      ]);
-      this.maleFencerAsset = this.uploadGlb(maleParsed, 0);
-      this.maleFencerSlots = [
-        this.createDrawSlot(this.maleFencerAsset.texture),
-        this.createDrawSlot(this.maleFencerAsset.texture),
-      ];
-      this.maleFoilFencerSlots = [
-        this.createDrawSlot(maleFoilTex),
-        this.createDrawSlot(maleFoilTex),
-      ];
-      this.maleSabreFencerSlots = [
-        this.createDrawSlot(maleSabreTex),
-        this.createDrawSlot(maleSabreTex),
-      ];
+      await this.ensureMaleAssets();
     }
     this.ready = true;
   }

@@ -840,6 +840,30 @@ input[type="range"] {
   border: 1px solid rgba(255, 215, 90, 0.38);
 }
 
+.theatre-visuals {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.theatre-visuals-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #8ea5bf;
+}
+
+.theatre-toggles {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 2px 0;
+}
+
 .theatre-render-row {
   display: flex;
   flex-direction: column;

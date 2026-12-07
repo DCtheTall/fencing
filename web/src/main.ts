@@ -423,6 +423,9 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  let theatreBrowser: ReplayTheatreBrowser | null = null;
+  let syncAllVisualUis = () => {};
+
   const ui = new FormSandboxUI(hudRoot, {
     onModeChange: (mode) => {
       if (mode !== "replay") {
@@ -452,7 +455,10 @@ async function bootstrap(): Promise<void> {
       }
       camera.setMode(mode);
     },
-    onWireframeStyleChange: (style) => renderer.setWireframeStyle(style),
+    onWireframeStyleChange: (style) => {
+      renderer.setWireframeStyle(style);
+      syncAllVisualUis();
+    },
     onSpeedChange: (speed) => {
       playbackSpeed = speed;
     },
@@ -594,12 +600,15 @@ async function bootstrap(): Promise<void> {
     },
     onOverheadLightToggle: (enabled) => {
       renderer.setOverheadLight(enabled);
+      syncAllVisualUis();
     },
     onLightsaberModeToggle: (enabled) => {
       renderer.setLightsaberMode(enabled);
+      syncAllVisualUis();
     },
     onPixelArtModeToggle: (enabled) => {
       renderer.setPixelArtMode(enabled);
+      syncAllVisualUis();
     },
     onFormTuningChange: applyFormTuning,
     onBladeTuningChange: applyBladeTuning,
@@ -635,7 +644,11 @@ async function bootstrap(): Promise<void> {
     loadReplayJson(json, name);
   });
 
-  let theatreBrowser: ReplayTheatreBrowser | null = null;
+  syncAllVisualUis = () => {
+    const s = renderer.getVisualSettings();
+    ui.syncVisualSettings(s);
+    theatreBrowser?.syncVisualSettings(s);
+  };
   const triggerHeadlessRender = () => {
     if (headlessRenderer.isRendering()) {
       headlessRenderer.cancel();
@@ -644,6 +657,7 @@ async function bootstrap(): Promise<void> {
     }
     if (!lastReplayJson) return;
     const renderBaseName = lastReplayBaseName;
+    const visualSettings = renderer.getVisualSettings();
     theatreBrowser?.setRenderState(true, 0, "Starting headless render...");
     void headlessRenderer
       .renderAndDownload({
@@ -651,8 +665,8 @@ async function bootstrap(): Promise<void> {
         baseName: renderBaseName,
         width: 1280,
         height: 720,
-        fencerGender: resolveGenderFlag(),
-        visualSettings: renderer.getVisualSettings(),
+        fencerGender: visualSettings.fencerGender,
+        visualSettings,
         wasmMemory: wasmExports.memory,
         onProgress: (pct, _tick, _total, status) => {
           theatreBrowser?.setRenderState(true, pct, status);
@@ -680,7 +694,37 @@ async function bootstrap(): Promise<void> {
       loadReplayJson(json, name);
     },
     triggerHeadlessRender,
+    {
+      onStyleChange: (style) => {
+        renderer.setWireframeStyle(style);
+        syncAllVisualUis();
+      },
+      onGenderChange: (gender) => {
+        renderer.setFencerGender(gender);
+        syncAllVisualUis();
+      },
+      onPixelArtChange: (enabled) => {
+        const cur = renderer.getVisualSettings();
+        if (enabled && cur.style !== "model3d" && cur.style !== "cel3d") {
+          renderer.setWireframeStyle("model3d");
+        }
+        renderer.setPixelArtMode(enabled);
+        syncAllVisualUis();
+      },
+      onOverheadLightChange: (enabled) => {
+        renderer.setOverheadLight(enabled);
+        syncAllVisualUis();
+      },
+      onLightsaberChange: (enabled) => {
+        if (enabled) {
+          renderer.setOverheadLight(false);
+        }
+        renderer.setLightsaberMode(enabled);
+        syncAllVisualUis();
+      },
+    },
   );
+  syncAllVisualUis();
 
   const launchParams = new URLSearchParams(window.location.search);
   if (launchParams.has("theatre") || launchParams.has("theater")) {
