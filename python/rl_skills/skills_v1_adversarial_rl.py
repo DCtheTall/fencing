@@ -94,8 +94,8 @@ PAIRING_MATRIX: list[tuple[int, int, int, int, tuple[str, ...], float, float, in
     (GRP_B, 3,  GRP_C, 11, ("foil", "epee", "sabre"), 1.90, 2.55, 36),
     (GRP_B, 3,  GRP_B, 1,  ("foil", "epee", "sabre"), 1.90, 2.55, 36),
     # #29 Infighting_Prime_Quinte_Parry vs Infighting_Close_Remise / Angled_Flick
-    (GRP_B, 8,  GRP_C, 6,  ("foil", "epee"),          0.95, 1.35, 30),
-    (GRP_B, 8,  GRP_C, 2,  ("foil", "epee"),          1.05, 1.45, 30),
+    (GRP_B, 8,  GRP_C, 6,  ("foil", "epee"),          1.25, 1.65, 30),
+    (GRP_B, 8,  GRP_C, 2,  ("foil", "epee"),          1.25, 1.65, 30),
     # #30 Opposition_Counter_Hit_Shield vs Hand_Pick / Limb_Stop_Hit / Attack_In_Prep / Angled_Flick
     (GRP_B, 9,  GRP_C, 8,  ("epee",),                 1.85, 2.45, 34),
     (GRP_B, 9,  GRP_C, 3,  ("epee",),                 1.85, 2.45, 34),
@@ -256,7 +256,10 @@ def compute_side_rewards(
     # --- Group A gates ---
     ma = slot_grp == GRP_A
     if np.any(ma):
-        tr.ep_evaded[ma] |= (opp_fw[ma] == 6) & (~got_hit[ma])
+        tr.ep_evaded[ma] |= (
+            (opp_fw[ma] == 6)
+            | (((opp_fw[ma] == 4) | (obs[ma, 12] > 0.65)) & (my_vx[ma] < -0.35))
+        ) & (~got_hit[ma])
         tr.ep_ducked[ma] |= (my_stance[ma] > 0.75)
         tr.ep_march_ticks[ma] += ((my_vx[ma] > 0.35) & (row[ma] > 0.5) & (my_arm[ma] > 0.25)).astype(np.int64)
         for sid in (1, 2, 3, 4, 5, 6):
@@ -532,6 +535,7 @@ def main() -> None:
     parser.add_argument("--save-interval", type=int, default=100)
     parser.add_argument("--stage1-dir", type=str, default=str(REPO_ROOT / "checkpoints"))
     parser.add_argument("--out-dir", type=str, default=str(REPO_ROOT / "checkpoints" / "skills_v1_adversarial"))
+    parser.add_argument("--resume", action="store_true", help="Resume Phase 1.5 from --out-dir/*/latest.pt")
     parser.add_argument("--allow-fresh", action="store_true", help="Allow starting without Stage 1 checkpoints (for smoke tests)")
     args = parser.parse_args()
 
@@ -552,6 +556,8 @@ def main() -> None:
     snapshots: dict[int, deque[MultiSkillGRU]] = {GRP_A: deque(maxlen=6), GRP_B: deque(maxlen=6), GRP_C: deque(maxlen=6)}
 
     stage1_root = Path(args.stage1_dir)
+    out_root = Path(args.out_dir)
+    start_upd = 0
     for grp, (gname, _sk, n_sk, hdim) in specs.items():
         in_dim = AUG_OBS_DIM + 3 + n_sk + goal_dim
         pol = MultiSkillGRU(in_dim, n_sk, hidden_dim=hdim)
@@ -564,10 +570,22 @@ def main() -> None:
             raise FileNotFoundError(f"Missing Stage 1 checkpoint: {ckpt_file} (pass --allow-fresh for smoke testing)")
         else:
             print(f"[allow-fresh] Initialized fresh {gname} (h={hdim}, skills={n_sk})")
+        # Always keep Stage 1 anchor in historical snapshot ring
+        snapshots[grp].append(copy.deepcopy(pol).cpu().eval())
+        opt = torch.optim.Adam(pol.parameters(), lr=args.lr, eps=1e-5)
+        if args.resume:
+            res_file = out_root / gname / "latest.pt"
+            if not res_file.exists():
+                raise FileNotFoundError(f"--resume requested but missing {res_file}")
+            rck = torch.load(res_file, map_location="cpu", weights_only=False)
+            pol.load_state_dict(rck["policy"])
+            if "optimizer" in rck:
+                opt.load_state_dict(rck["optimizer"])
+            start_upd = max(start_upd, int(rck.get("update", 0)))
+            snapshots[grp].append(copy.deepcopy(pol).cpu().eval())
+            print(f"Resumed Phase 1.5 {gname} from {res_file} (upd={rck.get('update', '?')})")
         policies[grp] = pol
-        optimizers[grp] = torch.optim.Adam(pol.parameters(), lr=args.lr, eps=1e-5)
-        snap = copy.deepcopy(pol).cpu().eval()
-        snapshots[grp].append(snap)
+        optimizers[grp] = opt
 
     # Expand weapon x opp_handedness buckets and assign pairing rows
     weapon_pairs: dict[str, list[tuple]] = {"foil": [], "epee": [], "sabre": []}
@@ -644,13 +662,12 @@ def main() -> None:
     T = args.rollout_steps
     sr_hist = {GRP_A: deque(maxlen=400), GRP_B: deque(maxlen=400), GRP_C: deque(maxlen=400)}
     rotation = [GRP_B, GRP_C, GRP_B, GRP_C, GRP_A]  # Focus 80% on B/C, 20% on A
-    out_root = Path(args.out_dir)
     out_root.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
 
-    print(f"Phase 1.5 Adversarial Co-Training | envs={N} segs={args.blade_segments} updates={args.updates} rollout={rollout_dev} train={train_dev}")
+    print(f"Phase 1.5 Adversarial Co-Training | envs={N} segs={args.blade_segments} updates={start_upd+1}..{args.updates} rollout={rollout_dev} train={train_dev}")
 
-    for upd in range(1, args.updates + 1):
+    for upd in range(start_upd + 1, args.updates + 1):
         active_grp = rotation[((upd - 1) // args.alt_period) % len(rotation)]
         _, _, n_sk_act, hdim_act = specs[active_grp]
         in_dim_act = AUG_OBS_DIM + 3 + n_sk_act + goal_dim
@@ -797,7 +814,7 @@ def main() -> None:
             sr_b = 100.0 * np.mean(sr_hist[GRP_B]) if sr_hist[GRP_B] else 0.0
             sr_c = 100.0 * np.mean(sr_hist[GRP_C]) if sr_hist[GRP_C] else 0.0
             g_lbl = ("A", "B", "C")[active_grp]
-            print(f"[Upd {upd:5d}/{args.updates}] active={g_lbl} | {upd/el:4.2f} upd/s | kl={0.5*(kl1+kl2):.4f} | SR_A={sr_a:4.1f}% SR_B={sr_b:4.1f}% SR_C={sr_c:4.1f}%")
+            print(f"[Upd {upd:5d}/{args.updates}] active={g_lbl} | {(upd - start_upd)/el:4.2f} upd/s | kl={0.5*(kl1+kl2):.4f} | SR_A={sr_a:4.1f}% SR_B={sr_b:4.1f}% SR_C={sr_c:4.1f}%")
 
         if upd % args.save_interval == 0 or upd == args.updates:
             for g, (gname, sk_list, n_sk, hdim) in specs.items():
