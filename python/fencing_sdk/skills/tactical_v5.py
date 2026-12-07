@@ -37,6 +37,9 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 V5_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v5_epee" / "tactics_v5_epee_policy.ts.pt"
 V5_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v5_foil" / "tactics_v5_foil_policy.ts.pt"
 V5_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v5_sabre" / "tactics_v5_sabre_policy.ts.pt"
+V51_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v5_1_epee" / "tactics_v5_epee_policy.ts.pt"
+V51_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v5_1_foil" / "tactics_v5_foil_policy.ts.pt"
+V51_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v5_1_sabre" / "tactics_v5_sabre_policy.ts.pt"
 
 _META_CACHE: dict[str, dict[str, Any]] = {}
 
