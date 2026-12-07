@@ -239,7 +239,7 @@ fn fs_main(in: VertexOut) -> GBufferOut {
   if (obj.flags.z > 0.5 && obj.shoeTint.a > 0.01 && in.localX > obj.shoeTint.a && in.localR < 0.024) {
     let core = pow(max(abs(dot(n, viewDir)), 0.0), 1.25);
     celColor = mix(obj.shoeTint.rgb, vec3<f32>(1.0, 0.99, 0.98), clamp(core * 0.88, 0.0, 0.95));
-    // Tag saber team in normDepth.a (rgba16float): 2.0 = P1 Red, 3.0 = P2 Green
+    // Tag saber blade in normDepth.a (rgba16float): 2.0 = P1 Red blade, 3.0 = P2 Green blade
     finalContLight = select(3.0, 2.0, obj.shoeTint.r > obj.shoeTint.g);
   }
   let linearDist = distance(camera.eyePos.xyz, in.worldPos);

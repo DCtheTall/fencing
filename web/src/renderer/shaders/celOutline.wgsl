@@ -38,6 +38,18 @@ fn decodeOct(e: vec2<f32>) -> vec3<f32> {
   return normalize(v);
 }
 
+fn isSaberBlade(tag: f32) -> bool {
+  return tag > 1.5;
+}
+
+fn saberTeamColor(tag: f32) -> vec3<f32> {
+  return select(
+    vec3<f32>(0.12, 0.96, 0.48), // P2 Right Green
+    vec3<f32>(1.00, 0.14, 0.12), // P1 Left Red
+    tag < 2.5,
+  );
+}
+
 @fragment
 fn fs_main(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
   let dims = vec2<i32>(textureDimensions(celColorTex));
@@ -50,21 +62,39 @@ fn fs_main(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
   // --- 1. External silhouette edge: EXACT 3px stroke (2px outside + 1px inside) ---
   if (!centerMask) {
     // Check 2px outer ring (dx^2 + dy^2 <= 5 gives a crisp circular 2px outer border)
-    var hitsForeground = false;
+    var hitsBody = false;
+    var minWeaponD2 = 99;
+    var weaponTag = 0.0;
     for (var dy = -2; dy <= 2; dy = dy + 1) {
       for (var dx = -2; dx <= 2; dx = dx + 1) {
-        if (dx * dx + dy * dy <= 5) {
-          if (loadColorMask(p + vec2<i32>(dx, dy), dims).a > 0.5) {
-            hitsForeground = true;
+        let d2 = dx * dx + dy * dy;
+        if (d2 == 0 || d2 > 5) {
+          continue;
+        }
+        let q = p + vec2<i32>(dx, dy);
+        if (loadColorMask(q, dims).a > 0.5) {
+          let qTag = loadNormDepth(q, dims).a;
+          if (isSaberBlade(qTag)) {
+            if (d2 < minWeaponD2) {
+              minWeaponD2 = d2;
+              weaponTag = qTag;
+            }
+          } else {
+            hitsBody = true;
           }
         }
       }
     }
-    if (hitsForeground) {
+    if (minWeaponD2 <= 5) {
+      return vec4<f32>(saberTeamColor(weaponTag), 1.0);
+    }
+    if (hitsBody) {
       return vec4<f32>(inkColor, 1.0);
     }
     discard;
   }
+
+  let ndC = loadNormDepth(p, dims);
 
   // 1px inner border of silhouette (combined with 2px outer ring = 3px total external stroke)
   let mL = loadColorMask(p + vec2<i32>(-1,  0), dims).a > 0.5;
@@ -72,13 +102,15 @@ fn fs_main(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
   let mU = loadColorMask(p + vec2<i32>( 0, -1), dims).a > 0.5;
   let mD = loadColorMask(p + vec2<i32>( 0,  1), dims).a > 0.5;
   if (!mL || !mR || !mU || !mD) {
+    if (isSaberBlade(ndC.a)) {
+      return vec4<f32>(saberTeamColor(ndC.a), 1.0);
+    }
     return vec4<f32>(inkColor, 1.0);
   }
 
   // --- 2. Internal crease, overlap & continuous Laplacian lighting edge: EXACT 1px stroke ---
-  // normDepth stores: rg = octahedral world normal, b = linear distance (m), a = continuous lighting (2.0/3.0 = lightsaber).
-  let ndC = loadNormDepth(p, dims);
-  if (ndC.a > 1.5) {
+  // normDepth stores: rg = octahedral world normal, b = linear distance (m), a = continuous lighting (2.0/3.0 = saber blade).
+  if (isSaberBlade(ndC.a)) {
     return vec4<f32>(centerCol.rgb, 1.0);
   }
   let ndL = loadNormDepth(p + vec2<i32>(-1,  0), dims);
@@ -90,10 +122,10 @@ fn fs_main(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
   let ndDL = loadNormDepth(p + vec2<i32>(-1,  1), dims);
   let ndDR = loadNormDepth(p + vec2<i32>( 1,  1), dims);
 
-  // Continuous 8-neighbor isotropic Laplacian on the un-quantized lighting field (positive lobe = crisp 1px ridge)
+  // Continuous 8-neighbor isotropic Laplacian on the un-quantized lighting field (clamp weapon tags to 1.0)
   let lapLight =
-    0.5 * (ndL.a + ndR.a + ndU.a + ndD.a) +
-    0.25 * (ndUL.a + ndUR.a + ndDL.a + ndDR.a) -
+    0.5 * (min(ndL.a, 1.0) + min(ndR.a, 1.0) + min(ndU.a, 1.0) + min(ndD.a, 1.0)) +
+    0.25 * (min(ndUL.a, 1.0) + min(ndUR.a, 1.0) + min(ndDL.a, 1.0) + min(ndDR.a, 1.0)) -
     3.0 * ndC.a;
   let lapEdge = smoothstep(0.032, 0.064, lapLight);
 
@@ -118,14 +150,6 @@ fn fs_main(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
   return vec4<f32>(centerCol.rgb, 1.0);
 }
 
-fn saberTeamColor(tag: f32) -> vec3<f32> {
-  return select(
-    vec3<f32>(0.12, 0.96, 0.48), // P2 Right Green
-    vec3<f32>(1.00, 0.14, 0.12), // P1 Left Red
-    tag < 2.5,
-  );
-}
-
 @fragment
 fn fs_pixel(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
   let dims = vec2<i32>(textureDimensions(celColorTex));
@@ -135,10 +159,10 @@ fn fs_pixel(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
   let centerMask = centerCol.a > 0.5;
   let inkColor = vec3<f32>(0.04, 0.05, 0.09);
 
-  // --- 1. Outside foreground: 1px sprite ink outline for fencers, or stepped pixel-art plasma halo for lightsabers ---
+  // --- 1. Outside foreground: 1px sprite ink outline for fencers & guard/hilt, glow halo for lightsaber blades ---
   if (!centerMask) {
-    var minSaberD2 = 99;
-    var saberTag = 0.0;
+    var minBladeD2 = 99;
+    var bladeTag = 0.0;
     var hitsBody = false;
 
     for (var dy = -2; dy <= 2; dy = dy + 1) {
@@ -151,25 +175,24 @@ fn fs_pixel(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
         let qCol = loadColorMask(q, dims);
         if (qCol.a > 0.5) {
           let qTag = loadNormDepth(q, dims).a;
-          if (qTag > 1.5) {
-            if (d2 < minSaberD2) {
-              minSaberD2 = d2;
-              saberTag = qTag;
+          if (isSaberBlade(qTag)) {
+            if (d2 < minBladeD2) {
+              minBladeD2 = d2;
+              bladeTag = qTag;
             }
           } else if (d2 == 1) {
-            // Crisp 4-neighbor 1-pixel outer sprite outline for non-emissive body/guard
+            // Crisp 4-neighbor 1-pixel outer sprite outline for fencer body & metallic guard/handle
             hitsBody = true;
           }
         }
       }
     }
 
-    if (minSaberD2 <= 5) {
-      let glowCol = saberTeamColor(saberTag);
+    if (minBladeD2 <= 5) {
+      let glowCol = saberTeamColor(bladeTag);
       // Stepped 2D pixel-art plasma halo: 1px bright inner aura, diagonal mid-glow, 2px outer bloom
-      let haloAlpha = select(select(0.28, 0.58, minSaberD2 <= 2), 0.90, minSaberD2 == 1);
+      let haloAlpha = select(select(0.28, 0.58, minBladeD2 <= 2), 0.92, minBladeD2 == 1);
       if (hitsBody) {
-        // Blend plasma glow cleanly over adjacent guard/body silhouette edge
         return vec4<f32>(mix(inkColor, glowCol, haloAlpha), 1.0);
       }
       return vec4<f32>(glowCol, haloAlpha);
@@ -180,9 +203,9 @@ fn fs_pixel(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
     discard;
   }
 
-  // --- 2. Inside foreground: glowing lightsaber core stays incandescent without dark crease lines ---
+  // --- 2. Inside foreground: glowing lightsaber blade core ---
   let ndC = loadNormDepth(p, dims);
-  if (ndC.a > 1.5) {
+  if (isSaberBlade(ndC.a)) {
     let glowCol = saberTeamColor(ndC.a);
     let hotCore = mix(glowCol, vec3<f32>(1.0, 0.99, 0.98), 0.72);
     return vec4<f32>(hotCore, 1.0);
@@ -194,14 +217,18 @@ fn fs_pixel(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
   let ndD = loadNormDepth(p + vec2<i32>( 0,  1), dims);
 
   // If a lightsaber blade passes directly adjacent to a body pixel, wrap plasma glow onto it instead of dark ink
-  let maxAdjTag = max(max(ndL.a, ndR.a), max(ndU.a, ndD.a));
-  if (maxAdjTag > 1.5) {
-    let glowCol = saberTeamColor(maxAdjTag);
+  var adjBladeTag = 0.0;
+  if (isSaberBlade(ndL.a)) { adjBladeTag = ndL.a; }
+  else if (isSaberBlade(ndR.a)) { adjBladeTag = ndR.a; }
+  else if (isSaberBlade(ndU.a)) { adjBladeTag = ndU.a; }
+  else if (isSaberBlade(ndD.a)) { adjBladeTag = ndD.a; }
+  if (adjBladeTag > 1.5) {
+    let glowCol = saberTeamColor(adjBladeTag);
     return vec4<f32>(mix(centerCol.rgb, glowCol, 0.62), 1.0);
   }
 
   // --- 3. Crisp 1-pixel internal creases with pixel-art selective outlining ("sel-out") ---
-  let lapLight = 0.25 * (ndL.a + ndR.a + ndU.a + ndD.a) - ndC.a;
+  let lapLight = 0.25 * (min(ndL.a, 1.0) + min(ndR.a, 1.0) + min(ndU.a, 1.0) + min(ndD.a, 1.0)) - ndC.a;
 
   let nC = decodeOct(ndC.rg);
   let nR = decodeOct(ndR.rg);
@@ -234,10 +261,10 @@ fn fs_pixel_3d(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> 
   let centerMask = centerCol.a > 0.5;
   let blackInk = vec3<f32>(0.0, 0.0, 0.0);
 
-  // --- 1. Outside foreground: 2px black outer outline stroke for 3D models, or stepped plasma halo for lightsabers ---
+  // --- 1. Outside foreground: 2px black outer outline stroke for 3D models & guard/hilt, glow halo for lightsaber blades ---
   if (!centerMask) {
-    var minSaberD2 = 99;
-    var saberTag = 0.0;
+    var minBladeD2 = 99;
+    var bladeTag = 0.0;
     var hitsBody = false;
 
     for (var dy = -2; dy <= 2; dy = dy + 1) {
@@ -250,22 +277,22 @@ fn fs_pixel_3d(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> 
         let qCol = loadColorMask(q, dims);
         if (qCol.a > 0.5) {
           let qTag = loadNormDepth(q, dims).a;
-          if (qTag > 1.5) {
-            if (d2 < minSaberD2) {
-              minSaberD2 = d2;
-              saberTag = qTag;
+          if (isSaberBlade(qTag)) {
+            if (d2 < minBladeD2) {
+              minBladeD2 = d2;
+              bladeTag = qTag;
             }
           } else if (d2 <= 4) {
-            // Exact 2px outer black silhouette stroke around 3D models
+            // Exact 2px outer black silhouette stroke around 3D models & guard/handle
             hitsBody = true;
           }
         }
       }
     }
 
-    if (minSaberD2 <= 5) {
-      let glowCol = saberTeamColor(saberTag);
-      let haloAlpha = select(select(0.28, 0.58, minSaberD2 <= 2), 0.90, minSaberD2 == 1);
+    if (minBladeD2 <= 5) {
+      let glowCol = saberTeamColor(bladeTag);
+      let haloAlpha = select(select(0.28, 0.58, minBladeD2 <= 2), 0.92, minBladeD2 == 1);
       if (hitsBody) {
         return vec4<f32>(mix(blackInk, glowCol, haloAlpha), 1.0);
       }
@@ -279,7 +306,7 @@ fn fs_pixel_3d(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> 
 
   // --- 2. Inside foreground: preserve 3D shading untouched; keep lightsaber core + adjacent plasma wrap glowing ---
   let ndC = loadNormDepth(p, dims);
-  if (ndC.a > 1.5) {
+  if (isSaberBlade(ndC.a)) {
     let glowCol = saberTeamColor(ndC.a);
     let hotCore = mix(glowCol, vec3<f32>(1.0, 0.99, 0.98), 0.72);
     return vec4<f32>(hotCore, 1.0);
@@ -289,9 +316,13 @@ fn fs_pixel_3d(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> 
   let ndR = loadNormDepth(p + vec2<i32>( 1,  0), dims);
   let ndU = loadNormDepth(p + vec2<i32>( 0, -1), dims);
   let ndD = loadNormDepth(p + vec2<i32>( 0,  1), dims);
-  let maxAdjTag = max(max(ndL.a, ndR.a), max(ndU.a, ndD.a));
-  if (maxAdjTag > 1.5) {
-    let glowCol = saberTeamColor(maxAdjTag);
+  var adjBladeTag = 0.0;
+  if (isSaberBlade(ndL.a)) { adjBladeTag = ndL.a; }
+  else if (isSaberBlade(ndR.a)) { adjBladeTag = ndR.a; }
+  else if (isSaberBlade(ndU.a)) { adjBladeTag = ndU.a; }
+  else if (isSaberBlade(ndD.a)) { adjBladeTag = ndD.a; }
+  if (adjBladeTag > 1.5) {
+    let glowCol = saberTeamColor(adjBladeTag);
     return vec4<f32>(mix(centerCol.rgb, glowCol, 0.62), 1.0);
   }
 
