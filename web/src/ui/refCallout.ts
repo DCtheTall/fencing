@@ -14,6 +14,11 @@ interface PhraseEvent {
   text: string;
 }
 
+interface CallLine {
+  text: string;
+  owner?: number | null; // 0 = Left (light red tint), 1 = Right (light green tint), null = white
+}
+
 const STEP_DELAY_MS = 320;
 const HOLD_AFTER_ALL_MS = 1000;
 const READY_STEP_DELAY_MS = 420;
@@ -135,7 +140,7 @@ export class RefCalloutOverlay {
       this.clearDisplay();
       if (this.enabled && !this.wasHalted && snap.tick <= 2 && snap.winner == null) {
         this.boutStartCalled = true;
-        this.playSequence(["READY?!", "FENCE!"], snap.tick, READY_STEP_DELAY_MS, READY_HOLD_MS);
+        this.playSequence([{ text: "READY?!" }, { text: "FENCE!" }], snap.tick, READY_STEP_DELAY_MS, READY_HOLD_MS);
       }
       return;
     }
@@ -147,7 +152,7 @@ export class RefCalloutOverlay {
     if (!this.boutStartCalled && !halted && snap.winner == null) {
       this.boutStartCalled = true;
       if (this.enabled && snap.tick <= 2) {
-        this.playSequence(["READY?!", "FENCE!"], snap.tick, READY_STEP_DELAY_MS, READY_HOLD_MS);
+        this.playSequence([{ text: "READY?!" }, { text: "FENCE!" }], snap.tick, READY_STEP_DELAY_MS, READY_HOLD_MS);
       }
     }
 
@@ -188,7 +193,7 @@ export class RefCalloutOverlay {
       // Returned to En Garde lines for the next touch (after touch, off-target, simultaneous, or corps-a-corps)
       this.history = [];
       if (this.enabled && snap.winner == null) {
-        this.playSequence(["READY?!", "FENCE!"], snap.tick, READY_STEP_DELAY_MS, READY_HOLD_MS);
+        this.playSequence([{ text: "READY?!" }, { text: "FENCE!" }], snap.tick, READY_STEP_DELAY_MS, READY_HOLD_MS);
       }
     }
 
@@ -210,13 +215,13 @@ export class RefCalloutOverlay {
     );
   }
 
-  private buildCallSequence(snap: HudSnapshot, p1Delta: number, p2Delta: number): string[] {
+  private buildCallSequence(snap: HudSnapshot, p1Delta: number, p2Delta: number): CallLine[] {
     const phase = snap.matchPhase.toUpperCase();
-    const calls: string[] = [];
+    const calls: CallLine[] = [];
 
     // Corps-à-corps halt
     if (phase.includes("CORPS")) {
-      return ["HALT!", "CORPS-À-CORPS!"];
+      return [{ text: "HALT!" }, { text: "CORPS-À-CORPS!" }];
     }
 
     const hasRow = snap.weapon === "foil" || snap.weapon === "sabre";
@@ -224,14 +229,15 @@ export class RefCalloutOverlay {
     if (!hasRow) {
       // Épée: no RoW — punchy single or double touch call
       if ((p1Delta > 0 && p2Delta > 0) || (snap.p1Light && snap.p2Light)) {
-        return ["DOUBLE TOUCH!"];
+        return [{ text: "DOUBLE TOUCH!" }];
       }
-      if (p1Delta > 0 || snap.p1Light) return ["TOUCH LEFT!"];
-      if (p2Delta > 0 || snap.p2Light) return ["TOUCH RIGHT!"];
+      if (p1Delta > 0 || snap.p1Light) return [{ text: "TOUCH LEFT!" }];
+      if (p2Delta > 0 || snap.p2Light) return [{ text: "TOUCH RIGHT!" }];
       return [];
     }
 
-    // Foil / Sabre: include up to 2–3 preceding RoW phrase actions + final verdict (max 4 total)
+    // Foil / Sabre: build authentic FIE phrase calls (Attack, Beat, Line, Parry, Riposte,
+    // Counter-Riposte, Remise, Counterattack) + final white verdict (max 4 lines total).
     const phaseP1 = phase.includes("P1");
     const phaseP2 = phase.includes("P2");
     const isOffTarget =
@@ -246,36 +252,115 @@ export class RefCalloutOverlay {
         p2Delta === 0 &&
         (snap.p1Light || snap.p2Light || phase === "HALT"));
 
-    const verdict: string[] = [];
-    if (isSimultaneous) {
-      verdict.push("SIMULTANEOUS!", "NO TOUCH!");
-    } else if (isOffTarget) {
-      verdict.push("OFF-TARGET!", "NO TOUCH!");
-    } else if (p1Delta > 0 || phaseP1 || (snap.p1Light && !snap.p2Light)) {
-      verdict.push("TOUCH LEFT!");
-    } else if (p2Delta > 0 || phaseP2 || (snap.p2Light && !snap.p1Light)) {
-      verdict.push("TOUCH RIGHT!");
-    } else {
+    const winner: 0 | 1 | null =
+      !isSimultaneous && !isOffTarget
+        ? p1Delta > 0 || phaseP1 || (snap.p1Light && !snap.p2Light)
+          ? 0
+          : p2Delta > 0 || phaseP2 || (snap.p2Light && !snap.p1Light)
+            ? 1
+            : null
+        : null;
+
+    if (!isSimultaneous && !isOffTarget && winner === null) {
       return [];
     }
 
-    const maxPrefix = Math.max(0, MAX_CALLS - verdict.length);
-    const prefix = this.history.slice(-maxPrefix).map((e) => e.text);
+    // Analyze phrase history to classify Riposte, Counter-Riposte, Remise, and Counterattack
+    const parryEvents = this.history.filter((e) => e.reason === "Parry-Riposte");
+    const lastParry = parryEvents.length > 0 ? parryEvents[parryEvents.length - 1] : null;
+    const hadAttackNo = this.history.some((e) => e.reason === "Attack-No");
+    const lastAttacker = [...this.history]
+      .reverse()
+      .find((e) => e.reason === "Attack" || e.reason === "Beat-Attack" || e.reason === "Point-in-Line");
+    const activeOwner: 0 | 1 | null =
+      snap.rowOwner === 0 || snap.rowOwner === 1
+        ? snap.rowOwner
+        : lastParry && (lastParry.owner === 0 || lastParry.owner === 1)
+          ? (lastParry.owner as 0 | 1)
+          : lastAttacker && (lastAttacker.owner === 0 || lastAttacker.owner === 1)
+            ? (lastAttacker.owner as 0 | 1)
+            : null;
 
-    // If a parry preceded a winning touch, label the parry cleanly and avoid duplicate phrasing
-    for (const line of prefix) {
-      calls.push(line);
+    const tail: CallLine[] = [];
+
+    if (isSimultaneous) {
+      tail.push({ text: "SIMULTANEOUS!" }, { text: "NO TOUCH!" });
+    } else if (isOffTarget) {
+      const offOwner: 0 | 1 | null =
+        snap.p1OffTarget && !snap.p2OffTarget
+          ? 0
+          : snap.p2OffTarget && !snap.p1OffTarget
+            ? 1
+            : null;
+      if (offOwner !== null && activeOwner !== null && offOwner !== activeOwner) {
+        // Non-priority fencer hit off-target: Remise if they were parried/attack-no, else Counterattack
+        const wasLostPriority =
+          (lastParry !== null && lastParry.owner !== offOwner) ||
+          (hadAttackNo && lastAttacker?.owner === offOwner);
+        tail.push({
+          text: wasLostPriority ? "REMISE!" : "COUNTERATTACK!",
+          owner: offOwner,
+        });
+      } else if (offOwner !== null && lastParry !== null && lastParry.owner === offOwner) {
+        tail.push({
+          text: parryEvents.length >= 2 ? "COUNTER-RIPOSTE!" : "RIPOSTE!",
+          owner: offOwner,
+        });
+      }
+      tail.push({ text: "OFF-TARGET!", owner: offOwner }, { text: "NO TOUCH!" });
+    } else if (winner !== null) {
+      const loser: 0 | 1 = winner === 0 ? 1 : 0;
+      const loserLit = loser === 0 ? snap.p1Light || snap.p1OffTarget : snap.p2Light || snap.p2OffTarget;
+
+      // Did the winner score via a Riposte / Counter-Riposte after parrying?
+      if (lastParry !== null && lastParry.owner === winner) {
+        if (loserLit) {
+          // Original attacker tried to remise into the riposte
+          tail.push({ text: "REMISE!", owner: loser });
+        }
+        tail.push({
+          text: parryEvents.length >= 2 ? "COUNTER-RIPOSTE!" : "RIPOSTE!",
+          owner: winner,
+        });
+      } else if (activeOwner !== null && winner !== activeOwner) {
+        // Winner scored WITHOUT Right-of-Way:
+        // Remise if they previously lost priority (parried or Attack-No), else Counterattack!
+        const wasLostPriority =
+          (lastParry !== null && lastParry.owner !== winner) ||
+          (hadAttackNo && lastAttacker?.owner === winner);
+        tail.push({
+          text: wasLostPriority ? "REMISE!" : "COUNTERATTACK!",
+          owner: winner,
+        });
+      } else if (hadAttackNo && lastAttacker?.owner === winner) {
+        // Same fencer retried after Attack-No and scored
+        tail.push({ text: "REMISE!", owner: winner });
+      } else if (loserLit) {
+        // Winner held Attack/Beat/Line priority and opponent counterattacked into it
+        tail.push({ text: "COUNTERATTACK!", owner: loser });
+      }
+
+      tail.push({ text: winner === 0 ? "TOUCH LEFT!" : "TOUCH RIGHT!" });
     }
-    for (const v of verdict) {
+
+    // Reserve space for the final verdict + key resolution calls, then prepend the latest RoW setup calls
+    const trimmedTail = tail.length > MAX_CALLS ? tail.slice(-MAX_CALLS) : tail;
+    const maxPrefix = Math.max(0, MAX_CALLS - trimmedTail.length);
+    const prefix = maxPrefix > 0 ? this.history.slice(-maxPrefix) : [];
+
+    for (const ev of prefix) {
+      calls.push({ text: ev.text, owner: ev.owner });
+    }
+    for (const line of trimmedTail) {
       if (calls.length < MAX_CALLS) {
-        calls.push(v);
+        calls.push(line);
       }
     }
     return calls;
   }
 
   private playSequence(
-    calls: string[],
+    calls: CallLine[],
     pauseAtTick: number,
     stepDelayMs: number = STEP_DELAY_MS,
     holdAfterAllMs: number = HOLD_AFTER_ALL_MS,
@@ -284,14 +369,19 @@ export class RefCalloutOverlay {
     this.holding = true;
     this.pauseAtTick = pauseAtTick;
 
-    calls.forEach((text, i) => {
+    calls.forEach((line, i) => {
       const id = window.setTimeout(() => {
         const el = document.createElement("div");
         el.className = "ref-call-line";
-        if (i === calls.length - 1) {
+        const isLast = i === calls.length - 1;
+        if (isLast) {
           el.classList.add("ref-call-verdict");
+        } else if (line.owner === 0) {
+          el.classList.add("ref-call-left");
+        } else if (line.owner === 1) {
+          el.classList.add("ref-call-right");
         }
-        el.textContent = text;
+        el.textContent = line.text;
         this.root.appendChild(el);
       }, i * stepDelayMs);
       this.timers.push(id);

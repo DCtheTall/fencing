@@ -522,9 +522,18 @@ input[type="range"] {
   animation: ref-call-pop 0.22s cubic-bezier(0.22, 1.35, 0.36, 1) both;
 }
 
+.ref-call-line.ref-call-left {
+  color: #ffb0b0;
+}
+
+.ref-call-line.ref-call-right {
+  color: #aefcd0;
+}
+
 .ref-call-line.ref-call-verdict {
   font-size: clamp(44px, 5.4vw, 68px);
   -webkit-text-stroke: 3.5px #000000;
+  color: #ffffff;
   margin-top: 2px;
 }
 
