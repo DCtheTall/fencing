@@ -265,13 +265,16 @@ def export_tactical_checkpoint(
     weapon_name: str,
     skills: Sequence[TacticalSkillSpec],
     out_dir: Path,
+    quiet: bool = False,
+    filename_prefix: str | None = None,
 ) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     wrapper = _TracedTacticalStep(copy.deepcopy(policy).cpu().eval())
     ex_x = torch.zeros(1, policy.in_dim, dtype=torch.float32)
     ex_h = torch.zeros(1, 1, policy.hidden_dim, dtype=torch.float32)
     traced = torch.jit.trace(wrapper, (ex_x, ex_h))
-    ts_path = out_dir / f"tactics_v5_{weapon_name}_policy.ts.pt"
+    prefix = filename_prefix if filename_prefix is not None else f"tactics_v5_{weapon_name}"
+    ts_path = out_dir / f"{prefix}_policy.ts.pt"
     traced.save(str(ts_path))
     meta = {
         "group_name": f"tactics_v5_{weapon_name}",
@@ -294,9 +297,10 @@ def export_tactical_checkpoint(
             for s in skills
         ],
     }
-    meta_path = out_dir / f"tactics_v5_{weapon_name}_meta.json"
+    meta_path = out_dir / f"{prefix}_meta.json"
     meta_path.write_text(json.dumps(meta, indent=2))
-    print(f"Exported frozen v5 Tactical TorchScript -> {ts_path}")
+    if not quiet:
+        print(f"Exported frozen v5 Tactical TorchScript -> {ts_path}")
 
 
 class BatchedMicroExecutor:
@@ -740,8 +744,14 @@ def train_weapon_tactics(
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--resume-from", type=str, default="", help="Warm-start policy weights from a prior latest.pt (resets update=0 and Adam)")
     parser.add_argument("--adversarial", action="store_true", help="Enable v5.1 live adversarial opponent pool (v4.5 + v3.3 bots + self-play + drills)")
+    parser.add_argument("--league", action="store_true", help="Enable v5.2 PFSP self-play league + 36 style bonuses + stress drills + cosine LR + best-ckpt eval")
+    parser.add_argument("--lr-min", type=float, default=3e-5, help="Cosine LR floor in --league mode")
+    parser.add_argument("--eval-interval", type=int, default=200, help="Live-bout validation interval for best_policy export in --league mode")
+    parser.add_argument("--style-coef", type=float, default=1.0, help="Multiplier on the 36 archetype style bonuses in --league mode")
     parser.add_argument("--no-jitter", action="store_true", help="Disable blade firmness / stat loadout jitter")
     args = parser.parse_args()
+    if args.league:
+        args.adversarial = True
 
     assert len(skills) == 8, f"Expected 8 tactical skills for {weapon.value}, got {len(skills)}"
     for s in skills:
@@ -765,10 +775,16 @@ def train_weapon_tactics(
     slot_max_dec = np.zeros(N, dtype=np.int64)
     slot_loadout_feats = np.zeros((N, 10), dtype=np.float32)
     # Opponent modes:
-    # Standard v5:    0=v4.5 vectorized (50%), 1=self-play snap (30%), 2=classical vectorized (20%)
-    # Adversarial v5.1: 3=LIVE v4.5 bots (35%), 4=LIVE v3.3 bots (25%), 1=self-play snap (20%), 0=vectorized drills (20%)
+    # Standard v5:      0=v4.5 vectorized (50%), 1=self-play snap (30%), 2=classical vectorized (20%)
+    # Adversarial v5.1: 3=LIVE v4.5 (35%), 4=LIVE v3.3 (25%), 1=self-play snap (20%), 0=vectorized drills (20%)
+    # League v5.2:      1=PFSP self-play (45%), 5=stochastic self-play T=0.6 (15%),
+    #                   3=LIVE v4.5 (10%), 6=LIVE v4.4 (10%), 4=LIVE v3.3 (5%), 0=stress drills (15%)
     slot_opp_mode = np.zeros(N, dtype=np.int64)
     v45_classes, v33_classes = _load_adversarial_bot_classes(weapon) if args.adversarial else ([], [])
+    v44_classes = []
+    if args.league:
+        from rl_skills.tactics_v5_2_league import PFSPTracker, StyleBonusTracker, load_v44_bot_classes, run_fast_live_validation
+        v44_classes = load_v44_bot_classes(weapon)
     adv_bots_by_slot: dict[int, object] = {}
 
     # Collect all 4 base archetype loadouts for opponent pool variety
@@ -815,7 +831,24 @@ def train_weapon_tactics(
                 slot_loadout_feats[offset:hi] = encode_loadout_features(p1_lo, same_handed=(not opp_lh))
                 for k in range(envs_per_bucket):
                     slot_i = offset + k
-                    if args.adversarial:
+                    if args.league:
+                        r = slot_i % 20
+                        if r < 9:  # 45% PFSP self-play league
+                            slot_opp_mode[slot_i] = 1
+                        elif r < 12:  # 15% stochastic self-play (T=0.6)
+                            slot_opp_mode[slot_i] = 5
+                        elif r < 14:  # 10% LIVE v4.5 bots
+                            slot_opp_mode[slot_i] = 3
+                            adv_bots_by_slot[slot_i] = v45_classes[opp_arch_idx](left_handed=opp_lh)
+                        elif r < 16:  # 10% LIVE v4.4 bots
+                            slot_opp_mode[slot_i] = 6
+                            adv_bots_by_slot[slot_i] = v44_classes[opp_arch_idx](left_handed=opp_lh)
+                        elif r < 17:  # 5% LIVE v3.3 bots
+                            slot_opp_mode[slot_i] = 4
+                            adv_bots_by_slot[slot_i] = v33_classes[opp_arch_idx](left_handed=opp_lh)
+                        else:  # 15% targeted stress drills
+                            slot_opp_mode[slot_i] = 0
+                    elif args.adversarial:
                         r = slot_i % 20
                         if r < 7:  # 35% LIVE v4.5 bots
                             slot_opp_mode[slot_i] = 3
@@ -840,6 +873,7 @@ def train_weapon_tactics(
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     start_upd = 0
+    best_val_score: tuple[float, float] = (-1.0, -999.0)
     if args.resume:
         ckpt_p = out_dir / "latest.pt"
         if not ckpt_p.exists():
@@ -853,6 +887,8 @@ def train_weapon_tactics(
                     if isinstance(v, torch.Tensor):
                         st[k] = v.to(train_dev)
         start_upd = int(ck.get("update", 0))
+        if "best_val_score" in ck:
+            best_val_score = tuple(ck["best_val_score"])
         print(f"Resumed tactics_v5_{weapon.value} from {ckpt_p} (upd={start_upd})")
     elif args.resume_from:
         ckpt_p = Path(args.resume_from)
@@ -869,7 +905,7 @@ def train_weapon_tactics(
     exec_p1 = BatchedMicroExecutor(N, weapon_idx)
     exec_p2 = BatchedMicroExecutor(N, weapon_idx)
     if args.adversarial:
-        exec_p2.kind[(slot_opp_mode == 3) | (slot_opp_mode == 4)] = -1
+        exec_p2.kind[(slot_opp_mode == 3) | (slot_opp_mode == 4) | (slot_opp_mode == 6)] = -1
 
     obs_p1 = np.zeros((N, OBS_DIM), dtype=np.float32)
     obs_p2 = np.zeros((N, OBS_DIM), dtype=np.float32)
@@ -899,10 +935,24 @@ def train_weapon_tactics(
     sk_hit = [deque(maxlen=200) for _ in range(8)]
     sk_opt_counts = np.zeros((8, NUM_OPTIONS), dtype=np.int64)
     adv_sr_v45: deque[float] = deque(maxlen=400)
+    adv_sr_v44: deque[float] = deque(maxlen=400)
     adv_sr_v33: deque[float] = deque(maxlen=400)
     adv_sr_sp: deque[float] = deque(maxlen=400)
+    style_log: deque[float] = deque(maxlen=400)
     is_offensive_slot = np.array([not skills[int(s)].is_defensive for s in slot_sid], dtype=bool)
-    m_live_bot = (slot_opp_mode == 3) | (slot_opp_mode == 4)
+    pfsp = PFSPTracker(num_skills=8) if args.league else None
+    style_tracker = StyleBonusTracker(N, weapon_idx, slot_sid, skills) if args.league else None
+    if args.league:
+        for i in range(N):
+            if slot_opp_mode[i] in (1, 5):
+                p2_sp_sid[i] = pfsp.sample_opp_sid(int(slot_sid[i]), bool(slot_same_handed[i]), rng)
+    # Identify MarchPause option index on Sabre skill 0 (OffTheLineBot) to discourage 4m box stalling
+    oh_pause_opt = -1
+    if weapon_idx == 2:
+        for j, opt in enumerate(skills[0].options):
+            if opt.label == "MarchPause":
+                oh_pause_opt = j
+                break
 
     def _sample_spawn_dists() -> np.ndarray:
         d = rng.uniform(slot_lo, slot_hi).astype(np.float32)
@@ -919,14 +969,25 @@ def train_weapon_tactics(
                 open_mask = is_offensive_slot & (rng.random(N) < 0.40)
                 if np.any(open_mask):
                     d[open_mask] = rng.uniform(3.00, 3.85, size=int(open_mask.sum())).astype(np.float32)
+            if args.league:
+                # Stress drill (Mode 0) weapon-specific close-pocket Foil spawns (25% of Foil Mode 0)
+                if weapon_idx == 1:
+                    cp = (slot_opp_mode == 0) & (rng.random(N) < 0.25)
+                    if np.any(cp):
+                        d[cp] = rng.uniform(1.22, 1.58, size=int(cp.sum())).astype(np.float32)
         return d
 
     T = args.rollout_steps
     t0 = time.time()
-    mode_tag = "v5.1 ADVERSARIAL" if args.adversarial else "v5 Tactical RL"
+    mode_tag = "v5.2 LEAGUE+STYLE" if args.league else ("v5.1 ADVERSARIAL" if args.adversarial else "v5 Tactical RL")
     print(f"{mode_tag} [{weapon.value.upper()}] | envs={N} (48 buckets x {envs_per_bucket}) | updates={start_upd+1}..{args.updates} | lr={args.lr} ent={args.ent_coef} | jitter={not args.no_jitter} | train={train_dev}")
 
     for upd in range(start_upd + 1, args.updates + 1):
+        if args.league:
+            prog = min(1.0, float(upd) / max(1.0, float(args.updates)))
+            cur_lr = args.lr_min + 0.5 * (args.lr - args.lr_min) * (1.0 + float(np.cos(np.pi * prog)))
+            for pg_opt in optimizer.param_groups:
+                pg_opt["lr"] = cur_lr
         policy.to(rollout_dev).eval()
         cur_snap = snapshots[int(rng.integers(0, len(snapshots)))]
 
@@ -955,28 +1016,55 @@ def train_weapon_tactics(
 
             for i in range(N):
                 sk_opt_counts[slot_sid[i], opt1_np[i]] += 1
+            if style_tracker is not None:
+                style_tracker.record_decision(obs_p1, slot_sid, opt1_np)
             exec_p1.assign_options(np.arange(N), [skills[slot_sid[i]].options[opt1_np[i]] for i in range(N)], same_handed=slot_same_handed)
 
-            # P2 tactical selection: self-play snapshot + vectorized pool (live v4.5/v3.3 bots step inside sub-loop)
-            m_sp = slot_opp_mode == 1
-            if np.any(m_sp):
-                sp_idxs = np.flatnonzero(m_sp)
+            # P2 tactical selection: PFSP self-play (mode 1) + stochastic self-play T=0.6 (mode 5) + vectorized drills
+            m_sp_all = (slot_opp_mode == 1) | (slot_opp_mode == 5)
+            if np.any(m_sp_all):
+                sp_idxs = np.flatnonzero(m_sp_all)
                 x2 = build_tactical_input(obs_p2[sp_idxs], prev_p2[sp_idxs], p2_sp_sid[sp_idxs], slot_loadout_feats[sp_idxs], cur_opt_p2[sp_idxs], exec_p2.sub_ticks[sp_idxs])
-                opt2_t, _, _, h_sp_next = cur_snap.act_step(
-                    torch.from_numpy(x2), h_p2_sp[:, sp_idxs, :], torch.from_numpy(p2_sp_sid[sp_idxs]), deterministic=True
-                )
+                with torch.no_grad():
+                    emb2 = cur_snap.encoder(torch.from_numpy(x2)).unsqueeze(0)
+                    out2, h_sp_next = cur_snap.gru(emb2, h_p2_sp[:, sp_idxs, :])
+                    logits2 = cur_snap.head_opt(out2.squeeze(0))
                 h_p2_sp[:, sp_idxs, :] = h_sp_next
-                opt2_np = opt2_t.numpy()
+                opt2_np = logits2.argmax(dim=-1).numpy()
+                # Mode 5: high-variance stochastic self-play (T=0.60)
+                m_stoch = slot_opp_mode[sp_idxs] == 5
+                if np.any(m_stoch):
+                    st_pos = np.flatnonzero(m_stoch)
+                    opt2_np[st_pos] = Categorical(logits=logits2[st_pos] / 0.60).sample().numpy()
                 cur_opt_p2[sp_idxs] = opt2_np
                 exec_p2.assign_options(sp_idxs, [skills[p2_sp_sid[idx]].options[opt2_np[k]] for k, idx in enumerate(sp_idxs)], same_handed=slot_same_handed)
 
             m_vec_opp = (slot_opp_mode == 0) | (slot_opp_mode == 2)
             if np.any(m_vec_opp):
                 b_idxs = np.flatnonzero(m_vec_opp)
-                slot_is_def = np.array([skills[slot_sid[idx]].is_defensive and dec_count[idx] < 2 for idx in b_idxs], dtype=bool)
-                b_opts = _fast_v45_opponent_options(
-                    obs_p2[b_idxs], slot_same_handed[b_idxs], weapon_idx, slot_opp_mode[b_idxs] == 2, rng, force_attack=slot_is_def
-                )
+                if args.league:
+                    # 15% Targeted Stress Drills: 40% sudden ambush, 35% wall/march pressure, 25% weapon cheese
+                    slot_is_def = np.array(
+                        [(skills[slot_sid[idx]].is_defensive or (rng.random() < 0.40)) and dec_count[idx] < 2 for idx in b_idxs],
+                        dtype=bool,
+                    )
+                    b_opts = _fast_v45_opponent_options(
+                        obs_p2[b_idxs], slot_same_handed[b_idxs], weapon_idx, np.zeros(len(b_idxs), dtype=bool), rng, force_attack=slot_is_def
+                    )
+                    for k, idx in enumerate(b_idxs):
+                        if not slot_is_def[k] and rng.random() < 0.25:
+                            sh_v = 1.0 if slot_same_handed[idx] else -1.0
+                            if weapon_idx == 2:  # Sabre: PointInLine + BoxLaunch cheese
+                                b_opts[k] = OptionSpec("B", 7, (0.85, 0.05)) if rng.random() < 0.5 else OptionSpec("A", 2, (0.95, 0.0))
+                            elif weapon_idx == 1:  # Foil: AbsenceOfBlade bait
+                                b_opts[k] = OptionSpec("B", 2, (sh_v, 0.65))
+                            else:  # Epee: HandPick + FootLunge stress
+                                b_opts[k] = OptionSpec("C", 8, (0.0, 0.10)) if rng.random() < 0.5 else OptionSpec("ATOM", ATOM_LUNGE_FOOT)
+                else:
+                    slot_is_def = np.array([skills[slot_sid[idx]].is_defensive and dec_count[idx] < 2 for idx in b_idxs], dtype=bool)
+                    b_opts = _fast_v45_opponent_options(
+                        obs_p2[b_idxs], slot_same_handed[b_idxs], weapon_idx, slot_opp_mode[b_idxs] == 2, rng, force_attack=slot_is_def
+                    )
                 exec_p2.assign_options(b_idxs, b_opts, same_handed=slot_same_handed)
 
             # Execute DECISION_EVERY (3) 15-Hz sub-steps (= 12 physics ticks = 0.20 s)
@@ -1025,9 +1113,18 @@ def train_weapon_tactics(
             timeout = (~ep_done) & (dec_count >= slot_max_dec)
             dones = ep_done | timeout
 
-            # Clean outcome rewards
+            # Clean outcome rewards (+ v5.2 archetype style bonus strictly gated on ep_scored)
             spd_frac = np.clip(1.0 - dec_count.astype(np.float32) / np.maximum(slot_max_dec.astype(np.float32), 1.0), 0.0, 1.0)
             step_rew += np.where(ep_scored, 1.0 + 0.20 * spd_frac, 0.0)
+            if style_tracker is not None and np.any(ep_scored):
+                sb = style_tracker.compute_bonus(ep_scored, obs_p1, prev_p1, slot_sid, cur_opt_p1, dec_count) * float(args.style_coef)
+                step_rew += sb
+                for si in np.flatnonzero(ep_scored):
+                    style_log.append(float(sb[si]))
+            if args.league and oh_pause_opt >= 0:
+                # Discourage OffTheLineBot stalling in MarchPause at 4m box start (>3.2m)
+                oh_stall = (~ep_done) & (slot_sid == 0) & (cur_opt_p1 == oh_pause_opt) & ((obs_p1[:, 0] * 7.0) > 3.20)
+                step_rew -= np.where(oh_stall, 0.015, 0.0)
             step_rew -= np.where(ep_hit, 0.85, 0.0)
             step_rew -= np.where(ep_offtarget, 0.35, 0.0)
             if is_epee:
@@ -1051,15 +1148,22 @@ def train_weapon_tactics(
                     om = int(slot_opp_mode[i])
                     if om == 3:
                         adv_sr_v45.append(sc_val)
+                    elif om == 6:
+                        adv_sr_v44.append(sc_val)
                     elif om == 4:
                         adv_sr_v33.append(sc_val)
-                    elif om == 1:
+                    elif om in (1, 5):
                         adv_sr_sp.append(sc_val)
+                        if pfsp is not None:
+                            pfsp.record(s_i, int(p2_sp_sid[i]), bool(slot_same_handed[i]), sc_val)
+                            p2_sp_sid[i] = pfsp.sample_opp_sid(s_i, bool(slot_same_handed[i]), rng)
                 dec_count[dones] = 0
                 cur_opt_p1[dones] = 0
                 cur_opt_p2[dones] = 0
                 exec_p1.reset_mask(dones)
                 exec_p2.reset_mask(dones)
+                if style_tracker is not None:
+                    style_tracker.reset_mask(done_idxs)
                 if adv_pool is not None:
                     adv_pool.reset_slots(done_idxs, rng)
                 h_p1[:, done_idxs, :] = 0.0
@@ -1131,7 +1235,13 @@ def train_weapon_tactics(
             probs = sk_opt_counts / np.maximum(sk_opt_counts.sum(axis=1, keepdims=True), 1)
             max_share = float(probs.max(axis=1).mean()) * 100.0
             adv_str = ""
-            if args.adversarial:
+            if args.league:
+                v45_s = 100.0 * np.mean(adv_sr_v45) if adv_sr_v45 else 0.0
+                v44_s = 100.0 * np.mean(adv_sr_v44) if adv_sr_v44 else 0.0
+                sp_s = 100.0 * np.mean(adv_sr_sp) if adv_sr_sp else 0.0
+                st_m = float(np.mean(style_log)) if style_log else 0.0
+                adv_str = f" | vsSP={sp_s:4.1f}% vs45={v45_s:4.1f}% vs44={v44_s:4.1f}% sty=+{st_m:.2f}"
+            elif args.adversarial:
                 v45_s = 100.0 * np.mean(adv_sr_v45) if adv_sr_v45 else 0.0
                 v33_s = 100.0 * np.mean(adv_sr_v33) if adv_sr_v33 else 0.0
                 sp_s = 100.0 * np.mean(adv_sr_sp) if adv_sr_sp else 0.0
@@ -1144,9 +1254,18 @@ def train_weapon_tactics(
             )
             sk_opt_counts[:] = 0
 
+        if args.league and (upd % args.eval_interval == 0 or upd == args.updates):
+            val_wr, val_ind = run_fast_live_validation(policy.cpu(), weapon.value, skills, out_dir, export_tactical_checkpoint)
+            is_best = (val_wr, val_ind) > best_val_score
+            if is_best:
+                best_val_score = (val_wr, val_ind)
+                export_tactical_checkpoint(policy.cpu(), weapon.value, skills, out_dir, quiet=True, filename_prefix="best")
+            tag_b = " ** NEW BEST -> best_policy.ts.pt **" if is_best else ""
+            print(f"  >> VAL [{weapon.value.upper()} u={upd:4d}] vs(v4.5+v4.4+v3.3 24b): WR={val_wr:5.1f}% Ind={val_ind:+.2f}/b{tag_b}")
+
         if upd % args.save_interval == 0 or upd == args.updates:
             torch.save(
-                {"update": upd, "policy": policy.cpu().state_dict(), "optimizer": optimizer.state_dict()},
+                {"update": upd, "policy": policy.cpu().state_dict(), "optimizer": optimizer.state_dict(), "best_val_score": best_val_score},
                 out_dir / "latest.pt",
             )
             if upd == args.updates:

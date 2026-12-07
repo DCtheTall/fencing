@@ -1,0 +1,349 @@
+"""v5.2 PFSP Self-Play League, 36 Archetype Style Bonuses, Stress Drills, and Live Best-Ckpt Validator."""
+
+from __future__ import annotations
+
+from collections import deque
+import copy
+from pathlib import Path
+import tempfile
+from typing import Sequence
+
+import numpy as np
+import torch
+
+from fencing_sdk.eval.arena import run_match
+from fencing_sdk.types import Weapon
+
+# Compact option-category bitmasks for 0.8s tactical setup history
+CAT_PARRY = 1 << 0
+CAT_BIND = 1 << 1
+CAT_ABSENCE = 1 << 2
+CAT_PULL = 1 << 3
+CAT_BEAT = 1 << 4
+CAT_RETRACT = 1 << 5
+CAT_FLOAT = 1 << 6
+CAT_FREEZE = 1 << 7
+CAT_FLICK = 1 << 8
+CAT_FLECHE = 1 << 9
+CAT_LOW = 1 << 10
+CAT_WHIP = 1 << 11
+CAT_HAND = 1 << 12
+CAT_BREAKOUT = 1 << 13
+CAT_DIRECT = 1 << 14
+
+
+def _label_to_cat_mask(label: str) -> int:
+    m = 0
+    if "Parry" in label:
+        m |= CAT_PARRY
+    if "Bind" in label or "PriseDeFer" in label or "Coule" in label:
+        m |= CAT_BIND
+    if "Absence" in label:
+        m |= CAT_ABSENCE
+    if "PullShort" in label or "MicroRetreat" in label or "Esquive" in label:
+        m |= CAT_PULL
+    if "Beat" in label or "SweepParry" in label:
+        m |= CAT_BEAT
+    if "Retract" in label or "Infighting" in label:
+        m |= CAT_RETRACT
+    if "Float" in label or "CheckFwd" in label or "ShieldedMarch" in label:
+        m |= CAT_FLOAT
+    if "Freeze" in label or "Duck" in label:
+        m |= CAT_FREEZE
+    if "Flick" in label:
+        m |= CAT_FLICK
+    if "Fleche" in label:
+        m |= CAT_FLECHE
+    if "Foot" in label:
+        m |= CAT_LOW
+    if "Whip" in label or "Skyhook" in label:
+        m |= CAT_WHIP
+    if "HandPick" in label or "LungeArm" in label:
+        m |= CAT_HAND
+    if "Breakout" in label:
+        m |= CAT_BREAKOUT
+    if "PrecisionThrust" in label or "LungeTorso" in label or "EdgeCutArc" in label or "SabreCutMask" in label:
+        m |= CAT_DIRECT
+    return m
+
+
+class StyleBonusTracker:
+    """Computes the 36 archetype style bonuses (3 per archetype, +0.10 each, capped at +0.25) strictly on `ep_scored`."""
+
+    HIST_LEN = 4  # 4 x 5-Hz decisions = 0.8s rolling memory
+
+    def __init__(self, num_envs: int, weapon_idx: int, slot_sid: np.ndarray, skills: Sequence) -> None:
+        self.N = num_envs
+        self.weapon_idx = weapon_idx
+        self.slot_arch = (slot_sid // 2).astype(np.int64)  # 0..3 within weapon
+
+        # Precompute option label -> bitmask lookup [8, 10]
+        self.opt_cat = np.zeros((8, 10), dtype=np.int32)
+        for s in skills:
+            for j, opt in enumerate(s.options):
+                self.opt_cat[s.local_id, j] = _label_to_cat_mask(opt.label)
+
+        H = self.HIST_LEN
+        self.ptr = np.zeros(num_envs, dtype=np.int64)
+        self.h_bg = np.full((num_envs, H), 1.0, dtype=np.float32)
+        self.h_tip_y = np.full((num_envs, H), 1.0, dtype=np.float32)
+        self.h_wp = np.zeros((num_envs, H), dtype=np.float32)
+        self.h_duck = np.zeros((num_envs, H), dtype=bool)
+        self.h_dist = np.full((num_envs, H), 2.5, dtype=np.float32)
+        self.h_line = np.zeros((num_envs, H), dtype=np.int32)
+        self.h_arm = np.full((num_envs, H), 0.5, dtype=np.float32)
+        self.h_cat = np.zeros((num_envs, H), dtype=np.int32)
+        self.h_opp_rec = np.zeros((num_envs, H), dtype=bool)
+        self.h_have_row = np.zeros((num_envs, H), dtype=bool)
+
+    def reset_mask(self, done_idxs: np.ndarray) -> None:
+        if len(done_idxs) == 0:
+            return
+        self.ptr[done_idxs] = 0
+        self.h_bg[done_idxs] = 1.0
+        self.h_tip_y[done_idxs] = 1.0
+        self.h_wp[done_idxs] = 0.0
+        self.h_duck[done_idxs] = False
+        self.h_dist[done_idxs] = 2.5
+        self.h_line[done_idxs] = 0
+        self.h_arm[done_idxs] = 0.5
+        self.h_cat[done_idxs] = 0
+        self.h_opp_rec[done_idxs] = False
+        self.h_have_row[done_idxs] = False
+
+    def record_decision(self, obs_p1: np.ndarray, slot_sid: np.ndarray, opt_idx: np.ndarray) -> None:
+        idx = np.arange(self.N)
+        p = self.ptr % self.HIST_LEN
+        self.h_bg[idx, p] = np.linalg.norm(obs_p1[:, 21:24] - obs_p1[:, 36:39], axis=-1)
+        self.h_tip_y[idx, p] = obs_p1[:, 22]
+        self.h_wp[idx, p] = obs_p1[:, 14]
+        self.h_duck[idx, p] = obs_p1[:, 52] > 0.75
+        self.h_dist[idx, p] = obs_p1[:, 0] * 7.0
+        self.h_line[idx, p] = np.round(obs_p1[:, 8] * 3.0).astype(np.int32)
+        self.h_arm[idx, p] = obs_p1[:, 7]
+        self.h_cat[idx, p] = self.opt_cat[slot_sid, opt_idx]
+        self.h_opp_rec[idx, p] = np.round(obs_p1[:, 10] * 7.0).astype(np.int32) == 6
+        self.h_have_row[idx, p] = obs_p1[:, 43] > 0.5
+        self.ptr += 1
+
+    def compute_bonus(
+        self,
+        scored_mask: np.ndarray,
+        obs_p1: np.ndarray,
+        prev_p1: np.ndarray,
+        slot_sid: np.ndarray,
+        cur_opt: np.ndarray,
+        dec_count: np.ndarray,
+    ) -> np.ndarray:
+        bonus = np.zeros(self.N, dtype=np.float32)
+        idxs = np.flatnonzero(scored_mask)
+        if len(idxs) == 0:
+            return bonus
+
+        for i in idxs:
+            arch = int(self.slot_arch[i])
+            o = obs_p1[i]
+            dist = float(o[0]) * 7.0
+            closing = float(o[1]) * 5.0
+            my_x = float(o[2]) * 7.0
+            my_vx = float(o[3]) * 5.0
+            rear_wall = 7.0 + my_x
+            opp_wall = 7.0 - (my_x + dist)
+            arm_ext = float(o[7])
+            opp_fw = int(round(float(o[10]) * 7.0))
+            opp_arm = float(o[12])
+            w_omega_p = abs(float(o[16]))
+            w_omega_y = abs(float(o[17]))
+            w_omega = max(w_omega_p, w_omega_y)
+            tip_y = float(o[22])
+            tip_spd = float(np.linalg.norm(o[21:24] - prev_p1[i, 21:24])) * 15.0
+            have_row = float(o[43]) > 0.5
+            s_diff = float(o[47] - o[48])
+            opp_lunging = opp_fw in (4, 5)
+            opp_rec = opp_fw == 6 or bool(np.any(self.h_opp_rec[i]))
+
+            cat_any = int(np.bitwise_or.reduce(self.h_cat[i])) | int(self.opt_cat[slot_sid[i], cur_opt[i]])
+            cat_cur = int(self.opt_cat[slot_sid[i], cur_opt[i]])
+            min_bg = float(self.h_bg[i].min())
+            max_bg = float(self.h_bg[i].max())
+            max_tip_y = float(self.h_tip_y[i].max())
+            max_wp = float(self.h_wp[i].max())
+            any_duck = bool(np.any(self.h_duck[i]))
+            min_dist = float(self.h_dist[i].min())
+            max_dist = float(self.h_dist[i].max())
+            min_arm = float(self.h_arm[i].min())
+            line_changed = len(set(self.h_line[i].tolist())) > 1
+
+            hits = 0
+            if self.weapon_idx == 0:  # EPEE
+                if arch == 0:  # HandSniperBot (Kano)
+                    if dist >= 2.05 and ((cat_any & CAT_HAND) or (0.85 <= tip_y <= 1.25)):
+                        hits += 1
+                    if w_omega < 2.2 and arm_ext > 0.78:
+                        hits += 1
+                    if s_diff <= 0.01:  # clean single-light while trailing/tied
+                        hits += 1
+                elif arch == 1:  # PriseDeFerBot (Borel)
+                    if min_bg < 0.24:
+                        hits += 1
+                    if cat_any & CAT_BIND:
+                        hits += 1
+                    if closing > 0.45 and dist < 2.00:
+                        hits += 1
+                elif arch == 2:  # FootTouchBot (Limardo)
+                    if tip_y < 0.58 or (cat_any & CAT_LOW):
+                        hits += 1
+                    if max_tip_y > 1.12 and (tip_y < 0.75 or (cat_any & CAT_LOW)):
+                        hits += 1
+                    if closing > 0.40 or opp_rec:
+                        hits += 1
+                else:  # FlecheFlickerBot (Cannone)
+                    if my_vx > 2.0 or (cat_any & CAT_FLECHE):
+                        hits += 1
+                    if (cat_any & CAT_FLICK) and (w_omega > 2.5 or tip_spd > 4.0):
+                        hits += 1
+                    if any_duck or (cat_any & CAT_FREEZE):
+                        hits += 1
+            elif self.weapon_idx == 1:  # FOIL
+                if arch == 0:  # PointControlBot (Foconi)
+                    if (min_bg < 0.22 or (cat_any & CAT_PARRY)) and have_row:
+                        hits += 1
+                    if w_omega < 2.4 and (cat_cur & CAT_DIRECT):
+                        hits += 1
+                    if 1.55 <= dist <= 2.25 and have_row:
+                        hits += 1
+                elif arch == 1:  # DynamicFlickerBot (Cheung)
+                    if (cat_any & CAT_FLICK) and (w_omega > 2.2 or tip_spd > 3.5):
+                        hits += 1
+                    if dist >= 1.85 and have_row and (cat_any & CAT_FLOAT):
+                        hits += 1
+                    if (min_dist < 1.65 or opp_lunging) and (cat_any & CAT_BREAKOUT):
+                        hits += 1
+                elif arch == 2:  # InFighterBot (Kiefer)
+                    if dist < 1.55:
+                        hits += 1
+                    if min_arm < 0.48 or (cat_any & CAT_RETRACT):
+                        hits += 1
+                    if closing > 0.90 and max_dist > 2.05 and dist < 1.70:
+                        hits += 1
+                else:  # AbsenceBaiterBot (Choupenitch)
+                    if max_bg > 0.45 or (cat_any & CAT_ABSENCE):
+                        hits += 1
+                    if opp_arm > 0.45 or opp_lunging:
+                        hits += 1
+                    if dist >= 1.90:
+                        hits += 1
+            else:  # SABRE
+                if arch == 0:  # OffTheLineBot (Oh)
+                    if dec_count[i] <= 7 and have_row:  # <= 1.4s fast box burst
+                        hits += 1
+                    if line_changed:
+                        hits += 1
+                    if my_vx > 1.9 and dist >= 1.85:
+                        hits += 1
+                elif arch == 1:  # PullShortBot (Szilagyi)
+                    if opp_rec and (cat_any & CAT_PULL):
+                        hits += 1
+                    if rear_wall > 1.60 and (cat_any & CAT_PULL):
+                        hits += 1
+                    if (cat_cur & CAT_DIRECT) and have_row:
+                        hits += 1
+                elif arch == 2:  # BoxParryBot (Bazadze)
+                    if (min_bg < 0.24 or (cat_any & CAT_PARRY)) and abs(my_vx) < 0.95:
+                        hits += 1
+                    if cat_any & CAT_BEAT:
+                        hits += 1
+                    if have_row and opp_wall < 3.20:
+                        hits += 1
+                else:  # SkyHookBot (Dershwitz)
+                    if (cat_any & CAT_WHIP) and (w_omega_p > 2.0 or tip_spd > 4.0):
+                        hits += 1
+                    if max_wp > 0.28:
+                        hits += 1
+                    if (opp_lunging or opp_arm > 0.55) and dist >= 1.80:
+                        hits += 1
+
+            bonus[i] = min(0.25, 0.10 * hits)
+        return bonus
+
+
+class PFSPTracker:
+    """Prioritized Fictitious Self-Play tracker weighted by `(skill_id, opp_arch, same_handed)` win rate."""
+
+    def __init__(self, num_skills: int = 8) -> None:
+        self.wr: dict[tuple[int, int, int], deque[float]] = {
+            (s, a, h): deque(maxlen=40)
+            for s in range(num_skills)
+            for a in range(4)
+            for h in (0, 1)
+        }
+
+    def record(self, sid: int, opp_sid: int, same_handed: bool, scored: float) -> None:
+        self.wr[(sid, opp_sid // 2, 1 if same_handed else 0)].append(scored)
+
+    def sample_opp_sid(self, sid: int, same_handed: bool, rng: np.random.Generator) -> int:
+        h = 1 if same_handed else 0
+        weights = np.zeros(4, dtype=np.float64)
+        for a in range(4):
+            dq = self.wr[(sid, a, h)]
+            w = float(np.mean(dq)) if len(dq) >= 4 else 0.5
+            weights[a] = (1.0 - w) ** 2 + 0.08
+        weights /= weights.sum()
+        opp_arch = int(rng.choice(4, p=weights))
+        return opp_arch * 2 + int(rng.integers(0, 2))
+
+
+def load_v44_bot_classes(weapon: Weapon) -> list[type]:
+    if weapon == Weapon.EPEE:
+        from bots.epee_v4_4 import FlecheFlickerBot, FootTouchBot, HandSniperBot, PriseDeFerBot
+        return [HandSniperBot, PriseDeFerBot, FootTouchBot, FlecheFlickerBot]
+    if weapon == Weapon.FOIL:
+        from bots.foil_v4_4 import AbsenceBaiterBot, DynamicFlickerBot, InFighterBot, PointControlBot
+        return [PointControlBot, DynamicFlickerBot, InFighterBot, AbsenceBaiterBot]
+    from bots.sabre_v4_4 import BoxParryBot, OffTheLineBot, PullShortBot, SkyHookBot
+    return [OffTheLineBot, PullShortBot, BoxParryBot, SkyHookBot]
+
+
+def run_fast_live_validation(
+    policy: torch.nn.Module,
+    weapon_name: str,
+    skills: Sequence,
+    out_dir: Path,
+    export_fn,
+) -> tuple[float, float]:
+    """Runs a 24-bout 10-touch live validation vs v4.5 + v4.4 + v3.3 (4 archetypes x RvR/RvL) to pick best_policy."""
+    import fencing_sdk.skills.tactical_v5 as tv5
+    from bots.fie_tournament_v5 import V5_BY_WEAPON
+    from bots.fie_tournament_v4_5 import V45_BY_WEAPON
+    from bots.fie_tournament_v4_4 import V44_BY_WEAPON, V33_BY_WEAPON
+
+    tmp = Path(tempfile.mkdtemp(prefix=f"v52_val_{weapon_name}_"))
+    export_fn(policy, weapon_name, skills, tmp, quiet=True)
+    ts_path = tmp / f"tactics_v5_{weapon_name}_policy.ts.pt"
+
+    attr = {"epee": "V5_EPEE_CKPT", "foil": "V5_FOIL_CKPT", "sabre": "V5_SABRE_CKPT"}[weapon_name]
+    prev_ckpt = getattr(tv5, attr)
+    setattr(tv5, attr, ts_path)
+    wins = 0
+    total = 0
+    ind_sum = 0
+    try:
+        v5_bots = V5_BY_WEAPON[weapon_name]
+        for opp_idx, opp_bots in enumerate((V45_BY_WEAPON[weapon_name], V44_BY_WEAPON[weapon_name], V33_BY_WEAPON[weapon_name])):
+            for b_i, (c_new, c_old) in enumerate(zip(v5_bots, opp_bots)):
+                for b_lh, off in ((False, 0), (True, 50)):
+                    a = c_new(left_handed=False)
+                    b = c_old(left_handed=b_lh)
+                    res = run_match(
+                        a, b, seed=16100 + opp_idx * 200 + b_i * 10 + off,
+                        score_limit=10, bout_duration_secs=180.0, max_ticks=12000,
+                        blade_segments=16, max_actions_per_sec=15,
+                    )
+                    if res.score_p1 > res.score_p2:
+                        wins += 1
+                    ind_sum += (res.score_p1 - res.score_p2)
+                    total += 1
+    finally:
+        setattr(tv5, attr, prev_ckpt)
+
+    return 100.0 * wins / max(total, 1), ind_sum / max(total, 1)
