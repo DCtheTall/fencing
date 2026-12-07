@@ -373,13 +373,14 @@ class GroupAV1MicroEnv:
             rew[m3] += np.where(scored[m3] & (~got_hit[m3]), 1.1, 0.0) - np.where(got_hit[m3], 0.5, 0.0)
             success[m3] = scored[m3] & (~got_hit[m3])
 
-        # --- Skill 4: Esquive_Counter_Void (MUST duck under incoming attack!) ---
+        # --- Skill 4: Esquive_Counter_Void (MUST duck under incoming attack, no timeout farming!) ---
         m4 = self.slot_skill == 4
         if np.any(m4):
             in_duck = my_stance[m4] > 0.75
+            first_duck = in_duck & (~self.ep_ducked[m4])
             self.ep_ducked[m4] |= in_duck
-            rew[m4] += np.where(in_duck & (dist[m4] < 2.2), 0.04, 0.0)
-            rew[m4] += np.where(in_duck & (my_arm[m4] > 0.7), 0.03, 0.0)
+            rew[m4] += np.where(first_duck, 0.25, 0.0)
+            rew[m4] -= np.where(timeout[m4] & (~scored[m4]), 0.25, 0.0)
             rew[m4] += np.where(
                 scored[m4] & (~got_hit[m4]) & self.ep_ducked[m4],
                 1.25,
