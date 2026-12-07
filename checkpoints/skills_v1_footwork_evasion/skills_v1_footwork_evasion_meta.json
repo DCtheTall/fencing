@@ -1,0 +1,106 @@
+{
+  "group": "skills_v1_footwork_evasion",
+  "obs_dim": 67,
+  "aug_obs_dim": 76,
+  "policy_in_dim": 92,
+  "hidden_dim": 192,
+  "frame_skip": 4,
+  "blade_segments": 16,
+  "skills": [
+    {
+      "local_id": 0,
+      "global_id": 1,
+      "name": "Micro_Spacing_Footwork",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "desired_dist_m",
+        "guard_height_bias"
+      ]
+    },
+    {
+      "local_id": 1,
+      "global_id": 5,
+      "name": "Pull_Short_Whiff_Punish",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "counter_y",
+        "counter_z",
+        "safety_margin_m"
+      ]
+    },
+    {
+      "local_id": 2,
+      "global_id": 11,
+      "name": "Box_Explosive_Launch",
+      "weapons": [
+        "sabre",
+        "foil"
+      ],
+      "goal_names": [
+        "launch_intensity",
+        "initial_line_bias"
+      ]
+    },
+    {
+      "local_id": 3,
+      "global_id": 14,
+      "name": "Fleche_Crossing_Burst",
+      "weapons": [
+        "foil",
+        "epee"
+      ],
+      "goal_names": [
+        "target_y",
+        "target_z",
+        "pass_side"
+      ]
+    },
+    {
+      "local_id": 4,
+      "global_id": 15,
+      "name": "Esquive_Counter_Void",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "duck_bias",
+        "counter_y",
+        "counter_z"
+      ]
+    },
+    {
+      "local_id": 5,
+      "global_id": 25,
+      "name": "Sabre_Skyhook_Arm_Counter",
+      "weapons": [
+        "sabre"
+      ],
+      "goal_names": [
+        "arm_zone_bias",
+        "evasion_depth"
+      ]
+    },
+    {
+      "local_id": 6,
+      "global_id": 27,
+      "name": "Sabre_Shielded_March_Advance",
+      "weapons": [
+        "sabre"
+      ],
+      "goal_names": [
+        "march_tempo",
+        "shield_side"
+      ]
+    }
+  ]
+}
