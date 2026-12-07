@@ -17,6 +17,7 @@ from fencing_sdk import (
     Stance,
     Weapon,
 )
+from fencing_sdk.skills.neural_v1_v45 import V45PrecisionThrust
 from fencing_sdk.skills.tactical_v5 import LimardoHighFeintLowDive, LimardoTempoChessTrap
 
 
@@ -25,27 +26,44 @@ class FootTouchBot(FencerAgent):
 
     def __init__(self, left_handed: bool = False) -> None:
         super().__init__(loadout=Loadout(weapon=Weapon.EPEE, left_handed=left_handed, french_grip=False, firmness=BladeFirmness.FIRM, rest_arc_cm=0.7, stats=FencerStats.from_60pt(9, 7, 12, 13, 10, 9), shoe_color=(0.90, 0.72, 0.12)))
+        self._reflex_cd: int = 0
+
+    def on_reset(self, seed: int, side: int) -> None:
+        self._reflex_cd = 0
+
+    def on_touch_reset(self, obs: ObservationView) -> None:
+        self._reflex_cd = 0
 
     def decide(self, obs: ObservationView) -> Skill | RawAction | None:
+        if self._reflex_cd > 0:
+            self._reflex_cd -= 1
         dist = obs.distance_m
-        # Defensive / reactive tactical skill when opponent commits
+        temp = 0.78 if self.consec_losses >= 2 else 0.45
+
+        if self.runner.is_busy and getattr(self.runner.active, "is_finishing", False):
+            return None
+
+        if obs.opp_recovering and dist <= 2.38 and self._reflex_cd == 0:
+            self._reflex_cd = 16
+            return V45PrecisionThrust(duration_ticks=20)
+
         def_trigger = (
             obs.opp_lunging
             or (obs.opp_arm_ext > 0.55 and obs.closing_speed_mps > 0.25 and dist < 2.45)
         )
         if def_trigger:
             if not self.runner.is_busy or self.runner.active_name != "LimardoTempoChessTrap":
-                return LimardoTempoChessTrap(loadout=self.loadout, duration_ticks=36)
+                return LimardoTempoChessTrap(loadout=self.loadout, duration_ticks=180, urgent_flip=True, temperature=temp, rng=self.rng)
             return None
 
         if self.runner.is_busy:
             return None
 
-        if obs.my_stamina < 0.36 and dist > 2.40 and not obs.opp_lunging and not obs.is_la_belle:
-            return StaminaRecover(resume_stamina=0.56, safe_dist_m=2.55, danger_dist_m=2.15, stance=Stance.HIGH, max_ticks=28)
+        if obs.my_stamina < 0.26 and dist > 2.80 and not obs.opp_lunging and not obs.is_la_belle:
+            return StaminaRecover(resume_stamina=0.46, safe_dist_m=2.85, danger_dist_m=2.35, stance=Stance.HIGH, max_ticks=20)
 
-        if dist <= 2.80:
-            return LimardoHighFeintLowDive(loadout=self.loadout, duration_ticks=44)
+        if dist <= 3.25:
+            return LimardoHighFeintLowDive(loadout=self.loadout, duration_ticks=210, urgent_flip=True, temperature=temp, rng=self.rng)
 
         return RawAction(
             footwork=self.safe_footwork(Footwork.ADVANCE, obs),

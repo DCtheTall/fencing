@@ -49,6 +49,33 @@ def _load_meta(ckpt_path: Path | str) -> dict[str, Any]:
     return _META_CACHE[p]
 
 
+_FINISHING_LABELS = frozenset({
+    "LungeArm",
+    "LungeFoot",
+    "LungeTorso",
+    "SabreCutFlank",
+    "SabreCutMask",
+    "V45AngledFlick",
+    "V45AttackInPrep",
+    "V45BoxLaunch",
+    "V45CouleGlide",
+    "V45CoupeCutOver",
+    "V45EdgeCutArc",
+    "V45EpeeHandPick",
+    "V45FeintDisengage",
+    "V45FlecheBurst",
+    "V45InfightingPrimeQuinte",
+    "V45InfightingRemise",
+    "V45LimbStopHit",
+    "V45LimbStopHitFoot",
+    "V45PrecisionThrust",
+    "V45SabreCenterlineThrust",
+    "V45SabreWhipOver",
+    "V45SkyhookCounter",
+    "V45UnderGuardFlick",
+})
+
+
 class TacticalSkillV5(Skill):
     """Hierarchical 5-Hz tactical skill composing frozen `v4.5` micro-skills & atomic primitives."""
 
@@ -60,9 +87,13 @@ class TacticalSkillV5(Skill):
         weapon: Weapon,
         local_skill_id: int,
         loadout: Loadout,
-        duration_ticks: int = 48,
+        duration_ticks: int = 210,
         ckpt_path: Path | str | None = None,
         abort_on_opp_row: bool = False,
+        abort_on_have_row: bool = False,
+        urgent_flip: bool = False,
+        temperature: float = 0.0,
+        rng: np.random.Generator | None = None,
     ) -> None:
         super().__init__()
         self.weapon = weapon
@@ -72,6 +103,10 @@ class TacticalSkillV5(Skill):
         self.loadout = loadout
         self.duration_ticks = max(4, int(duration_ticks))
         self.abort_on_opp_row = bool(abort_on_opp_row)
+        self.abort_on_have_row = bool(abort_on_have_row)
+        self.urgent_flip = bool(urgent_flip)
+        self.temperature = float(temperature)
+        self._rng = rng if rng is not None else np.random.default_rng()
 
         if ckpt_path is None:
             ckpt_path = {Weapon.EPEE: V5_EPEE_CKPT, Weapon.FOIL: V5_FOIL_CKPT, Weapon.SABRE: V5_SABRE_CKPT}[weapon]
@@ -99,12 +134,39 @@ class TacticalSkillV5(Skill):
         self._sub_ticks: int = 0
         self._step_15hz: int = 0
         self._cached = RawAction()
+        self._prev_opp_lunging: bool = False
+        self._prev_opp_row: bool = False
+        self._prev_opp_recovering: bool = False
+
+    @property
+    def is_finishing(self) -> bool:
+        if self._cur_opt_idx < 0 or self._sub_ticks > 6:
+            return False
+        return self._options[self._cur_opt_idx].get("label", "") in _FINISHING_LABELS
+
+    def _sample_option(self, logits: torch.Tensor) -> int:
+        if self.temperature <= 1e-4:
+            return int(logits.argmax(dim=-1).item())
+        z = logits[0].numpy().astype(np.float64) / self.temperature
+        # Top-3 filtering so we mix strong learned chains without sampling junk tails
+        if z.shape[0] > 3:
+            top3 = np.argpartition(z, -3)[-3:]
+            mask = np.full_like(z, -1e9)
+            mask[top3] = z[top3]
+            z = mask
+        z = z - np.max(z)
+        probs = np.exp(z)
+        probs /= np.sum(probs)
+        return int(self._rng.choice(len(probs), p=probs))
 
     def _should_abort(self, obs: ObservationView) -> bool:
         if self.ticks >= self.duration_ticks:
             return True
         if self.abort_on_opp_row and obs.opp_has_row:
             return True
+        if self.abort_on_have_row and self.ticks >= 20 and not self.is_finishing:
+            if obs.have_row or (not obs.opp_has_row and not obs.opp_lunging and obs.distance_m > 2.65):
+                return True
         return False
 
     @torch.no_grad()
@@ -118,8 +180,20 @@ class TacticalSkillV5(Skill):
             aug = _compute_kinematic_single(raw, prev, self.FRAME_SKIP / 60.0)
             self._prev_raw = raw.copy()
 
+            # Optional event-triggered immediate tactical re-decision (used in Epee)
+            flip_now = False
+            if self.urgent_flip:
+                flip_now = (
+                    (obs.opp_lunging and not self._prev_opp_lunging)
+                    or (obs.opp_has_row and not self._prev_opp_row)
+                    or (obs.opp_recovering and not self._prev_opp_recovering)
+                )
+            self._prev_opp_lunging = bool(obs.opp_lunging)
+            self._prev_opp_row = bool(obs.opp_has_row)
+            self._prev_opp_recovering = bool(obs.opp_recovering)
+
             # Tactical 5-Hz decision every DECISION_EVERY (3) 15-Hz ticks
-            if self._step_15hz % DECISION_EVERY == 0 or self._cur_opt_idx < 0:
+            if self._step_15hz % DECISION_EVERY == 0 or self._cur_opt_idx < 0 or (flip_now and not self.is_finishing):
                 s_diff = float(raw[47] - raw[48])
                 is_tr = 1.0 if s_diff < -0.01 else 0.0
                 is_lb = 1.0 if (raw[47] >= 14.0 / 15.0 - 1e-3 and raw[48] >= 14.0 / 15.0 - 1e-3) else 0.0
@@ -140,7 +214,7 @@ class TacticalSkillV5(Skill):
                 )
                 x_tac = np.concatenate([aug, self._s_oh, tempo_score, lo_feats, opt_ctx], axis=0)[None, :]
                 logits, self._h_tac = self._model(torch.from_numpy(x_tac), self._h_tac)
-                new_opt = int(logits.argmax(dim=-1).item())
+                new_opt = self._sample_option(logits)
                 if new_opt != self._cur_opt_idx:
                     self._cur_opt_idx = new_opt
                     self._sub_ticks = 0
@@ -202,7 +276,7 @@ def _bind_tactical(weapon: Weapon, local_id: int, cls_name: str) -> type:
     class _V5Skill(TacticalSkillV5):
         name = cls_name
 
-        def __init__(self, loadout: Loadout, duration_ticks: int = 48, **kwargs) -> None:
+        def __init__(self, loadout: Loadout, duration_ticks: int = 210, **kwargs) -> None:
             super().__init__(weapon=weapon, local_skill_id=local_id, loadout=loadout, duration_ticks=duration_ticks, **kwargs)
 
     _V5Skill.__name__ = cls_name

@@ -12,12 +12,14 @@ from fencing_sdk import (
     Loadout,
     ObservationView,
     RawAction,
+    RowReason,
     Skill,
     StaminaRecover,
     Stance,
     Weapon,
 )
-from fencing_sdk.skills.tactical_v5 import KieferDistanceStealCollapse, KieferClosePocketInfight
+from fencing_sdk.skills.neural_v1_v45 import V45BladeBeat, V45PrecisionThrust
+from fencing_sdk.skills.tactical_v5 import KieferClosePocketInfight, KieferDistanceStealCollapse
 
 
 class InFighterBot(FencerAgent):
@@ -25,22 +27,44 @@ class InFighterBot(FencerAgent):
 
     def __init__(self, left_handed: bool = False) -> None:
         super().__init__(loadout=Loadout(weapon=Weapon.FOIL, left_handed=left_handed, firmness=BladeFirmness.FLEXIBLE, rest_arc_cm=0.9, stats=FencerStats.from_60pt(8, 11, 7, 13, 12, 9), shoe_color=(0.90, 0.72, 0.12)))
+        self._reflex_cd: int = 0
+
+    def on_reset(self, seed: int, side: int) -> None:
+        self._reflex_cd = 0
+
+    def on_touch_reset(self, obs: ObservationView) -> None:
+        self._reflex_cd = 0
 
     def decide(self, obs: ObservationView) -> Skill | RawAction | None:
+        if self._reflex_cd > 0:
+            self._reflex_cd -= 1
         dist = obs.distance_m
-        if dist < 1.72 or obs.opp_has_row or (obs.opp_lunging and not obs.have_row):
+        temp = 0.0
+
+        if self.runner.is_busy and getattr(self.runner.active, "is_finishing", False) and not obs.opp_has_row:
+            return None
+
+        if obs.opp_has_row and obs.row_reason == RowReason.POINT_IN_LINE and dist <= 2.38 and self._reflex_cd == 0:
+            self._reflex_cd = 16
+            return V45BladeBeat(beat_side=-1.0, intensity=0.88, duration_ticks=22)
+
+        if obs.opp_recovering and dist <= 2.35 and not obs.opp_has_row and self._reflex_cd == 0:
+            self._reflex_cd = 16
+            return V45PrecisionThrust(duration_ticks=20)
+
+        if dist < 1.72 or ((obs.opp_has_row or (obs.opp_lunging and not obs.have_row)) and dist < 2.30):
             if not self.runner.is_busy or self.runner.active_name != "KieferClosePocketInfight":
-                return KieferClosePocketInfight(loadout=self.loadout, duration_ticks=36)
+                return KieferClosePocketInfight(loadout=self.loadout, duration_ticks=64, abort_on_have_row=True, temperature=temp, rng=self.rng)
             return None
 
         if self.runner.is_busy:
             return None
 
-        if obs.my_stamina < 0.38 and dist > 2.35 and not obs.opp_has_row and not obs.is_la_belle:
-            return StaminaRecover(resume_stamina=0.58, safe_dist_m=2.55, danger_dist_m=2.15, stance=Stance.HIGH, max_ticks=28)
+        if obs.my_stamina < 0.26 and dist > 2.85 and not obs.opp_has_row and not obs.is_la_belle:
+            return StaminaRecover(resume_stamina=0.46, safe_dist_m=2.85, danger_dist_m=2.35, stance=Stance.HIGH, max_ticks=20)
 
-        if dist <= 2.65:
-            return KieferDistanceStealCollapse(loadout=self.loadout, duration_ticks=44, abort_on_opp_row=True)
+        if dist <= 2.85:
+            return KieferDistanceStealCollapse(loadout=self.loadout, duration_ticks=72, abort_on_opp_row=True, temperature=temp, rng=self.rng)
 
         return RawAction(
             footwork=self.safe_footwork(Footwork.ADVANCE, obs),
