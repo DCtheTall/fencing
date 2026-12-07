@@ -550,16 +550,16 @@ class GroupBV1MicroEnv:
             ) - np.where(got_hit[m7], 0.60, 0.0)
             success[m7] = scored[m7] & (~got_hit[m7]) & self.ep_parried[m7]
 
-        # --- Skill 8: Infighting_Prime_Quinte_Parry (close-range Prime/Quinte parry + riposte before CaC!) ---
+        # --- Skill 8: Infighting_Prime_Quinte_Parry (close-range Prime/Quinte parry + riposte, no timeout camping!) ---
         m8 = self.slot_skill == 8
         if np.any(m8):
             in_pq = (my_line[m8] == 4) | (my_line[m8] == 5)  # Quinte (4) or Prime (5)
             parry_ev = ((opp_bl[m8] > 0.10) | ((row[m8] > 0.5) & (row_reason[m8] == 4))) & (in_pq | (my_tip[m8, 1] > 0.05))
             first_p = parry_ev & (~self.ep_high_guard_parry[m8])
             self.ep_high_guard_parry[m8] |= parry_ev
-            rew[m8] += np.where(in_pq & (~self.ep_high_guard_parry[m8]), 0.025, 0.0)
-            rew[m8] += np.where(first_p, 0.50, 0.0)
+            rew[m8] += np.where(first_p, 0.55, 0.0)
             rew[m8] -= np.where(cac[m8] > 0.45, 0.08, 0.0)
+            rew[m8] -= np.where(timeout[m8] & (~scored[m8]), 0.25, 0.0)
             rew[m8] += np.where(
                 scored[m8] & (~got_hit[m8]) & self.ep_high_guard_parry[m8],
                 1.35,
