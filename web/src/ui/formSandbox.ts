@@ -232,6 +232,7 @@ export interface SandboxCallbacks {
   onPostureDummyChange: (mode: PostureDummyMode) => void;
   onDepthPrepassToggle: (enabled: boolean) => void;
   onOverheadLightToggle: (enabled: boolean) => void;
+  onLightsaberModeToggle: (enabled: boolean) => void;
   onFormTuningChange: (tuning: FormTuning) => void;
   onBladeTuningChange: (tuning: BladeTuning) => void;
   onBalanceTuningChange: (tuning: BalanceTuning) => void;
@@ -545,6 +546,12 @@ export class FormSandboxUI {
               Overhead Light
             </label>
           </div>
+          <div id="lightsaber-toggle-row" style="display:none;justify-content:flex-end;margin:-2px 0 6px">
+            <label class="toggle-inline" style="text-transform:none;letter-spacing:0;color:#ff9e9e">
+              <input type="checkbox" id="chk-lightsaber" />
+              Lightsaber Mode
+            </label>
+          </div>
           <div class="btn-row" id="wire-btns">
             <button data-wire="model3d" class="active">3D Model</button>
             <button data-wire="cel3d">Cel Shaded</button>
@@ -776,12 +783,28 @@ export class FormSandboxUI {
     const chkDepth = container.querySelector("#chk-depth") as HTMLInputElement;
     chkDepth.addEventListener("change", () => cb.onDepthPrepassToggle(chkDepth.checked));
     const chkOverheadLight = container.querySelector("#chk-overhead-light") as HTMLInputElement;
-    const initLightsOff = new URLSearchParams(window.location.search).get("lights") === "0";
+    const saberRow = container.querySelector("#lightsaber-toggle-row") as HTMLElement;
+    const chkLightsaber = container.querySelector("#chk-lightsaber") as HTMLInputElement;
+    const params = new URLSearchParams(window.location.search);
+    const initLightsOff = params.get("lights") === "0";
+    const initSaber = params.get("saber") === "1";
+    const syncLightsaberVisibility = () => {
+      saberRow.style.display = chkOverheadLight.checked ? "none" : "flex";
+    };
     if (initLightsOff) {
       chkOverheadLight.checked = false;
       cb.onOverheadLightToggle(false);
     }
-    chkOverheadLight.addEventListener("change", () => cb.onOverheadLightToggle(chkOverheadLight.checked));
+    if (initSaber) {
+      chkLightsaber.checked = true;
+      cb.onLightsaberModeToggle(true);
+    }
+    syncLightsaberVisibility();
+    chkOverheadLight.addEventListener("change", () => {
+      cb.onOverheadLightToggle(chkOverheadLight.checked);
+      syncLightsaberVisibility();
+    });
+    chkLightsaber.addEventListener("change", () => cb.onLightsaberModeToggle(chkLightsaber.checked));
 
     // Build Balance & Posture Sliders
     this.buildSliders(

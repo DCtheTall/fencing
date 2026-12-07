@@ -723,6 +723,7 @@ export class Model3DRenderer {
   private p1TouchLight: [number, number, number, number] = [0.16, 0.38, 0.65, 0.0];
   private p2TouchLight: [number, number, number, number] = [0.16, 0.38, 0.65, 0.0];
   public overheadLightEnabled = true;
+  public lightsaberModeEnabled = false;
   private dynLights: DynamicPointLight[] = [];
   private cameraBuffer: GPUBuffer;
   private cameraBindGroup: GPUBindGroup;
@@ -1776,7 +1777,35 @@ export class Model3DRenderer {
     this.cameraScratch[43] = this.p2TouchLight[3];
     const p1X = poses.length >= 1 ? poses[0].pose.pelvis[0] : -2.0;
     const p2X = poses.length >= 2 ? poses[1].pose.pelvis[0] : p1X + 4.0;
-    const dynCount = Math.min(MAX_DYN_LIGHTS, this.dynLights.length);
+    const saberActive = !this.overheadLightEnabled && this.lightsaberModeEnabled;
+    const combinedLights: DynamicPointLight[] = [];
+    if (saberActive) {
+      // Sample 3 glowing plasma light sources along each live 3D blade (forte, mid, tip)
+      for (const { pose, team } of poses) {
+        const nodes = pose.bladeNodes;
+        const last = nodes.length - 1;
+        if (last < 1) continue;
+        const [sr, sg, sb] = team === 0 ? [1.0, 0.14, 0.12] : [0.12, 0.96, 0.48];
+        for (const frac of [0.28, 0.62, 1.0]) {
+          const pt = nodes[Math.min(last, Math.round(last * frac))];
+          combinedLights.push({
+            x: pt[0],
+            y: pt[1],
+            z: pt[2],
+            r: sr,
+            g: sg,
+            b: sb,
+            intensity: 1.15,
+            radius: 2.55,
+          });
+        }
+      }
+    }
+    for (const l of this.dynLights) {
+      if (combinedLights.length >= MAX_DYN_LIGHTS) break;
+      combinedLights.push(l);
+    }
+    const dynCount = Math.min(MAX_DYN_LIGHTS, combinedLights.length);
     this.cameraScratch[44] = this.overheadLightEnabled ? 1.0 : 0.0;
     this.cameraScratch[45] = dynCount;
     this.cameraScratch[46] = p1X;
@@ -1785,7 +1814,7 @@ export class Model3DRenderer {
       const posOff = 48 + i * 4;
       const colOff = 96 + i * 4;
       if (i < dynCount) {
-        const l = this.dynLights[i];
+        const l = combinedLights[i];
         const rad = Math.max(0.25, l.radius);
         this.cameraScratch[posOff + 0] = l.x;
         this.cameraScratch[posOff + 1] = l.y;
@@ -1947,7 +1976,16 @@ export class Model3DRenderer {
       u[20] = 1.0; // useSkin = true (elastic N-segment blade!)
       u[21] = 0.30; // rimStrength
       u[22] = 0.85; // metallicHint (steel)
-      u[23] = weaponKey === "foil" ? (team === 0 ? 1.0 : -1.0) : 0.0; // Foil tip tape color (+1 P1 blue, -1 P2 red)
+      u[23] = weaponKey === "foil" ? (team === 0 ? 1.0 : -1.0) : 0.0; // Foil tip tape color (+1 P1 red, -1 P2 green)
+      if (saberActive) {
+        // Encode per-weapon blade-start X cutoff in u[27] (past the rigid bell guard dome) so guards stay metallic steel
+        const saberStartX = weaponKey === "foil" ? 0.094 : weaponKey === "sabre" ? 0.062 : 0.084;
+        if (team === 0) {
+          u[24] = 1.0; u[25] = 0.14; u[26] = 0.12; u[27] = saberStartX; // Left (P1) Red lightsaber glow
+        } else {
+          u[24] = 0.12; u[25] = 0.96; u[26] = 0.48; u[27] = saberStartX; // Right (P2) Green lightsaber glow
+        }
+      }
       this.device.queue.writeBuffer(slot.objUniformBuffer, 0, u.buffer as ArrayBuffer, 0, OBJ_UNIFORM_BYTES);
 
       pass.setBindGroup(1, slot.bindGroup);

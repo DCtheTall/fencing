@@ -465,6 +465,10 @@ export class WireframeRenderer {
     this.model3d.overheadLightEnabled = enabled;
   }
 
+  public setLightsaberMode(enabled: boolean): void {
+    this.model3d.lightsaberModeEnabled = enabled;
+  }
+
   private createDepthTexture(w: number, h: number): GPUTexture {
     return this.device.createTexture({
       size: [w, h],
@@ -515,12 +519,20 @@ export class WireframeRenderer {
     }
 
     // Step ballistic steel embers & hit-confirm shockwave/star effects
-    this.sparks.step(markers);
+    const saberActive = !this.model3d.overheadLightEnabled && this.model3d.lightsaberModeEnabled;
+    this.sparks.step(markers, saberActive);
 
-    // Feed sparse light-painting blade trail samples + live spark/hit-confirm flashes into 3D lighting
+    // Feed sparse light-painting blade trail samples + live spark/hit-confirm flashes into 3D lighting.
+    // In Lightsaber Mode (overhead off + saber on), dim the trail light sources so the blades own the glow.
+    const trailLights = this.bladeTrails.getSparseLights(saberActive ? 2 : 4);
+    if (saberActive) {
+      for (const l of trailLights) {
+        l.intensity *= 0.22;
+      }
+    }
     const dynLights = [
-      ...this.bladeTrails.getSparseLights(4),
-      ...this.sparks.getDynamicLights(4),
+      ...this.sparks.getDynamicLights(saberActive ? 2 : 4),
+      ...trailLights,
     ];
     this.model3d.setDynamicLights(dynLights);
 
@@ -621,7 +633,7 @@ export class WireframeRenderer {
       }
     }
 
-    // 5. Smooth speed-reactive light-painting blade tip trails (pinned directly to 3D tip in 3D/Cel mode)
+    // 5. Smooth speed-reactive light-painting blade tip trails (wide plasma blade smear in Lightsaber Mode)
     if (clampedBones > 0) {
       this.bladeTrails.updateAndDraw(
         pass,
@@ -629,6 +641,7 @@ export class WireframeRenderer {
         boneFloatView,
         clampedBones,
         use3dArena ? this.model3d.lastBladeTips : undefined,
+        saberActive,
       );
     }
 

@@ -248,7 +248,7 @@ export class SparkRenderer {
     return e;
   }
 
-  private spawnBurst(m: ContactMarker): void {
+  private spawnBurst(m: ContactMarker, saberMode: boolean): void {
     const seed =
       m.seed ??
       (((Math.round(m.x * 1000) * 73856093) ^
@@ -264,9 +264,9 @@ export class SparkRenderer {
     const isBladeClash = m.kind === "Blade Contact" || isBeat || isGuard;
 
     if (isBladeClash) {
-      // --- Realistic Steel-on-Steel 4-Layer Clash ---
+      // --- Realistic Steel-on-Steel 4-Layer Clash (exaggerated in Lightsaber Mode!) ---
       const heavy = isBeat || isGuard;
-      const scale = heavy ? 1.15 : 0.88;
+      const scale = (heavy ? 1.15 : 0.88) * (saberMode ? 1.85 : 1.0);
 
       // Layer 1: Razor-thin anamorphic white-hot glint (2-4 frames)
       const glint = this.allocEffect();
@@ -276,20 +276,20 @@ export class SparkRenderer {
       glint.y = m.y;
       glint.z = m.z;
       glint.age = 0;
-      glint.life = heavy ? 0.085 : 0.065;
+      glint.life = (heavy ? 0.085 : 0.065) * (saberMode ? 1.45 : 1.0);
       glint.rStart = 0.09 * scale;
       glint.rEnd = 0.24 * scale;
-      glint.param = 0.22; // sleek horizontal anamorphic lens streak
-      glint.hotCore = 0.95;
+      glint.param = saberMode ? 0.34 : 0.22; // bolder plasma cross-glint in Lightsaber Mode
+      glint.hotCore = 0.98;
       glint.tiltRad = (rng() - 0.5) * 0.45;
       glint.r = 1.0;
-      glint.g = 0.92;
-      glint.b = 0.72;
+      glint.g = saberMode ? 0.96 : 0.92;
+      glint.b = saberMode ? 0.86 : 0.72;
       glint.alpha = 1.0;
-      glint.lightPower = heavy ? 1.15 : 0.82;
-      glint.lightRadius = 2.5;
+      glint.lightPower = (heavy ? 1.15 : 0.82) * (saberMode ? 1.65 : 1.0);
+      glint.lightRadius = saberMode ? 3.4 : 2.5;
 
-      // Layer 2: Soft warm-gold metal halo (~110 ms)
+      // Layer 2: Soft warm-gold metal halo (~110-160 ms)
       const halo = this.allocEffect();
       halo.alive = true;
       halo.shape = SHAPE_HALO;
@@ -297,22 +297,22 @@ export class SparkRenderer {
       halo.y = m.y;
       halo.z = m.z;
       halo.age = 0;
-      halo.life = 0.12;
+      halo.life = saberMode ? 0.17 : 0.12;
       halo.rStart = 0.06 * scale;
       halo.rEnd = 0.19 * scale;
       halo.param = 0.0;
-      halo.hotCore = 0.45;
+      halo.hotCore = saberMode ? 0.72 : 0.45;
       halo.tiltRad = 0;
       halo.r = 1.0;
-      halo.g = 0.72;
-      halo.b = 0.24;
-      halo.alpha = 0.48;
+      halo.g = saberMode ? 0.84 : 0.72;
+      halo.b = saberMode ? 0.48 : 0.24;
+      halo.alpha = saberMode ? 0.78 : 0.48;
       halo.lightPower = 0;
       halo.lightRadius = 0;
 
-      // Layer 3 & 4: Ballistic glowing steel embers with tangential spray, gravity, drag & piste bounce
-      const count = heavy ? 22 + Math.floor(rng() * 10) : 12 + Math.floor(rng() * 8);
-      // Tangential spray bias (slightly upward & outward from blade contact)
+      // Layer 3 & 4: Ballistic glowing steel/plasma embers with gravity, drag & piste bounce
+      const baseCount = heavy ? 22 + Math.floor(rng() * 10) : 12 + Math.floor(rng() * 8);
+      const count = saberMode ? Math.min(48, Math.round(baseCount * 1.9)) : baseCount;
       const sprayYaw = rng() * Math.PI * 2;
       const sprayDirX = Math.cos(sprayYaw) * 0.45;
       const sprayDirZ = Math.sin(sprayYaw) * 0.45;
@@ -325,22 +325,21 @@ export class SparkRenderer {
         p.y = m.y + (rng() - 0.5) * 0.015;
         p.z = m.z + (rng() - 0.5) * 0.015;
 
-        // Random unit direction biased into a realistic tangential steel spray
         const theta = rng() * Math.PI * 2;
-        const cosPhi = -0.35 + rng() * 1.35; // mostly upward/horizontal, some downward toward piste
+        const cosPhi = -0.35 + rng() * 1.35;
         const sinPhi = Math.sqrt(Math.max(0, 1 - cosPhi * cosPhi));
         const dx = sinPhi * Math.cos(theta) + sprayDirX;
         const dy = cosPhi + 0.28;
         const dz = sinPhi * Math.sin(theta) + sprayDirZ;
         const [nx, ny, nz] = normalize3(dx, dy, dz);
 
-        const speed = (1.6 + rng() * (heavy ? 3.8 : 2.9)) * (0.8 + 0.4 * rng());
+        const speed = (1.6 + rng() * (heavy ? 3.8 : 2.9)) * (0.8 + 0.4 * rng()) * (saberMode ? 1.45 : 1.0);
         p.vx = nx * speed;
         p.vy = ny * speed;
         p.vz = nz * speed;
         p.age = 0;
-        p.life = 0.24 + rng() * 0.42;
-        p.baseWidth = 0.0045 + rng() * 0.0055;
+        p.life = (0.24 + rng() * 0.42) * (saberMode ? 1.25 : 1.0);
+        p.baseWidth = (0.0045 + rng() * 0.0055) * (saberMode ? 1.38 : 1.0);
         p.drag = 1.9 + rng() * 1.6;
         p.gravity = -9.8;
         p.r = 1.0;
@@ -489,7 +488,7 @@ export class SparkRenderer {
    * Ingests new contact markers, advances ballistic spark physics & effect timers,
    * and prepares instance data for drawing and dynamic lighting.
    */
-  public step(markers: ContactMarker[]): void {
+  public step(markers: ContactMarker[], saberMode: boolean = false): void {
     const nowMs = performance.now();
     const dt =
       this.lastStepMs > 0
@@ -509,7 +508,7 @@ export class SparkRenderer {
       this.activeSeeds.add(seed);
       if (!this.seenSeeds.has(seed)) {
         this.seenSeeds.add(seed);
-        this.spawnBurst(m);
+        this.spawnBurst(m, saberMode);
       }
     }
     // Prune expired seeds so repeated deterministic replays/resets spawn fresh bursts cleanly

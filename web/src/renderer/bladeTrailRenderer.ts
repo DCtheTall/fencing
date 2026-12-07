@@ -6,6 +6,9 @@ interface TrailSample {
   x: number;
   y: number;
   z: number;
+  bx: number; // blade base / guard world pos (used to widen smear down blade in Lightsaber Mode)
+  by: number;
+  bz: number;
   speed: number; // smoothed tip speed (m/s)
   timeMs: number;
 }
@@ -13,7 +16,8 @@ interface TrailSample {
 const MAX_SAMPLES = 88;
 const SUBDIVISIONS = 4; // Catmull-Rom sub-segments per raw sample interval
 const MAX_TRAIL_AGE_MS = 1350;
-const FLOATS_PER_VERT = 8; // pos(3) + vCross(1) + color(4)
+const SABER_TRAIL_AGE_MS = 70; // Ultra-short (~4 frames) crisp directional lightsaber swing smear
+const FLOATS_PER_VERT = 9; // pos(3) + uv(2) + color(4)
 const MAX_TRIANGLES = 2 * MAX_SAMPLES * SUBDIVISIONS * 2;
 const MAX_VERTS = MAX_TRIANGLES * 3;
 
@@ -35,16 +39,23 @@ function catmullRom(p0: number, p1: number, p2: number, p3: number, t: number): 
  * contiguous elastic blade segments (`localStyle == 2.0`), followed by CoM (`localStyle == 3.0`).
  * Stopping at the end of that contiguous run ignores any extra guard-ring bones appended afterward.
  */
-function extractBladeTips(bones: Float32Array, boneCount: number): [Vec3 | null, Vec3 | null] {
-  const readFencerTip = (baseIdx: number, endIdx: number): Vec3 | null => {
+function extractBladeTipsAndBases(
+  bones: Float32Array,
+  boneCount: number,
+): [[Vec3 | null, Vec3 | null], [Vec3 | null, Vec3 | null]] {
+  const readFencer = (baseIdx: number, endIdx: number): [Vec3 | null, Vec3 | null] => {
+    let base: Vec3 | null = null;
     let tip: Vec3 | null = null;
     for (let i = baseIdx + 14; i < endIdx; i++) {
       const o = i * 8;
       const localStyle = bones[o + 7] % 10.0;
       if (localStyle < 1.5 || localStyle > 2.5) break;
+      if (!base) {
+        base = [bones[o + 0], bones[o + 1], bones[o + 2]];
+      }
       tip = [bones[o + 4], bones[o + 5], bones[o + 6]];
     }
-    return tip;
+    return [tip, base];
   };
 
   let p2Start = -1;
@@ -55,9 +66,12 @@ function extractBladeTips(bones: Float32Array, boneCount: number): [Vec3 | null,
     }
   }
   const p1End = p2Start > 0 ? p2Start : boneCount;
-  const p1Tip = readFencerTip(0, p1End);
-  const p2Tip = p2Start > 0 ? readFencerTip(p2Start, boneCount) : null;
-  return [p1Tip, p2Tip];
+  const [p1Tip, p1Base] = readFencer(0, p1End);
+  const [p2Tip, p2Base] = p2Start > 0 ? readFencer(p2Start, boneCount) : [null, null];
+  return [
+    [p1Tip, p2Tip],
+    [p1Base, p2Base],
+  ];
 }
 
 export interface DynamicPointLight {
@@ -84,6 +98,7 @@ export class BladeTrailRenderer {
   private trails: [TrailSample[], TrailSample[]] = [[], []];
   private smoothedSpeed: [number, number] = [0, 0];
   private lastSampleMs = 0;
+  private lastSaberMode = false;
 
   constructor(
     device: GPUDevice,
@@ -103,8 +118,8 @@ export class BladeTrailRenderer {
             arrayStride: FLOATS_PER_VERT * 4,
             attributes: [
               { shaderLocation: 0, offset: 0, format: "float32x3" },
-              { shaderLocation: 1, offset: 12, format: "float32" },
-              { shaderLocation: 2, offset: 16, format: "float32x4" },
+              { shaderLocation: 1, offset: 12, format: "float32x2" },
+              { shaderLocation: 2, offset: 20, format: "float32x4" },
             ],
           },
         ],
@@ -161,7 +176,8 @@ export class BladeTrailRenderer {
         const frac = count === 1 ? 0 : k / (count - 1);
         const idx = Math.max(0, Math.min(n - 1, Math.round((n - 1) * (1.0 - frac * 0.78))));
         const s = buf[idx];
-        const ageFrac = Math.min(1.0, Math.max(0.0, (nowMs - s.timeMs) / MAX_TRAIL_AGE_MS));
+        const ageLimit = this.lastSaberMode ? SABER_TRAIL_AGE_MS : MAX_TRAIL_AGE_MS;
+        const ageFrac = Math.min(1.0, Math.max(0.0, (nowMs - s.timeMs) / ageLimit));
         const life = 1.0 - ageFrac;
         const speedNorm = Math.min(1.0, Math.max(0.0, (s.speed - 0.12) / 2.2));
         const intensity = Math.min(1.35, (0.20 + 1.05 * Math.pow(speedNorm, 0.7)) * Math.pow(life, 0.85));
@@ -181,13 +197,24 @@ export class BladeTrailRenderer {
     return lights;
   }
 
-  private pushSample(team: 0 | 1, rawTip: Vec3 | null, nowMs: number, dtSec: number): void {
+  private pushSample(
+    team: 0 | 1,
+    rawTip: Vec3 | null,
+    rawBase: Vec3 | null,
+    nowMs: number,
+    dtSec: number,
+    maxAgeMs: number,
+    saberMode: boolean,
+  ): void {
     const buf = this.trails[team];
     // Prune expired samples
-    while (buf.length > 0 && nowMs - buf[0].timeMs > MAX_TRAIL_AGE_MS) {
+    while (buf.length > 0 && nowMs - buf[0].timeMs > maxAgeMs) {
       buf.shift();
     }
     if (!rawTip) return;
+    const bx = rawBase ? rawBase[0] : rawTip[0];
+    const by = rawBase ? rawBase[1] : rawTip[1];
+    const bz = rawBase ? rawBase[2] : rawTip[2];
 
     if (buf.length > 0) {
       const prev = buf[buf.length - 1];
@@ -200,24 +227,24 @@ export class BladeTrailRenderer {
       if (dist > 0.65) {
         buf.length = 0;
         this.smoothedSpeed[team] = 0;
-        buf.push({ x: rawTip[0], y: rawTip[1], z: rawTip[2], speed: 0, timeMs: nowMs });
+        buf.push({ x: rawTip[0], y: rawTip[1], z: rawTip[2], bx, by, bz, speed: 0, timeMs: nowMs });
         return;
       }
 
-      // Skip near-duplicate points when paused so trail fades out cleanly
+      // Skip near-duplicate points when paused/idle; decay rapidly in saber mode so smear vanishes on stop
       if (dist < 0.0015) {
-        this.smoothedSpeed[team] *= 0.85;
+        this.smoothedSpeed[team] *= saberMode ? 0.42 : 0.85;
         return;
       }
 
-      // Keep the newest head vertex pinned directly to the live blade tip (zero gap),
-      // while gently smoothing the previous interior sample toward the midpoint of its neighbors
-      // to remove micro-jitter without lagging the trail origin behind the tip.
       const instSpeed = dtSec > 1e-4 ? dist / dtSec : 0;
-      const smSpeed = this.smoothedSpeed[team] * 0.58 + instSpeed * 0.42;
+      const smSpeed = saberMode
+        ? this.smoothedSpeed[team] * 0.25 + instSpeed * 0.75
+        : this.smoothedSpeed[team] * 0.58 + instSpeed * 0.42;
       this.smoothedSpeed[team] = smSpeed;
 
-      if (buf.length >= 2) {
+      // Skip Laplacian smoothing in saber mode so leading edge stays locked 1:1 to the live blade
+      if (!saberMode && buf.length >= 2) {
         const prev2 = buf[buf.length - 2];
         const midX = 0.5 * (prev2.x + rawTip[0]);
         const midY = 0.5 * (prev2.y + rawTip[1]);
@@ -227,10 +254,10 @@ export class BladeTrailRenderer {
         prev.z = prev.z * 0.72 + midZ * 0.28;
       }
 
-      buf.push({ x: rawTip[0], y: rawTip[1], z: rawTip[2], speed: smSpeed, timeMs: nowMs });
+      buf.push({ x: rawTip[0], y: rawTip[1], z: rawTip[2], bx, by, bz, speed: smSpeed, timeMs: nowMs });
     } else {
       this.smoothedSpeed[team] = 0;
-      buf.push({ x: rawTip[0], y: rawTip[1], z: rawTip[2], speed: 0, timeMs: nowMs });
+      buf.push({ x: rawTip[0], y: rawTip[1], z: rawTip[2], bx, by, bz, speed: 0, timeMs: nowMs });
     }
 
     if (buf.length > MAX_SAMPLES) {
@@ -244,34 +271,60 @@ export class BladeTrailRenderer {
     bones: Float32Array,
     boneCount: number,
     overrideTips?: [Vec3 | null, Vec3 | null],
+    saberMode: boolean = false,
   ): void {
+    if (saberMode !== this.lastSaberMode) {
+      this.trails[0].length = 0;
+      this.trails[1].length = 0;
+      this.smoothedSpeed = [0, 0];
+      this.lastSaberMode = saberMode;
+    }
+
     const nowMs = performance.now();
     const dtSec = this.lastSampleMs > 0 ? Math.min(0.05, Math.max(0.004, (nowMs - this.lastSampleMs) * 0.001)) : 1 / 60;
     this.lastSampleMs = nowMs;
+    const maxAgeMs = saberMode ? SABER_TRAIL_AGE_MS : MAX_TRAIL_AGE_MS;
 
-    const [p1Tip, p2Tip] = overrideTips ?? extractBladeTips(bones, boneCount);
-    this.pushSample(0, p1Tip, nowMs, dtSec);
-    this.pushSample(1, p2Tip, nowMs, dtSec);
+    const [[rawP1Tip, rawP2Tip], [p1Base, p2Base]] = extractBladeTipsAndBases(bones, boneCount);
+    const [p1Tip, p2Tip] = overrideTips ?? [rawP1Tip, rawP2Tip];
+    this.pushSample(0, p1Tip, p1Base, nowMs, dtSec, maxAgeMs, saberMode);
+    this.pushSample(1, p2Tip, p2Base, nowMs, dtSec, maxAgeMs, saberMode);
 
     // Deeply saturated team light-painting hues matching Olympic HUD score colors (Left = Red, Right = Green)
-    const teamColors: [Vec3, Vec3] = [
-      [1.00, 0.16, 0.14], // P1 (Left) Olympic crimson red
-      [0.10, 0.92, 0.46], // P2 (Right) Olympic emerald green
-    ];
+    const teamColors: [Vec3, Vec3] = saberMode
+      ? [
+          [1.00, 0.14, 0.12], // P1 (Left) Lightsaber Red
+          [0.12, 0.96, 0.48], // P2 (Right) Lightsaber Green
+        ]
+      : [
+          [1.00, 0.16, 0.14], // P1 (Left) Olympic crimson red
+          [0.10, 0.92, 0.46], // P2 (Right) Olympic emerald green
+        ];
 
     let vertCount = 0;
     const out = this.vertexScratch;
-    const pushVert = (x: number, y: number, z: number, vCross: number, r: number, g: number, b: number, a: number) => {
+    const pushVert = (
+      x: number,
+      y: number,
+      z: number,
+      uAcross: number,
+      vLifeOrMode: number,
+      r: number,
+      g: number,
+      b: number,
+      a: number,
+    ) => {
       if (vertCount >= MAX_VERTS) return;
       const o = vertCount * FLOATS_PER_VERT;
       out[o + 0] = x;
       out[o + 1] = y;
       out[o + 2] = z;
-      out[o + 3] = vCross;
-      out[o + 4] = r;
-      out[o + 5] = g;
-      out[o + 6] = b;
-      out[o + 7] = a;
+      out[o + 3] = uAcross;
+      out[o + 4] = vLifeOrMode;
+      out[o + 5] = r;
+      out[o + 6] = g;
+      out[o + 7] = b;
+      out[o + 8] = a;
       vertCount++;
     };
 
@@ -284,10 +337,23 @@ export class BladeTrailRenderer {
       const buf = this.trails[team];
       if (buf.length < 2) continue;
 
+      // In Lightsaber Mode, vanish completely when the blade is stationary or moving slowly
+      const liveSpeedGate = Math.min(1.0, Math.max(0.0, (this.smoothedSpeed[team] - 0.35) / 1.35));
+      if (saberMode && liveSpeedGate < 0.01) continue;
+
       const [cr, cg, cb] = teamColors[team];
 
       // Build Catmull-Rom subdivided smooth curve points
-      const smoothPts: Array<{ x: number; y: number; z: number; speed: number; ageFrac: number }> = [];
+      const smoothPts: Array<{
+        x: number;
+        y: number;
+        z: number;
+        bx: number;
+        by: number;
+        bz: number;
+        speed: number;
+        ageFrac: number;
+      }> = [];
       const n = buf.length;
       for (let i = 0; i < n - 1; i++) {
         const s0 = buf[Math.max(0, i - 1)];
@@ -295,16 +361,19 @@ export class BladeTrailRenderer {
         const s2 = buf[i + 1];
         const s3 = buf[Math.min(n - 1, i + 2)];
 
-        const steps = i === n - 2 ? SUBDIVISIONS : SUBDIVISIONS;
+        const steps = SUBDIVISIONS;
         for (let k = 0; k < steps; k++) {
           const t = k / SUBDIVISIONS;
           const x = catmullRom(s0.x, s1.x, s2.x, s3.x, t);
           const y = catmullRom(s0.y, s1.y, s2.y, s3.y, t);
           const z = catmullRom(s0.z, s1.z, s2.z, s3.z, t);
+          const bx = s1.bx + (s2.bx - s1.bx) * t;
+          const by = s1.by + (s2.by - s1.by) * t;
+          const bz = s1.bz + (s2.bz - s1.bz) * t;
           const speed = Math.max(0, catmullRom(s0.speed, s1.speed, s2.speed, s3.speed, t));
           const timeMs = s1.timeMs + (s2.timeMs - s1.timeMs) * t;
-          const ageFrac = Math.min(1.0, Math.max(0.0, (nowMs - timeMs) / MAX_TRAIL_AGE_MS));
-          smoothPts.push({ x, y, z, speed, ageFrac });
+          const ageFrac = Math.min(1.0, Math.max(0.0, (nowMs - timeMs) / maxAgeMs));
+          smoothPts.push({ x, y, z, bx, by, bz, speed, ageFrac });
         }
       }
       // Append freshest tip point
@@ -313,14 +382,17 @@ export class BladeTrailRenderer {
         x: last.x,
         y: last.y,
         z: last.z,
+        bx: last.bx,
+        by: last.by,
+        bz: last.bz,
         speed: last.speed,
-        ageFrac: Math.min(1.0, Math.max(0.0, (nowMs - last.timeMs) / MAX_TRAIL_AGE_MS)),
+        ageFrac: Math.min(1.0, Math.max(0.0, (nowMs - last.timeMs) / maxAgeMs)),
       });
 
       // Emit camera-facing ribbon triangles along the smooth curve
       const m = smoothPts.length;
-      const leftPts: Array<{ x: number; y: number; z: number; a: number }> = [];
-      const rightPts: Array<{ x: number; y: number; z: number; a: number }> = [];
+      const leftPts: Array<{ x: number; y: number; z: number; a: number; life: number }> = [];
+      const rightPts: Array<{ x: number; y: number; z: number; a: number; life: number }> = [];
 
       for (let i = 0; i < m; i++) {
         const cur = smoothPts[i];
@@ -362,15 +434,27 @@ export class BladeTrailRenderer {
           sz = 0;
         }
 
-        // Speed-reactive brightness & fine laser-like width (persists smoothly before fading)
+        // Speed-reactive brightness & width:
+        //  - Normal mode: crisp thin tip-only laser ribbon
+        //  - Lightsaber mode: ultra-short, sharp-edged rotoscope/cel fan wedge (zero blur when idle)
         const speedNorm = Math.min(1.0, Math.max(0.0, (cur.speed - 0.15) / 2.4));
         const life = 1.0 - cur.ageFrac;
         const headTaper = i === 0 ? 0.0 : Math.min(1.0, i / 2.5);
-        const alpha = Math.min(1.0, Math.pow(speedNorm, 0.65) * Math.pow(life, 0.72) * headTaper * 1.08);
-        const halfW = (0.005 + 0.014 * speedNorm) * (0.30 + 0.70 * life);
-
-        leftPts.push({ x: cur.x - sx * halfW, y: cur.y - sy * halfW, z: cur.z - sz * halfW, a: alpha });
-        rightPts.push({ x: cur.x + sx * halfW, y: cur.y + sy * halfW, z: cur.z + sz * halfW, a: alpha });
+        if (saberMode) {
+          const saberSpeed = Math.min(1.0, Math.max(0.0, (cur.speed - 0.55) / 2.6));
+          const alpha = Math.min(1.0, Math.pow(saberSpeed, 0.55) * liveSpeedGate * headTaper * 0.95);
+          const bladeSpan = 0.82 * (0.16 + 0.84 * Math.pow(life, 0.65));
+          const innerX = cur.x + (cur.bx - cur.x) * bladeSpan;
+          const innerY = cur.y + (cur.by - cur.y) * bladeSpan;
+          const innerZ = cur.z + (cur.bz - cur.z) * bladeSpan;
+          leftPts.push({ x: cur.x, y: cur.y, z: cur.z, a: alpha, life });
+          rightPts.push({ x: innerX, y: innerY, z: innerZ, a: alpha, life });
+        } else {
+          const alpha = Math.min(1.0, Math.pow(speedNorm, 0.65) * Math.pow(life, 0.72) * headTaper * 1.08);
+          const halfW = (0.005 + 0.014 * speedNorm) * (0.30 + 0.70 * life);
+          leftPts.push({ x: cur.x - sx * halfW, y: cur.y - sy * halfW, z: cur.z - sz * halfW, a: alpha, life });
+          rightPts.push({ x: cur.x + sx * halfW, y: cur.y + sy * halfW, z: cur.z + sz * halfW, a: alpha, life });
+        }
       }
 
       for (let i = 0; i < m - 1; i++) {
@@ -380,14 +464,19 @@ export class BladeTrailRenderer {
         const r1 = rightPts[i + 1];
         if (l0.a < 0.004 && l1.a < 0.004) continue;
 
+        const uL = saberMode ? 0.0 : -1.0;
+        const uR = saberMode ? 1.0 : 1.0;
+        const v0 = saberMode ? l0.life : -1.0;
+        const v1 = saberMode ? l1.life : -1.0;
+
         // Triangle 1: l0 -> r0 -> r1
-        pushVert(l0.x, l0.y, l0.z, -1.0, cr, cg, cb, l0.a);
-        pushVert(r0.x, r0.y, r0.z, +1.0, cr, cg, cb, r0.a);
-        pushVert(r1.x, r1.y, r1.z, +1.0, cr, cg, cb, r1.a);
+        pushVert(l0.x, l0.y, l0.z, uL, v0, cr, cg, cb, l0.a);
+        pushVert(r0.x, r0.y, r0.z, uR, v0, cr, cg, cb, r0.a);
+        pushVert(r1.x, r1.y, r1.z, uR, v1, cr, cg, cb, r1.a);
         // Triangle 2: l0 -> r1 -> l1
-        pushVert(l0.x, l0.y, l0.z, -1.0, cr, cg, cb, l0.a);
-        pushVert(r1.x, r1.y, r1.z, +1.0, cr, cg, cb, r1.a);
-        pushVert(l1.x, l1.y, l1.z, -1.0, cr, cg, cb, l1.a);
+        pushVert(l0.x, l0.y, l0.z, uL, v0, cr, cg, cb, l0.a);
+        pushVert(r1.x, r1.y, r1.z, uR, v1, cr, cg, cb, r1.a);
+        pushVert(l1.x, l1.y, l1.z, uL, v1, cr, cg, cb, l1.a);
       }
     }
 

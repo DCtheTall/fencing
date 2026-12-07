@@ -163,6 +163,11 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     floorCol += ledRCol * (tightR * 0.52 + wideR * 0.19) * ledRInt * reflBoost;
     floorCol += dynFloorLight * (0.45 + 0.55 * fres);
 
+    // Dim cool-blue ground floodlights 10 m behind each end of the piste (X = +-17 m, Z = 0)
+    let backPool1 = exp(-(pow(x + 17.0, 2.0) * 0.012 + z * z * 0.045));
+    let backPool2 = exp(-(pow(x - 17.0, 2.0) * 0.012 + z * z * 0.045));
+    floorCol += vec3<f32>(0.12, 0.34, 0.86) * (backPool1 + backPool2) * (0.14 + 0.14 * fres);
+
     // Subtle soft podium ambient occlusion right against the skirting
     let skirtAo = smoothstep(0.0, 0.35, max(max(0.0, ax - 8.4), max(0.0, az - 1.4)));
     floorCol *= mix(0.62, 1.0, skirtAo);
@@ -233,7 +238,10 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
   let f1Pool = exp(-(pow(x - camera.envParams.z, 2.0) + z * z * 2.2) * 1.4);
   let f2Pool = exp(-(pow(x - camera.envParams.w, 2.0) + z * z * 2.2) * 1.4);
   let underPisteGlow = vec3<f32>(0.14, 0.24, 0.42) * (f1Pool + f2Pool) * darkMode * 0.18;
-  pisteCol = pisteCol * pisteShade + vec3<f32>(0.96, 0.98, 1.0) * anisoSpec + underPisteGlow + dynFloorLight * 0.70;
+  let backPiste1 = exp(-(pow(x + 17.0, 2.0) * 0.008 + z * z * 0.18));
+  let backPiste2 = exp(-(pow(x - 17.0, 2.0) * 0.008 + z * z * 0.18));
+  let backPisteGlow = vec3<f32>(0.12, 0.34, 0.86) * (backPiste1 + backPiste2) * 0.15;
+  pisteCol = pisteCol * pisteShade + vec3<f32>(0.96, 0.98, 1.0) * anisoSpec * mix(0.32, 1.0, overhead) + underPisteGlow + backPisteGlow + dynFloorLight * 0.70;
   pisteCol += camera.p1Light.rgb * camera.p1Light.a * leftApron * 0.07;
   pisteCol += camera.p2Light.rgb * camera.p2Light.a * rightApron * 0.07;
 

@@ -38,6 +38,7 @@ struct VertexOut {
   @location(1) worldNormal: vec3<f32>,
   @location(2) uv: vec2<f32>,
   @location(3) localX: f32,
+  @location(4) localR: f32,
 };
 
 struct GBufferOut {
@@ -84,6 +85,7 @@ fn vs_main(v: VertexIn) -> VertexOut {
   out.worldNormal = worldNorm;
   out.uv = v.uv;
   out.localX = v.position.x;
+  out.localR = length(v.position.yz);
   return out;
 }
 
@@ -112,7 +114,7 @@ fn fs_main(in: VertexOut) -> GBufferOut {
   let rawTex = textureSample(baseColorTex, baseColorSampler, in.uv).rgb;
   let albedo = select(rawTex, vec3<f32>(0.76, 0.80, 0.86), obj.flags.z > 0.5);
   var baseCol = albedo * obj.tint.rgb;
-  if (obj.shoeTint.a > 0.01) {
+  if (obj.flags.z < 0.5 && obj.shoeTint.a > 0.01) {
     // Subtle archetype color tint on fencer shoes (floor = 0.0 m, ankle collar ~0.12 m)
     let shoeMask = 1.0 - smoothstep(0.085, 0.135, in.worldPos.y);
     if (shoeMask > 0.001) {
@@ -161,7 +163,7 @@ fn fs_main(in: VertexOut) -> GBufferOut {
   let specPow = select(32.0, 20.0, obj.flags.z > 0.5);
   let specVal = pow(ndh, specPow) * shadow;
   let specMask = select(0.0, smoothstep(0.46, 0.52, specVal), isLit || (overhead < 0.5 && ndl > 0.05));
-  let specStrength = select(0.16, 0.32, obj.flags.z > 0.5) * mix(0.95, 1.0, overhead);
+  let specStrength = select(0.16, 0.32, obj.flags.z > 0.5) * mix(0.36, 1.0, overhead);
 
   // Reactive Red / Green / White bounce light from podium edge & referee touch indicators
   let bounceUp = clamp(0.45 - 0.55 * n.y, 0.0, 1.0) * (1.0 - smoothstep(0.0, 2.0, in.worldPos.y));
@@ -177,6 +179,21 @@ fn fs_main(in: VertexOut) -> GBufferOut {
   let dUp2 = length(in.worldPos - vec3<f32>(camera.envParams.w, 0.02, 0.0));
   let underFactor = (exp(-dUp1 * dUp1 * 0.55) + exp(-dUp2 * dUp2 * 0.55)) * clamp(0.55 - 0.65 * n.y, 0.12, 1.0);
   let underGlow = baseCol * vec3<f32>(0.20, 0.32, 0.54) * underFactor * darkMode * 0.34;
+
+  // Dim cool-blue ground backlights 10 m behind each end of the piste (X = +-17 m, Y = -0.25 m, Z = 0)
+  // Stays ON when overhead light is OFF for dramatic long-throw rim silhouettes.
+  let b1Pos = vec3<f32>(-17.0, -0.25, 0.0);
+  let b2Pos = vec3<f32>( 17.0, -0.25, 0.0);
+  let toB1 = b1Pos - in.worldPos;
+  let toB2 = b2Pos - in.worldPos;
+  let dB1 = dot(toB1, toB1);
+  let dB2 = dot(toB2, toB2);
+  let lB1 = toB1 * inverseSqrt(max(dB1, 1e-4));
+  let lB2 = toB2 * inverseSqrt(max(dB2, 1e-4));
+  let fresRim = pow(1.0 - max(dot(n, viewDir), 0.0), 2.2);
+  let back1 = exp(-dB1 * 0.0028) * (0.30 * max(dot(n, lB1), 0.0) + 0.70 * fresRim * clamp(0.35 + 0.65 * max(dot(n, lB1), 0.0), 0.0, 1.0));
+  let back2 = exp(-dB2 * 0.0028) * (0.30 * max(dot(n, lB2), 0.0) + 0.70 * fresRim * clamp(0.35 + 0.65 * max(dot(n, lB2), 0.0), 0.0, 1.0));
+  let backBlueGlow = vec3<f32>(0.18, 0.46, 1.00) * (back1 + back2) * 0.32;
 
   // Sparse light-painting blade trails & spark bursts: 2-tone cel-banded + subtle smooth blend
   var dynLightAcc = vec3<f32>(0.0);
@@ -211,15 +228,23 @@ fn fs_main(in: VertexOut) -> GBufferOut {
   }
 
   let baseTone = tone * mix(0.06, 1.0, overhead);
-  let celColor = clamp(
-    baseCol * baseTone + vec3<f32>(1.0, 1.0, 0.98) * (specMask * specStrength) + touchBounce + underGlow + dynLightAcc,
+  var celColor = clamp(
+    baseCol * baseTone + vec3<f32>(1.0, 1.0, 0.98) * (specMask * specStrength) + touchBounce + underGlow + backBlueGlow + dynLightAcc,
     vec3<f32>(0.0),
     vec3<f32>(1.0),
   );
+  var finalContLight = contLight;
+  // Lightsaber Mode: self-luminous white-hot plasma core + saturated Red/Green blade aura
+  // obj.shoeTint.a stores the per-weapon blade-start X cutoff past the bell guard; localR < 0.024 excludes guard rims
+  if (obj.flags.z > 0.5 && obj.shoeTint.a > 0.01 && in.localX > obj.shoeTint.a && in.localR < 0.024) {
+    let core = pow(max(abs(dot(n, viewDir)), 0.0), 1.25);
+    celColor = mix(obj.shoeTint.rgb, vec3<f32>(1.0, 0.99, 0.98), clamp(core * 0.88, 0.0, 0.95));
+    finalContLight = 1.0;
+  }
   let linearDist = distance(camera.eyePos.xyz, in.worldPos);
 
   var out: GBufferOut;
   out.colorMask = vec4<f32>(celColor, 1.0);
-  out.normDepth = vec4<f32>(encodeOct(n), linearDist, contLight);
+  out.normDepth = vec4<f32>(encodeOct(n), linearDist, finalContLight);
   return out;
 }

@@ -583,6 +583,9 @@ async function bootstrap(): Promise<void> {
     onOverheadLightToggle: (enabled) => {
       renderer.setOverheadLight(enabled);
     },
+    onLightsaberModeToggle: (enabled) => {
+      renderer.setLightsaberMode(enabled);
+    },
     onFormTuningChange: applyFormTuning,
     onBladeTuningChange: applyBladeTuning,
     onBalanceTuningChange: applyBalanceTuning,
