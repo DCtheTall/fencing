@@ -217,11 +217,17 @@ def compute_side_rewards(
     slot_sid: np.ndarray,
     slot_weapon: np.ndarray,
     tr: SideTracker,
+    slot_max: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Computes physically-gated rewards & success flags for one side (P1 or P2)."""
     N = len(obs)
     rew = np.zeros(N, dtype=np.float32)
     success = np.zeros(N, dtype=bool)
+    speed_frac = (
+        np.clip(1.0 - step_count.astype(np.float32) / np.maximum(slot_max.astype(np.float32), 1.0), 0.0, 1.0)
+        if slot_max is not None
+        else np.zeros(N, dtype=np.float32)
+    )
 
     scored = touch_rew > 0.5
     got_hit = touch_rew < -0.5
@@ -281,7 +287,8 @@ def compute_side_rewards(
                 success[m] = ok
             else:
                 ok = scored[m] & (~got_hit[m])
-                rew[m] += np.where(ok, 1.15, 0.0) - np.where(got_hit[m], 0.55, 0.0)
+                spd = 0.25 * speed_frac[m] if sid == 3 else 0.0  # #14 Fleche speed-of-touch bonus
+                rew[m] += np.where(ok, 1.15 + spd, 0.0) - np.where(got_hit[m], 0.55, 0.0)
                 success[m] = ok
 
     # --- Group B gates (strict blade contact / parry / bind / opposition) ---
@@ -399,7 +406,9 @@ def compute_side_rewards(
                 gate = np.ones(int(np.sum(m)), dtype=bool)
 
             ok = scored[m] & (~got_hit[m]) & gate
-            rew[m] += np.where(ok, 1.30, np.where(scored[m] & (~got_hit[m]), -0.10, 0.0)) - np.where(got_hit[m], 0.55, 0.0)
+            # Option 1: speed-of-touch bonus for explosive direct finishers (#6, #12, #34, #37)
+            spd = 0.25 * speed_frac[m] if sid in (1, 4, 12, 15) else 0.0
+            rew[m] += np.where(ok, 1.30 + spd, np.where(scored[m] & (~got_hit[m]), -0.10, 0.0)) - np.where(got_hit[m], 0.55, 0.0)
             if sid == 7:
                 success[m] = ok | (timeout[m] & (tr.ep_derobe_ticks[m] >= 14) & (~tr.ep_blade_caught[m]) & (~got_hit[m]))
             else:
@@ -408,8 +417,15 @@ def compute_side_rewards(
     return rew, success
 
 
-def _scripted_drill_actions(obs_opp: np.ndarray, step_count: np.ndarray, is_sabre: np.ndarray) -> np.ndarray:
-    """20% anchor opponent: randomized attacking/parrying scripted drill bot to prevent forgetting."""
+def _scripted_drill_actions(
+    obs_opp: np.ndarray,
+    step_count: np.ndarray,
+    is_sabre: np.ndarray,
+    p1_grp: np.ndarray | None = None,
+    p1_sid: np.ndarray | None = None,
+    slot_ids: np.ndarray | None = None,
+) -> np.ndarray:
+    """20% anchor opponent: oscillating scripted drill + zero-windup straight Lunge/SabreCut vs parries."""
     N = len(obs_opp)
     act = np.zeros((N, 6), dtype=np.float32)
     dist = obs_opp[:, 0] * 7.0
@@ -420,6 +436,28 @@ def _scripted_drill_actions(obs_opp: np.ndarray, step_count: np.ndarray, is_sabr
     act[:, 3] = np.where(is_sabre, -0.65, np.where(sw, 0.12, -0.15))
     act[:, 4] = np.where(sw, 0.08, -0.22)
     act[:, 5] = 1.0
+
+    # Option 2: 50% of scripted slots facing #2 Active_Parry, #16 Circular_Parry, #32 Extended_Counter_Parry
+    # fire fast, zero-windup straight Lunge (Foil/Epee) or SabreCut (Sabre) so Group B stays razor-sharp!
+    if p1_grp is not None and p1_sid is not None and slot_ids is not None:
+        is_parry_target = (p1_grp == GRP_B) & ((p1_sid == 0) | (p1_sid == 4) | (p1_sid == 11))
+        fast_m = is_parry_target & ((slot_ids % 2) == 0)
+        if np.any(fast_m):
+            alt_line = ((slot_ids[fast_m] // 2) % 2) == 0
+            act[fast_m, 0] = np.where(dist[fast_m] < 2.55, 3.0, 1.0)  # Immediate explosive lunge
+            act[fast_m, 1] = 1.0  # Zero-windup arm extension on tick 0
+            act[fast_m, 2] = np.where(
+                is_sabre[fast_m],
+                np.where(alt_line, 1.0, 7.0),  # Quarte / Tierce cut lines
+                np.where(alt_line, 0.0, 1.0),  # Sixte / Quarte straight thrust lines
+            )
+            act[fast_m, 3] = np.where(
+                is_sabre[fast_m],
+                np.where(step_count[fast_m] >= 1, -0.85, 0.35),  # Cocked -> fast downward head/flank cut
+                0.0,  # Flat straight torso lunge
+            )
+            act[fast_m, 4] = 0.0
+            act[fast_m, 5] = 2.0  # Deep lunge stance
     return act
 
 
@@ -535,7 +573,8 @@ def main() -> None:
     parser.add_argument("--save-interval", type=int, default=100)
     parser.add_argument("--stage1-dir", type=str, default=str(REPO_ROOT / "checkpoints"))
     parser.add_argument("--out-dir", type=str, default=str(REPO_ROOT / "checkpoints" / "skills_v1_adversarial"))
-    parser.add_argument("--resume", action="store_true", help="Resume Phase 1.5 from --out-dir/*/latest.pt")
+    parser.add_argument("--resume", action="store_true", help="Resume Phase 1.5 from --resume-from (or --out-dir)/*/latest.pt")
+    parser.add_argument("--resume-from", type=str, default="", help="Optional source checkpoint dir when --resume is set (preserves prior run dir)")
     parser.add_argument("--allow-fresh", action="store_true", help="Allow starting without Stage 1 checkpoints (for smoke tests)")
     args = parser.parse_args()
 
@@ -557,6 +596,7 @@ def main() -> None:
 
     stage1_root = Path(args.stage1_dir)
     out_root = Path(args.out_dir)
+    resume_root = Path(args.resume_from) if args.resume_from else out_root
     start_upd = 0
     for grp, (gname, _sk, n_sk, hdim) in specs.items():
         in_dim = AUG_OBS_DIM + 3 + n_sk + goal_dim
@@ -574,7 +614,7 @@ def main() -> None:
         snapshots[grp].append(copy.deepcopy(pol).cpu().eval())
         opt = torch.optim.Adam(pol.parameters(), lr=args.lr, eps=1e-5)
         if args.resume:
-            res_file = out_root / gname / "latest.pt"
+            res_file = resume_root / gname / "latest.pt"
             if not res_file.exists():
                 raise FileNotFoundError(f"--resume requested but missing {res_file}")
             rck = torch.load(res_file, map_location="cpu", weights_only=False)
@@ -736,7 +776,11 @@ def main() -> None:
             # P2 actions: 50% live, 30% historical snapshot, 20% scripted drill
             m_script = slot_opp_mode == 2
             if np.any(m_script):
-                act2[m_script] = _scripted_drill_actions(obs_p2[m_script], step_count[m_script], is_sabre[m_script])
+                s_idxs = np.flatnonzero(m_script)
+                act2[m_script] = _scripted_drill_actions(
+                    obs_p2[m_script], step_count[m_script], is_sabre[m_script],
+                    p1_grp=p1_grp[m_script], p1_sid=p1_sid[m_script], slot_ids=s_idxs,
+                )
             for g in (GRP_A, GRP_B, GRP_C):
                 for mode in (0, 1):
                     m = (p2_grp == g) & (slot_opp_mode == mode)
@@ -774,8 +818,8 @@ def main() -> None:
 
             step_count += 1
             timeout = step_count >= slot_max
-            r1, s1 = compute_side_rewards(obs_p1, act1, rew_raw1, sim_done, timeout, step_count, p1_grp, p1_sid, slot_weapon, tr1)
-            r2, s2 = compute_side_rewards(obs_p2, act2, rew_raw2, sim_done, timeout, step_count, p2_grp, p2_sid, slot_weapon, tr2)
+            r1, s1 = compute_side_rewards(obs_p1, act1, rew_raw1, sim_done, timeout, step_count, p1_grp, p1_sid, slot_weapon, tr1, slot_max=slot_max)
+            r2, s2 = compute_side_rewards(obs_p2, act2, rew_raw2, sim_done, timeout, step_count, p2_grp, p2_sid, slot_weapon, tr2, slot_max=slot_max)
 
             dones = sim_done | (rew_raw1 > 0.5) | (rew_raw1 < -0.5) | timeout
             buf1_rew[t], buf1_done[t] = r1, dones
