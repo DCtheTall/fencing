@@ -19,7 +19,7 @@ from fencing_sdk import (
     Weapon,
 )
 from fencing_sdk.skills.neural_v1_v45 import V45BladeBeat
-from fencing_sdk.skills.tactical_v5 import SzilagyiAntiBoxDisruptor, SzilagyiRazorEdgePullShort
+from fencing_sdk.skills.tactical_v5 import V52_SABRE_CKPT, SzilagyiAntiBoxDisruptor, SzilagyiRazorEdgePullShort
 
 
 class PullShortBot(FencerAgent):
@@ -35,7 +35,7 @@ class PullShortBot(FencerAgent):
 
         if (obs.opp_has_row or (obs.opp_lunging and not obs.have_row)) and dist < 2.60:
             if not self.runner.is_busy or self.runner.active_name != "SzilagyiRazorEdgePullShort":
-                return SzilagyiRazorEdgePullShort(loadout=self.loadout, duration_ticks=40, abort_on_have_row=True, urgent_flip=True)
+                return SzilagyiRazorEdgePullShort(loadout=self.loadout, ckpt_path=V52_SABRE_CKPT, duration_ticks=40, abort_on_have_row=True, urgent_flip=True)
             return None
 
         if self.runner.is_busy:
@@ -45,7 +45,7 @@ class PullShortBot(FencerAgent):
             return StaminaRecover(resume_stamina=0.40, safe_dist_m=3.15, danger_dist_m=2.70, stance=Stance.HIGH, max_ticks=16)
 
         if dist <= 3.65:
-            return SzilagyiAntiBoxDisruptor(loadout=self.loadout, duration_ticks=44, abort_on_opp_row=True, urgent_flip=True)
+            return SzilagyiAntiBoxDisruptor(loadout=self.loadout, ckpt_path=V52_SABRE_CKPT, duration_ticks=44, abort_on_opp_row=True, urgent_flip=True)
 
         return RawAction(
             footwork=self.safe_footwork(Footwork.ADVANCE, obs),

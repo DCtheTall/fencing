@@ -14,7 +14,7 @@ from fencing_sdk import (
     Weapon,
 )
 from fencing_sdk.skills.neural_v1_v45 import V45BladeBeat
-from fencing_sdk.skills.tactical_v5 import OhDualGearBoxInit, OhHandednessCompoundFinish
+from fencing_sdk.skills.tactical_v5 import V52_SABRE_CKPT, OhDualGearBoxInit, OhHandednessCompoundFinish
 
 
 class OffTheLineBot(FencerAgent):
@@ -30,10 +30,10 @@ class OffTheLineBot(FencerAgent):
 
         if dist <= 2.60:
             if not self.runner.is_busy or self.runner.active_name != "OhHandednessCompoundFinish":
-                return OhHandednessCompoundFinish(loadout=self.loadout, duration_ticks=40, urgent_flip=True)
+                return OhHandednessCompoundFinish(loadout=self.loadout, ckpt_path=V52_SABRE_CKPT, duration_ticks=40, urgent_flip=True)
             return None
 
         if self.runner.is_busy:
             return None
 
-        return OhDualGearBoxInit(loadout=self.loadout, duration_ticks=40, urgent_flip=True)
+        return OhDualGearBoxInit(loadout=self.loadout, ckpt_path=V52_SABRE_CKPT, duration_ticks=40, urgent_flip=True)

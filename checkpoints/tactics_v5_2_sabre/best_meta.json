@@ -1,0 +1,825 @@
+{
+  "group_name": "tactics_v5_sabre",
+  "weapon": "sabre",
+  "in_dim": 104,
+  "num_skills": 8,
+  "num_options": 10,
+  "hidden_dim": 256,
+  "decision_every": 2,
+  "skills": [
+    {
+      "local_id": 0,
+      "name": "Oh_DualGear_4mBox_Init",
+      "archetype": "OffTheLineBot",
+      "options": [
+        {
+          "kind": "A",
+          "local_id": 2,
+          "goal": [
+            0.95,
+            0.0
+          ],
+          "label": "V45BoxLaunch"
+        },
+        {
+          "kind": "A",
+          "local_id": 6,
+          "goal": [
+            0.88,
+            1.0
+          ],
+          "label": "V45SabreShieldedMarch"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 0,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "AdvanceGuard"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 3,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "CheckFwd"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 2,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "MarchPause"
+        },
+        {
+          "kind": "C",
+          "local_id": 4,
+          "goal": [
+            0.0,
+            0.0
+          ],
+          "label": "V45EdgeCutArc"
+        },
+        {
+          "kind": "C",
+          "local_id": 10,
+          "goal": [
+            0.5,
+            0.0
+          ],
+          "label": "V45SabreWhipOver"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 9,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "SabreCutMask"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 10,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "SabreCutFlank"
+        },
+        {
+          "kind": "A",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.22
+          ],
+          "label": "V45PullShort"
+        }
+      ]
+    },
+    {
+      "local_id": 1,
+      "name": "Oh_Handedness_CompoundFinish",
+      "archetype": "OffTheLineBot",
+      "options": [
+        {
+          "kind": "B",
+          "local_id": 1,
+          "goal": [
+            -1.0,
+            0.92
+          ],
+          "label": "V45BladeBeat"
+        },
+        {
+          "kind": "C",
+          "local_id": 10,
+          "goal": [
+            0.5,
+            0.0
+          ],
+          "label": "V45SabreWhipOver"
+        },
+        {
+          "kind": "C",
+          "local_id": 15,
+          "goal": [
+            0.05,
+            0.92
+          ],
+          "label": "V45SabreCenterlineThrust"
+        },
+        {
+          "kind": "C",
+          "local_id": 4,
+          "goal": [
+            0.0,
+            0.0
+          ],
+          "label": "V45EdgeCutArc"
+        },
+        {
+          "kind": "C",
+          "local_id": 12,
+          "goal": [
+            0.95,
+            0.05
+          ],
+          "label": "V45AttackInPrep"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 9,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "SabreCutMask"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 10,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "SabreCutFlank"
+        },
+        {
+          "kind": "B",
+          "local_id": 0,
+          "goal": [
+            -1.0,
+            0.2,
+            0.95
+          ],
+          "label": "V45ActiveParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 11,
+          "goal": [
+            -1.0,
+            0.95
+          ],
+          "label": "V45ExtendedCounterParry"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "RetreatGuard"
+        }
+      ]
+    },
+    {
+      "local_id": 2,
+      "name": "Szilagyi_RazorEdge_PullShort",
+      "archetype": "PullShortBot",
+      "options": [
+        {
+          "kind": "A",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.2
+          ],
+          "label": "V45PullShort"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 4,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "CheckBack"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "MicroRetreat"
+        },
+        {
+          "kind": "B",
+          "local_id": 11,
+          "goal": [
+            -1.0,
+            0.95
+          ],
+          "label": "V45ExtendedCounterParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 0,
+          "goal": [
+            -1.0,
+            0.2,
+            0.95
+          ],
+          "label": "V45ActiveParry"
+        },
+        {
+          "kind": "A",
+          "local_id": 5,
+          "goal": [
+            0.0,
+            0.85
+          ],
+          "label": "V45SkyhookCounter"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 9,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "SabreCutMask"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 10,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "SabreCutFlank"
+        },
+        {
+          "kind": "C",
+          "local_id": 4,
+          "goal": [
+            0.0,
+            0.0
+          ],
+          "label": "V45EdgeCutArc"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 5,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "StaminaRecover"
+        }
+      ]
+    },
+    {
+      "local_id": 3,
+      "name": "Szilagyi_AntiBox_Disruptor",
+      "archetype": "PullShortBot",
+      "options": [
+        {
+          "kind": "C",
+          "local_id": 12,
+          "goal": [
+            0.95,
+            0.05
+          ],
+          "label": "V45AttackInPrep"
+        },
+        {
+          "kind": "B",
+          "local_id": 1,
+          "goal": [
+            -1.0,
+            0.92
+          ],
+          "label": "V45BladeBeat"
+        },
+        {
+          "kind": "C",
+          "local_id": 15,
+          "goal": [
+            0.02,
+            0.92
+          ],
+          "label": "V45SabreCenterlineThrust"
+        },
+        {
+          "kind": "C",
+          "local_id": 10,
+          "goal": [
+            0.5,
+            0.0
+          ],
+          "label": "V45SabreWhipOver"
+        },
+        {
+          "kind": "C",
+          "local_id": 4,
+          "goal": [
+            0.0,
+            0.0
+          ],
+          "label": "V45EdgeCutArc"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 9,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "SabreCutMask"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 3,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "CheckFwd"
+        },
+        {
+          "kind": "B",
+          "local_id": 11,
+          "goal": [
+            -1.0,
+            0.95
+          ],
+          "label": "V45ExtendedCounterParry"
+        },
+        {
+          "kind": "A",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.2
+          ],
+          "label": "V45PullShort"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 0,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "AdvanceGuard"
+        }
+      ]
+    },
+    {
+      "local_id": 4,
+      "name": "Bazadze_StandGround_BoxWall",
+      "archetype": "BoxParryBot",
+      "options": [
+        {
+          "kind": "B",
+          "local_id": 11,
+          "goal": [
+            -1.0,
+            0.95
+          ],
+          "label": "V45ExtendedCounterParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 0,
+          "goal": [
+            -1.0,
+            0.2,
+            0.95
+          ],
+          "label": "V45ActiveParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 10,
+          "goal": [
+            -1.0,
+            0.95
+          ],
+          "label": "V45LowLineSweepParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 7,
+          "goal": [
+            0.7,
+            0.95
+          ],
+          "label": "V45LowInvitationParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 3,
+          "goal": [
+            0.85,
+            0.05
+          ],
+          "label": "V45PointInLine"
+        },
+        {
+          "kind": "B",
+          "local_id": 4,
+          "goal": [
+            -1.0,
+            0.0
+          ],
+          "label": "V45CircularParry"
+        },
+        {
+          "kind": "C",
+          "local_id": 4,
+          "goal": [
+            0.0,
+            0.0
+          ],
+          "label": "V45EdgeCutArc"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 9,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "SabreCutMask"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 2,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "HoldGround"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 0,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "AdvanceGuard"
+        }
+      ]
+    },
+    {
+      "local_id": 5,
+      "name": "Bazadze_HeavyMarch_Punish",
+      "archetype": "BoxParryBot",
+      "options": [
+        {
+          "kind": "A",
+          "local_id": 2,
+          "goal": [
+            0.9,
+            0.0
+          ],
+          "label": "V45BoxLaunch"
+        },
+        {
+          "kind": "B",
+          "local_id": 1,
+          "goal": [
+            -1.0,
+            0.92
+          ],
+          "label": "V45BladeBeat"
+        },
+        {
+          "kind": "C",
+          "local_id": 15,
+          "goal": [
+            0.05,
+            0.92
+          ],
+          "label": "V45SabreCenterlineThrust"
+        },
+        {
+          "kind": "C",
+          "local_id": 10,
+          "goal": [
+            0.5,
+            0.0
+          ],
+          "label": "V45SabreWhipOver"
+        },
+        {
+          "kind": "C",
+          "local_id": 4,
+          "goal": [
+            0.0,
+            0.0
+          ],
+          "label": "V45EdgeCutArc"
+        },
+        {
+          "kind": "B",
+          "local_id": 3,
+          "goal": [
+            0.85,
+            0.05
+          ],
+          "label": "V45PointInLine"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 9,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "SabreCutMask"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 0,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "AdvanceGuard"
+        },
+        {
+          "kind": "B",
+          "local_id": 11,
+          "goal": [
+            -1.0,
+            0.95
+          ],
+          "label": "V45ExtendedCounterParry"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 5,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "StaminaRecover"
+        }
+      ]
+    },
+    {
+      "local_id": 6,
+      "name": "Dershwitz_HighPrep_WhipOver",
+      "archetype": "SkyHookBot",
+      "options": [
+        {
+          "kind": "A",
+          "local_id": 6,
+          "goal": [
+            0.88,
+            1.0
+          ],
+          "label": "V45SabreShieldedMarch"
+        },
+        {
+          "kind": "C",
+          "local_id": 13,
+          "goal": [
+            -1.0,
+            0.0
+          ],
+          "label": "V45FalseBeatBait"
+        },
+        {
+          "kind": "C",
+          "local_id": 10,
+          "goal": [
+            0.5,
+            0.0
+          ],
+          "label": "V45SabreWhipOver"
+        },
+        {
+          "kind": "C",
+          "local_id": 4,
+          "goal": [
+            0.0,
+            0.0
+          ],
+          "label": "V45EdgeCutArc"
+        },
+        {
+          "kind": "C",
+          "local_id": 15,
+          "goal": [
+            0.02,
+            0.92
+          ],
+          "label": "V45SabreCenterlineThrust"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 10,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "SabreCutFlank"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 9,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "SabreCutMask"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 3,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "CheckFwd"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 0,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "AdvanceGuard"
+        },
+        {
+          "kind": "A",
+          "local_id": 2,
+          "goal": [
+            0.9,
+            0.0
+          ],
+          "label": "V45BoxLaunch"
+        }
+      ]
+    },
+    {
+      "local_id": 7,
+      "name": "Dershwitz_ArmSnipe_CounterCut",
+      "archetype": "SkyHookBot",
+      "options": [
+        {
+          "kind": "A",
+          "local_id": 5,
+          "goal": [
+            0.0,
+            0.85
+          ],
+          "label": "V45SkyhookCounter"
+        },
+        {
+          "kind": "B",
+          "local_id": 11,
+          "goal": [
+            -1.0,
+            0.95
+          ],
+          "label": "V45ExtendedCounterParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 0,
+          "goal": [
+            -1.0,
+            0.2,
+            0.95
+          ],
+          "label": "V45ActiveParry"
+        },
+        {
+          "kind": "A",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.2
+          ],
+          "label": "V45PullShort"
+        },
+        {
+          "kind": "C",
+          "local_id": 10,
+          "goal": [
+            0.5,
+            0.0
+          ],
+          "label": "V45SabreWhipOver"
+        },
+        {
+          "kind": "C",
+          "local_id": 4,
+          "goal": [
+            0.0,
+            0.0
+          ],
+          "label": "V45EdgeCutArc"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 10,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "SabreCutFlank"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "RetreatGuard"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 4,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "CheckBack"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 5,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "StaminaRecover"
+        }
+      ]
+    }
+  ]
+}

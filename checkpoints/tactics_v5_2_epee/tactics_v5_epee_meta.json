@@ -1,0 +1,842 @@
+{
+  "group_name": "tactics_v5_epee",
+  "weapon": "epee",
+  "in_dim": 104,
+  "num_skills": 8,
+  "num_options": 10,
+  "hidden_dim": 256,
+  "decision_every": 3,
+  "skills": [
+    {
+      "local_id": 0,
+      "name": "Kano_SecondIntention_Snipe",
+      "archetype": "HandSniperBot",
+      "options": [
+        {
+          "kind": "A",
+          "local_id": 0,
+          "goal": [
+            2.28,
+            0.0
+          ],
+          "label": "V45MicroSpacing"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 3,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "CheckFwd"
+        },
+        {
+          "kind": "C",
+          "local_id": 8,
+          "goal": [
+            0.0,
+            0.1
+          ],
+          "label": "V45EpeeHandPick"
+        },
+        {
+          "kind": "C",
+          "local_id": 3,
+          "goal": [
+            0.0,
+            0.65
+          ],
+          "label": "V45LimbStopHit"
+        },
+        {
+          "kind": "C",
+          "local_id": 12,
+          "goal": [
+            0.9,
+            -0.04
+          ],
+          "label": "V45AttackInPrep"
+        },
+        {
+          "kind": "C",
+          "local_id": 0,
+          "goal": [
+            1.0,
+            -0.05,
+            0.0
+          ],
+          "label": "V45FeintDisengage"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 8,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeArm"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 7,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeFoot"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "RetreatGuard"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 5,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "StaminaRecover"
+        }
+      ]
+    },
+    {
+      "local_id": 1,
+      "name": "Kano_ScoreAware_AntiDouble_Defense",
+      "archetype": "HandSniperBot",
+      "options": [
+        {
+          "kind": "A",
+          "local_id": 1,
+          "goal": [
+            -0.04,
+            0.0,
+            0.22
+          ],
+          "label": "V45PullShort"
+        },
+        {
+          "kind": "B",
+          "local_id": 9,
+          "goal": [
+            1.0,
+            -0.04
+          ],
+          "label": "V45OppositionCounterShield"
+        },
+        {
+          "kind": "B",
+          "local_id": 10,
+          "goal": [
+            1.0,
+            0.92
+          ],
+          "label": "V45LowLineSweepParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 0,
+          "goal": [
+            1.0,
+            0.0,
+            0.92
+          ],
+          "label": "V45ActiveParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 11,
+          "goal": [
+            1.0,
+            0.92
+          ],
+          "label": "V45ExtendedCounterParry"
+        },
+        {
+          "kind": "C",
+          "local_id": 8,
+          "goal": [
+            0.0,
+            0.1
+          ],
+          "label": "V45EpeeHandPick"
+        },
+        {
+          "kind": "C",
+          "local_id": 3,
+          "goal": [
+            0.0,
+            0.65
+          ],
+          "label": "V45LimbStopHit"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 8,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeArm"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "RetreatGuard"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 4,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "CheckBack"
+        }
+      ]
+    },
+    {
+      "local_id": 2,
+      "name": "Borel_PhoneBooth_BindChain",
+      "archetype": "PriseDeFerBot",
+      "options": [
+        {
+          "kind": "ATOM",
+          "local_id": 0,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "AdvanceGuard"
+        },
+        {
+          "kind": "C",
+          "local_id": 14,
+          "goal": [
+            1.0,
+            0.88
+          ],
+          "label": "V45CouleGlide"
+        },
+        {
+          "kind": "B",
+          "local_id": 1,
+          "goal": [
+            1.0,
+            0.92
+          ],
+          "label": "V45BladeBeat"
+        },
+        {
+          "kind": "B",
+          "local_id": 2,
+          "goal": [
+            1.0,
+            0.9
+          ],
+          "label": "V45OppositionBind"
+        },
+        {
+          "kind": "B",
+          "local_id": 5,
+          "goal": [
+            1.0,
+            1.0
+          ],
+          "label": "V45PriseDeFer"
+        },
+        {
+          "kind": "C",
+          "local_id": 7,
+          "goal": [
+            0.0,
+            0.0,
+            0.18
+          ],
+          "label": "V45DerobementEvade"
+        },
+        {
+          "kind": "C",
+          "local_id": 1,
+          "goal": [
+            -0.08,
+            0.0,
+            0.92
+          ],
+          "label": "V45PrecisionThrust"
+        },
+        {
+          "kind": "B",
+          "local_id": 9,
+          "goal": [
+            1.0,
+            -0.04
+          ],
+          "label": "V45OppositionCounterShield"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 6,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeTorso"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "RetreatGuard"
+        }
+      ]
+    },
+    {
+      "local_id": 3,
+      "name": "Borel_SingleTempo_Ambush",
+      "archetype": "PriseDeFerBot",
+      "options": [
+        {
+          "kind": "A",
+          "local_id": 3,
+          "goal": [
+            -0.05,
+            0.0,
+            1.0
+          ],
+          "label": "V45FlecheBurst"
+        },
+        {
+          "kind": "B",
+          "local_id": 9,
+          "goal": [
+            1.0,
+            -0.04
+          ],
+          "label": "V45OppositionCounterShield"
+        },
+        {
+          "kind": "B",
+          "local_id": 10,
+          "goal": [
+            1.0,
+            0.92
+          ],
+          "label": "V45LowLineSweepParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 5,
+          "goal": [
+            1.0,
+            1.0
+          ],
+          "label": "V45PriseDeFer"
+        },
+        {
+          "kind": "C",
+          "local_id": 1,
+          "goal": [
+            -0.08,
+            0.0,
+            0.92
+          ],
+          "label": "V45PrecisionThrust"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 6,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeTorso"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 0,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "AdvanceGuard"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 3,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "CheckFwd"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 5,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "StaminaRecover"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "RetreatGuard"
+        }
+      ]
+    },
+    {
+      "local_id": 4,
+      "name": "Limardo_HighFeint_LowDive",
+      "archetype": "FootTouchBot",
+      "options": [
+        {
+          "kind": "ATOM",
+          "local_id": 3,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "CheckFwd"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 0,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "AdvanceGuard"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 7,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeFoot"
+        },
+        {
+          "kind": "C",
+          "local_id": 3,
+          "goal": [
+            1.0,
+            0.75
+          ],
+          "label": "V45LimbStopHitFoot"
+        },
+        {
+          "kind": "C",
+          "local_id": 9,
+          "goal": [
+            -0.2,
+            0.0,
+            0.5
+          ],
+          "label": "V45UnderGuardFlick"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 6,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeTorso"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 8,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeArm"
+        },
+        {
+          "kind": "C",
+          "local_id": 13,
+          "goal": [
+            1.0,
+            -0.1
+          ],
+          "label": "V45FalseBeatBait"
+        },
+        {
+          "kind": "B",
+          "local_id": 10,
+          "goal": [
+            1.0,
+            0.92
+          ],
+          "label": "V45LowLineSweepParry"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "RetreatGuard"
+        }
+      ]
+    },
+    {
+      "local_id": 5,
+      "name": "Limardo_TempoChess_Trap",
+      "archetype": "FootTouchBot",
+      "options": [
+        {
+          "kind": "A",
+          "local_id": 0,
+          "goal": [
+            2.3,
+            -0.2
+          ],
+          "label": "V45MicroSpacing"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 4,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "CheckBack"
+        },
+        {
+          "kind": "B",
+          "local_id": 7,
+          "goal": [
+            0.75,
+            0.92
+          ],
+          "label": "V45LowInvitationParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 6,
+          "goal": [
+            1.0,
+            -0.05,
+            0.0
+          ],
+          "label": "V45YieldingParry"
+        },
+        {
+          "kind": "A",
+          "local_id": 1,
+          "goal": [
+            -0.06,
+            0.0,
+            0.22
+          ],
+          "label": "V45PullShort"
+        },
+        {
+          "kind": "A",
+          "local_id": 4,
+          "goal": [
+            1.0,
+            -0.14,
+            0.0
+          ],
+          "label": "V45EsquiveVoid"
+        },
+        {
+          "kind": "C",
+          "local_id": 9,
+          "goal": [
+            -0.2,
+            0.0,
+            0.5
+          ],
+          "label": "V45UnderGuardFlick"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 7,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeFoot"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 5,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "StaminaRecover"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "RetreatGuard"
+        }
+      ]
+    },
+    {
+      "local_id": 6,
+      "name": "Cannone_BrokenTime_Fleche",
+      "archetype": "FlecheFlickerBot",
+      "options": [
+        {
+          "kind": "ATOM",
+          "local_id": 2,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "IdleFreeze"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 0,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "AdvanceGuard"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 3,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "CheckFwd"
+        },
+        {
+          "kind": "A",
+          "local_id": 3,
+          "goal": [
+            -0.06,
+            0.0,
+            1.0
+          ],
+          "label": "V45FlecheBurst"
+        },
+        {
+          "kind": "C",
+          "local_id": 2,
+          "goal": [
+            0.04,
+            0.0,
+            0.5
+          ],
+          "label": "V45AngledFlick"
+        },
+        {
+          "kind": "C",
+          "local_id": 0,
+          "goal": [
+            1.0,
+            -0.06,
+            0.0
+          ],
+          "label": "V45FeintDisengage"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 6,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeTorso"
+        },
+        {
+          "kind": "A",
+          "local_id": 1,
+          "goal": [
+            -0.06,
+            0.0,
+            0.2
+          ],
+          "label": "V45PullShort"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 5,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "StaminaRecover"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "RetreatGuard"
+        }
+      ]
+    },
+    {
+      "local_id": 7,
+      "name": "Cannone_DuckVoid_CounterTrap",
+      "archetype": "FlecheFlickerBot",
+      "options": [
+        {
+          "kind": "ATOM",
+          "local_id": 11,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "DuckInvite"
+        },
+        {
+          "kind": "A",
+          "local_id": 4,
+          "goal": [
+            1.0,
+            -0.14,
+            0.0
+          ],
+          "label": "V45EsquiveVoid"
+        },
+        {
+          "kind": "C",
+          "local_id": 2,
+          "goal": [
+            0.04,
+            0.0,
+            0.5
+          ],
+          "label": "V45AngledFlick"
+        },
+        {
+          "kind": "C",
+          "local_id": 9,
+          "goal": [
+            -0.18,
+            0.0,
+            0.5
+          ],
+          "label": "V45UnderGuardFlick"
+        },
+        {
+          "kind": "B",
+          "local_id": 10,
+          "goal": [
+            1.0,
+            0.92
+          ],
+          "label": "V45LowLineSweepParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 8,
+          "goal": [
+            1.0,
+            -0.05
+          ],
+          "label": "V45InfightingPrimeQuinte"
+        },
+        {
+          "kind": "B",
+          "local_id": 11,
+          "goal": [
+            1.0,
+            0.92
+          ],
+          "label": "V45ExtendedCounterParry"
+        },
+        {
+          "kind": "A",
+          "local_id": 3,
+          "goal": [
+            -0.08,
+            0.0,
+            1.0
+          ],
+          "label": "V45FlecheBurst"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 6,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeTorso"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "RetreatGuard"
+        }
+      ]
+    }
+  ]
+}

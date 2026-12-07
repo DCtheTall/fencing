@@ -40,6 +40,9 @@ V5_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v5_sabre" / "tactics_v5_sa
 V51_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v5_1_epee" / "tactics_v5_epee_policy.ts.pt"
 V51_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v5_1_foil" / "tactics_v5_foil_policy.ts.pt"
 V51_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v5_1_sabre" / "tactics_v5_sabre_policy.ts.pt"
+V52_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v5_2_epee" / "tactics_v5_epee_policy.ts.pt"
+V52_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v5_2_foil" / "tactics_v5_foil_policy.ts.pt"
+V52_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v5_2_sabre" / "best_policy.ts.pt"
 
 _META_CACHE: dict[str, dict[str, Any]] = {}
 
