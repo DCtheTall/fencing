@@ -8,6 +8,8 @@ import {
   ReplayTheaterController,
   type ReplayLoadSummary,
 } from "./replay/theater";
+import { HeadlessReplayRenderer } from "./replay/headlessRender";
+import { ReplayTheatreBrowser } from "./ui/replayTheatre";
 import {
   FormSandboxUI,
   type BalanceTuning,
@@ -322,8 +324,10 @@ async function bootstrap(): Promise<void> {
   };
 
   let lastReplayBaseName = "replay";
+  let lastReplayJson = "";
   let activeRecorder: MediaRecorder | null = null;
   let stopRecordTimer: number | null = null;
+  const headlessRenderer = new HeadlessReplayRenderer();
 
   const stopReplayRecording = () => {
     if (stopRecordTimer !== null) {
@@ -409,8 +413,10 @@ async function bootstrap(): Promise<void> {
       } else {
         lastReplayBaseName = `${weaponMode}_replay`;
       }
+      lastReplayJson = json;
       theater.loadSummary(summary);
       ui.setReplayLoaded(summary);
+      theatreBrowser?.setReplayAvailable(true);
       activeMarkers.length = 0;
     } catch (err) {
       console.error("Failed to load replay:", err);
@@ -547,6 +553,12 @@ async function bootstrap(): Promise<void> {
       theater.speed = speed;
     },
     onReplayRecordVideo: toggleReplayRecording,
+    onOpenTheatre: () => {
+      if (sandboxMode !== "replay") {
+        ui.activateModeTab("replay");
+      }
+      theatreBrowser?.open();
+    },
     onTriggerFootwork: (cmd) => input.triggerFootworkOnce(cmd),
     onSetLine: (line) => {
       input.activeLine = line;
@@ -622,6 +634,59 @@ async function bootstrap(): Promise<void> {
     }
     loadReplayJson(json, name);
   });
+
+  let theatreBrowser: ReplayTheatreBrowser | null = null;
+  const triggerHeadlessRender = () => {
+    if (headlessRenderer.isRendering()) {
+      headlessRenderer.cancel();
+      theatreBrowser?.setRenderState(false, 0, "Render cancelled.");
+      return;
+    }
+    if (!lastReplayJson) return;
+    const renderBaseName = lastReplayBaseName;
+    theatreBrowser?.setRenderState(true, 0, "Starting headless render...");
+    void headlessRenderer
+      .renderAndDownload({
+        replayJson: lastReplayJson,
+        baseName: renderBaseName,
+        width: 1280,
+        height: 720,
+        fencerGender: resolveGenderFlag(),
+        visualSettings: renderer.getVisualSettings(),
+        wasmMemory: wasmExports.memory,
+        onProgress: (pct, _tick, _total, status) => {
+          theatreBrowser?.setRenderState(true, pct, status);
+        },
+      })
+      .then((completed) => {
+        theatreBrowser?.setRenderState(
+          false,
+          0,
+          completed ? `Saved ${renderBaseName}_headless.webm` : "Render cancelled.",
+        );
+      })
+      .catch((err) => {
+        console.error("Headless replay render failed:", err);
+        theatreBrowser?.setRenderState(false, 0, `Render failed: ${String(err)}`);
+      });
+  };
+
+  theatreBrowser = new ReplayTheatreBrowser(
+    hudRoot,
+    (json, name) => {
+      if (sandboxMode !== "replay") {
+        ui.activateModeTab("replay");
+      }
+      loadReplayJson(json, name);
+    },
+    triggerHeadlessRender,
+  );
+
+  const launchParams = new URLSearchParams(window.location.search);
+  if (launchParams.has("theatre") || launchParams.has("theater")) {
+    ui.activateModeTab("replay");
+    theatreBrowser.open(launchParams.get("replay") ?? undefined);
+  }
 
   const resizeCanvas = () => {
     const dpr = window.devicePixelRatio || 1;

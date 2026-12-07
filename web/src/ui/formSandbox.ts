@@ -219,6 +219,7 @@ export interface SandboxCallbacks {
   onReplayStepDelta: (delta: number) => void;
   onReplaySpeedChange: (speed: number) => void;
   onReplayRecordVideo: () => void;
+  onOpenTheatre?: () => void;
   onTriggerFootwork: (cmd: number) => void;
   onSetLine: (line: number) => void;
   onSetStance: (stance: number) => void;
@@ -262,6 +263,18 @@ export class FormSandboxUI {
   private replayScrub: HTMLInputElement;
   private replayTickLabel: HTMLElement;
   private replayHashBadge: HTMLElement;
+  private compactPlayBtn: HTMLButtonElement;
+  private compactPrevBtn: HTMLButtonElement;
+  private compactSpeedBtn: HTMLButtonElement;
+  private compactScrubWrap: HTMLElement;
+  private compactScrub: HTMLInputElement;
+  private compactTimeLabel: HTMLElement;
+  private activeMode: SandboxMode = "playground";
+  private livePaused = false;
+  private replayPlaying = false;
+  private replayLoaded = false;
+  private liveSpeed = 1.0;
+  private replaySpeed = 1.0;
   private formSlidersHost: HTMLElement;
   private bladeSlidersHost: HTMLElement;
   private balanceSlidersHost: HTMLElement;
@@ -426,6 +439,9 @@ export class FormSandboxUI {
             <button id="btn-replay-open">Open .replay.json</button>
             <input type="file" id="replay-file-input" accept=".json,.replay.json" style="display:none" />
           </div>
+          <div class="btn-row" style="margin-top:6px">
+            <button id="btn-replay-library">Browse Replay Library</button>
+          </div>
           <div class="hint">Or drag-and-drop any .replay.json onto the canvas.</div>
           <label class="slider-row" style="margin-top:8px">
             <div class="slider-head"><span>Timeline Scrubber</span><span id="replay-tick-val" class="slider-val">0 / 0</span></div>
@@ -587,6 +603,18 @@ export class FormSandboxUI {
         </div>
       </div>
 
+      <div id="compact-playback-bar" class="compact-playback-bar" aria-label="Playback Controls">
+        <button id="cp-prev" class="cp-btn" type="button" title="Step Back 1 Tick" style="display:none">-1</button>
+        <button id="cp-play" class="cp-btn cp-btn-primary" type="button" title="Play / Pause">&#x23f8;</button>
+        <button id="cp-next" class="cp-btn" type="button" title="Step Forward 1 Tick">+1</button>
+        <button id="cp-reset" class="cp-btn" type="button" title="Restart">&#x21ba;</button>
+        <button id="cp-speed" class="cp-btn cp-speed" type="button" title="Cycle Playback Speed">1.0x</button>
+        <div id="cp-scrub-wrap" class="cp-scrub-wrap" style="display:none">
+          <input type="range" id="cp-scrubber" class="cp-scrubber" min="0" max="0" step="1" value="0" aria-label="Replay Timeline" />
+          <span id="cp-time" class="cp-time">0:00 / 0:00</span>
+        </div>
+      </div>
+
       <button
         id="btn-settings-toggle"
         class="settings-gear-btn"
@@ -679,6 +707,12 @@ export class FormSandboxUI {
     this.replayScrub = container.querySelector("#replay-scrubber") as HTMLInputElement;
     this.replayTickLabel = container.querySelector("#replay-tick-val") as HTMLElement;
     this.replayHashBadge = container.querySelector("#replay-hash-badge") as HTMLElement;
+    this.compactPlayBtn = container.querySelector("#cp-play") as HTMLButtonElement;
+    this.compactPrevBtn = container.querySelector("#cp-prev") as HTMLButtonElement;
+    this.compactSpeedBtn = container.querySelector("#cp-speed") as HTMLButtonElement;
+    this.compactScrubWrap = container.querySelector("#cp-scrub-wrap") as HTMLElement;
+    this.compactScrub = container.querySelector("#cp-scrubber") as HTMLInputElement;
+    this.compactTimeLabel = container.querySelector("#cp-time") as HTMLElement;
     this.balanceSlidersHost = container.querySelector("#balance-sliders") as HTMLElement;
     this.bladeSlidersHost = container.querySelector("#blade-sliders") as HTMLElement;
     this.formSlidersHost = container.querySelector("#form-sliders") as HTMLElement;
@@ -697,6 +731,7 @@ export class FormSandboxUI {
 
     wireGroup("#mode-btns", (b) => {
       const mode = b.dataset.mode as SandboxMode;
+      this.activeMode = mode;
       this.scoreboardBar.style.display = mode === "playground" || mode === "replay" ? "flex" : "none";
       this.playgroundControlsSec.style.display = mode === "playground" ? "" : "none";
       this.replayControlsSec.style.display = mode === "replay" ? "" : "none";
@@ -712,11 +747,17 @@ export class FormSandboxUI {
           : mode === "form"
             ? "Form & Footwork Tuning"
             : "Blade Physics Tuning";
+      this.syncCompactPlayback();
       cb.onModeChange(mode);
     });
 
-    wireGroup("#replay-speed-btns", (b) => cb.onReplaySpeedChange(Number(b.dataset.rspeed)));
+    wireGroup("#replay-speed-btns", (b) => {
+      this.replaySpeed = Number(b.dataset.rspeed);
+      this.syncCompactPlayback();
+      cb.onReplaySpeedChange(this.replaySpeed);
+    });
     container.querySelector("#btn-replay-current")?.addEventListener("click", () => cb.onReplayLoadCurrentBout());
+    container.querySelector("#btn-replay-library")?.addEventListener("click", () => cb.onOpenTheatre?.());
     const fileInput = container.querySelector("#replay-file-input") as HTMLInputElement;
     container.querySelector("#btn-replay-open")?.addEventListener("click", () => fileInput.click());
     fileInput.addEventListener("change", () => {
@@ -747,7 +788,65 @@ export class FormSandboxUI {
       syncPixelArtVisibility(style);
       cb.onWireframeStyleChange(style);
     });
-    wireGroup("#speed-btns", (b) => cb.onSpeedChange(Number(b.dataset.speed)));
+    wireGroup("#speed-btns", (b) => {
+      this.liveSpeed = Number(b.dataset.speed);
+      this.syncCompactPlayback();
+      cb.onSpeedChange(this.liveSpeed);
+    });
+
+    // Wire compact playback bar (visible when settings are closed)
+    this.compactPlayBtn.addEventListener("click", () => {
+      if (this.activeMode === "replay") {
+        const playing = cb.onReplayTogglePlay();
+        this.setReplayPlaying(playing);
+      } else {
+        const paused = cb.onTogglePause();
+        this.setPausedState(paused);
+      }
+    });
+    this.compactPrevBtn.addEventListener("click", () => {
+      if (this.activeMode === "replay") {
+        cb.onReplayStepDelta(-1);
+      }
+    });
+    container.querySelector("#cp-next")?.addEventListener("click", () => {
+      if (this.activeMode === "replay") {
+        cb.onReplayStepDelta(1);
+      } else {
+        cb.onStepOneTick();
+        this.setPausedState(true);
+      }
+    });
+    container.querySelector("#cp-reset")?.addEventListener("click", () => {
+      if (this.activeMode === "replay") {
+        cb.onReplaySeek(0);
+      } else {
+        cb.onReset();
+      }
+    });
+    this.compactSpeedBtn.addEventListener("click", () => {
+      if (this.activeMode === "replay") {
+        const steps = [0.25, 0.5, 1.0, 2.0];
+        const idx = steps.findIndex((s) => Math.abs(s - this.replaySpeed) < 0.01);
+        const next = steps[(idx + 1) % steps.length];
+        this.replaySpeed = next;
+        const btns = Array.from(container.querySelectorAll<HTMLButtonElement>("#replay-speed-btns button"));
+        btns.forEach((b) => b.classList.toggle("active", Math.abs(Number(b.dataset.rspeed) - next) < 0.01));
+        this.syncCompactPlayback();
+        cb.onReplaySpeedChange(next);
+      } else {
+        const steps = [0.25, 0.5, 1.0];
+        const idx = steps.findIndex((s) => Math.abs(s - this.liveSpeed) < 0.01);
+        const next = steps[(idx + 1) % steps.length];
+        this.liveSpeed = next;
+        const btns = Array.from(container.querySelectorAll<HTMLButtonElement>("#speed-btns button"));
+        btns.forEach((b) => b.classList.toggle("active", Math.abs(Number(b.dataset.speed) - next) < 0.01));
+        this.syncCompactPlayback();
+        cb.onSpeedChange(next);
+      }
+    });
+    this.compactScrub.addEventListener("input", () => cb.onReplaySeek(Number(this.compactScrub.value)));
+    this.syncCompactPlayback();
     const epeeGripRows = container.querySelector("#epee-grip-rows") as HTMLElement;
     wireGroup("#weapon-btns", (b) => {
       const w = b.dataset.weapon as WeaponMode;
@@ -1148,8 +1247,28 @@ export class FormSandboxUI {
     this.segmentsVal.textContent = String(segments);
   }
 
+  private formatTickTime(tick: number): string {
+    const secs = Math.max(0, Math.floor(tick / 60));
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${m}:${String(s).padStart(2, "0")}`;
+  }
+
+  private syncCompactPlayback(): void {
+    const isReplay = this.activeMode === "replay";
+    this.compactPrevBtn.style.display = isReplay ? "" : "none";
+    this.compactScrubWrap.style.display = isReplay && this.replayLoaded ? "flex" : "none";
+    const isPlaying = isReplay ? this.replayPlaying : !this.livePaused;
+    this.compactPlayBtn.innerHTML = isPlaying ? "&#x23f8;" : "&#x25b6;";
+    this.compactPlayBtn.title = isPlaying ? "Pause" : "Play";
+    const spd = isReplay ? this.replaySpeed : this.liveSpeed;
+    this.compactSpeedBtn.textContent = `${spd % 1 === 0 ? spd.toFixed(1) : spd}x`;
+  }
+
   public setPausedState(paused: boolean): void {
+    this.livePaused = paused;
     this.pauseBtn.textContent = paused ? "Resume" : "Pause";
+    this.syncCompactPlayback();
   }
 
   public setPointerLocked(locked: boolean): void {
@@ -1176,9 +1295,13 @@ export class FormSandboxUI {
   }
 
   public setReplayLoaded(summary: ReplayLoadSummary): void {
+    this.replayLoaded = true;
     this.replayScrub.max = String(summary.totalTicks);
     this.replayScrub.value = "0";
     this.replayTickLabel.textContent = `0 / ${summary.totalTicks}`;
+    this.compactScrub.max = String(summary.totalTicks);
+    this.compactScrub.value = "0";
+    this.compactTimeLabel.textContent = `0:00 / ${this.formatTickTime(summary.totalTicks)}`;
     const segTag = summary.bladeSegments !== DEFAULT_BLADE_SEGMENTS ? ` • ${summary.bladeSegments} SEG` : "";
     this.replayHashBadge.textContent = (summary.hashVerified ? "HASH VERIFIED" : "HASH MISMATCH") + segTag;
     this.replayHashBadge.style.color = summary.hashVerified ? "#4dffb8" : "#ff6e66";
@@ -1188,10 +1311,15 @@ export class FormSandboxUI {
   public setReplayTick(tick: number, total: number): void {
     this.replayScrub.value = String(tick);
     this.replayTickLabel.textContent = `${tick} / ${total}`;
+    this.compactScrub.max = String(total);
+    this.compactScrub.value = String(tick);
+    this.compactTimeLabel.textContent = `${this.formatTickTime(tick)} / ${this.formatTickTime(total)}`;
   }
 
   public setReplayPlaying(playing: boolean): void {
+    this.replayPlaying = playing;
     this.replayPlayBtn.textContent = playing ? "Pause" : "Play";
+    this.syncCompactPlayback();
   }
 
   public setReplayRecording(recording: boolean): void {

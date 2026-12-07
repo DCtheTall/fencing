@@ -159,6 +159,7 @@ export class WireframeRenderer {
   private meshCache: Record<WireframeMeshKey, MeshGpuBuffers>;
   private activeStyle: WireframeStyle = "model3d";
   private model3d: Model3DRenderer;
+  private model3dLoadPromise: Promise<void>;
   private bladeTrails: BladeTrailRenderer;
   private sparks: SparkRenderer;
 
@@ -424,7 +425,7 @@ export class WireframeRenderer {
     });
 
     this.model3d = new Model3DRenderer(device, format, fencerGender);
-    this.model3d.loadAssets().catch((err) => {
+    this.model3dLoadPromise = this.model3d.loadAssets().catch((err) => {
       console.error("[Model3DRenderer] Failed to load 3D GLB assets:", err);
     });
     this.bladeTrails = new BladeTrailRenderer(device, format, lineBindGroupLayout);
@@ -496,6 +497,31 @@ export class WireframeRenderer {
 
   public setPixelArtMode(enabled: boolean): void {
     this.pixelArtEnabled = enabled;
+  }
+
+  public getVisualSettings(): {
+    style: WireframeStyle;
+    pixelArt: boolean;
+    overheadLight: boolean;
+    lightsaber: boolean;
+  } {
+    return {
+      style: this.activeStyle,
+      pixelArt: this.pixelArtEnabled,
+      overheadLight: this.model3d.overheadLightEnabled,
+      lightsaber: this.model3d.lightsaberModeEnabled,
+    };
+  }
+
+  public async waitForAssets(): Promise<void> {
+    await this.model3dLoadPromise;
+  }
+
+  public destroy(): void {
+    this.depthTexture.destroy();
+    this.pixelSceneTex?.destroy();
+    this.pixelDepthTex?.destroy();
+    this.device.destroy();
   }
 
   private ensurePixelTargets(w: number, h: number): void {

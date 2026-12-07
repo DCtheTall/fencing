@@ -1197,7 +1197,7 @@ export class Model3DRenderer {
     ];
     if (this.fencerGender === "male") {
       const [maleParsed, maleFoilTex, maleSabreTex] = await Promise.all([
-        loadGlb("/models/fencer_epee_male.glb?v=2"),
+        loadGlb("/models/fencer_epee_male.glb?v=5"),
         this.loadImageTexture("/models/fencer_foil_male_tex.jpg?v=1"),
         this.loadImageTexture("/models/fencer_sabre_male_tex.jpg?v=1"),
       ]);
