@@ -1,0 +1,240 @@
+"""Frozen TorchScript wrappers for the 24 `v5` Archetype Low-Level Strategy RL Skills.
+
+Each `TacticalSkillV5` runs a frozen 5-Hz `TacticalOptionGRU` policy on top of the frozen
+`v4.5` neural micro-skills (`V45_*`) and fast vectorized atomic primitives, strictly respecting
+the 15 aps `ActionRateLimiter` (`frame_skip=4`).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+
+from fencing_sdk.obs import ObservationView
+from fencing_sdk.skills.base import Skill
+from fencing_sdk.skills.neural import _compute_kinematic_single, _load_ts_model
+from fencing_sdk.skills.neural_v1_v45 import V45_A_CKPT, V45_B_CKPT, V45_C_CKPT
+from fencing_sdk.types import Arm, Footwork, GuardLine, Loadout, RawAction, Stance, Weapon
+from rl_skills.tactics_v5_common import (
+    DECISION_EVERY,
+    HID_V45_A,
+    HID_V45_B,
+    HID_V45_C,
+    NUM_OPTIONS,
+    NUM_V45_A,
+    NUM_V45_B,
+    NUM_V45_C,
+    _step_atomic_batch,
+    adjust_goal_for_handedness,
+    encode_loadout_features,
+)
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+V5_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v5_epee" / "tactics_v5_epee_policy.ts.pt"
+V5_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v5_foil" / "tactics_v5_foil_policy.ts.pt"
+V5_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v5_sabre" / "tactics_v5_sabre_policy.ts.pt"
+
+_META_CACHE: dict[str, dict[str, Any]] = {}
+
+
+def _load_meta(ckpt_path: Path | str) -> dict[str, Any]:
+    p = str(ckpt_path)
+    if p not in _META_CACHE:
+        meta_path = p.replace("_policy.ts.pt", "_meta.json")
+        _META_CACHE[p] = json.loads(Path(meta_path).read_text())
+    return _META_CACHE[p]
+
+
+class TacticalSkillV5(Skill):
+    """Hierarchical 5-Hz tactical skill composing frozen `v4.5` micro-skills & atomic primitives."""
+
+    name: str = "TacticalSkillV5"
+    FRAME_SKIP: int = 4
+
+    def __init__(
+        self,
+        weapon: Weapon,
+        local_skill_id: int,
+        loadout: Loadout,
+        duration_ticks: int = 48,
+        ckpt_path: Path | str | None = None,
+        abort_on_opp_row: bool = False,
+    ) -> None:
+        super().__init__()
+        self.weapon = weapon
+        self.weapon_idx = {"epee": 0, "foil": 1, "sabre": 2}[weapon.value]
+        self.is_sabre = weapon == Weapon.SABRE
+        self.local_skill_id = int(local_skill_id)
+        self.loadout = loadout
+        self.duration_ticks = max(4, int(duration_ticks))
+        self.abort_on_opp_row = bool(abort_on_opp_row)
+
+        if ckpt_path is None:
+            ckpt_path = {Weapon.EPEE: V5_EPEE_CKPT, Weapon.FOIL: V5_FOIL_CKPT, Weapon.SABRE: V5_SABRE_CKPT}[weapon]
+        self._ckpt_path = Path(ckpt_path)
+        self._meta = _load_meta(self._ckpt_path)
+        self._options = self._meta["skills"][self.local_skill_id]["options"]
+        self._model = _load_ts_model(str(self._ckpt_path))
+        self._h_tac = torch.zeros(1, 1, int(self._meta["hidden_dim"]), dtype=torch.float32)
+
+        # Frozen v4.5 sub-skill models (shared via _load_ts_model LRU cache)
+        self._mod_a = _load_ts_model(str(V45_A_CKPT))
+        self._mod_b = _load_ts_model(str(V45_B_CKPT))
+        self._mod_c = _load_ts_model(str(V45_C_CKPT))
+        self._h_a = torch.zeros(1, 1, HID_V45_A, dtype=torch.float32)
+        self._h_b = torch.zeros(1, 1, HID_V45_B, dtype=torch.float32)
+        self._h_c = torch.zeros(1, 1, HID_V45_C, dtype=torch.float32)
+
+        self._w_oh = np.zeros(3, dtype=np.float32)
+        self._w_oh[self.weapon_idx] = 1.0
+        self._s_oh = np.zeros(8, dtype=np.float32)
+        self._s_oh[self.local_skill_id] = 1.0
+
+        self._prev_raw: np.ndarray | None = None
+        self._cur_opt_idx: int = -1
+        self._sub_ticks: int = 0
+        self._step_15hz: int = 0
+        self._cached = RawAction()
+
+    def _should_abort(self, obs: ObservationView) -> bool:
+        if self.ticks >= self.duration_ticks:
+            return True
+        if self.abort_on_opp_row and obs.opp_has_row:
+            return True
+        return False
+
+    @torch.no_grad()
+    def step(self, obs: ObservationView) -> RawAction | None:
+        if self._should_abort(obs):
+            return None
+
+        if self.ticks % self.FRAME_SKIP == 0:
+            raw = obs.raw
+            prev = raw if self._prev_raw is None else self._prev_raw
+            aug = _compute_kinematic_single(raw, prev, self.FRAME_SKIP / 60.0)
+            self._prev_raw = raw.copy()
+
+            # Tactical 5-Hz decision every DECISION_EVERY (3) 15-Hz ticks
+            if self._step_15hz % DECISION_EVERY == 0 or self._cur_opt_idx < 0:
+                s_diff = float(raw[47] - raw[48])
+                is_tr = 1.0 if s_diff < -0.01 else 0.0
+                is_lb = 1.0 if (raw[47] >= 14.0 / 15.0 - 1e-3 and raw[48] >= 14.0 / 15.0 - 1e-3) else 0.0
+                tempo_score = np.array([s_diff, is_tr, is_lb, float(raw[1])], dtype=np.float32)
+                lo_feats = encode_loadout_features(self.loadout, obs.same_handed)
+                rear_wall = float(np.clip((7.0 + float(raw[2]) * 7.0) / 7.0, 0.0, 1.0))
+                blade_gap = float(np.clip(np.linalg.norm(raw[21:24] - raw[36:39]), 0.0, 2.0))
+                opt_ctx = np.array(
+                    [
+                        max(self._cur_opt_idx, 0) / float(NUM_OPTIONS),
+                        min(self._sub_ticks / 18.0, 1.0),
+                        1.0 if self._sub_ticks > 0 else 0.0,
+                        float(raw[53]),
+                        rear_wall,
+                        blade_gap,
+                    ],
+                    dtype=np.float32,
+                )
+                x_tac = np.concatenate([aug, self._s_oh, tempo_score, lo_feats, opt_ctx], axis=0)[None, :]
+                logits, self._h_tac = self._model(torch.from_numpy(x_tac), self._h_tac)
+                new_opt = int(logits.argmax(dim=-1).item())
+                if new_opt != self._cur_opt_idx:
+                    self._cur_opt_idx = new_opt
+                    self._sub_ticks = 0
+                    self._h_a.zero_()
+                    self._h_b.zero_()
+                    self._h_c.zero_()
+
+            opt_spec = self._options[self._cur_opt_idx]
+            kind = opt_spec["kind"]
+            loc_id = int(opt_spec["local_id"])
+            if kind == "ATOM":
+                a_np = _step_atomic_batch(
+                    raw[None, :],
+                    np.array([loc_id], dtype=np.int64),
+                    np.array([self._sub_ticks], dtype=np.int64),
+                    np.array([obs.same_handed], dtype=bool),
+                    self.is_sabre,
+                )[0]
+            else:
+                g = adjust_goal_for_handedness(kind, loc_id, opt_spec.get("goal", []), obs.same_handed)
+                if kind == "A":
+                    mod, h_ref, n_sk = self._mod_a, self._h_a, NUM_V45_A
+                elif kind == "B":
+                    mod, h_ref, n_sk = self._mod_b, self._h_b, NUM_V45_B
+                else:
+                    mod, h_ref, n_sk = self._mod_c, self._h_c, NUM_V45_C
+                s_oh = np.zeros(n_sk, dtype=np.float32)
+                s_oh[loc_id] = 1.0
+                x_m = np.concatenate([aug, self._w_oh, s_oh, g], axis=0)[None, :]
+                sab_t = torch.tensor([self.is_sabre], dtype=torch.bool)
+                a_t, h_next = mod(torch.from_numpy(x_m), h_ref, sab_t)
+                if kind == "A":
+                    self._h_a = h_next
+                elif kind == "B":
+                    self._h_b = h_next
+                else:
+                    self._h_c = h_next
+                a_np = a_t[0].numpy()
+                if self.is_sabre and int(round(float(a_np[0]))) == 5:
+                    a_np[0] = 3.0
+
+            self._sub_ticks += 1
+            self._step_15hz += 1
+            self._cached = RawAction(
+                footwork=Footwork(int(np.clip(round(float(a_np[0])), 0, 5))),
+                arm=Arm(int(np.clip(round(float(a_np[1])), 0, 2))),
+                line=GuardLine(int(np.clip(round(float(a_np[2])), 0, 7))),
+                wrist_pitch=float(np.clip(a_np[3], -1.0, 1.0)),
+                wrist_yaw=float(np.clip(a_np[4], -1.0, 1.0)),
+                stance=Stance(int(np.clip(round(float(a_np[5])), 0, 3))),
+            )
+
+        self.ticks += 1
+        return self._cached
+
+
+def _bind_tactical(weapon: Weapon, local_id: int, cls_name: str) -> type:
+    class _V5Skill(TacticalSkillV5):
+        name = cls_name
+
+        def __init__(self, loadout: Loadout, duration_ticks: int = 48, **kwargs) -> None:
+            super().__init__(weapon=weapon, local_skill_id=local_id, loadout=loadout, duration_ticks=duration_ticks, **kwargs)
+
+    _V5Skill.__name__ = cls_name
+    _V5Skill.__qualname__ = cls_name
+    return _V5Skill
+
+
+# Épée (8)
+KanoSecondIntentionSnipe = _bind_tactical(Weapon.EPEE, 0, "KanoSecondIntentionSnipe")
+KanoScoreAwareAntiDouble = _bind_tactical(Weapon.EPEE, 1, "KanoScoreAwareAntiDouble")
+BorelPhoneBoothBindChain = _bind_tactical(Weapon.EPEE, 2, "BorelPhoneBoothBindChain")
+BorelSingleTempoAmbush = _bind_tactical(Weapon.EPEE, 3, "BorelSingleTempoAmbush")
+LimardoHighFeintLowDive = _bind_tactical(Weapon.EPEE, 4, "LimardoHighFeintLowDive")
+LimardoTempoChessTrap = _bind_tactical(Weapon.EPEE, 5, "LimardoTempoChessTrap")
+CannoneBrokenTimeFleche = _bind_tactical(Weapon.EPEE, 6, "CannoneBrokenTimeFleche")
+CannoneDuckVoidCounterTrap = _bind_tactical(Weapon.EPEE, 7, "CannoneDuckVoidCounterTrap")
+
+# Foil (8)
+FoconiItalianRoWMarch = _bind_tactical(Weapon.FOIL, 0, "FoconiItalianRoWMarch")
+FoconiClassicalParryMatrix = _bind_tactical(Weapon.FOIL, 1, "FoconiClassicalParryMatrix")
+CheungFloatingPointMarch = _bind_tactical(Weapon.FOIL, 2, "CheungFloatingPointMarch")
+CheungPocketBreakoutCounter = _bind_tactical(Weapon.FOIL, 3, "CheungPocketBreakoutCounter")
+KieferDistanceStealCollapse = _bind_tactical(Weapon.FOIL, 4, "KieferDistanceStealCollapse")
+KieferClosePocketInfight = _bind_tactical(Weapon.FOIL, 5, "KieferClosePocketInfight")
+ChoupenitchAbsenceTrap = _bind_tactical(Weapon.FOIL, 6, "ChoupenitchAbsenceTrap")
+ChoupenitchCounterPrepPunish = _bind_tactical(Weapon.FOIL, 7, "ChoupenitchCounterPrepPunish")
+
+# Sabre (8)
+OhDualGearBoxInit = _bind_tactical(Weapon.SABRE, 0, "OhDualGearBoxInit")
+OhHandednessCompoundFinish = _bind_tactical(Weapon.SABRE, 1, "OhHandednessCompoundFinish")
+SzilagyiRazorEdgePullShort = _bind_tactical(Weapon.SABRE, 2, "SzilagyiRazorEdgePullShort")
+SzilagyiAntiBoxDisruptor = _bind_tactical(Weapon.SABRE, 3, "SzilagyiAntiBoxDisruptor")
+BazadzeStandGroundBoxWall = _bind_tactical(Weapon.SABRE, 4, "BazadzeStandGroundBoxWall")
+BazadzeHeavyMarchPunish = _bind_tactical(Weapon.SABRE, 5, "BazadzeHeavyMarchPunish")
+DershwitzHighPrepWhipOver = _bind_tactical(Weapon.SABRE, 6, "DershwitzHighPrepWhipOver")
+DershwitzArmSnipeCounterCut = _bind_tactical(Weapon.SABRE, 7, "DershwitzArmSnipeCounterCut")

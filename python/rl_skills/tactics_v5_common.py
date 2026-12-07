@@ -1,0 +1,1033 @@
+"""Shared Hierarchical Tactical RL engine for `v5` (24 Archetype Low-Level Strategy Skills).
+
+Each weapon trains an 8-skill `TacticalOptionGRU` (2 tactical skills per archetype x 4 archetypes)
+operating at 5 Hz (every 3 15-Hz ticks = 12 physics ticks = 0.20 s) on top of:
+  - Frozen `v4.5` neural micro-skills (batched TorchScript inference for Groups A, B, C)
+  - Fast vectorized atomic primitives (`Lunge`, `SabreCut`, `CheckStep`, `StaminaRecover`, spacing)
+
+Includes:
+  - Blade firmness jitter (+/- 1 step) and 60-pt fencer stat jitter (+/- 1 pt/stat) per env bucket
+  - 50/50 RvR & RvL opponent handedness
+  - 3-tier vectorized opponent pool (50% live v4.5 neural archetype, 30% self-play snapshot, 20% classical v3.3-style)
+  - Built-in per-skill diagnostics (SR, touch rate, timeout rate, option entropy, off-target/double-touch rates)
+  - Clean `--resume` support and frozen TorchScript export
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import deque
+import copy
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import sys
+import time
+from typing import Sequence
+
+import numpy as np
+import torch
+import torch.nn as nn
+from torch.distributions import Categorical
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT / "python") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "python"))
+
+from fencing_sdk.rl.vec_env import _make_sim_env
+from fencing_sdk.types import BladeFirmness, FencerStats, Loadout, Weapon
+from rl_skills.common import AUG_OBS_DIM, OBS_DIM, WEAPON_TO_IDX, compute_kinematic_features, select_devices
+
+# Frozen v4.5 micro-skill TorchScript checkpoints
+V45_ROOT = REPO_ROOT / "checkpoints" / "skills_v1_adversarial_v4_5"
+V45_A_CKPT = V45_ROOT / "skills_v1_footwork_evasion" / "skills_v1_footwork_evasion_policy.ts.pt"
+V45_B_CKPT = V45_ROOT / "skills_v1_blade_defense" / "skills_v1_blade_defense_policy.ts.pt"
+V45_C_CKPT = V45_ROOT / "skills_v1_offense_execution" / "skills_v1_offense_execution_policy.ts.pt"
+
+NUM_V45_A = 7
+NUM_V45_B = 12
+NUM_V45_C = 16
+HID_V45_A = 192
+HID_V45_B = 256
+HID_V45_C = 256
+
+FIRMNESS_ORDER = [
+    BladeFirmness.FLEXIBLE,
+    BladeFirmness.MEDIUM,
+    BladeFirmness.FIRM,
+    BladeFirmness.EXTRA_FIRM,
+]
+
+# Micro-skill local IDs whose goal[0] encodes left/right side bias and should flip in RvL
+_SIDE_FLIP_A = {3, 6}  # FlecheBurst (pass_side in goal[2] handled separately), SabreShieldedMarch
+_SIDE_FLIP_B = {0, 1, 2, 4, 5, 6, 9, 10, 11}
+_SIDE_FLIP_C = {0, 11, 13, 14}
+
+
+def adjust_goal_for_handedness(kind: str, local_id: int, goal: Sequence[float], same_handed: bool) -> np.ndarray:
+    g = np.zeros(6, dtype=np.float32)
+    n = min(6, len(goal))
+    if n > 0:
+        g[:n] = goal[:n]
+    if not same_handed:
+        if kind == "A" and local_id == 3:
+            g[2] = -g[2]  # pass_side
+        elif kind == "A" and local_id == 6:
+            g[1] = -g[1]  # shield_side
+        elif kind == "B" and local_id == 5:
+            g[1] = -g[1]  # PriseDeFer side_bias
+        elif kind == "B" and local_id in _SIDE_FLIP_B:
+            g[0] = -g[0]
+        elif kind == "C" and local_id in _SIDE_FLIP_C:
+            g[0] = -g[0]
+    return g
+# Atomic primitive IDs (vectorized 15-Hz executors)
+ATOM_ADVANCE_GUARD = 0
+ATOM_RETREAT_GUARD = 1
+ATOM_IDLE_FREEZE = 2
+ATOM_CHECK_FWD = 3
+ATOM_CHECK_BACK = 4
+ATOM_STAMINA_RECOVER = 5
+ATOM_LUNGE_TORSO = 6
+ATOM_LUNGE_FOOT = 7
+ATOM_LUNGE_ARM = 8
+ATOM_SABRE_CUT_MASK = 9
+ATOM_SABRE_CUT_FLANK = 10
+ATOM_DUCK_INVITE = 11
+ATOM_RETRACT_CLOSE = 12
+ATOM_ABSENCE_BOUNCE = 13
+
+# Tactical observation dimension:
+# 76 (aug ego obs) + 8 (skill one-hot) + 4 (tempo/score) + 10 (loadout/stats) + 6 (option context) = 104
+TACTICAL_OBS_DIM = AUG_OBS_DIM + 8 + 4 + 10 + 6  # 104
+NUM_OPTIONS = 10
+DECISION_EVERY = 3  # 3 x 15-Hz ticks = 0.20 s per tactical decision (5 Hz)
+
+
+@dataclass(frozen=True)
+class OptionSpec:
+    """One selectable sub-skill in a tactical skill's 10-option palette."""
+
+    kind: str  # "A", "B", "C", or "ATOM"
+    local_id: int  # micro-skill id (for A/B/C) or ATOM_* constant (for ATOM)
+    goal: tuple[float, ...] = (0.0, 0.0, 0.0)
+    label: str = ""
+
+
+@dataclass(frozen=True)
+class TacticalSkillSpec:
+    """Definition of one archetype low-level strategy RL skill."""
+
+    local_id: int  # 0..7 within weapon
+    name: str
+    archetype: str
+    base_loadout: Loadout
+    base_stats_60: tuple[int, int, int, int, int, int]
+    dist_lo: float
+    dist_hi: float
+    max_decisions: int  # e.g. 14..24 decisions (= 2.8..4.8 s)
+    options: tuple[OptionSpec, ...]  # exactly NUM_OPTIONS (10)
+    is_defensive: bool = False  # if True, opponent starts with aggressive pressure/RoW
+
+
+def jitter_loadout(
+    base: Loadout,
+    base_stats_60: tuple[int, int, int, int, int, int],
+    firm_delta: int,
+    stat_rng: np.random.Generator,
+    apply_stat_jitter: bool = True,
+) -> tuple[Loadout, tuple[float, ...]]:
+    """Applies +/- 1 blade firmness jitter and +/- 1 60-pt fencer stat jitter (re-balanced to 60)."""
+    f_idx = FIRMNESS_ORDER.index(base.firmness)
+    new_f_idx = int(np.clip(f_idx + firm_delta, 0, len(FIRMNESS_ORDER) - 1))
+    new_firm = FIRMNESS_ORDER[new_f_idx]
+
+    pts = np.array(base_stats_60, dtype=np.int64)
+    if apply_stat_jitter:
+        delta = stat_rng.integers(-1, 2, size=6)
+        pts = np.clip(pts + delta, 4, 16)
+        # Re-balance sum back to 60 cleanly
+        while int(pts.sum()) > 60:
+            cands = np.flatnonzero(pts > 4)
+            pts[int(stat_rng.choice(cands))] -= 1
+        while int(pts.sum()) < 60:
+            cands = np.flatnonzero(pts < 16)
+            pts[int(stat_rng.choice(cands))] += 1
+
+    stats = FencerStats.from_60pt(*[float(x) for x in pts])
+    new_lo = Loadout(
+        weapon=base.weapon,
+        left_handed=base.left_handed,
+        french_grip=base.french_grip,
+        firmness=new_firm,
+        rest_arc_cm=base.rest_arc_cm,
+        initial_stance=base.initial_stance,
+        stats=stats,
+    )
+    return new_lo, tuple(stats.to_list())
+
+
+def encode_loadout_features(loadout: Loadout, same_handed: bool) -> np.ndarray:
+    """10-dim loadout & fencer stat vector fed into the Tactical GRU."""
+    f_norm = FIRMNESS_ORDER.index(loadout.firmness) / 3.0
+    return np.array(
+        [
+            f_norm,
+            float(loadout.rest_arc_cm) / 1.5,
+            1.0 if loadout.effective_french_grip() else 0.0,
+            1.0 if same_handed else -1.0,
+            *loadout.stats.to_list(),
+        ],
+        dtype=np.float32,
+    )
+
+
+class TacticalOptionGRU(nn.Module):
+    """5 Hz Hierarchical Tactical GRU selecting among 10 sub-skill options per tactical skill."""
+
+    def __init__(self, in_dim: int = TACTICAL_OBS_DIM, num_skills: int = 8, num_options: int = NUM_OPTIONS, hidden_dim: int = 256) -> None:
+        super().__init__()
+        self.in_dim = in_dim
+        self.num_skills = num_skills
+        self.num_options = num_options
+        self.hidden_dim = hidden_dim
+
+        self.encoder = nn.Sequential(
+            nn.LayerNorm(in_dim),
+            nn.Linear(in_dim, hidden_dim),
+            nn.Tanh(),
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.Tanh(),
+        )
+        self.gru = nn.GRU(hidden_dim, hidden_dim, batch_first=False)
+        self.head_opt = nn.Linear(hidden_dim, num_options)
+        self.head_val = nn.Linear(hidden_dim, num_skills)
+
+        for layer in (self.encoder[1], self.encoder[3]):
+            nn.init.orthogonal_(layer.weight, gain=np.sqrt(2.0))
+            nn.init.zeros_(layer.bias)
+        nn.init.orthogonal_(self.head_opt.weight, gain=0.05)
+        nn.init.zeros_(self.head_opt.bias)
+        nn.init.orthogonal_(self.head_val.weight, gain=1.0)
+        nn.init.zeros_(self.head_val.bias)
+
+    @torch.no_grad()
+    def act_step(
+        self,
+        x: torch.Tensor,
+        h: torch.Tensor,
+        skill_ids: torch.Tensor,
+        deterministic: bool = False,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        emb = self.encoder(x).unsqueeze(0)
+        out, h_next = self.gru(emb, h)
+        feat = out.squeeze(0)
+        logits = self.head_opt(feat)
+        dist = Categorical(logits=logits)
+        opt = logits.argmax(dim=-1) if deterministic else dist.sample()
+        lp = dist.log_prob(opt)
+        vals = self.head_val(feat).gather(1, skill_ids.unsqueeze(1)).squeeze(1)
+        return opt, lp, vals, h_next
+
+    def evaluate_seq(
+        self,
+        x_seq: torch.Tensor,
+        h0: torch.Tensor,
+        opt_seq: torch.Tensor,
+        sid_seq: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        T, B, D = x_seq.shape
+        emb = self.encoder(x_seq.reshape(T * B, D)).reshape(T, B, self.hidden_dim)
+        out, _ = self.gru(emb, h0)
+        logits = self.head_opt(out)
+        dist = Categorical(logits=logits)
+        lp = dist.log_prob(opt_seq)
+        ent = dist.entropy()
+        vals = self.head_val(out).gather(2, sid_seq.unsqueeze(2)).squeeze(2)
+        return lp, ent, vals
+
+
+class _TracedTacticalStep(nn.Module):
+    def __init__(self, net: TacticalOptionGRU) -> None:
+        super().__init__()
+        self.encoder = net.encoder
+        self.gru = net.gru
+        self.head_opt = net.head_opt
+
+    def forward(self, x: torch.Tensor, h: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        emb = self.encoder(x).unsqueeze(0)
+        out, h_next = self.gru(emb, h)
+        return self.head_opt(out.squeeze(0)), h_next
+
+
+def export_tactical_checkpoint(
+    policy: TacticalOptionGRU,
+    weapon_name: str,
+    skills: Sequence[TacticalSkillSpec],
+    out_dir: Path,
+) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    wrapper = _TracedTacticalStep(copy.deepcopy(policy).cpu().eval())
+    ex_x = torch.zeros(1, policy.in_dim, dtype=torch.float32)
+    ex_h = torch.zeros(1, 1, policy.hidden_dim, dtype=torch.float32)
+    traced = torch.jit.trace(wrapper, (ex_x, ex_h))
+    ts_path = out_dir / f"tactics_v5_{weapon_name}_policy.ts.pt"
+    traced.save(str(ts_path))
+    meta = {
+        "group_name": f"tactics_v5_{weapon_name}",
+        "weapon": weapon_name,
+        "in_dim": policy.in_dim,
+        "num_skills": policy.num_skills,
+        "num_options": policy.num_options,
+        "hidden_dim": policy.hidden_dim,
+        "decision_every": DECISION_EVERY,
+        "skills": [
+            {
+                "local_id": s.local_id,
+                "name": s.name,
+                "archetype": s.archetype,
+                "options": [
+                    {"kind": o.kind, "local_id": o.local_id, "goal": list(o.goal), "label": o.label}
+                    for o in s.options
+                ],
+            }
+            for s in skills
+        ],
+    }
+    meta_path = out_dir / f"tactics_v5_{weapon_name}_meta.json"
+    meta_path.write_text(json.dumps(meta, indent=2))
+    print(f"Exported frozen v5 Tactical TorchScript -> {ts_path}")
+
+
+class BatchedMicroExecutor:
+    """Runs frozen v4.5 TorchScript micro-skills (A/B/C) + vectorized atomic primitives at 15 Hz."""
+
+    def __init__(self, num_envs: int, weapon_idx: int) -> None:
+        self.N = num_envs
+        self.weapon_idx = weapon_idx
+        self.is_sabre = weapon_idx == 2
+        self.w_oh = np.zeros((num_envs, 3), dtype=np.float32)
+        self.w_oh[:, weapon_idx] = 1.0
+
+        self.mod_a = torch.jit.load(str(V45_A_CKPT), map_location="cpu").eval()
+        self.mod_b = torch.jit.load(str(V45_B_CKPT), map_location="cpu").eval()
+        self.mod_c = torch.jit.load(str(V45_C_CKPT), map_location="cpu").eval()
+
+        self.h_a = torch.zeros(1, num_envs, HID_V45_A, dtype=torch.float32)
+        self.h_b = torch.zeros(1, num_envs, HID_V45_B, dtype=torch.float32)
+        self.h_c = torch.zeros(1, num_envs, HID_V45_C, dtype=torch.float32)
+
+        # Active sub-skill state per env
+        self.kind = np.full(num_envs, 3, dtype=np.int64)  # 0=A, 1=B, 2=C, 3=ATOM
+        self.local_id = np.zeros(num_envs, dtype=np.int64)
+        self.goal = np.zeros((num_envs, 6), dtype=np.float32)
+        self.sub_ticks = np.zeros(num_envs, dtype=np.int64)
+
+    def reset_mask(self, mask: np.ndarray) -> None:
+        if not np.any(mask):
+            return
+        idxs = np.flatnonzero(mask)
+        self.h_a[:, idxs, :] = 0.0
+        self.h_b[:, idxs, :] = 0.0
+        self.h_c[:, idxs, :] = 0.0
+        self.sub_ticks[mask] = 0
+
+    def assign_options(self, idxs: np.ndarray, opt_specs: list[OptionSpec], same_handed: np.ndarray | None = None) -> None:
+        if len(idxs) == 0:
+            return
+        kind_map = {"A": 0, "B": 1, "C": 2, "ATOM": 3}
+        for slot, spec in zip(idxs, opt_specs):
+            k = kind_map[spec.kind]
+            changed = (self.kind[slot] != k) or (self.local_id[slot] != spec.local_id)
+            if changed:
+                self.kind[slot] = k
+                self.local_id[slot] = spec.local_id
+                sh = True if same_handed is None else bool(same_handed[slot])
+                self.goal[slot] = adjust_goal_for_handedness(spec.kind, spec.local_id, spec.goal, sh)
+                self.sub_ticks[slot] = 0
+                self.h_a[:, slot, :] = 0.0
+                self.h_b[:, slot, :] = 0.0
+                self.h_c[:, slot, :] = 0.0
+
+    @torch.no_grad()
+    def step_15hz(self, obs: np.ndarray, prev_obs: np.ndarray, same_handed: np.ndarray) -> np.ndarray:
+        """Computes 6D motor actions for all N envs in batched mode."""
+        N = self.N
+        act = np.zeros((N, 6), dtype=np.float32)
+        aug = compute_kinematic_features(obs, prev_obs, 4 / 60.0)
+
+        for grp_code, mod, h_buf, n_sk in (
+            (0, self.mod_a, self.h_a, NUM_V45_A),
+            (1, self.mod_b, self.h_b, NUM_V45_B),
+            (2, self.mod_c, self.h_c, NUM_V45_C),
+        ):
+            m = self.kind == grp_code
+            if not np.any(m):
+                continue
+            idxs = np.flatnonzero(m)
+            s_oh = np.eye(n_sk, dtype=np.float32)[self.local_id[idxs]]
+            x = np.concatenate([aug[idxs], self.w_oh[idxs], s_oh, self.goal[idxs]], axis=-1)
+            sab_t = torch.full((len(idxs),), self.is_sabre, dtype=torch.bool)
+            out_a, h_next = mod(torch.from_numpy(x), h_buf[:, idxs, :], sab_t)
+            h_buf[:, idxs, :] = h_next
+            a_np = out_a.numpy()
+            if self.is_sabre:
+                a_np[:, 0] = np.where(a_np[:, 0] == 5.0, 3.0, a_np[:, 0])
+            act[idxs] = a_np
+
+        m_at = self.kind == 3
+        if np.any(m_at):
+            idxs = np.flatnonzero(m_at)
+            act[idxs] = _step_atomic_batch(
+                obs[idxs], self.local_id[idxs], self.sub_ticks[idxs], same_handed[idxs], self.is_sabre
+            )
+
+        self.sub_ticks += 1
+        return act
+
+
+def _step_atomic_batch(
+    obs: np.ndarray,
+    atom_id: np.ndarray,
+    sub_ticks: np.ndarray,
+    same_handed: np.ndarray,
+    is_sabre: bool,
+) -> np.ndarray:
+    """Fast vectorized 15-Hz executor for atomic fencing primitives."""
+    M = len(obs)
+    act = np.zeros((M, 6), dtype=np.float32)
+    dist = obs[:, 0] * 7.0
+    rear_wall = 7.0 + obs[:, 2] * 7.0
+    my_stam = obs[:, 53]
+    pref_line = np.where(same_handed, 1.0, 0.0)  # SIXTE=1, QUARTE=0
+    sab_line = np.where(same_handed, 0.0, 7.0)   # QUARTE=0, TIERCE=7
+
+    # Default: neutral guard in standard/deep stance
+    act[:, 2] = sab_line if is_sabre else pref_line
+    act[:, 5] = np.where(my_stam > 0.40, 1.0, 0.0)
+
+    # 0: ADVANCE_GUARD
+    m = atom_id == ATOM_ADVANCE_GUARD
+    if np.any(m):
+        act[m, 0] = np.where(dist[m] > 1.85, 1.0, 0.0)
+        act[m, 3] = 0.25 if is_sabre else 0.0
+
+    # 1: RETREAT_GUARD
+    m = atom_id == ATOM_RETREAT_GUARD
+    if np.any(m):
+        act[m, 0] = np.where(rear_wall[m] > 1.15, 2.0, 0.0)
+        act[m, 3] = 0.25 if is_sabre else 0.0
+
+    # 2: IDLE_FREEZE (broken-time pause)
+    m = atom_id == ATOM_IDLE_FREEZE
+    if np.any(m):
+        act[m, 0] = 0.0
+        act[m, 1] = 0.0
+
+    # 3: CHECK_FWD (advance 2 ticks -> retreat 2 ticks)
+    m = atom_id == ATOM_CHECK_FWD
+    if np.any(m):
+        fwd = (sub_ticks[m] % 4) < 2
+        act[m, 0] = np.where(fwd, 1.0, np.where(rear_wall[m] > 1.20, 2.0, 0.0))
+
+    # 4: CHECK_BACK (retreat 2 ticks -> advance 2 ticks)
+    m = atom_id == ATOM_CHECK_BACK
+    if np.any(m):
+        bck = (sub_ticks[m] % 4) < 2
+        act[m, 0] = np.where(bck & (rear_wall[m] > 1.20), 2.0, 1.0)
+
+    # 5: STAMINA_RECOVER (High stance = 2, keep safe measure)
+    m = atom_id == ATOM_STAMINA_RECOVER
+    if np.any(m):
+        act[m, 0] = np.where((dist[m] < 2.40) & (rear_wall[m] > 1.25), 2.0, 0.0)
+        act[m, 1] = 0.0
+        act[m, 5] = 2.0  # HIGH stance
+
+    # 6: LUNGE_TORSO (explosive direct lunge to torso)
+    m = atom_id == ATOM_LUNGE_TORSO
+    if np.any(m):
+        act[m, 0] = np.where(sub_ticks[m] < 3, 3.0, 4.0)  # LUNGE -> RECOVER
+        act[m, 1] = 1.0
+        act[m, 3] = 0.0
+        act[m, 5] = 1.0
+
+    # 7: LUNGE_FOOT (low-line foot/ankle lunge in Epee)
+    m = atom_id == ATOM_LUNGE_FOOT
+    if np.any(m):
+        act[m, 0] = np.where(sub_ticks[m] < 3, 3.0, 4.0)
+        act[m, 1] = 1.0
+        act[m, 2] = np.where(same_handed[m], 3.0, 2.0)  # OCTAVE / SEPTIME
+        act[m, 3] = -0.78
+        act[m, 5] = 1.0
+
+    # 8: LUNGE_ARM (fast half-lunge wrist/forearm snipe)
+    m = atom_id == ATOM_LUNGE_ARM
+    if np.any(m):
+        act[m, 0] = np.where(sub_ticks[m] == 0, 3.0, np.where(rear_wall[m] > 1.20, 2.0, 4.0))
+        act[m, 1] = 1.0
+        act[m, 3] = 0.05
+        act[m, 5] = 1.0
+
+    # 9: SABRE_CUT_MASK (fast zero-windup overhead head cut)
+    m = atom_id == ATOM_SABRE_CUT_MASK
+    if np.any(m):
+        act[m, 0] = np.where(dist[m] > 1.65, np.where(sub_ticks[m] < 3, 3.0, 4.0), 1.0)
+        act[m, 1] = 1.0
+        act[m, 2] = sab_line[m]
+        act[m, 3] = np.where(sub_ticks[m] == 0, 0.35, -0.85)
+        act[m, 5] = 1.0
+
+    # 10: SABRE_CUT_FLANK (feint high -> whip flank cut)
+    m = atom_id == ATOM_SABRE_CUT_FLANK
+    if np.any(m):
+        act[m, 0] = np.where(dist[m] > 1.65, np.where(sub_ticks[m] < 3, 3.0, 4.0), 1.0)
+        act[m, 1] = 1.0
+        act[m, 2] = np.where(sub_ticks[m] == 0, 4.0, 6.0)  # QUINTE -> SECONDE
+        act[m, 3] = np.where(sub_ticks[m] == 0, 0.40, -0.55)
+        act[m, 4] = 0.25
+        act[m, 5] = 1.0
+
+    # 11: DUCK_INVITE (low duck invitation)
+    m = atom_id == ATOM_DUCK_INVITE
+    if np.any(m):
+        act[m, 0] = np.where((dist[m] < 2.15) & (rear_wall[m] > 1.20), 2.0, 0.0)
+        act[m, 1] = 0.0
+        act[m, 2] = np.where(same_handed[m], 3.0, 2.0)
+        act[m, 5] = 3.0  # DUCK
+
+    # 12: RETRACT_CLOSE (retracted-arm infighting micro-step)
+    m = atom_id == ATOM_RETRACT_CLOSE
+    if np.any(m):
+        act[m, 0] = np.where((dist[m] < 1.32) & (rear_wall[m] > 0.95), 2.0, 1.0)
+        act[m, 1] = np.where((sub_ticks[m] % 3) == 0, 2.0, 1.0)  # RETRACT -> EXTEND
+        act[m, 2] = np.where((sub_ticks[m] % 2) == 0, 0.0, 2.0)  # QUARTE / SEPTIME
+        act[m, 5] = 3.0
+
+    # 13: ABSENCE_BOUNCE (Octave/Seconde absence-of-blade bounce)
+    m = atom_id == ATOM_ABSENCE_BOUNCE
+    if np.any(m):
+        fwd = (sub_ticks[m] % 6) < 3
+        act[m, 0] = np.where(dist[m] > 2.40, 1.0, np.where(fwd, 1.0, np.where(rear_wall[m] > 1.20, 2.0, 0.0)))
+        act[m, 1] = 0.0
+        act[m, 2] = np.where(same_handed[m], 3.0, 6.0)  # OCTAVE / SECONDE
+        act[m, 3] = -0.25
+        act[m, 5] = 1.0
+
+    return act
+
+
+def _fast_v45_opponent_options(
+    obs_p2: np.ndarray,
+    same_handed: np.ndarray,
+    weapon_idx: int,
+    opp_is_classical: np.ndarray,
+    rng: np.random.Generator,
+    force_attack: np.ndarray | None = None,
+) -> list[OptionSpec]:
+    """Fast vectorized opponent option selector: 50% v4.5 neural archetype + 20% classical v3.3-style."""
+    N = len(obs_p2)
+    dist = obs_p2[:, 0] * 7.0
+    opp_fw = np.round(obs_p2[:, 10] * 7.0).astype(np.int64)
+    opp_arm = obs_p2[:, 12]
+    row = obs_p2[:, 43]
+    blade_gap = np.linalg.norm(obs_p2[:, 21:24] - obs_p2[:, 36:39], axis=-1)
+    my_stam = obs_p2[:, 53]
+    out: list[OptionSpec] = []
+    for i in range(N):
+        d = float(dist[i])
+        sh = 1.0 if same_handed[i] else -1.0
+        opp_lunging = opp_fw[i] in (4, 5)
+        opp_has_row = row[i] < -0.5
+        have_row = row[i] > 0.5
+
+        if force_attack is not None and force_attack[i]:
+            # Defensive tactical skills face an immediate aggressive incoming attack!
+            if weapon_idx == 2:
+                out.append(OptionSpec("ATOM", ATOM_SABRE_CUT_MASK) if rng.random() < 0.5 else OptionSpec("C", 4, (0.0, 0.0)))
+            elif weapon_idx == 1:
+                out.append(OptionSpec("ATOM", ATOM_LUNGE_TORSO) if rng.random() < 0.55 else OptionSpec("C", 2, (0.05, 0.0, 0.5)))
+            else:
+                out.append(OptionSpec("ATOM", ATOM_LUNGE_TORSO) if rng.random() < 0.5 else OptionSpec("A", 3, (-0.06, 0.0, sh)))
+            continue
+
+        if opp_is_classical[i]:
+            # Classical v3.3-style straight attacker / crisp defender
+            if weapon_idx == 2:  # Sabre
+                if opp_has_row and d < 2.30:
+                    out.append(OptionSpec("B", 0, (-1.0, 0.2, 0.95)))
+                elif d <= 2.35:
+                    out.append(OptionSpec("ATOM", ATOM_SABRE_CUT_MASK if rng.random() < 0.6 else ATOM_SABRE_CUT_FLANK))
+                else:
+                    out.append(OptionSpec("ATOM", ATOM_ADVANCE_GUARD))
+            elif weapon_idx == 1:  # Foil
+                if opp_has_row and d < 2.25:
+                    out.append(OptionSpec("B", 4 if d > 1.80 else 0, (sh, 0.0, 0.92)))
+                elif d <= 2.30:
+                    out.append(OptionSpec("ATOM", ATOM_LUNGE_TORSO))
+                else:
+                    out.append(OptionSpec("ATOM", ATOM_ADVANCE_GUARD))
+            else:  # Epee
+                if opp_lunging and d < 2.35:
+                    out.append(OptionSpec("B", 9, (sh, -0.04, 0.9)))
+                elif d <= 2.35:
+                    out.append(OptionSpec("ATOM", ATOM_LUNGE_FOOT if (d < 2.20 and rng.random() < 0.25) else ATOM_LUNGE_TORSO))
+                else:
+                    out.append(OptionSpec("ATOM", ATOM_ADVANCE_GUARD))
+        else:
+            # Live v4.5 neural archetype mix
+            if my_stam[i] < 0.32 and d > 2.35 and not opp_has_row:
+                out.append(OptionSpec("ATOM", ATOM_STAMINA_RECOVER))
+            elif weapon_idx == 2:  # Sabre v4.5
+                if d >= 3.65 and not opp_has_row:
+                    out.append(OptionSpec("A", 2, (0.92, 0.0)))  # BoxLaunch
+                elif opp_has_row or (opp_lunging and not have_row):
+                    if opp_lunging and d > 2.08:
+                        out.append(OptionSpec("A", 1 if rng.random() < 0.5 else 5, (0.0, 0.0, 0.22)))
+                    elif d < 2.10:
+                        out.append(OptionSpec("B", 11, (-1.0, 0.95)))
+                    else:
+                        out.append(OptionSpec("B", 0, (-1.0, 0.2, 0.95)))
+                elif d <= 2.35:
+                    r = rng.random()
+                    if r < 0.40:
+                        out.append(OptionSpec("C", 4, (0.0, 0.0)))  # EdgeCutArc
+                    elif r < 0.70:
+                        out.append(OptionSpec("C", 10, (0.5, 0.0)))  # SabreWhipOver
+                    elif r < 0.85:
+                        out.append(OptionSpec("C", 15, (0.04, 0.92)))  # CenterlineThrust
+                    else:
+                        out.append(OptionSpec("ATOM", ATOM_SABRE_CUT_MASK))
+                else:
+                    out.append(OptionSpec("A", 6, (0.88, sh)) if have_row else OptionSpec("ATOM", ATOM_ADVANCE_GUARD))
+            elif weapon_idx == 1:  # Foil v4.5
+                if opp_has_row or (opp_lunging and not have_row):
+                    if opp_lunging and d > 2.12:
+                        out.append(OptionSpec("A", 1, (-0.04, 0.0, 0.22)))
+                    elif d < 1.58:
+                        out.append(OptionSpec("B", 8, (1.0, -0.05)))
+                    elif d < 1.85:
+                        out.append(OptionSpec("B", 11, (sh, 0.92)))
+                    else:
+                        out.append(OptionSpec("B", 4, (sh, 0.0)))
+                elif d <= 2.35:
+                    r = rng.random()
+                    if d < 1.55:
+                        out.append(OptionSpec("C", 6, (-0.08, 0.0, 0.80)))
+                    elif r < 0.25:
+                        out.append(OptionSpec("C", 2, (0.05, 0.0, 0.5)))  # AngledFlick
+                    elif r < 0.45 and blade_gap[i] < 0.35:
+                        out.append(OptionSpec("B", 1, (sh, 0.92)))  # BladeBeat
+                    elif r < 0.65:
+                        out.append(OptionSpec("C", 0, (sh, -0.05, 0.0)))  # FeintDisengage
+                    else:
+                        out.append(OptionSpec("ATOM", ATOM_LUNGE_TORSO))
+                else:
+                    out.append(OptionSpec("ATOM", ATOM_ADVANCE_GUARD))
+            else:  # Epee v4.5
+                if opp_lunging and d < 2.40:
+                    out.append(OptionSpec("B", 9 if rng.random() < 0.6 else 10, (sh, -0.04, 0.92)))
+                elif d <= 2.45:
+                    r = rng.random()
+                    if blade_gap[i] < 0.28 and r < 0.45:
+                        out.append(OptionSpec("B", 5, (1.0, sh)))  # PriseDeFer
+                    elif opp_arm[i] > 0.45 and r < 0.65:
+                        out.append(OptionSpec("C", 8, (0.0, 0.10)))  # HandPick
+                    elif r < 0.80:
+                        out.append(OptionSpec("A", 3, (-0.06, 0.0, sh)))  # FlecheBurst
+                    else:
+                        out.append(OptionSpec("ATOM", ATOM_LUNGE_TORSO))
+                else:
+                    out.append(OptionSpec("ATOM", ATOM_ADVANCE_GUARD))
+    return out
+
+
+def build_tactical_input(
+    obs: np.ndarray,
+    prev_obs: np.ndarray,
+    skill_ids: np.ndarray,
+    loadout_feats: np.ndarray,
+    cur_opt: np.ndarray,
+    cur_opt_ticks: np.ndarray,
+    num_skills: int = 8,
+) -> np.ndarray:
+    """Builds the 104-dim tactical observation vector."""
+    aug = compute_kinematic_features(obs, prev_obs, 4 / 60.0)
+    s_oh = np.eye(num_skills, dtype=np.float32)[skill_ids]
+    s_diff = obs[:, 47] - obs[:, 48]
+    is_trailing = (s_diff < -0.01).astype(np.float32)
+    is_la_belle = ((obs[:, 47] >= 14.0 / 15.0 - 1e-3) & (obs[:, 48] >= 14.0 / 15.0 - 1e-3)).astype(np.float32)
+    closing = obs[:, 1]
+    tempo_score = np.stack([s_diff, is_trailing, is_la_belle, closing], axis=-1).astype(np.float32)
+
+    rear_wall = np.clip((7.0 + obs[:, 2] * 7.0) / 7.0, 0.0, 1.0)
+    blade_gap = np.clip(np.linalg.norm(obs[:, 21:24] - obs[:, 36:39], axis=-1), 0.0, 2.0)
+    opt_ctx = np.stack(
+        [
+            cur_opt.astype(np.float32) / float(NUM_OPTIONS),
+            np.clip(cur_opt_ticks.astype(np.float32) / 18.0, 0.0, 1.0),
+            (cur_opt_ticks > 0).astype(np.float32),
+            obs[:, 53],  # my_stamina
+            rear_wall,
+            blade_gap,
+        ],
+        axis=-1,
+    ).astype(np.float32)
+    return np.concatenate([aug, s_oh, tempo_score, loadout_feats, opt_ctx], axis=-1).astype(np.float32, copy=False)
+
+
+def train_weapon_tactics(
+    weapon: Weapon,
+    skills: Sequence[TacticalSkillSpec],
+    default_out_dir: str,
+) -> None:
+    parser = argparse.ArgumentParser(description=f"Train v5 {weapon.value.upper()} Archetype Tactical RL Skills (8 skills).")
+    parser.add_argument("--num-envs", type=int, default=192, help="Total parallel envs (multiple of 48 recommended)")
+    parser.add_argument("--updates", type=int, default=2000)
+    parser.add_argument("--rollout-steps", type=int, default=32, help="5-Hz tactical decisions per rollout (32 = 6.4 s)")
+    parser.add_argument("--lr", type=float, default=3e-4)
+    parser.add_argument("--ent-coef", type=float, default=0.035)
+    parser.add_argument("--clip-eps", type=float, default=0.20)
+    parser.add_argument("--seed", type=int, default=5100 + WEAPON_TO_IDX[weapon.value] * 100)
+    parser.add_argument("--device", type=str, default="auto", choices=["auto", "cpu", "mps", "cuda"])
+    parser.add_argument("--log-interval", type=int, default=20)
+    parser.add_argument("--save-interval", type=int, default=100)
+    parser.add_argument("--snapshot-interval", type=int, default=200)
+    parser.add_argument("--out-dir", type=str, default=str(REPO_ROOT / default_out_dir))
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--no-jitter", action="store_true", help="Disable blade firmness / stat loadout jitter")
+    args = parser.parse_args()
+
+    assert len(skills) == 8, f"Expected 8 tactical skills for {weapon.value}, got {len(skills)}"
+    for s in skills:
+        assert len(s.options) == NUM_OPTIONS, f"{s.name} must define {NUM_OPTIONS} options, got {len(s.options)}"
+
+    torch.set_num_threads(1)
+    rng = np.random.default_rng(args.seed)
+    rollout_dev, train_dev = select_devices(args.device)
+    weapon_idx = WEAPON_TO_IDX[weapon.value]
+    is_foil = weapon == Weapon.FOIL
+    is_epee = weapon == Weapon.EPEE
+
+    # Build 48 buckets: 8 skills x 2 handedness (RvR/RvL) x 3 firmness/stat jitter variants
+    envs_per_bucket = max(2, args.num_envs // 48)
+    N = envs_per_bucket * 48
+    buckets = []
+    slot_sid = np.zeros(N, dtype=np.int64)
+    slot_same_handed = np.ones(N, dtype=bool)
+    slot_lo = np.zeros(N, dtype=np.float32)
+    slot_hi = np.zeros(N, dtype=np.float32)
+    slot_max_dec = np.zeros(N, dtype=np.int64)
+    slot_loadout_feats = np.zeros((N, 10), dtype=np.float32)
+    slot_opp_mode = np.zeros(N, dtype=np.int64)  # 0=v4.5 neural (50%), 1=self-play snap (30%), 2=classical (20%)
+
+    # Collect all 4 base archetype loadouts for opponent pool variety
+    arch_loadouts = [skills[k * 2].base_loadout for k in range(4)]
+
+    offset = 0
+    b_idx = 0
+    for sk in skills:
+        for opp_lh in (False, True):
+            for f_delta in (-1, 0, 1):
+                p1_lo, _ = jitter_loadout(
+                    sk.base_loadout, sk.base_stats_60,
+                    0 if args.no_jitter else f_delta,
+                    rng, apply_stat_jitter=(not args.no_jitter),
+                )
+                opp_base = arch_loadouts[(b_idx + 1) % 4]
+                p2_lo = Loadout(
+                    weapon=weapon,
+                    left_handed=opp_lh,
+                    french_grip=opp_base.french_grip,
+                    firmness=opp_base.firmness,
+                    rest_arc_cm=opp_base.rest_arc_cm,
+                    stats=opp_base.stats,
+                )
+                env = _make_sim_env(
+                    num_envs=envs_per_bucket,
+                    p1_loadout=p1_lo,
+                    p2_loadout=p2_lo,
+                    seed=args.seed + b_idx * 97,
+                    score_limit=15,
+                    bout_duration_secs=180.0,
+                    auto_reset=True,
+                    record_replays=False,
+                    blade_segments=16,
+                )
+                hi = offset + envs_per_bucket
+                buckets.append((offset, hi, env))
+                slot_sid[offset:hi] = sk.local_id
+                slot_same_handed[offset:hi] = not opp_lh
+                slot_lo[offset:hi] = sk.dist_lo
+                slot_hi[offset:hi] = sk.dist_hi
+                slot_max_dec[offset:hi] = sk.max_decisions
+                slot_loadout_feats[offset:hi] = encode_loadout_features(p1_lo, same_handed=(not opp_lh))
+                for k in range(envs_per_bucket):
+                    r = (offset + k) % 10
+                    slot_opp_mode[offset + k] = 0 if r < 5 else (1 if r < 8 else 2)
+                offset = hi
+                b_idx += 1
+
+    policy = TacticalOptionGRU(TACTICAL_OBS_DIM, num_skills=8, num_options=NUM_OPTIONS, hidden_dim=256)
+    optimizer = torch.optim.Adam(policy.parameters(), lr=args.lr, eps=1e-5)
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    start_upd = 0
+    if args.resume:
+        ckpt_p = out_dir / "latest.pt"
+        if not ckpt_p.exists():
+            raise FileNotFoundError(f"--resume requested but missing {ckpt_p}")
+        ck = torch.load(ckpt_p, map_location="cpu", weights_only=False)
+        policy.load_state_dict(ck["policy"])
+        if "optimizer" in ck:
+            optimizer.load_state_dict(ck["optimizer"])
+            for st in optimizer.state.values():
+                for k, v in st.items():
+                    if isinstance(v, torch.Tensor):
+                        st[k] = v.to(train_dev)
+        start_upd = int(ck.get("update", 0))
+        print(f"Resumed tactics_v5_{weapon.value} from {ckpt_p} (upd={start_upd})")
+
+    snapshots: deque[TacticalOptionGRU] = deque(maxlen=6)
+    snapshots.append(copy.deepcopy(policy).cpu().eval())
+
+    exec_p1 = BatchedMicroExecutor(N, weapon_idx)
+    exec_p2 = BatchedMicroExecutor(N, weapon_idx)
+
+    obs_p1 = np.zeros((N, OBS_DIM), dtype=np.float32)
+    obs_p2 = np.zeros((N, OBS_DIM), dtype=np.float32)
+    prev_p1 = np.zeros((N, OBS_DIM), dtype=np.float32)
+    prev_p2 = np.zeros((N, OBS_DIM), dtype=np.float32)
+
+    for lo, hi, env in buckets:
+        o = env.reset()
+        obs_p1[lo:hi], obs_p2[lo:hi] = o[:, 0, :], o[:, 1, :]
+    dists = rng.uniform(slot_lo, slot_hi).astype(np.float32)
+    for lo, hi, env in buckets:
+        o = env.reset_slots(list(range(hi - lo)), dists[lo:hi].tolist())
+        obs_p1[lo:hi], obs_p2[lo:hi] = o[:, 0, :], o[:, 1, :]
+    prev_p1[:] = obs_p1
+    prev_p2[:] = obs_p2
+
+    h_p1 = torch.zeros(1, N, policy.hidden_dim)
+    h_p2_sp = torch.zeros(1, N, policy.hidden_dim)
+    cur_opt_p1 = np.zeros(N, dtype=np.int64)
+    cur_opt_p2 = np.zeros(N, dtype=np.int64)
+    dec_count = np.zeros(N, dtype=np.int64)
+    p2_sp_sid = np.array([(int(s) + 2) % 8 for s in slot_sid], dtype=np.int64)
+
+    # Diagnostic rolling stats per tactical skill
+    sk_sr = [deque(maxlen=200) for _ in range(8)]
+    sk_to = [deque(maxlen=200) for _ in range(8)]
+    sk_hit = [deque(maxlen=200) for _ in range(8)]
+    sk_opt_counts = np.zeros((8, NUM_OPTIONS), dtype=np.int64)
+
+    T = args.rollout_steps
+    t0 = time.time()
+    print(f"v5 Tactical RL [{weapon.value.upper()}] | envs={N} (48 buckets x {envs_per_bucket}) | updates={start_upd+1}..{args.updates} | jitter={not args.no_jitter} | train={train_dev}")
+
+    for upd in range(start_upd + 1, args.updates + 1):
+        policy.to(rollout_dev).eval()
+        cur_snap = snapshots[int(rng.integers(0, len(snapshots)))]
+
+        buf_x = np.zeros((T, N, TACTICAL_OBS_DIM), dtype=np.float32)
+        buf_h0 = np.zeros((T, N, policy.hidden_dim), dtype=np.float32)
+        buf_opt = np.zeros((T, N), dtype=np.int64)
+        buf_lp = np.zeros((T, N), dtype=np.float32)
+        buf_rew = np.zeros((T, N), dtype=np.float32)
+        buf_val = np.zeros((T, N), dtype=np.float32)
+        buf_done = np.zeros((T, N), dtype=bool)
+        buf_sid = np.broadcast_to(slot_sid[None, :], (T, N)).copy()
+
+        for t in range(T):
+            x1 = build_tactical_input(obs_p1, prev_p1, slot_sid, slot_loadout_feats, cur_opt_p1, exec_p1.sub_ticks)
+            buf_x[t] = x1
+            buf_h0[t] = h_p1[0].numpy()
+
+            opt1_t, lp1_t, val1_t, h_p1 = policy.act_step(
+                torch.from_numpy(x1), h_p1, torch.from_numpy(slot_sid), deterministic=False
+            )
+            opt1_np = opt1_t.numpy()
+            buf_opt[t] = opt1_np
+            buf_lp[t] = lp1_t.numpy()
+            buf_val[t] = val1_t.numpy()
+            cur_opt_p1[:] = opt1_np
+
+            for i in range(N):
+                sk_opt_counts[slot_sid[i], opt1_np[i]] += 1
+            exec_p1.assign_options(np.arange(N), [skills[slot_sid[i]].options[opt1_np[i]] for i in range(N)], same_handed=slot_same_handed)
+
+            # P2 tactical selection: 30% self-play snapshot, 70% fast v4.5/classical vectorized pool
+            m_sp = slot_opp_mode == 1
+            if np.any(m_sp):
+                sp_idxs = np.flatnonzero(m_sp)
+                x2 = build_tactical_input(obs_p2[sp_idxs], prev_p2[sp_idxs], p2_sp_sid[sp_idxs], slot_loadout_feats[sp_idxs], cur_opt_p2[sp_idxs], exec_p2.sub_ticks[sp_idxs])
+                opt2_t, _, _, h_sp_next = cur_snap.act_step(
+                    torch.from_numpy(x2), h_p2_sp[:, sp_idxs, :], torch.from_numpy(p2_sp_sid[sp_idxs]), deterministic=True
+                )
+                h_p2_sp[:, sp_idxs, :] = h_sp_next
+                opt2_np = opt2_t.numpy()
+                cur_opt_p2[sp_idxs] = opt2_np
+                exec_p2.assign_options(sp_idxs, [skills[p2_sp_sid[idx]].options[opt2_np[k]] for k, idx in enumerate(sp_idxs)], same_handed=slot_same_handed)
+
+            m_bot = ~m_sp
+            if np.any(m_bot):
+                b_idxs = np.flatnonzero(m_bot)
+                slot_is_def = np.array([skills[slot_sid[idx]].is_defensive and dec_count[idx] < 2 for idx in b_idxs], dtype=bool)
+                b_opts = _fast_v45_opponent_options(
+                    obs_p2[b_idxs], slot_same_handed[b_idxs], weapon_idx, slot_opp_mode[b_idxs] == 2, rng, force_attack=slot_is_def
+                )
+                exec_p2.assign_options(b_idxs, b_opts, same_handed=slot_same_handed)
+
+            # Execute DECISION_EVERY (3) 15-Hz sub-steps (= 12 physics ticks = 0.20 s)
+            step_rew = np.zeros(N, dtype=np.float32)
+            ep_done = np.zeros(N, dtype=bool)
+            ep_scored = np.zeros(N, dtype=bool)
+            ep_hit = np.zeros(N, dtype=bool)
+            ep_double = np.zeros(N, dtype=bool)
+            ep_offtarget = np.zeros(N, dtype=bool)
+
+            for _sub in range(DECISION_EVERY):
+                a1 = exec_p1.step_15hz(obs_p1, prev_p1, slot_same_handed)
+                a2 = exec_p2.step_15hz(obs_p2, prev_p2, slot_same_handed)
+                prev_p1[:] = obs_p1
+                prev_p2[:] = obs_p2
+                r1_raw = np.zeros(N, dtype=np.float32)
+                r2_raw = np.zeros(N, dtype=np.float32)
+                sd_raw = np.zeros(N, dtype=bool)
+                for lo, hi, env in buckets:
+                    pair = np.ascontiguousarray(np.stack([a1[lo:hi], a2[lo:hi]], axis=1), dtype=np.float32)
+                    o, r, d = env.step_n(pair, 4)
+                    obs_p1[lo:hi], obs_p2[lo:hi] = o[:, 0, :], o[:, 1, :]
+                    r1_raw[lo:hi], r2_raw[lo:hi] = r[:, 0], r[:, 1]
+                    sd_raw[lo:hi] = d
+
+                alive = ~ep_done
+                sc = alive & (r1_raw > 0.5) & (r2_raw <= 0.5)
+                ht = alive & (r2_raw > 0.5) & (r1_raw <= 0.5)
+                dbl = alive & (r1_raw > 0.5) & (r2_raw > 0.5)
+                oft = alive & is_foil & sd_raw & (~sc) & (~ht) & (~dbl)
+
+                ep_scored |= sc
+                ep_hit |= ht
+                ep_double |= dbl
+                ep_offtarget |= oft
+                ep_done |= (sc | ht | dbl | sd_raw)
+
+                # Mild hygiene penalties (never farmable)
+                step_rew -= np.where(alive & (obs_p1[:, 53] < 0.20), 0.005, 0.0)
+                step_rew -= np.where(alive & ((7.0 + obs_p1[:, 2] * 7.0) < 0.80), 0.012, 0.0)
+                step_rew -= np.where(alive & (obs_p1[:, 44] > 0.50), 0.03, 0.0)  # corps-a-corps
+
+            dec_count += 1
+            timeout = (~ep_done) & (dec_count >= slot_max_dec)
+            dones = ep_done | timeout
+
+            # Clean outcome rewards
+            spd_frac = np.clip(1.0 - dec_count.astype(np.float32) / np.maximum(slot_max_dec.astype(np.float32), 1.0), 0.0, 1.0)
+            step_rew += np.where(ep_scored, 1.0 + 0.20 * spd_frac, 0.0)
+            step_rew -= np.where(ep_hit, 0.85, 0.0)
+            step_rew -= np.where(ep_offtarget, 0.35, 0.0)
+            if is_epee:
+                # Score-aware double-touch reward: penalize when trailing/even, mild positive when ahead
+                s_diff = obs_p1[:, 47] - obs_p1[:, 48]
+                step_rew += np.where(ep_double, np.where(s_diff >= 2.0 / 15.0, 0.15, -0.45), 0.0)
+            step_rew -= np.where(timeout, 0.12, 0.0)
+
+            buf_rew[t] = step_rew
+            buf_done[t] = dones
+
+            if np.any(dones):
+                done_idxs = np.flatnonzero(dones)
+                for i in done_idxs:
+                    s_i = int(slot_sid[i])
+                    sk_sr[s_i].append(1.0 if ep_scored[i] else 0.0)
+                    sk_hit[s_i].append(1.0 if ep_hit[i] else 0.0)
+                    sk_to[s_i].append(1.0 if timeout[i] else 0.0)
+                dec_count[dones] = 0
+                cur_opt_p1[dones] = 0
+                cur_opt_p2[dones] = 0
+                exec_p1.reset_mask(dones)
+                exec_p2.reset_mask(dones)
+                h_p1[:, done_idxs, :] = 0.0
+                h_p2_sp[:, done_idxs, :] = 0.0
+                dists_d = rng.uniform(slot_lo, slot_hi).astype(np.float32)
+                for lo, hi, env in buckets:
+                    loc = np.flatnonzero(dones[lo:hi])
+                    if len(loc) > 0:
+                        o = env.reset_slots(loc.tolist(), dists_d[lo + loc].tolist())
+                        obs_p1[lo + loc], obs_p2[lo + loc] = o[:, 0, :], o[:, 1, :]
+                prev_p1[dones] = obs_p1[dones]
+                prev_p2[dones] = obs_p2[dones]
+
+        # GAE + BPTT PPO update
+        adv = np.zeros((T, N), dtype=np.float32)
+        last_gae = np.zeros(N, dtype=np.float32)
+        for t in reversed(range(T)):
+            nv = buf_val[t + 1] if t + 1 < T else np.zeros(N, dtype=np.float32)
+            nt = 1.0 - buf_done[t].astype(np.float32)
+            delta = buf_rew[t] + 0.99 * nv * nt - buf_val[t]
+            last_gae = delta + 0.99 * 0.95 * nt * last_gae
+            adv[t] = last_gae
+        ret = adv + buf_val
+        adv = (adv - adv.mean()) / (adv.std() + 1e-8)
+
+        policy.to(train_dev).train()
+        x_t = torch.from_numpy(buf_x).to(train_dev)
+        h0_t = torch.from_numpy(buf_h0).to(train_dev)
+        opt_t = torch.from_numpy(buf_opt).to(train_dev)
+        old_lp_t = torch.from_numpy(buf_lp).to(train_dev)
+        adv_t = torch.from_numpy(adv).to(train_dev)
+        ret_t = torch.from_numpy(ret).to(train_dev)
+        sid_t = torch.from_numpy(buf_sid).to(train_dev)
+
+        chunk_len = 16
+        mb_size = max(16, N // 4)
+        kl_val = 0.0
+        ent_val = 0.0
+        for _ in range(4):
+            perm = torch.randperm(N, device=train_dev)
+            for s0 in range(0, N, mb_size):
+                mb = perm[s0 : s0 + mb_size]
+                for c0 in range(0, T, chunk_len):
+                    c1 = min(T, c0 + chunk_len)
+                    lp, ent, val = policy.evaluate_seq(
+                        x_t[c0:c1, mb], h0_t[c0, mb].unsqueeze(0).contiguous(), opt_t[c0:c1, mb], sid_t[c0:c1, mb]
+                    )
+                    ratio = (lp - old_lp_t[c0:c1, mb]).exp()
+                    mb_adv = adv_t[c0:c1, mb]
+                    pg = -torch.min(ratio * mb_adv, torch.clamp(ratio, 1.0 - args.clip_eps, 1.0 + args.clip_eps) * mb_adv).mean()
+                    vf = 0.5 * (val - ret_t[c0:c1, mb]).pow(2).mean()
+                    loss = pg + 0.5 * vf - args.ent_coef * ent.mean()
+                    optimizer.zero_grad(set_to_none=True)
+                    loss.backward()
+                    nn.utils.clip_grad_norm_(policy.parameters(), 0.5)
+                    optimizer.step()
+                    kl_val = float((old_lp_t[c0:c1, mb] - lp).mean().item())
+                    ent_val = float(ent.mean().item())
+
+        if upd % args.snapshot_interval == 0:
+            snapshots.append(copy.deepcopy(policy).cpu().eval())
+
+        if upd % args.log_interval == 0 or upd == start_upd + 1 or upd == args.updates:
+            el = max(time.time() - t0, 1e-6)
+            srs = [100.0 * np.mean(d) if d else 0.0 for d in sk_sr]
+            tos = [100.0 * np.mean(d) if d else 0.0 for d in sk_to]
+            hts = [100.0 * np.mean(d) if d else 0.0 for d in sk_hit]
+            # Option entropy / diversity check
+            probs = sk_opt_counts / np.maximum(sk_opt_counts.sum(axis=1, keepdims=True), 1)
+            max_share = float(probs.max(axis=1).mean()) * 100.0
+            print(
+                f"[{weapon.value.upper()} Upd {upd:4d}/{args.updates}] {(upd-start_upd)/el:4.2f} upd/s | "
+                f"SR={np.mean(srs):4.1f}% Hit={np.mean(hts):4.1f}% TO={np.mean(tos):4.1f}% | "
+                f"ent={ent_val:.2f} topOpt={max_share:4.1f}% kl={kl_val:.4f} | "
+                f"per_sk=[" + " ".join(f"{x:2.0f}" for x in srs) + "]"
+            )
+            sk_opt_counts[:] = 0
+
+        if upd % args.save_interval == 0 or upd == args.updates:
+            torch.save(
+                {"update": upd, "policy": policy.cpu().state_dict(), "optimizer": optimizer.state_dict()},
+                out_dir / "latest.pt",
+            )
+            if upd == args.updates:
+                export_tactical_checkpoint(policy.cpu(), weapon.value, skills, out_dir)
