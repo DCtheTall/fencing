@@ -581,6 +581,10 @@ def main() -> None:
             pol.load_state_dict(rck["policy"])
             if "optimizer" in rck:
                 opt.load_state_dict(rck["optimizer"])
+                for st in opt.state.values():
+                    for k, v in st.items():
+                        if isinstance(v, torch.Tensor):
+                            st[k] = v.to(train_dev)
             start_upd = max(start_upd, int(rck.get("update", 0)))
             snapshots[grp].append(copy.deepcopy(pol).cpu().eval())
             print(f"Resumed Phase 1.5 {gname} from {res_file} (upd={rck.get('update', '?')})")
