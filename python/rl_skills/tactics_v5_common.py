@@ -267,6 +267,7 @@ def export_tactical_checkpoint(
     out_dir: Path,
     quiet: bool = False,
     filename_prefix: str | None = None,
+    decision_every: int = DECISION_EVERY,
 ) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     wrapper = _TracedTacticalStep(copy.deepcopy(policy).cpu().eval())
@@ -283,7 +284,7 @@ def export_tactical_checkpoint(
         "num_skills": policy.num_skills,
         "num_options": policy.num_options,
         "hidden_dim": policy.hidden_dim,
-        "decision_every": DECISION_EVERY,
+        "decision_every": int(decision_every),
         "skills": [
             {
                 "local_id": s.local_id,
@@ -676,17 +677,19 @@ class AdversarialBotPool:
             if bot is not None:
                 bot.reset(seed=int(rng.integers(0, 1_000_000)), side=1)
 
-    def step_15hz(self, obs_p2: np.ndarray, out_a2: np.ndarray) -> None:
-        """Advances each live bot 4 physics ticks (exact 60-Hz cadence) and writes its 6D action into out_a2."""
+    def step_ticks(self, obs_p2: np.ndarray, out_a2: np.ndarray, n_ticks: int = 4) -> None:
+        """Advances each live bot `n_ticks` physics ticks (exact 60-Hz cadence) and writes its 6D action into out_a2."""
         for slot in self.slots:
             s = int(slot)
             bot = self.bots[s]
             o = obs_p2[s]
             a = bot.act_raw(o)
-            a = bot.act_raw(o)
-            a = bot.act_raw(o)
-            a = bot.act_raw(o)
+            for _ in range(n_ticks - 1):
+                a = bot.act_raw(o)
             out_a2[s] = a
+
+    def step_15hz(self, obs_p2: np.ndarray, out_a2: np.ndarray) -> None:
+        self.step_ticks(obs_p2, out_a2, n_ticks=4)
 
 
 def build_tactical_input(
@@ -748,10 +751,13 @@ def train_weapon_tactics(
     parser.add_argument("--lr-min", type=float, default=3e-5, help="Cosine LR floor in --league mode")
     parser.add_argument("--eval-interval", type=int, default=200, help="Live-bout validation interval for best_policy export in --league mode")
     parser.add_argument("--style-coef", type=float, default=1.0, help="Multiplier on the 36 archetype style bonuses in --league mode")
+    parser.add_argument("--decision-every", type=int, default=DECISION_EVERY, help="15-Hz sub-steps per tactical decision (3=5Hz, 2=7.5Hz for Sabre)")
     parser.add_argument("--no-jitter", action="store_true", help="Disable blade firmness / stat loadout jitter")
     args = parser.parse_args()
     if args.league:
         args.adversarial = True
+    dec_every = max(1, int(args.decision_every))
+    use_30hz_adv = bool(args.adversarial and weapon == Weapon.SABRE and dec_every <= 2)
 
     assert len(skills) == 8, f"Expected 8 tactical skills for {weapon.value}, got {len(skills)}"
     for s in skills:
@@ -827,7 +833,7 @@ def train_weapon_tactics(
                 slot_same_handed[offset:hi] = not opp_lh
                 slot_lo[offset:hi] = sk.dist_lo
                 slot_hi[offset:hi] = sk.dist_hi
-                slot_max_dec[offset:hi] = sk.max_decisions
+                slot_max_dec[offset:hi] = max(8, int(round(sk.max_decisions * DECISION_EVERY / dec_every)))
                 slot_loadout_feats[offset:hi] = encode_loadout_features(p1_lo, same_handed=(not opp_lh))
                 for k in range(envs_per_bucket):
                     slot_i = offset + k
@@ -980,7 +986,8 @@ def train_weapon_tactics(
     T = args.rollout_steps
     t0 = time.time()
     mode_tag = "v5.2 LEAGUE+STYLE" if args.league else ("v5.1 ADVERSARIAL" if args.adversarial else "v5 Tactical RL")
-    print(f"{mode_tag} [{weapon.value.upper()}] | envs={N} (48 buckets x {envs_per_bucket}) | updates={start_upd+1}..{args.updates} | lr={args.lr} ent={args.ent_coef} | jitter={not args.no_jitter} | train={train_dev}")
+    hz_str = f"{15.0 / dec_every:.1f}Hz" + (" +30Hz-adv" if use_30hz_adv else "")
+    print(f"{mode_tag} [{weapon.value.upper()}] | {hz_str} | envs={N} (48 buckets x {envs_per_bucket}) | updates={start_upd+1}..{args.updates} | lr={args.lr} ent={args.ent_coef} | jitter={not args.no_jitter} | train={train_dev}")
 
     for upd in range(start_upd + 1, args.updates + 1):
         if args.league:
@@ -1075,22 +1082,34 @@ def train_weapon_tactics(
             ep_double = np.zeros(N, dtype=bool)
             ep_offtarget = np.zeros(N, dtype=bool)
 
-            for _sub in range(DECISION_EVERY):
+            for _sub in range(dec_every):
                 a1 = exec_p1.step_15hz(obs_p1, prev_p1, slot_same_handed)
                 a2 = exec_p2.step_15hz(obs_p2, prev_p2, slot_same_handed)
-                if adv_pool is not None:
-                    adv_pool.step_15hz(obs_p2, a2)
                 prev_p1[:] = obs_p1
                 prev_p2[:] = obs_p2
                 r1_raw = np.zeros(N, dtype=np.float32)
                 r2_raw = np.zeros(N, dtype=np.float32)
                 sd_raw = np.zeros(N, dtype=bool)
-                for lo, hi, env in buckets:
-                    pair = np.ascontiguousarray(np.stack([a1[lo:hi], a2[lo:hi]], axis=1), dtype=np.float32)
-                    o, r, d = env.step_n(pair, 4)
-                    obs_p1[lo:hi], obs_p2[lo:hi] = o[:, 0, :], o[:, 1, :]
-                    r1_raw[lo:hi], r2_raw[lo:hi] = r[:, 0], r[:, 1]
-                    sd_raw[lo:hi] = d
+                if use_30hz_adv and adv_pool is not None:
+                    # 2 x 2-tick steps = 30 Hz obs refresh for live Sabre v4.5/v4.4/v3.3 bots!
+                    for _half in range(2):
+                        adv_pool.step_ticks(obs_p2, a2, n_ticks=2)
+                        for lo, hi, env in buckets:
+                            pair = np.ascontiguousarray(np.stack([a1[lo:hi], a2[lo:hi]], axis=1), dtype=np.float32)
+                            o, r, d = env.step_n(pair, 2)
+                            obs_p1[lo:hi], obs_p2[lo:hi] = o[:, 0, :], o[:, 1, :]
+                            r1_raw[lo:hi] = np.maximum(r1_raw[lo:hi], r[:, 0])
+                            r2_raw[lo:hi] = np.maximum(r2_raw[lo:hi], r[:, 1])
+                            sd_raw[lo:hi] |= d
+                else:
+                    if adv_pool is not None:
+                        adv_pool.step_15hz(obs_p2, a2)
+                    for lo, hi, env in buckets:
+                        pair = np.ascontiguousarray(np.stack([a1[lo:hi], a2[lo:hi]], axis=1), dtype=np.float32)
+                        o, r, d = env.step_n(pair, 4)
+                        obs_p1[lo:hi], obs_p2[lo:hi] = o[:, 0, :], o[:, 1, :]
+                        r1_raw[lo:hi], r2_raw[lo:hi] = r[:, 0], r[:, 1]
+                        sd_raw[lo:hi] = d
 
                 alive = ~ep_done
                 sc = alive & (r1_raw > 0.5) & (r2_raw <= 0.5)
@@ -1255,11 +1274,12 @@ def train_weapon_tactics(
             sk_opt_counts[:] = 0
 
         if args.league and (upd % args.eval_interval == 0 or upd == args.updates):
-            val_wr, val_ind = run_fast_live_validation(policy.cpu(), weapon.value, skills, out_dir, export_tactical_checkpoint)
+            _exp = lambda pol, wn, sks, od, **kw: export_tactical_checkpoint(pol, wn, sks, od, decision_every=dec_every, **kw)
+            val_wr, val_ind = run_fast_live_validation(policy.cpu(), weapon.value, skills, out_dir, _exp)
             is_best = (val_wr, val_ind) > best_val_score
             if is_best:
                 best_val_score = (val_wr, val_ind)
-                export_tactical_checkpoint(policy.cpu(), weapon.value, skills, out_dir, quiet=True, filename_prefix="best")
+                export_tactical_checkpoint(policy.cpu(), weapon.value, skills, out_dir, quiet=True, filename_prefix="best", decision_every=dec_every)
             tag_b = " ** NEW BEST -> best_policy.ts.pt **" if is_best else ""
             print(f"  >> VAL [{weapon.value.upper()} u={upd:4d}] vs(v4.5+v4.4+v3.3 24b): WR={val_wr:5.1f}% Ind={val_ind:+.2f}/b{tag_b}")
 
@@ -1269,4 +1289,4 @@ def train_weapon_tactics(
                 out_dir / "latest.pt",
             )
             if upd == args.updates:
-                export_tactical_checkpoint(policy.cpu(), weapon.value, skills, out_dir)
+                export_tactical_checkpoint(policy.cpu(), weapon.value, skills, out_dir, decision_every=dec_every)

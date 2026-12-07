@@ -115,6 +115,7 @@ class TacticalSkillV5(Skill):
             ckpt_path = {Weapon.EPEE: V5_EPEE_CKPT, Weapon.FOIL: V5_FOIL_CKPT, Weapon.SABRE: V5_SABRE_CKPT}[weapon]
         self._ckpt_path = Path(ckpt_path)
         self._meta = _load_meta(self._ckpt_path)
+        self._decision_every = int(self._meta.get("decision_every", DECISION_EVERY))
         self._options = self._meta["skills"][self.local_skill_id]["options"]
         self._model = _load_ts_model(str(self._ckpt_path))
         self._h_tac = torch.zeros(1, 1, int(self._meta["hidden_dim"]), dtype=torch.float32)
@@ -195,8 +196,8 @@ class TacticalSkillV5(Skill):
             self._prev_opp_row = bool(obs.opp_has_row)
             self._prev_opp_recovering = bool(obs.opp_recovering)
 
-            # Tactical 5-Hz decision every DECISION_EVERY (3) 15-Hz ticks
-            if self._step_15hz % DECISION_EVERY == 0 or self._cur_opt_idx < 0 or (flip_now and not self.is_finishing):
+            # Tactical decision every self._decision_every 15-Hz ticks (3 = 5 Hz, 2 = 7.5 Hz for Sabre v5.2)
+            if self._step_15hz % self._decision_every == 0 or self._cur_opt_idx < 0 or (flip_now and not self.is_finishing):
                 s_diff = float(raw[47] - raw[48])
                 is_tr = 1.0 if s_diff < -0.01 else 0.0
                 is_lb = 1.0 if (raw[47] >= 14.0 / 15.0 - 1e-3 and raw[48] >= 14.0 / 15.0 - 1e-3) else 0.0

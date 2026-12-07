@@ -314,6 +314,7 @@ def run_fast_live_validation(
     """Runs a 24-bout 10-touch live validation vs v4.5 + v4.4 + v3.3 (4 archetypes x RvR/RvL) to pick best_policy."""
     import fencing_sdk.skills.tactical_v5 as tv5
     from bots.fie_tournament_v5 import V5_BY_WEAPON
+    from bots.sabre_v5_2 import ALL_SABRE_V2_BOTS as SABRE_V52_BOTS
     from bots.fie_tournament_v4_5 import V45_BY_WEAPON
     from bots.fie_tournament_v4_4 import V44_BY_WEAPON, V33_BY_WEAPON
 
@@ -328,7 +329,7 @@ def run_fast_live_validation(
     total = 0
     ind_sum = 0
     try:
-        v5_bots = V5_BY_WEAPON[weapon_name]
+        v5_bots = SABRE_V52_BOTS if weapon_name == "sabre" else V5_BY_WEAPON[weapon_name]
         for opp_idx, opp_bots in enumerate((V45_BY_WEAPON[weapon_name], V44_BY_WEAPON[weapon_name], V33_BY_WEAPON[weapon_name])):
             for b_i, (c_new, c_old) in enumerate(zip(v5_bots, opp_bots)):
                 for b_lh, off in ((False, 0), (True, 50)):
