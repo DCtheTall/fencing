@@ -93,8 +93,12 @@ fn sampleSelfShadow(worldPos: vec3<f32>, n: vec3<f32>) -> f32 {
   return mix(1.0, vis / 9.0, inBounds);
 }
 
-@fragment
-fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+struct PixelGBufferOut {
+  @location(0) colorMask: vec4<f32>,
+  @location(1) normDepth: vec4<f32>,
+};
+
+fn shade3d(in: VertexOut) -> vec4<f32> {
   var albedo = textureSample(baseColorTex, baseColorSampler, in.uv).rgb * obj.tint.rgb;
   if (obj.flags.z < 0.5 && obj.shoeTint.a > 0.01) {
     // Subtle archetype color tint on fencer shoes (floor = 0.0 m, ankle collar ~0.12 m)
@@ -195,11 +199,28 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
   let col = diffuse + vec3<f32>(1.0, 0.98, 0.96) * spec + rimCol + touchBounce + underGlow + backBlueGlow + dynLightAcc;
   // Soft filmic tone clamp to keep white 800N uniforms crisp without blowing out
   var mapped = col / (col + vec3<f32>(0.45)) * 1.38;
+  var saberTag = 0.0;
   // Lightsaber Mode: self-luminous white-hot plasma core + saturated Red/Green blade aura
   // obj.shoeTint.a stores the per-weapon blade-start X cutoff past the bell guard; localR < 0.024 excludes guard rims
   if (obj.flags.z > 0.5 && obj.shoeTint.a > 0.01 && in.localX > obj.shoeTint.a && in.localR < 0.024) {
     let core = pow(max(abs(dot(n, v)), 0.0), 1.25);
     mapped = mix(obj.shoeTint.rgb, vec3<f32>(1.0, 0.99, 0.98), clamp(core * 0.88, 0.0, 0.95));
+    saberTag = select(3.0, 2.0, obj.shoeTint.r > obj.shoeTint.g);
   }
-  return vec4<f32>(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+  return vec4<f32>(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0)), saberTag);
+}
+
+@fragment
+fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+  let res = shade3d(in);
+  return vec4<f32>(res.rgb, 1.0);
+}
+
+@fragment
+fn fs_pixel_gbuf(in: VertexOut) -> PixelGBufferOut {
+  let res = shade3d(in);
+  var out: PixelGBufferOut;
+  out.colorMask = vec4<f32>(res.rgb, 1.0);
+  out.normDepth = vec4<f32>(0.0, 0.0, 0.0, res.a);
+  return out;
 }

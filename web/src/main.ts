@@ -586,6 +586,9 @@ async function bootstrap(): Promise<void> {
     onLightsaberModeToggle: (enabled) => {
       renderer.setLightsaberMode(enabled);
     },
+    onPixelArtModeToggle: (enabled) => {
+      renderer.setPixelArtMode(enabled);
+    },
     onFormTuningChange: applyFormTuning,
     onBladeTuningChange: applyBladeTuning,
     onBalanceTuningChange: applyBalanceTuning,

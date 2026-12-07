@@ -233,6 +233,7 @@ export interface SandboxCallbacks {
   onDepthPrepassToggle: (enabled: boolean) => void;
   onOverheadLightToggle: (enabled: boolean) => void;
   onLightsaberModeToggle: (enabled: boolean) => void;
+  onPixelArtModeToggle: (enabled: boolean) => void;
   onFormTuningChange: (tuning: FormTuning) => void;
   onBladeTuningChange: (tuning: BladeTuning) => void;
   onBalanceTuningChange: (tuning: BalanceTuning) => void;
@@ -552,6 +553,12 @@ export class FormSandboxUI {
               Lightsaber Mode
             </label>
           </div>
+          <div id="pixelart-toggle-row" style="display:none;justify-content:flex-end;margin:-2px 0 6px">
+            <label class="toggle-inline" style="text-transform:none;letter-spacing:0;color:#93e5ff">
+              <input type="checkbox" id="chk-pixelart" />
+              2D Pixel Art
+            </label>
+          </div>
           <div class="btn-row" id="wire-btns">
             <button data-wire="model3d" class="active">3D Model</button>
             <button data-wire="cel3d">Cel Shaded</button>
@@ -728,8 +735,18 @@ export class FormSandboxUI {
     container.querySelector("#btn-replay-next")?.addEventListener("click", () => cb.onReplayStepDelta(1));
     this.replayRecordBtn.addEventListener("click", () => cb.onReplayRecordVideo());
 
+    const pixelArtRow = container.querySelector("#pixelart-toggle-row") as HTMLElement;
+    const chkPixelArt = container.querySelector("#chk-pixelart") as HTMLInputElement;
+    const syncPixelArtVisibility = (style: WireframeStyle) => {
+      pixelArtRow.style.display = style === "cel3d" || style === "model3d" ? "flex" : "none";
+    };
+    syncPixelArtVisibility("model3d");
     wireGroup("#cam-btns", (b) => cb.onCameraChange(b.dataset.cam as CameraMode));
-    wireGroup("#wire-btns", (b) => cb.onWireframeStyleChange(b.dataset.wire as WireframeStyle));
+    wireGroup("#wire-btns", (b) => {
+      const style = b.dataset.wire as WireframeStyle;
+      syncPixelArtVisibility(style);
+      cb.onWireframeStyleChange(style);
+    });
     wireGroup("#speed-btns", (b) => cb.onSpeedChange(Number(b.dataset.speed)));
     const epeeGripRows = container.querySelector("#epee-grip-rows") as HTMLElement;
     wireGroup("#weapon-btns", (b) => {
@@ -788,6 +805,22 @@ export class FormSandboxUI {
     const params = new URLSearchParams(window.location.search);
     const initLightsOff = params.get("lights") === "0";
     const initSaber = params.get("saber") === "1";
+    const initPixelArt = params.get("pixel") === "1";
+    const initStyle = params.get("style") as WireframeStyle | null;
+    if (initStyle) {
+      const wireBtns = Array.from(container.querySelectorAll<HTMLButtonElement>("#wire-btns button"));
+      const matchBtn = wireBtns.find((b) => b.dataset.wire === initStyle);
+      if (matchBtn) {
+        wireBtns.forEach((b) => b.classList.toggle("active", b === matchBtn));
+        syncPixelArtVisibility(initStyle);
+        cb.onWireframeStyleChange(initStyle);
+      }
+    }
+    if (initPixelArt) {
+      chkPixelArt.checked = true;
+      cb.onPixelArtModeToggle(true);
+    }
+    chkPixelArt.addEventListener("change", () => cb.onPixelArtModeToggle(chkPixelArt.checked));
     const syncLightsaberVisibility = () => {
       saberRow.style.display = chkOverheadLight.checked ? "none" : "flex";
     };

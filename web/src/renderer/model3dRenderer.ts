@@ -708,6 +708,7 @@ export class Model3DRenderer {
   private device: GPUDevice;
   private pipeline: GPURenderPipeline;
   private celPipeline: GPURenderPipeline;
+  private pixel3dPipeline: GPURenderPipeline;
   private shadowPipeline: GPURenderPipeline;
   private floorPipeline: GPURenderPipeline;
   private arenaPropsPipeline: GPURenderPipeline;
@@ -719,6 +720,8 @@ export class Model3DRenderer {
   private backdropBuffer: GPUBuffer;
   private backdropVertCount: number;
   private outlinePipeline: GPURenderPipeline;
+  private pixelOutlinePipeline: GPURenderPipeline;
+  private pixel3dOutlinePipeline: GPURenderPipeline;
   private outlineBindGroupLayout: GPUBindGroupLayout;
   private p1TouchLight: [number, number, number, number] = [0.16, 0.38, 0.65, 0.0];
   private p2TouchLight: [number, number, number, number] = [0.16, 0.38, 0.65, 0.0];
@@ -865,6 +868,17 @@ export class Model3DRenderer {
       primitive: { topology: "triangle-list", cullMode: "none" },
       depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
     });
+    this.pixel3dPipeline = device.createRenderPipeline({
+      layout: meshPipelineLayout,
+      vertex: { module: shader, entryPoint: "vs_main", buffers: skinnedVertexBuffers },
+      fragment: {
+        module: shader,
+        entryPoint: "fs_pixel_gbuf",
+        targets: [{ format: "rgba8unorm" }, { format: "rgba16float" }],
+      },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
+    });
 
     const celShader = device.createShaderModule({ code: skinnedCelShaderCode });
     this.celPipeline = device.createRenderPipeline({
@@ -987,6 +1001,44 @@ export class Model3DRenderer {
       fragment: {
         module: outlineShader,
         entryPoint: "fs_main",
+        targets: [
+          {
+            format,
+            blend: {
+              color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha", operation: "add" },
+              alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
+            },
+          },
+        ],
+      },
+      primitive: { topology: "triangle-list" },
+      depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "always" },
+    });
+    this.pixelOutlinePipeline = device.createRenderPipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [this.outlineBindGroupLayout] }),
+      vertex: { module: outlineShader, entryPoint: "vs_main" },
+      fragment: {
+        module: outlineShader,
+        entryPoint: "fs_pixel",
+        targets: [
+          {
+            format,
+            blend: {
+              color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha", operation: "add" },
+              alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
+            },
+          },
+        ],
+      },
+      primitive: { topology: "triangle-list" },
+      depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "always" },
+    });
+    this.pixel3dOutlinePipeline = device.createRenderPipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [this.outlineBindGroupLayout] }),
+      vertex: { module: outlineShader, entryPoint: "vs_main" },
+      fragment: {
+        module: outlineShader,
+        entryPoint: "fs_pixel_3d",
         targets: [
           {
             format,
@@ -2059,6 +2111,7 @@ export class Model3DRenderer {
     viewProj: Float32Array,
     bones: Float32Array,
     boneCount: number,
+    useCelMode = true,
   ): void {
     if (!this.ready) return;
     this.ensureCelTargets(width, height);
@@ -2086,13 +2139,27 @@ export class Model3DRenderer {
         depthStoreOp: "store",
       },
     });
-    this.drawGeometry(celPass, this.celPipeline, this.cameraBindGroup, viewProj, bones, boneCount, true);
+    this.drawGeometry(
+      celPass,
+      useCelMode ? this.celPipeline : this.pixel3dPipeline,
+      this.cameraBindGroup,
+      viewProj,
+      bones,
+      boneCount,
+      useCelMode,
+    );
     celPass.end();
   }
 
-  public drawCelComposite(pass: GPURenderPassEncoder): void {
+  public drawCelComposite(pass: GPURenderPassEncoder, mode: "cel" | "pixel_cel" | "pixel_3d" = "cel"): void {
     if (!this.ready || !this.outlineBindGroup) return;
-    pass.setPipeline(this.outlinePipeline);
+    const pipe =
+      mode === "pixel_3d"
+        ? this.pixel3dOutlinePipeline
+        : mode === "pixel_cel"
+          ? this.pixelOutlinePipeline
+          : this.outlinePipeline;
+    pass.setPipeline(pipe);
     pass.setBindGroup(0, this.outlineBindGroup);
     pass.draw(3);
   }

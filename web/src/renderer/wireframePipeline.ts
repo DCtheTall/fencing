@@ -1,6 +1,7 @@
 import boneShaderCode from "./shaders/bone.wgsl?raw";
 import lineShaderCode from "./shaders/line.wgsl?raw";
 import prismShaderCode from "./shaders/prism.wgsl?raw";
+import pixelArtShaderCode from "./shaders/pixelArt.wgsl?raw";
 import { buildPisteLineVertices } from "./pisteGeometry";
 import { Model3DRenderer, type FencerGender } from "./model3dRenderer";
 export type { FencerGender };
@@ -139,9 +140,18 @@ interface MeshGpuBuffers {
 export class WireframeRenderer {
   private device: GPUDevice;
   private context: GPUCanvasContext;
+  private format: GPUTextureFormat;
   private depthTexture: GPUTexture;
   private width = 1;
   private height = 1;
+  private pixelArtEnabled = false;
+  private pixelArtPipeline: GPURenderPipeline;
+  private pixelArtBindGroupLayout: GPUBindGroupLayout;
+  private pixelArtBindGroup: GPUBindGroup | null = null;
+  private pixelSceneTex: GPUTexture | null = null;
+  private pixelDepthTex: GPUTexture | null = null;
+  private pixelW = 0;
+  private pixelH = 0;
 
   private cameraBuffer: GPUBuffer;
   private boneStorageBuffer: GPUBuffer;
@@ -180,6 +190,7 @@ export class WireframeRenderer {
   ) {
     this.device = device;
     this.context = context;
+    this.format = format;
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
 
@@ -418,6 +429,20 @@ export class WireframeRenderer {
     });
     this.bladeTrails = new BladeTrailRenderer(device, format, lineBindGroupLayout);
     this.sparks = new SparkRenderer(device, format, lineBindGroupLayout);
+
+    // 2D Pixel Art postprocessing pass (upscales low-res cel scene with Bayer dithering + palette quantization)
+    this.pixelArtBindGroupLayout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+      ],
+    });
+    const pixelArtModule = device.createShaderModule({ code: pixelArtShaderCode });
+    this.pixelArtPipeline = device.createRenderPipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [this.pixelArtBindGroupLayout] }),
+      vertex: { module: pixelArtModule, entryPoint: "vs_main" },
+      fragment: { module: pixelArtModule, entryPoint: "fs_main", targets: [{ format }] },
+      primitive: { topology: "triangle-list" },
+    });
   }
 
   public static async create(
@@ -467,6 +492,32 @@ export class WireframeRenderer {
 
   public setLightsaberMode(enabled: boolean): void {
     this.model3d.lightsaberModeEnabled = enabled;
+  }
+
+  public setPixelArtMode(enabled: boolean): void {
+    this.pixelArtEnabled = enabled;
+  }
+
+  private ensurePixelTargets(w: number, h: number): void {
+    const pw = Math.max(1, Math.floor(w));
+    const ph = Math.max(1, Math.floor(h));
+    if (this.pixelW === pw && this.pixelH === ph && this.pixelSceneTex && this.pixelDepthTex && this.pixelArtBindGroup) {
+      return;
+    }
+    this.pixelSceneTex?.destroy();
+    this.pixelDepthTex?.destroy();
+    this.pixelW = pw;
+    this.pixelH = ph;
+    this.pixelSceneTex = this.device.createTexture({
+      size: [pw, ph],
+      format: this.format,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.pixelDepthTex = this.createDepthTexture(pw, ph);
+    this.pixelArtBindGroup = this.device.createBindGroup({
+      layout: this.pixelArtBindGroupLayout,
+      entries: [{ binding: 0, resource: this.pixelSceneTex.createView() }],
+    });
   }
 
   private createDepthTexture(w: number, h: number): GPUTexture {
@@ -541,21 +592,34 @@ export class WireframeRenderer {
     const useModel3d = this.activeStyle === "model3d" && this.model3d.ready;
     const useCel3d = this.activeStyle === "cel3d" && this.model3d.ready;
     const use3dArena = useModel3d || useCel3d;
+    const usePixelArt = use3dArena && this.pixelArtEnabled;
+
+    // Target ~400p virtual height for crisp high-detail 2D pixel-art sprite density regardless of display DPI
+    const pixelScale = Math.max(2, Math.round(this.height / 400));
+    const targetW = usePixelArt ? Math.max(1, Math.floor(this.width / pixelScale)) : this.width;
+    const targetH = usePixelArt ? Math.max(1, Math.floor(this.height / pixelScale)) : this.height;
+    if (usePixelArt) {
+      this.ensurePixelTargets(targetW, targetH);
+    }
 
     // Pass 0: Render 1024x1024 directional shadow map (cast shadows on piste, floor, and fencers)
     if (use3dArena && clampedBones > 0) {
       this.model3d.renderShadowMap(encoder, viewProj, boneFloatView, clampedBones, useCel3d);
     }
 
-    // Pass 1 (Cel Shaded only): Render offscreen MRT G-buffer (2-tone cel + self-shadow + normal/depth)
-    if (useCel3d && clampedBones > 0) {
-      this.model3d.renderCelGbuffer(encoder, this.width, this.height, viewProj, boneFloatView, clampedBones);
+    // Pass 1 (Cel Shaded or 3D Pixel Art): Render offscreen MRT G-buffer for silhouette outline compositing
+    if ((useCel3d || (useModel3d && usePixelArt)) && clampedBones > 0) {
+      this.model3d.renderCelGbuffer(encoder, targetW, targetH, viewProj, boneFloatView, clampedBones, useCel3d);
     }
+
+    const swapView = this.context.getCurrentTexture().createView();
+    const sceneColorView = usePixelArt && this.pixelSceneTex ? this.pixelSceneTex.createView() : swapView;
+    const sceneDepthView = usePixelArt && this.pixelDepthTex ? this.pixelDepthTex.createView() : this.depthTexture.createView();
 
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
-          view: this.context.getCurrentTexture().createView(),
+          view: sceneColorView,
           clearValue: use3dArena
             ? { r: 0.012, g: 0.016, b: 0.026, a: 1.0 }
             : { r: 0.045, g: 0.062, b: 0.095, a: 1.0 },
@@ -564,7 +628,7 @@ export class WireframeRenderer {
         },
       ],
       depthStencilAttachment: {
-        view: this.depthTexture.createView(),
+        view: sceneDepthView,
         depthClearValue: 1.0,
         depthLoadOp: "clear",
         depthStoreOp: "store",
@@ -581,14 +645,18 @@ export class WireframeRenderer {
       pass.draw(this.pisteVertexCount);
     }
 
-    // 2-4. Render either 3D Cel Shaded (2-tone + 1px/3px outlines), standard 3D Model, or wireframe rigs
+    // 2-4. Render either 3D Cel Shaded (2-tone + 1px/3px outlines), 3D Model (with 2px black outline in Pixel Art), or wireframe rigs
     if (useCel3d) {
       if (clampedBones > 0) {
-        this.model3d.drawCelComposite(pass);
+        this.model3d.drawCelComposite(pass, usePixelArt ? "pixel_cel" : "cel");
       }
     } else if (useModel3d) {
       if (clampedBones > 0) {
-        this.model3d.draw(pass, viewProj, boneFloatView, clampedBones);
+        if (usePixelArt) {
+          this.model3d.drawCelComposite(pass, "pixel_3d");
+        } else {
+          this.model3d.draw(pass, viewProj, boneFloatView, clampedBones);
+        }
       }
     } else {
       const wireKey: WireframeMeshKey =
@@ -649,6 +717,25 @@ export class WireframeRenderer {
     this.sparks.draw(pass, this.lineBindGroup, eyePos);
 
     pass.end();
+
+    // Pass 3 (2D Pixel Art postprocess): Nearest-neighbor upscale + 4x4 Bayer dithering + retro palette quantization
+    if (usePixelArt && this.pixelArtBindGroup) {
+      const pixelPass = encoder.beginRenderPass({
+        colorAttachments: [
+          {
+            view: swapView,
+            clearValue: { r: 0.012, g: 0.016, b: 0.026, a: 1.0 },
+            loadOp: "clear",
+            storeOp: "store",
+          },
+        ],
+      });
+      pixelPass.setPipeline(this.pixelArtPipeline);
+      pixelPass.setBindGroup(0, this.pixelArtBindGroup);
+      pixelPass.draw(3);
+      pixelPass.end();
+    }
+
     this.device.queue.submit([encoder.finish()]);
   }
 }
