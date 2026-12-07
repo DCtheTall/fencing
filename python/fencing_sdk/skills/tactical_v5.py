@@ -15,7 +15,7 @@ import numpy as np
 import torch
 
 from fencing_sdk.obs import ObservationView
-from fencing_sdk.skills.base import Skill
+from fencing_sdk.skills.base import Skill, SkillStatus
 from fencing_sdk.skills.neural import _compute_kinematic_single, _load_ts_model
 from fencing_sdk.skills.neural_v1_v45 import V45_A_CKPT, V45_B_CKPT, V45_C_CKPT
 from fencing_sdk.types import Arm, Footwork, GuardLine, Loadout, RawAction, Stance, Weapon
@@ -108,9 +108,9 @@ class TacticalSkillV5(Skill):
         return False
 
     @torch.no_grad()
-    def step(self, obs: ObservationView) -> RawAction | None:
+    def step(self, obs: ObservationView) -> tuple[RawAction, SkillStatus]:
         if self._should_abort(obs):
-            return None
+            return self._cached, SkillStatus.DONE
 
         if self.ticks % self.FRAME_SKIP == 0:
             raw = obs.raw
@@ -194,7 +194,8 @@ class TacticalSkillV5(Skill):
             )
 
         self.ticks += 1
-        return self._cached
+        status = SkillStatus.DONE if self.ticks >= self.duration_ticks else SkillStatus.RUNNING
+        return self._cached, status
 
 
 def _bind_tactical(weapon: Weapon, local_id: int, cls_name: str) -> type:

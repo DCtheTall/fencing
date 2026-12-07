@@ -1,0 +1,55 @@
+"""FootTouchBot (Epee v5) — Ruben Limardo archetype driven by 2 Hierarchical Tactical RL Skills."""
+
+from __future__ import annotations
+
+from fencing_sdk import (
+    Arm,
+    BladeFirmness,
+    FencerAgent,
+    FencerStats,
+    Footwork,
+    GuardLine,
+    Loadout,
+    ObservationView,
+    RawAction,
+    Skill,
+    StaminaRecover,
+    Stance,
+    Weapon,
+)
+from fencing_sdk.skills.tactical_v5 import LimardoHighFeintLowDive, LimardoTempoChessTrap
+
+
+class FootTouchBot(FencerAgent):
+    name = "FootTouchBot"
+
+    def __init__(self, left_handed: bool = False) -> None:
+        super().__init__(loadout=Loadout(weapon=Weapon.EPEE, left_handed=left_handed, french_grip=False, firmness=BladeFirmness.FIRM, rest_arc_cm=0.7, stats=FencerStats.from_60pt(9, 7, 12, 13, 10, 9), shoe_color=(0.90, 0.72, 0.12)))
+
+    def decide(self, obs: ObservationView) -> Skill | RawAction | None:
+        dist = obs.distance_m
+        # Defensive / reactive tactical skill when opponent commits
+        def_trigger = (
+            obs.opp_lunging
+            or (obs.opp_arm_ext > 0.55 and obs.closing_speed_mps > 0.25 and dist < 2.45)
+        )
+        if def_trigger:
+            if not self.runner.is_busy or self.runner.active_name != "LimardoTempoChessTrap":
+                return LimardoTempoChessTrap(loadout=self.loadout, duration_ticks=36)
+            return None
+
+        if self.runner.is_busy:
+            return None
+
+        if obs.my_stamina < 0.36 and dist > 2.40 and not obs.opp_lunging and not obs.is_la_belle:
+            return StaminaRecover(resume_stamina=0.56, safe_dist_m=2.55, danger_dist_m=2.15, stance=Stance.HIGH, max_ticks=28)
+
+        if dist <= 2.80:
+            return LimardoHighFeintLowDive(loadout=self.loadout, duration_ticks=44)
+
+        return RawAction(
+            footwork=self.safe_footwork(Footwork.ADVANCE, obs),
+            arm=Arm.NEUTRAL,
+            line=GuardLine.SIXTE if obs.same_handed else GuardLine.QUARTE,
+            stance=Stance.DEEP if obs.my_stamina > 0.45 else Stance.STANDARD,
+        )
