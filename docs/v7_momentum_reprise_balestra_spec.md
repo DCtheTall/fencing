@@ -33,6 +33,13 @@ Append 2 normalized floats to ego observations:
 
 All `v6` / `v6.1` checkpoints warm-start seamlessly by zero-padding the 2 new input columns in the first encoder layer.
 
+### D. Replay & Legacy Backward Compatibility (`momentum_enabled`)
+To guarantee that **all pre-`v7` replays (`v1`–`v6.1`) remain 100% deterministic and never desync**:
+- Add a boolean config flag `momentum_enabled: bool` (default `true` for new `v7+` matches, **`false` when absent in replay JSON metadata**) on `SimConfig` / `MatchConfig` in `crates/sim-core`, `crates/sim-py`, `crates/sim-wasm`, and `python/fencing_sdk/eval/arena.py`.
+- When `momentum_enabled == false`, the engine bypasses the `v7` momentum accumulation, speed/plant scaling, and balestra/reprise state transitions (behaving identically to the `v6` footwork physics), and `footwork_momentum` stays `0.0`.
+- `v7+` replays explicitly serialize `"momentum_enabled": true` in their replay header; any legacy replay file lacking this field automatically loads with `momentum_enabled: false` in both the web replay viewer (WASM) and Python playback tools.
+- Likewise, all legacy `v3.3–v6.1` bots remain runnable against `v7` bots in live matches via existing `obs[:self._obs_dim]` slicing in `neural.py` / `tactical_v5.py`.
+
 ---
 
 ## 2. RL Warm-Start & Momentum Style Bonuses
