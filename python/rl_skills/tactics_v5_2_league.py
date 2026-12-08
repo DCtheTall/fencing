@@ -353,16 +353,19 @@ def run_fast_live_validation(
         for opp_idx, opp_bots in enumerate(opp_sets):
             for b_i, (c_new, c_old) in enumerate(zip(v5_bots, opp_bots)):
                 for b_lh, off in ((False, 0), (True, 50)):
-                    # Instantiate opponent with original ckpt first (important when opp is v5.2!),
-                    # then swap attr (and V52_SABRE_CKPT for Sabre) to candidate ts_path!
-                    setattr(tv5, attr, prev_ckpt)
-                    if weapon_name == "sabre" and prev_v52_sabre is not None:
-                        tv5.V52_SABRE_CKPT = prev_v52_sabre
+                    # Instantiate opponent cleanly without override, then wrap candidate a.decide()
+                    # so any TacticalSkillV5 instantiated inside a.decide() loads candidate ts_path!
                     b = c_old(left_handed=b_lh)
-                    setattr(tv5, attr, ts_path)
-                    if weapon_name == "sabre":
-                        tv5.V52_SABRE_CKPT = ts_path
                     a = c_new(left_handed=False)
+                    orig_decide = a.decide
+                    def _wrapped_decide(obs, _orig=orig_decide, _ts=ts_path):
+                        prev_ov = tv5._FORCE_CKPT_OVERRIDE
+                        tv5._FORCE_CKPT_OVERRIDE = _ts
+                        try:
+                            return _orig(obs)
+                        finally:
+                            tv5._FORCE_CKPT_OVERRIDE = prev_ov
+                    a.decide = _wrapped_decide
                     # Apply v6 Olympic height to candidate a when validating v6
                     if v6_mode:
                         sk_lo = skills[b_i * 2].base_loadout

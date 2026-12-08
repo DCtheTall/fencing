@@ -46,6 +46,7 @@ V52_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v5_2_sabre" / "best_polic
 V6_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v6_league_epee" / "best_policy.ts.pt"
 V6_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v6_league_foil" / "best_policy.ts.pt"
 V6_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v6_league_sabre" / "tactics_v6_sabre_policy.ts.pt"
+_FORCE_CKPT_OVERRIDE: Path | str | None = None
 
 _META_CACHE: dict[str, dict[str, Any]] = {}
 
@@ -117,7 +118,9 @@ class TacticalSkillV5(Skill):
         self.temperature = float(temperature)
         self._rng = rng if rng is not None else np.random.default_rng()
 
-        if ckpt_path is None:
+        if _FORCE_CKPT_OVERRIDE is not None:
+            ckpt_path = _FORCE_CKPT_OVERRIDE
+        elif ckpt_path is None:
             ckpt_path = {Weapon.EPEE: V5_EPEE_CKPT, Weapon.FOIL: V5_FOIL_CKPT, Weapon.SABRE: V5_SABRE_CKPT}[weapon]
         self._ckpt_path = Path(ckpt_path)
         self._meta = _load_meta(self._ckpt_path)
