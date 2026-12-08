@@ -14,7 +14,7 @@ from fencing_sdk.types import (
 )
 
 PISTE_HALF_LENGTH = 7.0
-OBS_DIM = 69
+OBS_DIM = 71
 
 
 def _decode_stance(val: float) -> Stance:
@@ -372,9 +372,23 @@ class ObservationView:
         """Opponent physical height in meters (`default = 1.80 m`)."""
         return 1.80 + 0.20 * self.opp_height_norm
 
+    @property
+    def my_momentum(self) -> float:
+        """Own directional footwork momentum in `[-1.0, +1.0]` (`+1.0` forward march, `-1.0` retreat)."""
+        if len(self.raw) >= 70:
+            return float(self.raw[69])
+        return 0.0
+
+    @property
+    def opp_momentum(self) -> float:
+        """Opponent directional footwork momentum in `[-1.0, +1.0]`."""
+        if len(self.raw) >= 71:
+            return float(self.raw[70])
+        return 0.0
+
 
 class BatchObservationView:
-    """Vectorized NumPy view over `(N, 69)` ego observations for fast RL & parallel bot pools."""
+    """Vectorized NumPy view over `(N, 71)` ego observations for fast RL & parallel bot pools."""
 
     def __init__(self, raw: np.ndarray) -> None:
         self.raw = np.asarray(raw, dtype=np.float32)
@@ -408,6 +422,14 @@ class BatchObservationView:
     @property
     def opp_hand_pos(self) -> np.ndarray:
         return self.raw[:, 61:64]
+
+    @property
+    def my_momentum(self) -> np.ndarray:
+        return self.raw[:, 69]
+
+    @property
+    def opp_momentum(self) -> np.ndarray:
+        return self.raw[:, 70]
 
     def at(self, idx: int) -> ObservationView:
         return ObservationView(self.raw[idx])

@@ -1888,7 +1888,7 @@ mod tests {
         write_ego_observation(&m, 0, &mut obs0);
         write_ego_observation(&m, 1, &mut obs1);
 
-        assert_eq!(OBS_DIM, 69);
+        assert_eq!(OBS_DIM, 71);
         assert!((obs0[66] - (m.bout_config.score_limit as f32 / 15.0)).abs() < 1e-5);
         assert!((obs0[48] - 0.8).abs() < 1e-5, "ParryRiposte = 4/5 = 0.8");
         assert!((obs1[48] - 0.8).abs() < 1e-5);
@@ -3057,10 +3057,10 @@ mod tests {
         assert!(tank_s.stamina_burn_mult() < fast_s.stamina_burn_mult());
         assert!(tank_s.stamina_regen_mult() > fast_s.stamina_regen_mult());
 
-        // 3. Stamina burn & regen difference in live simulation
+        // 3. Stamina burn & regen difference in live simulation (60 ticks = 1.0 s before speedster crosses 4m gap)
         let adv = InputState::new(FootworkCmd::Advance, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0);
         let idle = InputState::default();
-        for _ in 0..120 {
+        for _ in 0..60 {
             fast_m.step(adv, idle);
             tank_m.step(adv, idle);
         }
@@ -3200,6 +3200,247 @@ mod tests {
         assert!(
             short_m.fencers[0].com_offset_ratio < tall_m.fencers[0].com_offset_ratio,
             "Compact fencer must have lower CoM instability than tall fencer under wild swings"
+        );
+    }
+
+    #[test]
+    fn v7_momentum_two_gear_stride_allometry_and_active_gather() {
+        // 1. Allometric height calibration matches v7 spec table (1.66m vs 1.80m vs 1.94m)
+        let mut short_m = MatchState::new(Weapon::Epee, 7001);
+        let mut ref_m = MatchState::new(Weapon::Epee, 7001);
+        let mut tall_m = MatchState::new(Weapon::Epee, 7001);
+        short_m.set_fencer_height(0, 1.66);
+        ref_m.set_fencer_height(0, 1.80);
+        tall_m.set_fencer_height(0, 1.94);
+
+        assert!(
+            (short_m.fencers[0].momentum_accel_rate() - 1.071).abs() < 0.015,
+            "1.66m accel rate ~1.07x, got {}",
+            short_m.fencers[0].momentum_accel_rate()
+        );
+        assert!(
+            (tall_m.fencers[0].momentum_accel_rate() - 0.938).abs() < 0.015,
+            "1.94m accel rate ~0.94x, got {}",
+            tall_m.fencers[0].momentum_accel_rate()
+        );
+        assert!(
+            (short_m.fencers[0].momentum_max_speed_bonus() - 0.35).abs() < 0.01,
+            "1.66m full gear bonus ~+35%, got {}",
+            short_m.fencers[0].momentum_max_speed_bonus()
+        );
+        assert!(
+            (ref_m.fencers[0].momentum_max_speed_bonus() - 0.40).abs() < 0.005,
+            "1.80m full gear bonus +40%, got {}",
+            ref_m.fencers[0].momentum_max_speed_bonus()
+        );
+        assert!(
+            (tall_m.fencers[0].momentum_max_speed_bonus() - 0.448).abs() < 0.01,
+            "1.94m full gear bonus ~+45%, got {}",
+            tall_m.fencers[0].momentum_max_speed_bonus()
+        );
+
+        // 2. Two-gear stride coupling: short choppy taps cap around 0.50; long sweeping strides reach >0.85
+        let mut choppy_m = MatchState::new(Weapon::Epee, 7002);
+        let mut sweep_m = MatchState::new(Weapon::Epee, 7002);
+        choppy_m.place_fencer(0, -5.0);
+        choppy_m.place_fencer(1, 5.0);
+        sweep_m.place_fencer(0, -5.0);
+        sweep_m.place_fencer(1, 5.0);
+
+        let adv = InputState::new(FootworkCmd::Advance, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0);
+        let ret = InputState::new(FootworkCmd::Retreat, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0);
+        let idle = InputState::default();
+
+        // Choppy taps: 3 ticks Advance (50 ms) then Idle until EnGarde, repeated
+        for _ in 0..90 {
+            let cmd = match choppy_m.fencers[0].footwork {
+                FootworkState::EnGarde => adv,
+                FootworkState::StepReach { elapsed, .. } if elapsed < 0.05 => adv,
+                _ => idle,
+            };
+            choppy_m.step(cmd, idle);
+            sweep_m.step(adv, idle);
+        }
+        let choppy_mom = choppy_m.fencers[0].footwork_momentum;
+        let sweep_mom = sweep_m.fencers[0].footwork_momentum;
+        assert!(
+            choppy_mom > 0.25 && choppy_mom <= 0.52,
+            "Choppy taps must cap around 0.50 gear, got {choppy_mom:.3}"
+        );
+        assert!(
+            sweep_mom > 0.80,
+            "Held sweeping strides must build momentum toward 1.0, got {sweep_mom:.3}"
+        );
+        assert!(
+            sweep_m.fencers[0].root_x > choppy_m.fencers[0].root_x + 0.4,
+            "Sweeping strides must travel further than choppy taps"
+        );
+
+        // 3. Active gather/brake: a short choppy step after full march bleeds momentum down toward 0.50
+        let pre_gather_mom = sweep_m.fencers[0].footwork_momentum;
+        // Wait for current StepReach/StepClose to finish to EnGarde, then execute 2 short choppy gather steps
+        for _ in 0..45 {
+            let cmd = match sweep_m.fencers[0].footwork {
+                FootworkState::EnGarde => adv,
+                FootworkState::StepReach { elapsed, .. } if elapsed < 0.04 => adv,
+                _ => idle,
+            };
+            sweep_m.step(cmd, idle);
+        }
+        assert!(
+            sweep_m.fencers[0].footwork_momentum < pre_gather_mom - 0.12
+                && sweep_m.fencers[0].footwork_momentum >= 0.45,
+            "Short choppy gather steps must bleed excess momentum toward 0.50 (before={pre_gather_mom:.3}, after={:.3})",
+            sweep_m.fencers[0].footwork_momentum
+        );
+
+        // 4. Reversal plant scales with momentum + includes braking slide
+        let mut hi_m = MatchState::new(Weapon::Epee, 7003);
+        let mut lo_m = MatchState::new(Weapon::Epee, 7003);
+        hi_m.place_fencer(0, -5.0);
+        hi_m.place_fencer(1, 5.0);
+        lo_m.place_fencer(0, -5.0);
+        lo_m.place_fencer(1, 5.0);
+        for _ in 0..75 {
+            hi_m.step(adv, idle);
+        }
+        lo_m.step(adv, idle);
+        // Trigger reversal on both
+        hi_m.step(ret, idle);
+        lo_m.step(ret, idle);
+        let hi_plant = match hi_m.fencers[0].footwork {
+            FootworkState::Planting { remaining, .. } => remaining,
+            other => panic!("Expected high-momentum reversal to enter Planting, got {other:?}"),
+        };
+        let lo_plant = match lo_m.fencers[0].footwork {
+            FootworkState::Planting { remaining, .. } => remaining,
+            other => panic!("Expected low-momentum reversal to enter Planting, got {other:?}"),
+        };
+        assert!(
+            hi_plant > lo_plant * 1.8,
+            "High-momentum reversal plant ({hi_plant:.4}s) must be much longer than low-momentum ({lo_plant:.4}s)"
+        );
+
+        // 5. Observations expose my_momentum (obs[69]) and opp_momentum (obs[70])
+        let mut obs0 = [0.0_f32; OBS_DIM];
+        let mut obs1 = [0.0_f32; OBS_DIM];
+        write_ego_observation(&hi_m, 0, &mut obs0);
+        write_ego_observation(&hi_m, 1, &mut obs1);
+        assert!((obs0[69] as f64 - hi_m.fencers[0].footwork_momentum).abs() < 1e-5);
+        assert!((obs1[70] as f64 - hi_m.fencers[0].footwork_momentum).abs() < 1e-5);
+
+        // 6. Idle EnGarde decays momentum smoothly back toward 0.0
+        for _ in 0..90 {
+            sweep_m.step(idle, idle);
+        }
+        assert!(
+            sweep_m.fencers[0].footwork_momentum.abs() < 0.05,
+            "Idle EnGarde must decay momentum toward 0, got {:.4}",
+            sweep_m.fencers[0].footwork_momentum
+        );
+    }
+
+    #[test]
+    fn v7_balestra_hop_lunge_and_reprise_chain() {
+        let adv = InputState::new(FootworkCmd::Advance, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0);
+        let lunge = InputState::new(FootworkCmd::Lunge, ArmCmd::Extend, GuardLine::Sixte, 0.0, 0.0);
+        let idle = InputState::default();
+
+        // 1. Balestra hop-lunge from forward StepReach: +10% reach, +12% speed, vertical hop
+        let mut std_m = MatchState::new(Weapon::Epee, 7010);
+        let mut bal_m = MatchState::new(Weapon::Epee, 7010);
+        std_m.place_fencer(0, -5.0);
+        std_m.place_fencer(1, 5.0);
+        bal_m.place_fencer(0, -5.0);
+        bal_m.place_fencer(1, 5.0);
+
+        // Put bal_m into forward StepReach, then lunge both
+        for _ in 0..3 {
+            bal_m.step(adv, idle);
+        }
+        let bal_start_x = bal_m.fencers[0].root_x;
+        let std_start_x = std_m.fencers[0].root_x;
+
+        let mut saw_balestra_state = false;
+        let mut saw_rear_hop = false;
+        for _ in 0..20 {
+            std_m.step(lunge, idle);
+            bal_m.step(lunge, idle);
+            if matches!(
+                bal_m.fencers[0].footwork,
+                FootworkState::LungeDrive { balestra: true, .. }
+            ) {
+                saw_balestra_state = true;
+            }
+            if bal_m.fencers[0].rear_foot_lift > 0.01 {
+                saw_rear_hop = true;
+            }
+        }
+        assert!(saw_balestra_state, "Lunge from forward StepReach must trigger Balestra Lunge");
+        assert!(saw_rear_hop, "Balestra Lunge must lift rear foot during hop phase");
+        let std_travel = std_m.fencers[0].root_x - std_start_x;
+        let bal_travel = bal_m.fencers[0].root_x - bal_start_x;
+        assert!(
+            bal_travel > std_travel * 1.05,
+            "Balestra lunge travel ({bal_travel:.3}m) must exceed standard lunge ({std_travel:.3}m)"
+        );
+
+        // 2. Reprise: fresh Lunge press during LungeHold pulls rear foot forward and chains 2nd lunge
+        let mut rep_m = MatchState::new(Weapon::Epee, 7011);
+        rep_m.place_fencer(0, -5.0);
+        rep_m.place_fencer(1, 5.0);
+        // Execute initial lunge until LungeHold
+        for _ in 0..25 {
+            rep_m.step(lunge, idle);
+            if matches!(rep_m.fencers[0].footwork, FootworkState::LungeHold { .. }) {
+                break;
+            }
+        }
+        assert!(matches!(rep_m.fencers[0].footwork, FootworkState::LungeHold { .. }));
+        let first_lunge_x = rep_m.fencers[0].root_x;
+
+        // Release Lunge for 1 tick (or send Advance), then press Lunge again to trigger Reprise
+        rep_m.step(adv, idle);
+        rep_m.step(lunge, idle);
+        assert!(
+            matches!(
+                rep_m.fencers[0].footwork,
+                FootworkState::Recovering { reprise_forward: true, .. }
+            ),
+            "Fresh Lunge in LungeHold must enter forward reprise recovery, got {:?}",
+            rep_m.fencers[0].footwork
+        );
+
+        let mut chained_second_lunge = false;
+        for _ in 0..40 {
+            rep_m.step(lunge, idle);
+            if matches!(rep_m.fencers[0].footwork, FootworkState::LungeDrive { .. }) {
+                chained_second_lunge = true;
+            }
+        }
+        assert!(chained_second_lunge, "Forward reprise recovery must immediately chain into a 2nd LungeDrive");
+        assert!(
+            rep_m.fencers[0].root_x > first_lunge_x + 0.35,
+            "Chained reprise must advance significantly past first lunge ({first_lunge_x:.3} -> {:.3})",
+            rep_m.fencers[0].root_x
+        );
+
+        // 3. Legacy compatibility: momentum_enabled == false bypasses momentum, balestra, and reprise
+        let mut legacy_m = MatchState::new(Weapon::Epee, 7012);
+        legacy_m.set_momentum_enabled(false);
+        legacy_m.place_fencer(0, -5.0);
+        legacy_m.place_fencer(1, 5.0);
+        for _ in 0..45 {
+            legacy_m.step(adv, idle);
+        }
+        assert_eq!(legacy_m.fencers[0].footwork_momentum, 0.0);
+        legacy_m.step(lunge, idle);
+        assert!(
+            matches!(
+                legacy_m.fencers[0].footwork,
+                FootworkState::LungeDrive { balestra: false, .. }
+            ),
+            "Legacy mode must not trigger balestra"
         );
     }
 }

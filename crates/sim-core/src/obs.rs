@@ -20,9 +20,9 @@ use crate::sim::MatchState;
 
 /// Ego-centric observation vector length per fencer.
 ///
-/// Expanded from `67` to `69` to append `my_height_norm = (H_me - 1.80) / 0.20` and
-/// `opp_height_norm = (H_opp - 1.80) / 0.20` (`obs[67..69]`) per the v6 biomechanics spec.
-pub const OBS_DIM: usize = 69;
+/// Expanded from `69` to `71` to append `my_momentum` and `opp_momentum` (`[-1.0, +1.0]`,
+/// `obs[69..71]`) per the v7 momentum/balestra/reprise spec.
+pub const OBS_DIM: usize = 71;
 
 /// Number of blade points sampled per fencer (independent of the configured segment count).
 pub const OBS_BLADE_SAMPLES: usize = 4;
@@ -149,6 +149,10 @@ pub fn write_ego_observation(state: &MatchState, idx: usize, out: &mut [f32]) {
     // [67..69]: v6 biomechanical height attributes (normalized around 1.80 m reference)
     push((me.height_m - DEFAULT_FENCER_HEIGHT_M) / 0.20);
     push((opp.height_m - DEFAULT_FENCER_HEIGHT_M) / 0.20);
+
+    // [69..71]: v7 directional footwork momentum ([-1.0, +1.0]; 0.0 when momentum_enabled == false)
+    push(me.footwork_momentum);
+    push(opp.footwork_momentum);
 
     debug_assert_eq!(k, OBS_DIM);
 }

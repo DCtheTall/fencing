@@ -346,6 +346,7 @@ pub enum FootworkState {
         target_root_x: f64,
         start_front_x: f64,
         start_rear_x: f64,
+        momentum_target: f64,
     },
     /// Weight-transfer plant when reversing Advance <-> Retreat direction.
     Planting {
@@ -358,6 +359,7 @@ pub enum FootworkState {
         anchor_rear_x: f64,
         start_root_x: f64,
         start_front_x: f64,
+        balestra: bool,
     },
     LungeHold {
         hold_time: f64,
@@ -375,6 +377,7 @@ pub enum FootworkState {
         start_hip_y: f64,
         start_lean: f64,
         start_yaw: f64,
+        reprise_forward: bool,
     },
     Fleche {
         timer: f64,
@@ -401,9 +404,23 @@ impl FootworkState {
                 }
             }
             Self::Planting { .. } => "Direction Plant",
-            Self::LungeDrive { .. } => "Lunge",
+            Self::LungeDrive { balestra, .. } => {
+                if balestra {
+                    "Balestra Lunge"
+                } else {
+                    "Lunge"
+                }
+            }
             Self::LungeHold { .. } => "Lunge (Hold)",
-            Self::Recovering { .. } => "Recover",
+            Self::Recovering {
+                reprise_forward, ..
+            } => {
+                if reprise_forward {
+                    "Reprise Recover"
+                } else {
+                    "Recover"
+                }
+            }
             Self::Fleche { .. } => "Fleche",
         }
     }
@@ -446,6 +463,7 @@ impl FootworkState {
                 target_root_x,
                 start_front_x,
                 start_rear_x,
+                momentum_target,
             } => {
                 h.write_f64(dir);
                 h.write_f64(progress);
@@ -454,6 +472,9 @@ impl FootworkState {
                 h.write_f64(target_root_x);
                 h.write_f64(start_front_x);
                 h.write_f64(start_rear_x);
+                if momentum_target != 0.0 {
+                    h.write_f64(momentum_target);
+                }
             }
             Self::Planting {
                 remaining,
@@ -468,12 +489,16 @@ impl FootworkState {
                 anchor_rear_x,
                 start_root_x,
                 start_front_x,
+                balestra,
             } => {
                 h.write_f64(elapsed);
                 h.write_f64(depth);
                 h.write_f64(anchor_rear_x);
                 h.write_f64(start_root_x);
                 h.write_f64(start_front_x);
+                if balestra {
+                    h.write_u8(1);
+                }
             }
             Self::LungeHold {
                 hold_time,
@@ -495,6 +520,7 @@ impl FootworkState {
                 start_hip_y,
                 start_lean,
                 start_yaw,
+                reprise_forward,
             } => {
                 h.write_f64(progress);
                 h.write_f64(duration);
@@ -506,6 +532,9 @@ impl FootworkState {
                 h.write_f64(start_hip_y);
                 h.write_f64(start_lean);
                 h.write_f64(start_yaw);
+                if reprise_forward {
+                    h.write_u8(1);
+                }
             }
             Self::Fleche {
                 timer,
@@ -573,6 +602,14 @@ pub struct FencerState {
     pub last_step_dir: f64,
     /// Remaining time window (s) where an opposite-direction step triggers a plant delay.
     pub reversal_window: f64,
+
+    /// v7 toggle for biomechanical footwork momentum, balestra hop-lunges, and reprise chains.
+    /// Defaults to `true` for new v7+ matches; set `false` for bit-exact v1-v6 replay playback.
+    pub momentum_enabled: bool,
+    /// Continuous directional footwork momentum in `[-1.0, +1.0]` (`+1.0` forward march, `-1.0` retreat).
+    pub footwork_momentum: f64,
+    /// Previous tick's footwork command (used for rising-edge reprise detection).
+    pub prev_footwork_cmd: FootworkCmd,
 
     /// Current footwork state machine.
     pub footwork: FootworkState,
@@ -772,6 +809,49 @@ impl FencerState {
         }
     }
 
+    /// v7 allometric momentum ramp rate (`s^-0.85`: compact `+7%` snappier, tall `-6%` gradual).
+    #[inline]
+    pub fn momentum_accel_rate(&self) -> f64 {
+        pow_det(self.height_scale(), -0.85)
+    }
+
+    /// v7 allometric top-end momentum speed bonus at `|m| = 1.0` (`+35%` at 1.66m, `+40%` at 1.80m, `+45%` at 1.94m).
+    #[inline]
+    pub fn momentum_max_speed_bonus(&self) -> f64 {
+        (1.40 * pow_det(self.height_scale(), 0.45) - 1.0).max(0.10)
+    }
+
+    /// v7 directional stride speed multiplier for a step in `dir` (`+1.0` advance / `-1.0` retreat).
+    #[inline]
+    pub fn momentum_speed_mult(&self, dir: f64) -> f64 {
+        if !self.momentum_enabled {
+            return 1.0;
+        }
+        let aligned = (self.footwork_momentum * dir).max(0.0);
+        1.0 + self.momentum_max_speed_bonus() * aligned
+    }
+
+    /// v7 direction-change plant duration scaled by active momentum inertia.
+    #[inline]
+    fn effective_plant_delay(&self, base_delay: f64) -> f64 {
+        if !self.momentum_enabled {
+            return base_delay;
+        }
+        base_delay * (1.0 + 1.6 * self.footwork_momentum.abs())
+    }
+
+    /// Smoothly moves `footwork_momentum` toward `target` at `rate` (units/sec).
+    #[inline]
+    fn approach_momentum(&mut self, target: f64, rate: f64, dt: f64) {
+        let diff = target - self.footwork_momentum;
+        let max_delta = (rate * dt).max(0.0);
+        if diff.abs() <= max_delta {
+            self.footwork_momentum = clamp(target, -1.0, 1.0);
+        } else {
+            self.footwork_momentum = clamp(self.footwork_momentum + diff.signum() * max_delta, -1.0, 1.0);
+        }
+    }
+
     /// Available wrist torque multiplier from leg stamina (blade contact never drains stamina).
     #[inline]
     pub fn stamina_torque_mult(&self) -> f64 {
@@ -878,6 +958,9 @@ impl FencerState {
             rear_foot_lift: 0.0,
             last_step_dir: 0.0,
             reversal_window: 0.0,
+            momentum_enabled: true,
+            footwork_momentum: 0.0,
+            prev_footwork_cmd: FootworkCmd::Idle,
             footwork: FootworkState::EnGarde,
             action_cooldown: 0.0,
             arm_extension: 0.42,
@@ -1018,12 +1101,16 @@ impl FencerState {
                 self.leg_stamina = (self.leg_stamina - drain_rate * dt).max(0.0);
             }
             _ => {
-                let drain_rate = match self.stance {
+                let mut drain_rate = match self.stance {
                     StanceDepth::Duck => 0.22,
                     StanceDepth::Deep => 0.14,
                     StanceDepth::Standard => 0.065,
                     StanceDepth::High => 0.032,
                 } * burn_mult;
+                if self.momentum_enabled && self.footwork_momentum.abs() > 0.50 {
+                    let excess = clamp((self.footwork_momentum.abs() - 0.50) / 0.50, 0.0, 1.0);
+                    drain_rate *= 1.0 + 0.30 * excess;
+                }
                 self.leg_stamina = (self.leg_stamina - drain_rate * dt).max(0.0);
             }
         }
@@ -1070,7 +1157,21 @@ impl FencerState {
                     // Immediate lunge/flèche burst out of a plant
                 } else {
                     remaining -= dt;
-                    self.root_vx *= clamp(1.0 - 24.0 * dt, 0.0, 1.0);
+                    if self.momentum_enabled {
+                        // Brief braking deceleration slide instead of instantaneous snap to 0
+                        let slide_dx = self.root_vx * dt;
+                        if slide_dx.abs() > 1e-9 {
+                            let next_root = clamp_piste_x(self.root_x + slide_dx);
+                            let actual_dx = next_root - self.root_x;
+                            self.root_x = next_root;
+                            self.front_foot_x = clamp_piste_x(self.front_foot_x + actual_dx);
+                            self.rear_foot_x = clamp_piste_x(self.rear_foot_x + actual_dx);
+                        }
+                        self.root_vx *= clamp(1.0 - 14.0 * dt, 0.0, 1.0);
+                        self.footwork_momentum *= clamp(1.0 - 10.0 * dt, 0.0, 1.0);
+                    } else {
+                        self.root_vx *= clamp(1.0 - 24.0 * dt, 0.0, 1.0);
+                    }
                     let settle_alpha = clamp(24.0 * dt, 0.0, 1.0);
                     self.front_foot_lift += (0.0 - self.front_foot_lift) * settle_alpha;
                     self.rear_foot_lift += (0.0 - self.rear_foot_lift) * settle_alpha;
@@ -1081,6 +1182,9 @@ impl FencerState {
                     if remaining <= 0.0 {
                         self.last_step_dir = 0.0;
                         self.reversal_window = 0.0;
+                        if self.momentum_enabled {
+                            self.footwork_momentum = 0.0;
+                        }
                         self.footwork = FootworkState::StepReach {
                             dir: next_dir,
                             elapsed: 0.0,
@@ -1104,14 +1208,15 @@ impl FencerState {
                 start_rear_x,
             } => {
                 if self.try_start_explosive(input.footwork) {
-                    // Cancel step cleanly into Lunge / Flèche
+                    // Cancel step cleanly into Lunge / Balestra / Flèche
                 } else {
                     let cmd_dir = step_cmd_dir(input.footwork);
                     // Immediate check-step reversal if opposite direction is pressed
                     if cmd_dir != 0.0 && (cmd_dir - dir).abs() > 0.5 {
-                        if params.direction_change_delay > 1e-4 {
+                        let plant_dur = self.effective_plant_delay(params.direction_change_delay);
+                        if plant_dur > 1e-4 {
                             self.footwork = FootworkState::Planting {
-                                remaining: params.direction_change_delay,
+                                remaining: plant_dur,
                                 next_dir: cmd_dir,
                             };
                         } else {
@@ -1124,7 +1229,8 @@ impl FencerState {
                             };
                         }
                     } else {
-                        elapsed += dt;
+                        let mom_mult = self.momentum_speed_mult(dir);
+                        elapsed += dt * mom_mult;
                         let dir_scale = if dir > 0.0 { 1.0 } else { 0.92 };
                         let min_d = params.min_step_size * dir_scale;
                         let max_d = params.max_step_size.max(params.min_step_size) * dir_scale;
@@ -1135,6 +1241,16 @@ impl FencerState {
                             0.0,
                             1.0,
                         );
+                        if self.momentum_enabled {
+                            let accel = self.momentum_accel_rate();
+                            if hold_t >= 0.35 {
+                                let gear_mag = lerp(0.50, 1.00, clamp((hold_t - 0.35) / 0.20, 0.0, 1.0));
+                                self.approach_momentum(dir * gear_mag, 1.85 * accel, dt);
+                            } else if self.footwork_momentum * dir < 0.50 {
+                                // Build toward agile +/-0.50 gear; do not brake mid-reach before hold_t is known
+                                self.approach_momentum(dir * 0.50, 1.85 * accel, dt);
+                            }
+                        }
                         let reach_dist = if elapsed <= MIN_STEP_HOLD_SECS {
                             let tap_t = clamp(elapsed / MIN_STEP_HOLD_SECS, 0.0, 1.0);
                             min_d * smoothstep(tap_t)
@@ -1182,6 +1298,18 @@ impl FencerState {
                             let target_root =
                                 clamp_piste_x(start_root_x + self.facing * dir * reach_dist);
                             let close_dur = lerp(0.08, 0.16, hold_t) * accel_dur_scale;
+                            let momentum_target = if self.momentum_enabled {
+                                let gear_mag = if hold_t < 0.35 {
+                                    0.50
+                                } else if hold_t >= 0.55 {
+                                    1.00
+                                } else {
+                                    lerp(0.50, 1.00, (hold_t - 0.35) / 0.20)
+                                };
+                                dir * gear_mag
+                            } else {
+                                0.0
+                            };
                             self.footwork = FootworkState::StepClose {
                                 dir,
                                 progress: 0.0,
@@ -1190,6 +1318,7 @@ impl FencerState {
                                 target_root_x: target_root,
                                 start_front_x: self.front_foot_x,
                                 start_rear_x: self.rear_foot_x,
+                                momentum_target,
                             };
                         } else {
                             self.footwork = FootworkState::StepReach {
@@ -1211,15 +1340,17 @@ impl FencerState {
                 target_root_x,
                 start_front_x,
                 start_rear_x,
+                momentum_target,
             } => {
                 if self.try_start_explosive(input.footwork) {
-                    // Cancel close cleanly into Lunge / Flèche
+                    // Cancel close cleanly into Lunge / Balestra / Flèche
                 } else {
                     let cmd_dir = step_cmd_dir(input.footwork);
                     if cmd_dir != 0.0 && (cmd_dir - dir).abs() > 0.5 {
-                        if params.direction_change_delay > 1e-4 {
+                        let plant_dur = self.effective_plant_delay(params.direction_change_delay);
+                        if plant_dur > 1e-4 {
                             self.footwork = FootworkState::Planting {
-                                remaining: params.direction_change_delay,
+                                remaining: plant_dur,
                                 next_dir: cmd_dir,
                             };
                         } else {
@@ -1232,7 +1363,15 @@ impl FencerState {
                             };
                         }
                     } else {
-                        progress += dt / duration.max(0.05);
+                        let mom_mult = self.momentum_speed_mult(dir);
+                        if self.momentum_enabled {
+                            let accel = self.momentum_accel_rate();
+                            // Active gather/brake bleeds excess momentum quickly when a short step follows sweeping strides
+                            let is_gathering = (self.footwork_momentum * dir) > (momentum_target * dir) + 1e-4;
+                            let rate = if is_gathering { 2.8 * accel } else { 1.85 * accel };
+                            self.approach_momentum(momentum_target, rate, dt);
+                        }
+                        progress += (dt * mom_mult) / duration.max(0.05);
                         let p = clamp(progress, 0.0, 1.0);
                         let s = smoothstep(p);
 
@@ -1280,6 +1419,7 @@ impl FencerState {
                                 target_root_x,
                                 start_front_x,
                                 start_rear_x,
+                                momentum_target,
                             };
                         }
                     }
@@ -1291,26 +1431,48 @@ impl FencerState {
                 anchor_rear_x,
                 start_root_x,
                 start_front_x,
+                balestra,
             } => {
-                let max_dur = params.lunge_duration.max(MIN_LUNGE_HOLD_SECS + 0.06);
+                // Balestra hop-lunge: +12% initial drive speed, +10% reach, slight vertical hip hop
+                let drive_speed_scale = if balestra { 1.12 } else { 1.0 };
+                let reach_scale = if balestra { 1.10 } else { 1.0 };
+                let max_dur = (params.lunge_duration / drive_speed_scale)
+                    .max(MIN_LUNGE_HOLD_SECS + 0.05);
                 elapsed += dt;
+                if self.momentum_enabled {
+                    self.footwork_momentum *= clamp(1.0 - 2.0 * dt, 0.0, 1.0);
+                }
                 let p = clamp(elapsed / max_dur, 0.0, 1.0);
                 // Cubic ease-out gives snappy burst on tap and deeper forward-CoM commitment on hold
                 let depth = 1.0 - (1.0 - p) * (1.0 - p) * (1.0 - p);
 
                 // Foot spread caps at a realistic athletic stride (~72% of lunge_reach * lunge_mult);
                 // off-balance CoM degrades lunge reach & drive acceleration.
-                let effective_lunge_reach = params.lunge_reach * self.lunge_mult;
+                let effective_lunge_reach = params.lunge_reach * self.lunge_mult * reach_scale;
                 let foot_progress = clamp(depth / 0.75, 0.0, 1.0);
                 let foot_spread = effective_lunge_reach * 0.72 * smoothstep(foot_progress);
                 self.front_foot_x = clamp_piste_x(start_front_x + self.facing * foot_spread);
 
-                // Rear foot stays planted; CoM/hips surge progressively further forward over the front foot
-                self.rear_foot_x = anchor_rear_x;
-                self.rear_foot_lift = 0.0;
+                // Rear foot stays planted on a standard lunge, or hops forward ~12 cm during the
+                // initial 35% hop phase of a Balestra before planting to anchor the lunge drive.
+                let (rear_planted_x, balestra_hop) = if balestra {
+                    let hop_p = clamp(p / 0.35, 0.0, 1.0);
+                    let hop_x = clamp_piste_x(anchor_rear_x + self.facing * (0.12 * hs) * smoothstep(hop_p));
+                    let hop_lift = if p < 0.35 {
+                        let (sin_hop, _) = sin_cos_det(hop_p * core::f64::consts::PI);
+                        sin_hop.max(0.0)
+                    } else {
+                        0.0
+                    };
+                    (hop_x, hop_lift)
+                } else {
+                    (anchor_rear_x, 0.0)
+                };
+                self.rear_foot_x = rear_planted_x;
+                self.rear_foot_lift = 0.045 * hs * balestra_hop;
                 let desired_hip_travel = effective_lunge_reach * 0.78 * depth;
-                let max_root_from_rear = 0.76 * hs;
-                let max_root_x = anchor_rear_x + self.facing * max_root_from_rear;
+                let max_root_from_rear = 0.76 * hs * reach_scale;
+                let max_root_x = rear_planted_x + self.facing * max_root_from_rear;
                 // Allow hips/CoM to drive close over the front foot on deep lunges for sharper front-knee bend
                 let front_cap_x = self.front_foot_x - self.facing * (0.06 * hs);
                 let unclamped_target_root = start_root_x + self.facing * desired_hip_travel;
@@ -1325,11 +1487,11 @@ impl FencerState {
                 self.root_vx = (self.root_x - prev_x) / dt;
 
                 let (sin_lift, _) = sin_cos_det(foot_progress * core::f64::consts::PI);
-                self.front_foot_lift = 0.08 * hs * sin_lift.max(0.0);
+                self.front_foot_lift = (0.08 * hs * sin_lift.max(0.0)) + 0.03 * hs * balestra_hop;
 
                 // Deep lunges sink pelvis into a deep front-loaded squat (0.84 m -> 0.46 m * hs) with forward CoM lean
                 let d_smooth = smoothstep(depth);
-                target_hip_y = lerp(base_hip_y, 0.46 * hs, d_smooth);
+                target_hip_y = lerp(base_hip_y, 0.46 * hs, d_smooth) + 0.065 * hs * balestra_hop;
                 target_lean = lerp(base_lean, base_lean.max(0.36), d_smooth);
                 target_yaw = lerp(1.02, 1.10, d_smooth);
 
@@ -1341,10 +1503,11 @@ impl FencerState {
                     self.footwork = FootworkState::LungeHold {
                         hold_time: 0.0,
                         depth,
-                        anchor_rear_x,
+                        anchor_rear_x: rear_planted_x,
                     };
                     self.root_vx = 0.0;
                     self.front_foot_lift = 0.0;
+                    self.rear_foot_lift = 0.0;
                 } else {
                     self.footwork = FootworkState::LungeDrive {
                         elapsed,
@@ -1352,6 +1515,7 @@ impl FencerState {
                         anchor_rear_x,
                         start_root_x,
                         start_front_x,
+                        balestra,
                     };
                 }
             }
@@ -1362,6 +1526,12 @@ impl FencerState {
             } => {
                 hold_time += dt;
                 self.root_vx = 0.0;
+                if self.momentum_enabled {
+                    self.footwork_momentum *= clamp(1.0 - 5.0 * dt, 0.0, 1.0);
+                    if self.footwork_momentum.abs() < 1e-4 {
+                        self.footwork_momentum = 0.0;
+                    }
+                }
                 let d_smooth = smoothstep(depth);
                 target_hip_y = lerp(base_hip_y, 0.46 * hs, d_smooth);
                 target_lean = lerp(base_lean, base_lean.max(0.36), d_smooth);
@@ -1369,20 +1539,33 @@ impl FencerState {
                 self.front_foot_lift = 0.0;
                 self.rear_foot_lift = 0.0;
 
+                // v7 Reprise: pressing Lunge (fresh rising edge or Advance -> Lunge) pulls rear foot
+                // forward to the front foot and immediately chains a second lunge.
+                let wants_reprise = self.momentum_enabled
+                    && input.footwork == FootworkCmd::Lunge
+                    && self.prev_footwork_cmd != FootworkCmd::Lunge;
+
                 // Shallow lunges bounce back faster; deep front-loaded lunges commit longer
                 let auto_hold = lerp(0.16, 0.42, depth) * accel_dur_scale;
-                let wants_recover =
-                    matches!(input.footwork, FootworkCmd::Recover | FootworkCmd::Retreat)
-                        || hold_time >= auto_hold;
+                let wants_recover = wants_reprise
+                    || matches!(input.footwork, FootworkCmd::Recover | FootworkCmd::Retreat)
+                    || hold_time >= auto_hold;
 
                 if wants_recover {
-                    let target_root = if input.footwork == FootworkCmd::Advance {
+                    let target_root = if wants_reprise {
+                        // Forward recovery: pull rear foot up behind front foot
+                        clamp_piste_x(self.front_foot_x - self.facing * stance_front_off)
+                    } else if input.footwork == FootworkCmd::Advance {
                         clamp_piste_x(self.root_x + self.facing * (0.16 * hs))
                     } else {
                         clamp_piste_x(anchor_rear_x - self.facing * (EN_GARDE_REAR_OFFSET * hs))
                     };
                     // Deeper forward-CoM lunges require heavier front-leg drive to recover (0.55x -> 1.65x)
-                    let recover_dur = (params.recover_duration * lerp(0.55, 1.65, depth)).max(0.10);
+                    let recover_dur = if wants_reprise {
+                        (params.recover_duration * 0.65).max(0.08)
+                    } else {
+                        (params.recover_duration * lerp(0.55, 1.65, depth)).max(0.10)
+                    };
                     self.footwork = FootworkState::Recovering {
                         progress: 0.0,
                         duration: recover_dur,
@@ -1394,6 +1577,7 @@ impl FencerState {
                         start_hip_y: self.hip_y,
                         start_lean: self.torso_lean,
                         start_yaw: self.torso_yaw,
+                        reprise_forward: wants_reprise,
                     };
                 } else {
                     self.footwork = FootworkState::LungeHold {
@@ -1414,54 +1598,108 @@ impl FencerState {
                 start_hip_y,
                 start_lean,
                 start_yaw,
+                reprise_forward,
             } => {
-                progress += dt / duration.max(0.10);
-                let p = clamp(progress, 0.0, 1.0);
-                // Deeper lunges have a heavier front-leg push-off (slower ease-in before front foot lifts)
-                let base_s = smoothstep(p);
-                let heavy_push_s = p * p * (2.0 - p);
-                let s = lerp(base_s, heavy_push_s, smoothstep(depth));
-
-                let prev_x = self.root_x;
-                self.root_x = lerp(start_root_x, target_root_x, s);
-                self.root_vx = (self.root_x - prev_x) / dt;
-
-                // Front foot stays planted longer pushing CoM backward on deep lunges before pulling back
-                let foot_pull_start = lerp(0.05, 0.32, depth);
-                let foot_p = clamp((p - foot_pull_start) / (1.0 - foot_pull_start), 0.0, 1.0);
-                let foot_s = smoothstep(foot_p);
-
-                let end_front = clamp_piste_x(target_root_x + self.facing * stance_front_off);
-                let end_rear = clamp_piste_x(target_root_x + self.facing * stance_rear_off);
-                self.front_foot_x = lerp(start_front_x, end_front, foot_s);
-                self.rear_foot_x = lerp(start_rear_x, end_rear, s);
-
-                let (sin_lift, _) = sin_cos_det(foot_p * core::f64::consts::PI);
-                self.front_foot_lift = 0.05 * sin_lift.max(0.0);
-                self.rear_foot_lift = 0.0;
-
-                target_hip_y = lerp(start_hip_y, base_hip_y, s);
-                target_lean = lerp(start_lean, base_lean, s);
-                target_yaw = lerp(start_yaw, 1.02, s);
-
-                if progress >= 1.0 {
-                    self.footwork = FootworkState::EnGarde;
-                    self.root_vx = 0.0;
-                    self.front_foot_lift = 0.0;
-                    self.action_cooldown = lerp(0.06, 0.16, depth);
-                } else {
+                // v7 Reprise from early LungeRecover: pressing Lunge converts into forward recovery -> chained lunge
+                let trigger_mid_reprise = self.momentum_enabled
+                    && !reprise_forward
+                    && progress < 0.55
+                    && input.footwork == FootworkCmd::Lunge
+                    && self.prev_footwork_cmd != FootworkCmd::Lunge;
+                if trigger_mid_reprise {
+                    let forward_target =
+                        clamp_piste_x(self.front_foot_x - self.facing * stance_front_off);
+                    let reprise_dur = (params.recover_duration * 0.60).max(0.08);
                     self.footwork = FootworkState::Recovering {
-                        progress,
-                        duration,
+                        progress: 0.0,
+                        duration: reprise_dur,
                         depth,
-                        start_root_x,
-                        target_root_x,
-                        start_front_x,
-                        start_rear_x,
-                        start_hip_y,
-                        start_lean,
-                        start_yaw,
+                        start_root_x: self.root_x,
+                        target_root_x: forward_target,
+                        start_front_x: self.front_foot_x,
+                        start_rear_x: self.rear_foot_x,
+                        start_hip_y: self.hip_y,
+                        start_lean: self.torso_lean,
+                        start_yaw: self.torso_yaw,
+                        reprise_forward: true,
                     };
+                } else {
+                    progress += dt / duration.max(0.08);
+                    let p = clamp(progress, 0.0, 1.0);
+                    // Deeper lunges have a heavier front-leg push-off (slower ease-in before front foot lifts)
+                    let base_s = smoothstep(p);
+                    let heavy_push_s = p * p * (2.0 - p);
+                    let s = if reprise_forward {
+                        base_s
+                    } else {
+                        lerp(base_s, heavy_push_s, smoothstep(depth))
+                    };
+
+                    let prev_x = self.root_x;
+                    self.root_x = lerp(start_root_x, target_root_x, s);
+                    self.root_vx = (self.root_x - prev_x) / dt;
+
+                    let end_front = clamp_piste_x(target_root_x + self.facing * stance_front_off);
+                    let end_rear = clamp_piste_x(target_root_x + self.facing * stance_rear_off);
+
+                    if reprise_forward {
+                        // Forward recovery: front foot anchors while rear foot snaps forward
+                        self.front_foot_x = lerp(start_front_x, end_front, s);
+                        self.rear_foot_x = lerp(start_rear_x, end_rear, s);
+                        let (sin_lift, _) = sin_cos_det(p * core::f64::consts::PI);
+                        self.front_foot_lift = 0.0;
+                        self.rear_foot_lift = 0.055 * hs * sin_lift.max(0.0);
+                    } else {
+                        // Front foot stays planted longer pushing CoM backward on deep lunges before pulling back
+                        let foot_pull_start = lerp(0.05, 0.32, depth);
+                        let foot_p = clamp((p - foot_pull_start) / (1.0 - foot_pull_start), 0.0, 1.0);
+                        let foot_s = smoothstep(foot_p);
+                        self.front_foot_x = lerp(start_front_x, end_front, foot_s);
+                        self.rear_foot_x = lerp(start_rear_x, end_rear, s);
+                        let (sin_lift, _) = sin_cos_det(foot_p * core::f64::consts::PI);
+                        self.front_foot_lift = 0.05 * sin_lift.max(0.0);
+                        self.rear_foot_lift = 0.0;
+                    }
+
+                    target_hip_y = lerp(start_hip_y, base_hip_y, s);
+                    target_lean = lerp(start_lean, base_lean, s);
+                    target_yaw = lerp(start_yaw, 1.02, s);
+
+                    if progress >= 1.0 {
+                        self.front_foot_lift = 0.0;
+                        self.rear_foot_lift = 0.0;
+                        if reprise_forward && self.momentum_enabled {
+                            // Immediately chain into the second lunge (reprise)
+                            self.leg_stamina = (self.leg_stamina - 0.055 * burn_mult).max(0.0);
+                            self.action_cooldown = 0.0;
+                            self.footwork = FootworkState::LungeDrive {
+                                elapsed: 0.0,
+                                depth: 0.0,
+                                anchor_rear_x: self.rear_foot_x,
+                                start_root_x: self.root_x,
+                                start_front_x: self.front_foot_x,
+                                balestra: false,
+                            };
+                        } else {
+                            self.footwork = FootworkState::EnGarde;
+                            self.root_vx = 0.0;
+                            self.action_cooldown = lerp(0.06, 0.16, depth);
+                        }
+                    } else {
+                        self.footwork = FootworkState::Recovering {
+                            progress,
+                            duration,
+                            depth,
+                            start_root_x,
+                            target_root_x,
+                            start_front_x,
+                            start_rear_x,
+                            start_hip_y,
+                            start_lean,
+                            start_yaw,
+                            reprise_forward,
+                        };
+                    }
                 }
             }
             FootworkState::Fleche {
@@ -1477,7 +1715,14 @@ impl FencerState {
                 } else {
                     lerp(1.0, 0.25, (p - 0.75) / 0.25)
                 };
-                self.root_vx = self.facing * params.fleche_speed * speed_env;
+                let fleche_carry = if self.momentum_enabled {
+                    let accel = self.momentum_accel_rate();
+                    self.approach_momentum(1.0, 2.2 * accel, dt);
+                    1.0 + 0.08 * self.footwork_momentum.max(0.0)
+                } else {
+                    1.0
+                };
+                self.root_vx = self.facing * params.fleche_speed * fleche_carry * speed_env;
                 self.root_x = clamp_piste_x(self.root_x + self.root_vx * dt);
 
                 stride_phase += dt * 4.8;
@@ -1504,6 +1749,7 @@ impl FencerState {
                 }
             }
         }
+        self.prev_footwork_cmd = input.footwork;
 
         // 1b. Second-order dynamics for pelvis & torso + stance-width coupling + en-garde bounce + fatigue
         let root_ax = if dt > 1e-6 {
@@ -1925,13 +2171,18 @@ impl FencerState {
         }
         let burn_mult = self.stats.stamina_burn_mult() * pow_det(self.height_scale(), 0.75);
         if cmd == FootworkCmd::Lunge {
-            self.leg_stamina = (self.leg_stamina - 0.055 * burn_mult).max(0.0);
+            let is_balestra = self.momentum_enabled
+                && (self.footwork_momentum >= 0.35
+                    || matches!(self.footwork, FootworkState::StepReach { dir, .. } if dir > 0.0));
+            let base_cost = if is_balestra { 0.068 } else { 0.055 };
+            self.leg_stamina = (self.leg_stamina - base_cost * burn_mult).max(0.0);
             self.footwork = FootworkState::LungeDrive {
                 elapsed: 0.0,
                 depth: 0.0,
                 anchor_rear_x: self.rear_foot_x,
                 start_root_x: self.root_x,
                 start_front_x: self.front_foot_x,
+                balestra: is_balestra,
             };
             return true;
         }
@@ -1953,12 +2204,16 @@ impl FencerState {
 
         let cmd_dir = step_cmd_dir(cmd);
         if cmd_dir != 0.0 {
-            let is_reversal = self.last_step_dir != 0.0
+            let is_step_reversal = self.last_step_dir != 0.0
                 && (cmd_dir - self.last_step_dir).abs() > 0.5
                 && self.reversal_window > 0.0;
-            if is_reversal && params.direction_change_delay > 1e-4 {
+            let is_momentum_reversal = self.momentum_enabled
+                && self.footwork_momentum.abs() > 0.15
+                && (cmd_dir * self.footwork_momentum) < 0.0;
+            let plant_dur = self.effective_plant_delay(params.direction_change_delay);
+            if (is_step_reversal || is_momentum_reversal) && plant_dur > 1e-4 {
                 self.footwork = FootworkState::Planting {
-                    remaining: params.direction_change_delay,
+                    remaining: plant_dur,
                     next_dir: cmd_dir,
                 };
             } else {
@@ -1974,6 +2229,12 @@ impl FencerState {
         }
 
         // Idle settle back to crisp en-garde base matching current stance depth
+        if self.momentum_enabled {
+            self.footwork_momentum *= clamp(1.0 - 4.5 * dt, 0.0, 1.0);
+            if self.footwork_momentum.abs() < 1e-4 {
+                self.footwork_momentum = 0.0;
+            }
+        }
         self.root_vx *= clamp(1.0 - 22.0 * dt, 0.0, 1.0);
         let settle = clamp(14.0 * dt, 0.0, 1.0);
         let (f_off, r_off) = self.stance_foot_offsets();
@@ -2368,6 +2629,10 @@ impl FencerState {
         self.stats.hash_into(h);
         if (self.height_m - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
             h.write_f64(self.height_m);
+        }
+        if self.momentum_enabled {
+            h.write_f64(self.footwork_momentum);
+            h.write_u8(self.prev_footwork_cmd as u8);
         }
         h.write_f64(self.anim_time);
         h.write_f64(self.hip_y_spring.yd);

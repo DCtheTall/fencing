@@ -136,6 +136,9 @@ struct ReplayFileJson {
     /// Halt-resume half-separation (FIE t.22.5 = `1.75`; omitted in legacy replays -> `1.15`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     halt_resume_half_sep: Option<f64>,
+    /// v7 biomechanical footwork momentum, balestra & reprise toggle (omitted in legacy replays -> `false`).
+    #[serde(default, alias = "momentum_enabled", skip_serializing_if = "Option::is_none")]
+    momentum_enabled: Option<bool>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -620,6 +623,7 @@ impl WasmMatch {
             p1_shoe_color: None,
             p2_shoe_color: None,
             halt_resume_half_sep: Some(self.state.halt_resume_half_sep),
+            momentum_enabled: Some(self.state.momentum_enabled),
             final_hash: format!("{:016x}", self.replay.final_hash),
             scores: self.state.scores,
             frames,
@@ -643,6 +647,8 @@ impl WasmMatch {
             .halt_resume_half_sep
             .filter(|v| v.is_finite() && *v >= 0.5 && *v <= 3.0)
             .unwrap_or(sim_core::sim::LEGACY_HALT_RESUME_HALF_SEP);
+        // Legacy pre-v7 replays lacking `momentumEnabled` replay bit-identically with v6 footwork
+        sim_state.set_momentum_enabled(file.momentum_enabled.unwrap_or(false));
         if file.p1_left_handed {
             sim_state.set_handedness(0, true);
         }
@@ -917,5 +923,25 @@ mod tests {
             .halt_resume_half_sep
             .unwrap_or(sim_core::sim::LEGACY_HALT_RESUME_HALF_SEP);
         assert!((resolved - sim_core::sim::LEGACY_HALT_RESUME_HALF_SEP).abs() < 1e-9);
+    }
+
+    #[test]
+    fn v7_momentum_enabled_new_vs_legacy_replay() {
+        // 1. New v7+ matches default to momentum_enabled = true and serialize it in replay JSON
+        let m = WasmMatch::new(88);
+        assert!(m.state.momentum_enabled);
+        let new_json = m.export_replay_json();
+        assert!(new_json.contains("\"momentumEnabled\":true"));
+
+        // 2. Legacy pre-v7 replays lacking `momentumEnabled` default to momentum_enabled = false
+        let legacy_json = new_json.replace("\"momentumEnabled\":true,", "");
+        assert!(!legacy_json.contains("momentumEnabled"));
+        let parsed: ReplayFileJson = serde_json::from_str(&legacy_json).unwrap();
+        assert_eq!(parsed.momentum_enabled.unwrap_or(false), false);
+
+        // 3. Snake-case alias `"momentum_enabled": true` is also accepted
+        let snake_json = new_json.replace("\"momentumEnabled\":true", "\"momentum_enabled\":true");
+        let parsed_snake: ReplayFileJson = serde_json::from_str(&snake_json).unwrap();
+        assert_eq!(parsed_snake.momentum_enabled, Some(true));
     }
 }

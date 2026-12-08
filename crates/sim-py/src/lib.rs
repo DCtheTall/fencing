@@ -133,6 +133,8 @@ struct ReplayFileJson {
     p2_shoe_color: Option<[f32; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     halt_resume_half_sep: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    momentum_enabled: Option<bool>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -163,6 +165,7 @@ pub struct ParallelFencingEnv {
     fencer_firmness: [Option<BladeFirmness>; 2],
     fencer_rest_arc: [f64; 2],
     shoe_colors: [Option<[f32; 3]>; 2],
+    momentum_enabled: bool,
 }
 
 #[pymethods]
@@ -193,7 +196,8 @@ impl ParallelFencingEnv {
         p1_shoe_color = None,
         p2_shoe_color = None,
         p1_height_m = DEFAULT_FENCER_HEIGHT_M,
-        p2_height_m = DEFAULT_FENCER_HEIGHT_M
+        p2_height_m = DEFAULT_FENCER_HEIGHT_M,
+        momentum_enabled = true
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -222,6 +226,7 @@ impl ParallelFencingEnv {
         p2_shoe_color: Option<[f32; 3]>,
         p1_height_m: f64,
         p2_height_m: f64,
+        momentum_enabled: bool,
     ) -> PyResult<Self> {
         if num_envs == 0 {
             return Err(PyValueError::new_err("num_envs must be >= 1"));
@@ -275,6 +280,7 @@ impl ParallelFencingEnv {
             st.blade_params = blade_params;
             st.bout_config = bout_config;
             st.bout_clock_secs = bout_config.bout_duration_secs;
+            st.set_momentum_enabled(momentum_enabled);
             if p1_left_handed {
                 st.set_handedness(0, true);
             }
@@ -335,6 +341,7 @@ impl ParallelFencingEnv {
             fencer_firmness,
             fencer_rest_arc,
             shoe_colors: [p1_shoe_color, p2_shoe_color],
+            momentum_enabled,
         })
     }
 
@@ -368,6 +375,7 @@ impl ParallelFencingEnv {
         let fencer_heights = self.fencer_heights;
         let fencer_firmness = self.fencer_firmness;
         let fencer_rest_arc = self.fencer_rest_arc;
+        let momentum_enabled = self.momentum_enabled;
 
         py.detach(|| {
             self.slots
@@ -381,6 +389,7 @@ impl ParallelFencingEnv {
                     st.blade_params = blade_params;
                     st.bout_config = cfg;
                     st.bout_clock_secs = cfg.bout_duration_secs;
+                    st.set_momentum_enabled(momentum_enabled);
                     if handedness[0] {
                         st.set_handedness(0, true);
                     }
@@ -482,6 +491,7 @@ impl ParallelFencingEnv {
         let fencer_heights = self.fencer_heights;
         let fencer_firmness = self.fencer_firmness;
         let fencer_rest_arc = self.fencer_rest_arc;
+        let momentum_enabled = self.momentum_enabled;
 
         py.detach(|| {
             self.slots
@@ -558,6 +568,7 @@ impl ParallelFencingEnv {
                             st.blade_params = blade_params;
                             st.bout_config = cfg;
                             st.bout_clock_secs = cfg.bout_duration_secs;
+                            st.set_momentum_enabled(momentum_enabled);
                             if handedness[0] {
                                 st.set_handedness(0, true);
                             }
@@ -809,6 +820,7 @@ impl ParallelFencingEnv {
             p1_shoe_color: self.shoe_colors[0],
             p2_shoe_color: self.shoe_colors[1],
             halt_resume_half_sep: Some(slot.state.halt_resume_half_sep),
+            momentum_enabled: Some(slot.state.momentum_enabled),
             final_hash: format!("{:016x}", slot.replay.final_hash),
             scores: slot.state.scores,
             frames: slot

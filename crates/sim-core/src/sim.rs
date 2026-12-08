@@ -199,6 +199,9 @@ pub struct MatchState {
     /// or corps-à-corps). Defaults to `FIE_HALT_RESUME_HALF_SEP` (`1.75 m` -> `3.50 m` apart, FIE t.22.5);
     /// prior `FNC1` replays omit this field and load with `LEGACY_HALT_RESUME_HALF_SEP` (`1.15 m`).
     pub halt_resume_half_sep: f64,
+    /// v7 biomechanical footwork momentum, balestra hop-lunge, and reprise toggle.
+    /// Defaults to `true` for new `v7+` matches; legacy replays omitting this field load with `false`.
+    pub momentum_enabled: bool,
 }
 
 /// FIE Article t.22.5 compliant halt-resume half-separation (`1.75 m` -> `3.50 m` center-to-center),
@@ -266,6 +269,19 @@ impl MatchState {
             fencer_blade_overrides: [None, None],
             fencer_firmness: [None, None],
             halt_resume_half_sep: FIE_HALT_RESUME_HALF_SEP,
+            momentum_enabled: true,
+        }
+    }
+
+    /// Enables or disables v7 footwork momentum, balestra hop-lunges, and reprise chains.
+    /// Disabling resets both fencers' `footwork_momentum` to `0.0` for bit-exact v1-v6 replay playback.
+    pub fn set_momentum_enabled(&mut self, enabled: bool) {
+        self.momentum_enabled = enabled;
+        for f in &mut self.fencers {
+            f.momentum_enabled = enabled;
+            if !enabled {
+                f.footwork_momentum = 0.0;
+            }
         }
     }
 
@@ -354,6 +370,8 @@ impl MatchState {
         let fencer_heights = self.fencer_heights;
         let fencer_blade_overrides = self.fencer_blade_overrides;
         let fencer_firmness = self.fencer_firmness;
+        let halt_resume_half_sep = self.halt_resume_half_sep;
+        let momentum_enabled = self.momentum_enabled;
         *self = Self::with_params(
             weapon,
             seed,
@@ -364,6 +382,8 @@ impl MatchState {
         );
         self.fencer_blade_overrides = fencer_blade_overrides;
         self.fencer_firmness = fencer_firmness;
+        self.halt_resume_half_sep = halt_resume_half_sep;
+        self.set_momentum_enabled(momentum_enabled);
         for i in 0..2 {
             if handedness[i] < 0.0 {
                 self.set_handedness(i, true);
@@ -440,6 +460,7 @@ impl MatchState {
                 self.fencers[idx].set_french_grip(true);
             }
             self.fencers[idx].stats = self.fencer_stats[idx];
+            self.fencers[idx].momentum_enabled = self.momentum_enabled;
             if (self.fencer_heights[idx] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[idx].set_height_m(self.fencer_heights[idx]);
             }
@@ -480,6 +501,7 @@ impl MatchState {
                 self.fencers[i].set_french_grip(true);
             }
             self.fencers[i].stats = self.fencer_stats[i];
+            self.fencers[i].momentum_enabled = self.momentum_enabled;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }
@@ -520,6 +542,7 @@ impl MatchState {
                 self.fencers[i].set_french_grip(true);
             }
             self.fencers[i].stats = self.fencer_stats[i];
+            self.fencers[i].momentum_enabled = self.momentum_enabled;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }
@@ -554,6 +577,7 @@ impl MatchState {
                 self.fencers[i].set_french_grip(true);
             }
             self.fencers[i].stats = self.fencer_stats[i];
+            self.fencers[i].momentum_enabled = self.momentum_enabled;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }

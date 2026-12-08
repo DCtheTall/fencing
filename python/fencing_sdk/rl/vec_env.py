@@ -23,6 +23,7 @@ def _make_sim_env(
     auto_reset: bool,
     record_replays: bool,
     blade_segments: int,
+    momentum_enabled: bool = True,
 ) -> sim_py.ParallelFencingEnv:
     kwargs: dict[str, Any] = dict(
         num_envs=num_envs,
@@ -52,6 +53,7 @@ def _make_sim_env(
             p2_shoe_color=list(p2_loadout.shoe_color) if p2_loadout.shoe_color is not None else None,
             p1_height_m=p1_loadout.height_m,
             p2_height_m=p2_loadout.height_m,
+            momentum_enabled=momentum_enabled,
         )
     except TypeError:
         return sim_py.ParallelFencingEnv(**kwargs)
@@ -78,6 +80,7 @@ class FencingRLVecEnv:
         auto_reset: bool = True,
         record_replays: bool = False,
         blade_segments: int = 4,
+        momentum_enabled: bool = True,
     ) -> None:
         self.num_envs = num_envs
         self.loadout = loadout if loadout is not None else Loadout()
@@ -100,6 +103,7 @@ class FencingRLVecEnv:
             auto_reset=auto_reset,
             record_replays=record_replays,
             blade_segments=blade_segments,
+            momentum_enabled=momentum_enabled,
         )
         self._last_obs = np.zeros((num_envs, 2, OBS_DIM), dtype=np.float32)
 

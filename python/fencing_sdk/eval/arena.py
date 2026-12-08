@@ -122,6 +122,7 @@ def run_match(
     replay_path: str | None = None,
     blade_segments: int = 4,
     max_actions_per_sec: int | None = None,
+    momentum_enabled: bool = True,
 ) -> BoutTelemetry:
     """Runs a deterministic 1v1 bout between two `FencerAgent`s and optionally saves `.replay.json`."""
     if agent1.loadout.weapon != agent2.loadout.weapon:
@@ -139,6 +140,7 @@ def run_match(
         auto_reset=False,
         record_replays=replay_path is not None,
         blade_segments=blade_segments,
+        momentum_enabled=momentum_enabled,
     )
     obs = env.reset()
     agent1.reset(seed=seed, side=0)
