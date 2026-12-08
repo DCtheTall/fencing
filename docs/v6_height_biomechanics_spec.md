@@ -40,7 +40,8 @@
 
 ## 3. Engine, Renderer & RL Integration Notes
 - **Observations**: Expose `my_height_norm = (H_me - 1.80) / 0.20` and `opp_height_norm = (H_opp - 1.80) / 0.20` in ego obs / loadout features.
-- **Stage 1 (`v6` Micro-Skills, pretrain → adversarial)**: Randomize `p1` and `p2` heights uniformly in `[1.66m, 1.96m]` so aim pitch, flicks, and parries adapt natively to tall vs compact targets.
+- **Stage 1 (`v6` Micro-Skills, pretrain → adversarial)**: Randomize `p1` and `p2` heights uniformly in `[1.66m, 1.96m]` and vary FIE blade firmness (`flexible`, `medium`, `firm`, `extra_firm`) so aim pitch, flicks, and parries adapt natively to tall vs compact targets and blade flex.
+  - **Blade Resting Arc (`rest_arc_cm`) Augmentation**: Add per-bucket `rest_arc_cm` variation (`0.0`, `0.3`, `0.7`, `0.95` cm on Foil/Épée; `0.0` cm on Sabre) in **v6 Stage-1.5 Adversarial Fine-Tuning** (alongside height & firmness) so low-level skills pick up pre-bent blade pitch/whip compensation immediately without restarting Stage-1 pretrain; also include `rest_arc_cm` directly in Stage-1 pretrain for future runs (e.g., 16-segment retrains).
 - **New Stage-1 Group A Micro-Skill — `CrashInJamEvade` (Closing-Distance Jam Evasion)**:
   - **Gap identified**: Existing Group A evasion skills (`PullShort`, `EsquiveVoid`) only evade by retreating or ducking; we do not yet train **jamming an attack by stepping forward inside the opponent's point**.
   - **Mechanic**: Against an incoming extended lunge/thrust (`dist 1.9–2.4m`), step *forward* into close pocket (`dist < 1.35m`) with slight torso/guard angle so the opponent's blade passes harmlessly past the shoulder/flank without landing on target and without triggering corps-à-corps, immediately setting up a retracted-arm infighting finish (`InfightingPrimeQuinte` / `InfightingRemise`).
