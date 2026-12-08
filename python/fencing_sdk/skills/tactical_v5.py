@@ -49,6 +49,9 @@ V6_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v6_league_sabre" / "tactic
 V61_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v6_1_league_epee" / "best_policy.ts.pt"
 V61_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v6_1_league_foil" / "best_policy.ts.pt"
 V61_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v6_1_league_sabre" / "tactics_v6_sabre_policy.ts.pt"
+V7_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v7_league_epee" / "tactics_v6_epee_policy.ts.pt"
+V7_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v7_league_foil" / "tactics_v6_foil_policy.ts.pt"
+V7_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v7_league_sabre" / "tactics_v6_sabre_policy.ts.pt"
 _FORCE_CKPT_OVERRIDE: Path | str | None = None
 
 _META_CACHE: dict[str, dict[str, Any]] = {}
