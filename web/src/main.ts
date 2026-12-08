@@ -436,7 +436,13 @@ async function bootstrap(): Promise<void> {
         stopReplayRecording();
       }
       sandboxMode = mode;
-      if (mode === "form" || mode === "replay") {
+      if (mode === "replay") {
+        if (document.pointerLockElement === canvas) {
+          document.exitPointerLock?.();
+        }
+        camera.setMode("orbit");
+        ui.setActiveCamera("orbit");
+      } else if (mode === "form") {
         if (document.pointerLockElement === canvas) {
           document.exitPointerLock?.();
         }
