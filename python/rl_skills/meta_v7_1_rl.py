@@ -104,6 +104,61 @@ def _pick_skill_id_for_arch(obs: np.ndarray, arch_idx: np.ndarray, weapon_name: 
     return np.where(use_1, s0 + 1, s0).astype(np.int64)
 
 
+def run_meta_live_validation(
+    meta_pol: BoutMetaTransformer,
+    weapon_name: str,
+    mode_bias_np: np.ndarray,
+    out_dir: Path,
+    blade_segments: int = 8,
+) -> tuple[float, float]:
+    """Runs 16 live 15-touch Olympic-height H2H bouts: v7.1 (candidate Meta) vs pure v7.0."""
+    import fencing_sdk.skills.tactical_v5 as tv5
+    from fencing_sdk.eval.arena import run_match
+    from bots.fie_tournament_v7 import V7_BY_WEAPON, _apply_height_mode
+
+    ts_path, _ = export_meta_checkpoint(meta_pol, weapon_name, mode_bias_np, out_dir, filename_prefix="_val_tmp", quiet=True)
+    bots = V7_BY_WEAPON[weapon_name]
+    w_idx = WEAPON_TO_IDX[weapon_name]
+
+    def _wrap_meta(bot, mp: str):
+        orig_decide = bot.decide
+
+        def _wrapped(obs):
+            prev = tv5._FORCE_META_CKPT_OVERRIDE
+            tv5._FORCE_META_CKPT_OVERRIDE = mp
+            try:
+                return orig_decide(obs)
+            finally:
+                tv5._FORCE_META_CKPT_OVERRIDE = prev
+
+        bot.decide = _wrapped
+        return bot
+
+    wins = losses = ts = tr = 0
+    for b_idx, cls in enumerate(bots):
+        for b_left, swap, off in ((False, False, 0), (True, False, 50), (False, True, 100), (True, True, 150)):
+            a = _wrap_meta(_apply_height_mode(cls(left_handed=False), "olympic"), str(ts_path))
+            b = _apply_height_mode(cls(left_handed=b_left), "olympic")
+            seed = 81000 + w_idx * 1000 + b_idx * 10 + off
+            res = run_match(
+                b if swap else a, a if swap else b,
+                seed=seed, score_limit=15, bout_duration_secs=360.0,
+                max_ticks=24000, blade_segments=blade_segments, max_actions_per_sec=15,
+            )
+            s1, s2 = (res.score_p2, res.score_p1) if swap else (res.score_p1, res.score_p2)
+            ts += s1
+            tr += s2
+            if s1 > s2:
+                wins += 1
+            elif s2 > s1:
+                losses += 1
+
+    # Clear cached _val_tmp runtimes so memory stays clean
+    tv5._BOUT_META_RUNTIMES.clear()
+    tot = max(wins + losses, 1)
+    return 100.0 * wins / tot, (ts - tr) / float(tot)
+
+
 def train_meta(args: argparse.Namespace) -> None:
     weapon, skills = _load_weapon_skills(args.weapon)
     weapon_idx = WEAPON_TO_IDX[weapon.value]
@@ -208,6 +263,7 @@ def train_meta(args: argparse.Namespace) -> None:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     start_upd = 0
+    best_val_score: tuple[float, float] = (-1.0, -999.0)
     if args.resume:
         lp = out_dir / "latest.pt"
         if not lp.exists():
@@ -221,6 +277,8 @@ def train_meta(args: argparse.Namespace) -> None:
                     if isinstance(v, torch.Tensor):
                         st[k] = v.to(train_dev)
         start_upd = int(ck.get("update", 0))
+        if "best_val_score" in ck:
+            best_val_score = tuple(ck["best_val_score"])
         print(f"Resumed meta_v7_1_{weapon.value} from {lp} (upd={start_upd})")
 
     snapshots: deque[BoutMetaTransformer] = deque(maxlen=6)
@@ -525,6 +583,17 @@ def train_meta(args: argparse.Namespace) -> None:
                 f"ent={ent_val:.2f} sw={sw_pct:4.1f}% top={META_MODE_NAMES[top_m_idx][:7]}({top_m_pct:4.1f}%) kl={approx_kl:.4f}"
             )
 
+        if args.eval_interval > 0 and (upd % args.eval_interval == 0 or upd == args.updates):
+            val_wr, val_ind = run_meta_live_validation(
+                meta_pol, weapon.value, mode_bias_np, out_dir, blade_segments=args.blade_segments
+            )
+            is_best = (val_wr, val_ind) > best_val_score
+            if is_best:
+                best_val_score = (val_wr, val_ind)
+                export_meta_checkpoint(meta_pol, weapon.value, mode_bias_np, out_dir, filename_prefix="best", quiet=True)
+            tag_b = " ** NEW BEST -> best_policy.ts.pt **" if is_best else ""
+            print(f"  >> VAL [META-{weapon.value.upper()} u={upd:4d}] vs v7.0 (16b 15t Oly): WR={val_wr:5.1f}% Ind={val_ind:+.2f}/b{tag_b}")
+
         if upd % args.save_interval == 0 or upd == args.updates:
             torch.save(
                 {
@@ -532,6 +601,7 @@ def train_meta(args: argparse.Namespace) -> None:
                     "policy": meta_pol.cpu().state_dict(),
                     "optimizer": optimizer.state_dict(),
                     "mode_logit_bias": mode_bias_np,
+                    "best_val_score": best_val_score,
                 },
                 out_dir / "latest.pt",
             )
@@ -550,15 +620,16 @@ def main() -> None:
     p.add_argument("--n-layers", type=int, default=2)
     p.add_argument("--n-heads", type=int, default=4)
     p.add_argument("--seq-len", type=int, default=64)
-    p.add_argument("--lr", type=float, default=3e-4)
-    p.add_argument("--min-lr", type=float, default=3e-5)
+    p.add_argument("--lr", type=float, default=6e-4)
+    p.add_argument("--min-lr", type=float, default=5e-5)
     p.add_argument("--gamma", type=float, default=0.98)
     p.add_argument("--gae-lambda", type=float, default=0.95)
     p.add_argument("--clip-coef", type=float, default=0.20)
-    p.add_argument("--ent-coef", type=float, default=0.03)
+    p.add_argument("--ent-coef", type=float, default=0.015)
     p.add_argument("--ppo-epochs", type=int, default=4)
-    p.add_argument("--mode-boost", type=float, default=1.25)
-    p.add_argument("--mode-dampen", type=float, default=-0.25)
+    p.add_argument("--mode-boost", type=float, default=1.65)
+    p.add_argument("--mode-dampen", type=float, default=-0.35)
+    p.add_argument("--eval-interval", type=int, default=100)
     p.add_argument("--blade-segments", type=int, default=8)
     p.add_argument("--tactics-ckpt", type=str, default="")
     p.add_argument("--micro-skills-dir", type=str, default=str(REPO_ROOT / "checkpoints" / "skills_v7_adversarial"))
