@@ -39,20 +39,21 @@ class DynamicFlickerBot(FencerAgent):
         if self._reflex_cd > 0:
             self._reflex_cd -= 1
         dist = obs.distance_m
+        reach_pad = max(0.0, (self.loadout.height_m - 1.80) * 1.5)
         temp = 0.0
 
         if self.runner.is_busy and getattr(self.runner.active, "is_finishing", False) and not obs.opp_has_row:
             return None
 
-        if obs.opp_has_row and obs.row_reason == RowReason.POINT_IN_LINE and dist <= 2.40 and self._reflex_cd == 0:
+        if obs.opp_has_row and obs.row_reason == RowReason.POINT_IN_LINE and dist <= 2.40 + reach_pad and self._reflex_cd == 0:
             self._reflex_cd = 16
             return V45BladeBeat(beat_side=-1.0, intensity=0.88, duration_ticks=22)
 
-        if obs.opp_recovering and dist <= 2.42 and not obs.opp_has_row and self._reflex_cd == 0:
+        if self.loadout.height_m <= 1.84 and obs.opp_recovering and dist <= 2.42 and not obs.opp_has_row and self._reflex_cd == 0:
             self._reflex_cd = 16
             return V45AngledFlick(duration_ticks=22)
 
-        if (obs.opp_has_row or (obs.opp_lunging and not obs.have_row)) and dist < 2.35:
+        if (obs.opp_has_row or (obs.opp_lunging and not obs.have_row)) and dist < 2.35 + reach_pad:
             if not self.runner.is_busy or self.runner.active_name != "CheungPocketBreakoutCounter":
                 return CheungPocketBreakoutCounter(loadout=self.loadout, ckpt_path=V6_FOIL_CKPT, duration_ticks=64, abort_on_have_row=True, temperature=temp, rng=self.rng)
             return None
@@ -60,10 +61,10 @@ class DynamicFlickerBot(FencerAgent):
         if self.runner.is_busy:
             return None
 
-        if obs.my_stamina < 0.26 and dist > 2.85 and not obs.opp_has_row and not obs.is_la_belle:
-            return StaminaRecover(resume_stamina=0.46, safe_dist_m=2.85, danger_dist_m=2.35, stance=Stance.HIGH, max_ticks=20)
+        if obs.my_stamina < 0.26 and dist > 2.85 + reach_pad and not obs.opp_has_row and not obs.is_la_belle:
+            return StaminaRecover(resume_stamina=0.46, safe_dist_m=2.85 + reach_pad, danger_dist_m=2.35 + reach_pad, stance=Stance.HIGH, max_ticks=20)
 
-        if dist <= 2.85:
+        if dist <= 2.85 + reach_pad:
             return CheungFloatingPointMarch(loadout=self.loadout, ckpt_path=V6_FOIL_CKPT, duration_ticks=72, abort_on_opp_row=True, temperature=temp, rng=self.rng)
 
         return RawAction(

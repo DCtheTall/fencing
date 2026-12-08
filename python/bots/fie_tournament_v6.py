@@ -208,10 +208,64 @@ def run_mirror_suite(
     return tot_w, tot_l, tot_ts - tot_tr
 
 
+def run_round_robin_15(
+    weapons: list[str],
+    save_replays: bool = False,
+    max_aps: int = 15,
+    blade_segments: int = 8,
+    height_mode: str = "olympic",
+) -> dict[str, list[str]]:
+    """Full 15-touch round-robin (6 pairs x RvR & RvL = 12 bouts/weapon), returning DE seed order per weapon."""
+    seed_orders: dict[str, list[str]] = {}
+    for weapon in weapons:
+        bots = V6_BY_WEAPON[weapon]
+        base_seed = POULE_BASE_SEEDS[weapon] + 400
+        out_dir = os.path.join(_PY_ROOT, "..", "replays", "v6", weapon)
+        if save_replays:
+            os.makedirs(out_dir, exist_ok=True)
+        standings = {c.name: [0, 0, 0, 0] for c in bots}  # W, L, TS, TR
+        print(f"\n==================== {weapon.upper()} v6 15-TOUCH ROUND ROBIN ({height_mode}, {blade_segments}-seg) ====================")
+        pair_idx = 0
+        for i in range(len(bots)):
+            for j in range(i + 1, len(bots)):
+                pair_idx += 1
+                for tag, b_left, off in (("RvR", False, 0), ("RvL", True, 50)):
+                    a = _apply_height_mode(bots[i](left_handed=False), height_mode)
+                    b = _apply_height_mode(bots[j](left_handed=b_left), height_mode)
+                    seed = base_seed + off + pair_idx
+                    rpath = (
+                        os.path.join(out_dir, f"V6_{a.name}_vs_{b.name}_{tag}_s{seed}.replay.json")
+                        if save_replays
+                        else None
+                    )
+                    res = run_match(
+                        a, b, seed=seed, score_limit=15, bout_duration_secs=540.0,
+                        max_ticks=36000, blade_segments=blade_segments, max_actions_per_sec=max_aps, replay_path=rpath,
+                    )
+                    s1, s2 = res.score_p1, res.score_p2
+                    standings[a.name][2] += s1; standings[a.name][3] += s2
+                    standings[b.name][2] += s2; standings[b.name][3] += s1
+                    if s1 >= s2:
+                        standings[a.name][0] += 1; standings[b.name][1] += 1; w = a.name
+                    else:
+                        standings[b.name][0] += 1; standings[a.name][1] += 1; w = b.name
+                    print(
+                        f"  [{tag}] {a.name:18s}({a.loadout.height_m:.2f}m) {s1:2d}-{s2:2d} "
+                        f"{b.name:18s}({b.loadout.height_m:.2f}m) | W={w:18s} | t={res.ticks/60:5.1f}s | s={seed}"
+                    )
+        ranked = sorted(standings.items(), key=lambda kv: (kv[1][0], kv[1][2] - kv[1][3], kv[1][2]), reverse=True)
+        print(f"  --- {weapon.upper()} v6 Round-Robin Standings ---")
+        for rk, (nm, (w, l, ts, tr)) in enumerate(ranked, 1):
+            print(f"    #{rk} {nm:18s} ({OLYMPIC_HEIGHTS.get(nm, 1.80):.2f}m): {w}-{l} (Ind {ts-tr:+3d}, TS {ts})")
+        seed_orders[weapon] = [nm for nm, _ in ranked]
+    return seed_orders
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="v6 FIE Tournament & Cross-Generation Benchmark")
     p.add_argument("--weapons", nargs="+", default=["epee", "foil", "sabre"], choices=["epee", "foil", "sabre"])
     p.add_argument("--poule-round", type=int, default=0, choices=[0, 1, 2, 3])
+    p.add_argument("--round-robin", action="store_true", help="Run 15-touch round-robin (12 bouts/weapon) for standings & replays")
     p.add_argument("--de", action="store_true")
     p.add_argument("--save-replays", action="store_true")
     p.add_argument("--blade-segments", type=int, default=8)
@@ -219,14 +273,20 @@ def main() -> None:
     p.add_argument("--compare", type=str, default="", choices=["", "v5_2", "v4_5", "v4_4", "v4_2", "v3_3", "all"])
     args = p.parse_args()
 
+    rr_orders: dict[str, list[str]] = {}
     if args.poule_round in (1, 2, 3):
         run_poule_round(
             args.weapons, args.poule_round,
             blade_segments=args.blade_segments, height_mode=args.height_mode, save_replays=args.save_replays,
         )
+    if args.round_robin:
+        rr_orders = run_round_robin_15(
+            args.weapons, save_replays=args.save_replays,
+            blade_segments=args.blade_segments, height_mode=args.height_mode,
+        )
     if args.de:
         for w in args.weapons:
-            order = [c.name for c in V6_BY_WEAPON[w]]
+            order = rr_orders.get(w) or [c.name for c in V6_BY_WEAPON[w]]
             run_de(w, order, save_replays=args.save_replays, blade_segments=args.blade_segments, height_mode=args.height_mode)
     if args.compare:
         suites = [

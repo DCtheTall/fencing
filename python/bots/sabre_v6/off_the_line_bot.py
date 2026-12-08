@@ -25,10 +25,11 @@ class OffTheLineBot(FencerAgent):
 
     def decide(self, obs: ObservationView) -> Skill | RawAction | None:
         dist = obs.distance_m
-        if obs.opp_has_row and obs.row_reason == RowReason.POINT_IN_LINE and dist <= 2.38 and not self.runner.is_busy:
+        reach_pad = max(0.0, (self.loadout.height_m - 1.80) * 2.0)
+        if obs.opp_has_row and obs.row_reason == RowReason.POINT_IN_LINE and dist <= 2.38 + reach_pad and not self.runner.is_busy:
             return V45BladeBeat(beat_side=-1.0, intensity=0.90, duration_ticks=20)
 
-        if dist <= 2.60:
+        if dist <= 2.60 + reach_pad:
             if not self.runner.is_busy or self.runner.active_name != "OhHandednessCompoundFinish":
                 return OhHandednessCompoundFinish(loadout=self.loadout, ckpt_path=V6_SABRE_CKPT, duration_ticks=40, urgent_flip=True)
             return None

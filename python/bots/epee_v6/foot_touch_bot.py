@@ -38,14 +38,10 @@ class FootTouchBot(FencerAgent):
         if self._reflex_cd > 0:
             self._reflex_cd -= 1
         dist = obs.distance_m
-        temp = 0.78 if self.consec_losses >= 2 else 0.45
+        temp = 0.25 if self.consec_losses >= 2 else 0.0
 
         if self.runner.is_busy and getattr(self.runner.active, "is_finishing", False):
             return None
-
-        if obs.opp_recovering and dist <= 2.38 and self._reflex_cd == 0:
-            self._reflex_cd = 16
-            return V45PrecisionThrust(duration_ticks=20)
 
         def_trigger = (
             obs.opp_lunging

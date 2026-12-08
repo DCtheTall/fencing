@@ -338,6 +338,7 @@ def run_fast_live_validation(
 
     attr = {"epee": "V5_EPEE_CKPT", "foil": "V5_FOIL_CKPT", "sabre": "V5_SABRE_CKPT"}[weapon_name]
     prev_ckpt = getattr(tv5, attr)
+    prev_v52_sabre = getattr(tv5, "V52_SABRE_CKPT", None)
     wins = 0
     total = 0
     ind_sum = 0
@@ -353,10 +354,14 @@ def run_fast_live_validation(
             for b_i, (c_new, c_old) in enumerate(zip(v5_bots, opp_bots)):
                 for b_lh, off in ((False, 0), (True, 50)):
                     # Instantiate opponent with original ckpt first (important when opp is v5.2!),
-                    # then swap attr to candidate ts_path for candidate instantiation!
+                    # then swap attr (and V52_SABRE_CKPT for Sabre) to candidate ts_path!
                     setattr(tv5, attr, prev_ckpt)
+                    if weapon_name == "sabre" and prev_v52_sabre is not None:
+                        tv5.V52_SABRE_CKPT = prev_v52_sabre
                     b = c_old(left_handed=b_lh)
                     setattr(tv5, attr, ts_path)
+                    if weapon_name == "sabre":
+                        tv5.V52_SABRE_CKPT = ts_path
                     a = c_new(left_handed=False)
                     # Apply v6 Olympic height to candidate a when validating v6
                     if v6_mode:
@@ -374,5 +379,7 @@ def run_fast_live_validation(
                     total += 1
     finally:
         setattr(tv5, attr, prev_ckpt)
+        if weapon_name == "sabre" and prev_v52_sabre is not None:
+            tv5.V52_SABRE_CKPT = prev_v52_sabre
 
     return 100.0 * wins / max(total, 1), ind_sum / max(total, 1)
