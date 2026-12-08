@@ -127,7 +127,18 @@ class TacticalSkillV5(Skill):
         self._obs_dim = self._in_dim - 37
         self._options = self._meta["skills"][self.local_skill_id]["options"]
         self._model = _load_ts_model(str(self._ckpt_path))
-        self._h_tac = torch.zeros(1, 1, int(self._meta["hidden_dim"]), dtype=torch.float32)
+        self._is_tx = self._meta.get("arch") == "transformer"
+        if self._is_tx:
+            self._tx_layers = int(self._meta.get("n_layers", 2))
+            self._tx_seq_len = int(self._meta.get("seq_len", 64))
+            self._tx_d_model = int(self._meta.get("hidden_dim", 192))
+            self._kv_cache = torch.zeros(2 * self._tx_layers, 1, self._tx_seq_len, self._tx_d_model, dtype=torch.float32)
+            self._kv_mask = torch.zeros(1, self._tx_seq_len, dtype=torch.float32)
+            self._h_tac = torch.zeros(1, 1, 1, dtype=torch.float32)
+        else:
+            self._h_tac = torch.zeros(1, 1, int(self._meta["hidden_dim"]), dtype=torch.float32)
+            self._kv_cache = torch.zeros(1, 1, 1, 1, dtype=torch.float32)
+            self._kv_mask = torch.zeros(1, 1, dtype=torch.float32)
 
         # Frozen sub-skill models (v4.5 default for v5.x; v6 Stage-1.5 when specified in meta)
         micro_root = self._meta.get("micro_skills_root")
@@ -248,7 +259,10 @@ class TacticalSkillV5(Skill):
                     dtype=np.float32,
                 )
                 x_tac = np.concatenate([aug, self._s_oh, tempo_score, lo_feats, opt_ctx], axis=0)[None, :]
-                logits, self._h_tac = self._model(torch.from_numpy(x_tac), self._h_tac)
+                if self._is_tx:
+                    logits, self._kv_cache, self._kv_mask = self._model(torch.from_numpy(x_tac), self._kv_cache, self._kv_mask)
+                else:
+                    logits, self._h_tac = self._model(torch.from_numpy(x_tac), self._h_tac)
                 new_opt = self._sample_option(logits)
                 if new_opt != self._cur_opt_idx:
                     self._cur_opt_idx = new_opt

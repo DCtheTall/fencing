@@ -37,6 +37,7 @@ if str(REPO_ROOT / "python") not in sys.path:
 from fencing_sdk.rl.vec_env import _make_sim_env
 from fencing_sdk.types import BladeFirmness, FencerStats, Loadout, Weapon
 from rl_skills.common import AUG_OBS_DIM, OBS_DIM, WEAPON_TO_IDX, compute_kinematic_features, select_devices
+from rl_skills.tactical_transformer import TacticalOptionTransformer, TracedTacticalTxStep
 
 # Frozen v4.5 micro-skill TorchScript checkpoints
 V45_ROOT = REPO_ROOT / "checkpoints" / "skills_v1_adversarial_v4_5"
@@ -275,7 +276,7 @@ class _TracedTacticalStep(nn.Module):
 
 
 def export_tactical_checkpoint(
-    policy: TacticalOptionGRU,
+    policy: TacticalOptionGRU | TacticalOptionTransformer,
     weapon_name: str,
     skills: Sequence[TacticalSkillSpec],
     out_dir: Path,
@@ -290,20 +291,30 @@ def export_tactical_checkpoint(
     micro_obs_dim: int = 67,
 ) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    wrapper = _TracedTacticalStep(copy.deepcopy(policy).cpu().eval())
-    ex_x = torch.zeros(1, policy.in_dim, dtype=torch.float32)
-    ex_h = torch.zeros(1, 1, policy.hidden_dim, dtype=torch.float32)
-    traced = torch.jit.trace(wrapper, (ex_x, ex_h))
+    is_tx = isinstance(policy, TacticalOptionTransformer)
+    if is_tx:
+        pol_cpu = copy.deepcopy(policy).cpu().eval()
+        wrapper = TracedTacticalTxStep(pol_cpu)
+        ex_x = torch.zeros(1, pol_cpu.in_dim, dtype=torch.float32)
+        ex_kv, ex_m = pol_cpu.init_cache(1, device="cpu")
+        traced = torch.jit.trace(wrapper, (ex_x, ex_kv, ex_m))
+    else:
+        wrapper = _TracedTacticalStep(copy.deepcopy(policy).cpu().eval())
+        ex_x = torch.zeros(1, policy.in_dim, dtype=torch.float32)
+        ex_h = torch.zeros(1, 1, policy.hidden_dim, dtype=torch.float32)
+        traced = torch.jit.trace(wrapper, (ex_x, ex_h))
     prefix = filename_prefix if filename_prefix is not None else f"tactics_{version}_{weapon_name}"
     ts_path = out_dir / f"{prefix}_policy.ts.pt"
     traced.save(str(ts_path))
     meta = {
         "group_name": f"tactics_{version}_{weapon_name}",
+        "arch": "transformer" if is_tx else "gru",
         "weapon": weapon_name,
         "in_dim": policy.in_dim,
         "num_skills": policy.num_skills,
         "num_options": policy.num_options,
         "hidden_dim": policy.hidden_dim,
+        **({"n_layers": int(policy.n_layers), "n_heads": int(policy.n_heads), "seq_len": int(policy.seq_len)} if is_tx else {}),
         "decision_every": int(decision_every),
         "num_a": int(num_a),
         "num_b": int(num_b),
@@ -326,7 +337,7 @@ def export_tactical_checkpoint(
     meta_path = out_dir / f"{prefix}_meta.json"
     meta_path.write_text(json.dumps(meta, indent=2))
     if not quiet:
-        print(f"Exported frozen {version} Tactical TorchScript -> {ts_path}")
+        print(f"Exported frozen {version} Tactical TorchScript ({meta['arch']}) -> {ts_path}")
 
 
 class BatchedMicroExecutor:
@@ -798,7 +809,14 @@ def train_weapon_tactics(
     parser.add_argument("--style-coef", type=float, default=1.0, help="Multiplier on the 36 archetype style bonuses in --league mode")
     parser.add_argument("--decision-every", type=int, default=DECISION_EVERY, help="15-Hz sub-steps per tactical decision (3=5Hz, 2=7.5Hz for Sabre)")
     parser.add_argument("--no-jitter", action="store_true", help="Disable blade firmness / stat loadout jitter")
+    parser.add_argument("--arch", type=str, default="gru", choices=["gru", "transformer"], help="Tactical policy backbone (v6=gru, v6.1=transformer)")
+    parser.add_argument("--d-model", type=int, default=192, help="Transformer d_model (v6.1)")
+    parser.add_argument("--n-layers", type=int, default=2, help="Transformer layers (v6.1)")
+    parser.add_argument("--n-heads", type=int, default=4, help="Transformer attention heads (v6.1)")
+    parser.add_argument("--seq-len", type=int, default=64, help="Transformer KV-cache context window length (v6.1)")
+    parser.add_argument("--cross-touch-prob", type=float, default=0.85, help="Prob of keeping Transformer KV-cache across touch resets (multi-touch memory)")
     args = parser.parse_args()
+    is_tx = args.arch == "transformer"
     if args.league:
         args.adversarial = True
     dec_every = max(1, int(args.decision_every))
@@ -928,7 +946,18 @@ def train_weapon_tactics(
 
     adv_pool = AdversarialBotPool(adv_bots_by_slot, seed=args.seed + 777) if args.adversarial else None
 
-    policy = TacticalOptionGRU(TACTICAL_OBS_DIM, num_skills=8, num_options=NUM_OPTIONS, hidden_dim=256)
+    if is_tx:
+        policy: TacticalOptionGRU | TacticalOptionTransformer = TacticalOptionTransformer(
+            TACTICAL_OBS_DIM,
+            num_skills=8,
+            num_options=NUM_OPTIONS,
+            d_model=args.d_model,
+            n_layers=args.n_layers,
+            n_heads=args.n_heads,
+            seq_len=args.seq_len,
+        )
+    else:
+        policy = TacticalOptionGRU(TACTICAL_OBS_DIM, num_skills=8, num_options=NUM_OPTIONS, hidden_dim=256)
     optimizer = torch.optim.Adam(policy.parameters(), lr=args.lr, eps=1e-5)
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -983,8 +1012,9 @@ def train_weapon_tactics(
     prev_p1[:] = obs_p1
     prev_p2[:] = obs_p2
 
-    h_p1 = torch.zeros(1, N, policy.hidden_dim)
-    h_p2_sp = torch.zeros(1, N, policy.hidden_dim)
+    h_p1 = policy.init_cache(N, device="cpu") if is_tx else torch.zeros(1, N, policy.hidden_dim)
+    h_p2_sp = policy.init_cache(N, device="cpu") if is_tx else torch.zeros(1, N, policy.hidden_dim)
+    bout_id_p1 = np.zeros(N, dtype=np.int64)
     cur_opt_p1 = np.zeros(N, dtype=np.int64)
     cur_opt_p2 = np.zeros(N, dtype=np.int64)
     dec_count = np.zeros(N, dtype=np.int64)
@@ -1041,8 +1071,9 @@ def train_weapon_tactics(
     T = args.rollout_steps
     t0 = time.time()
     mode_tag = "v5.2 LEAGUE+STYLE" if args.league else ("v5.1 ADVERSARIAL" if args.adversarial else "v5 Tactical RL")
+    arch_tag = f"TX-{args.n_layers}L(d={args.d_model},L={args.seq_len})" if is_tx else "GRU(256)"
     hz_str = f"{15.0 / dec_every:.1f}Hz" + (" +30Hz-adv" if use_30hz_adv else "")
-    print(f"{mode_tag} [{weapon.value.upper()}] | {hz_str} | envs={N} (48 buckets x {envs_per_bucket}) | updates={start_upd+1}..{args.updates} | lr={args.lr} ent={args.ent_coef} | jitter={not args.no_jitter} | train={train_dev}")
+    print(f"{mode_tag} [{weapon.value.upper()} {arch_tag}] | {hz_str} | envs={N} (48 buckets x {envs_per_bucket}) | T={T} updates={start_upd+1}..{args.updates} | lr={args.lr} ent={args.ent_coef} | jitter={not args.no_jitter} | train={train_dev}")
 
     for upd in range(start_upd + 1, args.updates + 1):
         if args.league:
@@ -1054,18 +1085,26 @@ def train_weapon_tactics(
         cur_snap = snapshots[int(rng.integers(0, len(snapshots)))]
 
         buf_x = np.zeros((T, N, TACTICAL_OBS_DIM), dtype=np.float32)
-        buf_h0 = np.zeros((T, N, policy.hidden_dim), dtype=np.float32)
+        buf_h0 = np.zeros((T, N, 1 if is_tx else policy.hidden_dim), dtype=np.float32)
+        buf_bout_id = np.zeros((T, N), dtype=np.int64)
         buf_opt = np.zeros((T, N), dtype=np.int64)
         buf_lp = np.zeros((T, N), dtype=np.float32)
         buf_rew = np.zeros((T, N), dtype=np.float32)
         buf_val = np.zeros((T, N), dtype=np.float32)
         buf_done = np.zeros((T, N), dtype=bool)
         buf_sid = np.broadcast_to(slot_sid[None, :], (T, N)).copy()
+        if is_tx:
+            # Start each T-step rollout with fresh KV-cache so act_step and parallel evaluate_seq match exactly
+            h_p1 = policy.init_cache(N, device="cpu")
+            bout_id_p1[:] = 0
 
         for t in range(T):
             x1 = build_tactical_input(obs_p1, prev_p1, slot_sid, slot_loadout_feats, cur_opt_p1, exec_p1.sub_ticks)
             buf_x[t] = x1
-            buf_h0[t] = h_p1[0].numpy()
+            if is_tx:
+                buf_bout_id[t] = bout_id_p1
+            else:
+                buf_h0[t] = h_p1[0].numpy()
 
             opt1_t, lp1_t, val1_t, h_p1 = policy.act_step(
                 torch.from_numpy(x1), h_p1, torch.from_numpy(slot_sid), deterministic=False
@@ -1088,10 +1127,17 @@ def train_weapon_tactics(
                 sp_idxs = np.flatnonzero(m_sp_all)
                 x2 = build_tactical_input(obs_p2[sp_idxs], prev_p2[sp_idxs], p2_sp_sid[sp_idxs], slot_loadout_feats[sp_idxs], cur_opt_p2[sp_idxs], exec_p2.sub_ticks[sp_idxs])
                 with torch.no_grad():
-                    emb2 = cur_snap.encoder(torch.from_numpy(x2)).unsqueeze(0)
-                    out2, h_sp_next = cur_snap.gru(emb2, h_p2_sp[:, sp_idxs, :])
-                    logits2 = cur_snap.head_opt(out2.squeeze(0))
-                h_p2_sp[:, sp_idxs, :] = h_sp_next
+                    if is_tx:
+                        kv2_sub = h_p2_sp[0][:, sp_idxs, :, :]
+                        m2_sub = h_p2_sp[1][sp_idxs, :]
+                        logits2, _, kv2_next, m2_next = cur_snap.step_logits(torch.from_numpy(x2), kv2_sub, m2_sub)
+                        h_p2_sp[0][:, sp_idxs, :, :] = kv2_next
+                        h_p2_sp[1][sp_idxs, :] = m2_next
+                    else:
+                        emb2 = cur_snap.encoder(torch.from_numpy(x2)).unsqueeze(0)
+                        out2, h_sp_next = cur_snap.gru(emb2, h_p2_sp[:, sp_idxs, :])
+                        logits2 = cur_snap.head_opt(out2.squeeze(0))
+                        h_p2_sp[:, sp_idxs, :] = h_sp_next
                 opt2_np = logits2.argmax(dim=-1).numpy()
                 # Mode 5: high-variance stochastic self-play (T=0.60)
                 m_stoch = slot_opp_mode[sp_idxs] == 5
@@ -1240,8 +1286,19 @@ def train_weapon_tactics(
                     style_tracker.reset_mask(done_idxs)
                 if adv_pool is not None:
                     adv_pool.reset_slots(done_idxs, rng)
-                h_p1[:, done_idxs, :] = 0.0
-                h_p2_sp[:, done_idxs, :] = 0.0
+                if is_tx:
+                    # Cross-touch bout memory: keep KV-cache with prob cross_touch_prob so Transformer attends across touches
+                    wipe = rng.random(len(done_idxs)) >= args.cross_touch_prob
+                    wipe_idxs = done_idxs[wipe]
+                    if len(wipe_idxs) > 0:
+                        h_p1[0][:, wipe_idxs, :, :] = 0.0
+                        h_p1[1][wipe_idxs, :] = 0.0
+                        bout_id_p1[wipe_idxs] += 1
+                    h_p2_sp[0][:, done_idxs, :, :] = 0.0
+                    h_p2_sp[1][done_idxs, :] = 0.0
+                else:
+                    h_p1[:, done_idxs, :] = 0.0
+                    h_p2_sp[:, done_idxs, :] = 0.0
                 dists_d = _sample_spawn_dists()
                 for lo, hi, env in buckets:
                     loc = np.flatnonzero(dones[lo:hi])
@@ -1266,13 +1323,14 @@ def train_weapon_tactics(
         policy.to(train_dev).train()
         x_t = torch.from_numpy(buf_x).to(train_dev)
         h0_t = torch.from_numpy(buf_h0).to(train_dev)
+        bid_t = torch.from_numpy(buf_bout_id).to(train_dev) if is_tx else None
         opt_t = torch.from_numpy(buf_opt).to(train_dev)
         old_lp_t = torch.from_numpy(buf_lp).to(train_dev)
         adv_t = torch.from_numpy(adv).to(train_dev)
         ret_t = torch.from_numpy(ret).to(train_dev)
         sid_t = torch.from_numpy(buf_sid).to(train_dev)
 
-        chunk_len = 16
+        chunk_len = T if is_tx else 16
         mb_size = max(16, N // 4)
         kl_val = 0.0
         ent_val = 0.0
@@ -1282,9 +1340,14 @@ def train_weapon_tactics(
                 mb = perm[s0 : s0 + mb_size]
                 for c0 in range(0, T, chunk_len):
                     c1 = min(T, c0 + chunk_len)
-                    lp, ent, val = policy.evaluate_seq(
-                        x_t[c0:c1, mb], h0_t[c0, mb].unsqueeze(0).contiguous(), opt_t[c0:c1, mb], sid_t[c0:c1, mb]
-                    )
+                    if is_tx:
+                        lp, ent, val = policy.evaluate_seq(
+                            x_t[c0:c1, mb], opt_t[c0:c1, mb], sid_t[c0:c1, mb], bid_t[c0:c1, mb]
+                        )
+                    else:
+                        lp, ent, val = policy.evaluate_seq(
+                            x_t[c0:c1, mb], h0_t[c0, mb].unsqueeze(0).contiguous(), opt_t[c0:c1, mb], sid_t[c0:c1, mb]
+                        )
                     ratio = (lp - old_lp_t[c0:c1, mb]).exp()
                     mb_adv = adv_t[c0:c1, mb]
                     pg = -torch.min(ratio * mb_adv, torch.clamp(ratio, 1.0 - args.clip_eps, 1.0 + args.clip_eps) * mb_adv).mean()
