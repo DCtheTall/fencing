@@ -1,0 +1,578 @@
+#!/usr/bin/env python3
+"""v7.1 Bout-Scale In-Context Meta-Transformer Trainer (Phase 1: Frozen v7 Tactics + Micro-Skills).
+
+Trains a 2-layer Pre-LN ALiBi Causal Transformer (`BoutMetaTransformer`, d=128, L=64) at ~0.5 Hz
+across full multi-touch bouts (`score_limit=10`), steering the frozen `v7` 5-7.5 Hz Tactics Transformer
+via 7 interpretable strategic modes (`0..5` tactical postures + `6: NEUTRAL_BASE`).
+
+Opponent mix per bout (designed to force genuine in-context adaptation):
+  - 40% Frozen `v7` champions (neutral mode) across archetypes, Olympic heights & handedness
+  - 35% Fixed-Mode Exploiters (`v7` locked to a hidden mode `0..5` for the entire bout)
+  - 25% Historical `v7.1` Meta-Transformer self-play snapshots
+
+Example:
+    .venv/bin/python python/rl_skills/meta_v7_1_rl.py --weapon foil --updates 400 --device auto
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import deque
+import copy
+from pathlib import Path
+import sys
+import time
+
+import numpy as np
+import sim_py
+import torch
+import torch.nn as nn
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT / "python") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "python"))
+
+from fencing_sdk.types import Weapon
+from rl_skills.common import OBS_DIM, WEAPON_TO_IDX, select_devices
+from rl_skills.meta_transformer import (
+    META_MODE_NAMES,
+    META_MODE_TEMPS,
+    META_OBS_DIM,
+    NUM_META_MODES,
+    BoutMetaTransformer,
+    BoutSegmentTracker,
+    build_mode_logit_bias_from_specs,
+    export_meta_checkpoint,
+)
+from rl_skills.tactical_transformer import TacticalOptionTransformer
+from rl_skills.tactics_v5_common import (
+    BatchedMicroExecutor,
+    DECISION_EVERY,
+    NUM_OPTIONS,
+    TACTICAL_OBS_DIM,
+    build_tactical_input,
+    encode_loadout_features,
+)
+
+
+def _load_weapon_skills(weapon_name: str):
+    if weapon_name == "epee":
+        from rl_skills.tactics_v6_epee_rl import EPEE_V6_TACTICAL_SKILLS
+        return Weapon.EPEE, EPEE_V6_TACTICAL_SKILLS
+    if weapon_name == "foil":
+        from rl_skills.tactics_v6_foil_rl import FOIL_V6_TACTICAL_SKILLS
+        return Weapon.FOIL, FOIL_V6_TACTICAL_SKILLS
+    if weapon_name == "sabre":
+        from rl_skills.tactics_v6_sabre_rl import SABRE_V6_TACTICAL_SKILLS
+        return Weapon.SABRE, SABRE_V6_TACTICAL_SKILLS
+    raise ValueError(f"Unknown weapon: {weapon_name}")
+
+
+def _load_frozen_v7_tactics(weapon_name: str, ckpt_path: Path) -> TacticalOptionTransformer:
+    ck = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    pol = TacticalOptionTransformer(
+        in_dim=TACTICAL_OBS_DIM,
+        num_skills=8,
+        num_options=NUM_OPTIONS,
+        d_model=192,
+        n_layers=2,
+        n_heads=4,
+        seq_len=64,
+    )
+    pol.load_state_dict(ck["policy"])
+    pol.eval()
+    for p in pol.parameters():
+        p.requires_grad_(False)
+    return pol
+
+
+def _pick_skill_id_for_arch(obs: np.ndarray, arch_idx: np.ndarray, weapon_name: str) -> np.ndarray:
+    """Maps each env's archetype (0..3) + current distance/RoW context to one of its 2 tactical skills (0..7)."""
+    dist = obs[:, 0] * 7.0
+    have_row = obs[:, 43] > 0.5
+    opp_row = obs[:, 42] > 0.5
+    s0 = arch_idx * 2
+    if weapon_name == "epee":
+        # Close/pressing -> skill 1, mid/sniping -> skill 0
+        use_1 = dist < 2.15
+    elif weapon_name == "foil":
+        # Pressing with RoW or close -> skill 1, defensive/setup -> skill 0
+        use_1 = have_row | (dist < 1.95)
+    else:  # sabre
+        # Off-the-line / box -> skill 0 when far, finish/counter -> skill 1 when close or opp_row
+        use_1 = (dist < 2.55) | opp_row
+    return np.where(use_1, s0 + 1, s0).astype(np.int64)
+
+
+def train_meta(args: argparse.Namespace) -> None:
+    weapon, skills = _load_weapon_skills(args.weapon)
+    weapon_idx = WEAPON_TO_IDX[weapon.value]
+    dec_every = 2 if weapon == Weapon.SABRE else DECISION_EVERY
+    step_dt = (4 * dec_every) / 60.0  # 0.20s (5Hz) or 0.133s (7.5Hz)
+    seg_decs = 15 if weapon == Weapon.SABRE else 10  # ~2.0s per macro-segment
+
+    rollout_dev, train_dev = select_devices(args.device)
+    torch.manual_seed(args.seed)
+    rng = np.random.default_rng(args.seed)
+
+    # Load frozen v7 Tactics Transformer + v7 Micro-Skills
+    tactics_ckpt = Path(args.tactics_ckpt or (REPO_ROOT / "checkpoints" / f"tactics_v7_league_{weapon.value}" / "latest.pt"))
+    if not tactics_ckpt.exists():
+        raise FileNotFoundError(f"Missing frozen v7 tactics checkpoint: {tactics_ckpt}")
+    v7_tactics = _load_frozen_v7_tactics(weapon.value, tactics_ckpt)
+
+    micro_root = Path(args.micro_skills_dir)
+    mode_bias_np = build_mode_logit_bias_from_specs(skills, boost=args.mode_boost, dampen=args.mode_dampen)  # [8, 7, 10]
+    mode_bias_t = torch.from_numpy(mode_bias_np)
+    mode_temps_t = torch.tensor(META_MODE_TEMPS, dtype=torch.float32)
+
+    # Build 16 vectorized multi-touch bout buckets (4 P1 arch x 4 P2 arch), 4 envs per bucket = 64 envs
+    envs_per_bucket = max(1, args.num_envs // 16)
+    N = 16 * envs_per_bucket
+    buckets: list[tuple[int, int, sim_py.ParallelFencingEnv]] = []
+    slot_p1_arch = np.zeros(N, dtype=np.int64)
+    slot_p2_arch = np.zeros(N, dtype=np.int64)
+    slot_same_handed = np.ones(N, dtype=bool)
+    slot_p1_lo_feats = np.zeros((N, 10), dtype=np.float32)
+    slot_p2_lo_feats = np.zeros((N, 10), dtype=np.float32)
+
+    # Base loadouts for the 4 archetypes (skills 0, 2, 4, 6)
+    arch_loadouts = [skills[a * 2].base_loadout for a in range(4)]
+
+    cursor = 0
+    for a1 in range(4):
+        for a2 in range(4):
+            lo1 = arch_loadouts[a1]
+            lo2 = arch_loadouts[a2]
+            p2_left = bool((a1 + a2) % 2 == 1)
+            same_h = (lo1.left_handed == p2_left)
+            env = sim_py.ParallelFencingEnv(
+                num_envs=envs_per_bucket,
+                weapon=weapon.value,
+                seed=args.seed + cursor * 37,
+                score_limit=args.bout_score_limit,
+                bout_duration_secs=300.0,
+                auto_reset=True,
+                record_replays=False,
+                blade_segments=args.blade_segments,
+                p1_left_handed=lo1.left_handed,
+                p2_left_handed=p2_left,
+                p1_french_grip=lo1.effective_french_grip(),
+                p2_french_grip=lo2.effective_french_grip(),
+                p1_stats=lo1.stats.to_list(),
+                p2_stats=lo2.stats.to_list(),
+                p1_firmness=lo1.firmness.value,
+                p2_firmness=lo2.firmness.value,
+                p1_rest_arc_cm=lo1.rest_arc_cm,
+                p2_rest_arc_cm=lo2.rest_arc_cm,
+                p1_height_m=lo1.height_m,
+                p2_height_m=lo2.height_m,
+                momentum_enabled=True,
+            )
+            hi = cursor + envs_per_bucket
+            buckets.append((cursor, hi, env))
+            slot_p1_arch[cursor:hi] = a1
+            slot_p2_arch[cursor:hi] = a2
+            slot_same_handed[cursor:hi] = same_h
+            slot_p1_lo_feats[cursor:hi] = encode_loadout_features(lo1, same_h)
+            slot_p2_lo_feats[cursor:hi] = encode_loadout_features(lo2, same_h)
+            cursor = hi
+
+    # Opponent mode assignment per env slot:
+    #   0 = Frozen v7 neutral (40%)
+    #   1 = Fixed-Mode Exploiter (35%, hidden mode 0..5 for entire bout)
+    #   2 = Self-Play Meta-Transformer snapshot (25%)
+    slot_opp_kind = np.zeros(N, dtype=np.int64)
+    slot_opp_fixed_mode = np.full(N, NUM_META_MODES - 1, dtype=np.int64)
+    for i in range(N):
+        r = i % 20
+        if r < 8:
+            slot_opp_kind[i] = 0
+        elif r < 15:
+            slot_opp_kind[i] = 1
+            slot_opp_fixed_mode[i] = int(rng.integers(0, NUM_META_MODES - 1))
+        else:
+            slot_opp_kind[i] = 2
+
+    # Meta-Transformer Policy + Optimizer
+    meta_pol = BoutMetaTransformer(
+        in_dim=META_OBS_DIM,
+        num_modes=NUM_META_MODES,
+        d_model=args.d_model,
+        n_layers=args.n_layers,
+        n_heads=args.n_heads,
+        seq_len=args.seq_len,
+    )
+    optimizer = torch.optim.Adam(meta_pol.parameters(), lr=args.lr, eps=1e-5)
+
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    start_upd = 0
+    if args.resume:
+        lp = out_dir / "latest.pt"
+        if not lp.exists():
+            raise FileNotFoundError(f"--resume requested but missing {lp}")
+        ck = torch.load(lp, map_location="cpu", weights_only=False)
+        meta_pol.load_state_dict(ck["policy"])
+        if "optimizer" in ck:
+            optimizer.load_state_dict(ck["optimizer"])
+            for st in optimizer.state.values():
+                for k, v in st.items():
+                    if isinstance(v, torch.Tensor):
+                        st[k] = v.to(train_dev)
+        start_upd = int(ck.get("update", 0))
+        print(f"Resumed meta_v7_1_{weapon.value} from {lp} (upd={start_upd})")
+
+    snapshots: deque[BoutMetaTransformer] = deque(maxlen=6)
+    snapshots.append(copy.deepcopy(meta_pol).cpu().eval())
+
+    # Micro executors & Tier-2 KV caches
+    exec_p1 = BatchedMicroExecutor(N, weapon_idx, micro_root=micro_root, is_v6=True)
+    exec_p2 = BatchedMicroExecutor(N, weapon_idx, micro_root=micro_root, is_v6=True)
+    tac_cache_p1 = v7_tactics.init_cache(N, device="cpu")
+    tac_cache_p2 = v7_tactics.init_cache(N, device="cpu")
+    meta_cache_p1 = meta_pol.init_cache(N, device="cpu")
+    meta_cache_p2 = meta_pol.init_cache(N, device="cpu")
+
+    tracker_p1 = BoutSegmentTracker(N, weapon_idx)
+    tracker_p2 = BoutSegmentTracker(N, weapon_idx)
+
+    obs_p1 = np.zeros((N, OBS_DIM), dtype=np.float32)
+    obs_p2 = np.zeros((N, OBS_DIM), dtype=np.float32)
+    prev_p1 = np.zeros((N, OBS_DIM), dtype=np.float32)
+    prev_p2 = np.zeros((N, OBS_DIM), dtype=np.float32)
+    for lo, hi, env in buckets:
+        o = env.reset()
+        obs_p1[lo:hi], obs_p2[lo:hi] = o[:, 0, :], o[:, 1, :]
+    prev_p1[:] = obs_p1
+    prev_p2[:] = obs_p2
+
+    cur_opt_p1 = np.zeros(N, dtype=np.int64)
+    cur_opt_p2 = np.zeros(N, dtype=np.int64)
+    prev_scores_p1 = np.zeros(N, dtype=np.int32)
+    prev_scores_p2 = np.zeros(N, dtype=np.int32)
+    cur_mode_p1 = np.full(N, NUM_META_MODES - 1, dtype=np.int64)
+    cur_mode_p2 = np.where(slot_opp_kind == 1, slot_opp_fixed_mode, NUM_META_MODES - 1).astype(np.int64)
+    prev_lost_touch_p1 = np.zeros(N, dtype=bool)
+    switched_after_loss_p1 = np.zeros(N, dtype=bool)
+    last_bout_done = np.ones(N, dtype=np.float32)
+
+    T = args.rollout_steps
+    print(
+        f"v7.1 META-TRANSFORMER [{weapon.value.upper()} TX-{args.n_layers}L(d={args.d_model},L={args.seq_len})] | "
+        f"envs={N} (16x{envs_per_bucket}) | score_limit={args.bout_score_limit} | T_meta={T} ({seg_decs}x{step_dt:.2f}s) | "
+        f"updates={start_upd + 1}..{args.updates} | lr={args.lr} | train={train_dev}"
+    )
+
+    t_start = time.time()
+    for upd in range(start_upd + 1, args.updates + 1):
+        # Cosine LR decay
+        frac = (upd - 1) / max(args.updates - 1, 1)
+        lr_now = args.min_lr + 0.5 * (args.lr - args.min_lr) * (1.0 + np.cos(np.pi * frac))
+        for pg in optimizer.param_groups:
+            pg["lr"] = lr_now
+        adapt_bonus_scale = 0.05 * max(0.0, 1.0 - frac / 0.75)
+
+        meta_pol.cpu().eval()
+        cur_snap = snapshots[int(rng.integers(0, len(snapshots)))]
+
+        buf_x = np.zeros((T, N, META_OBS_DIM), dtype=np.float32)
+        buf_act = np.zeros((T, N), dtype=np.int64)
+        buf_lp = np.zeros((T, N), dtype=np.float32)
+        buf_val = np.zeros((T, N), dtype=np.float32)
+        buf_rew = np.zeros((T, N), dtype=np.float32)
+        buf_done = np.zeros((T, N), dtype=np.float32)  # 1.0 if bout ended BEFORE step t
+
+        # Telemetry accumulators
+        tot_t_w = tot_t_l = 0
+        early_w = early_l = late_w = late_l = 0
+        bout_w = bout_l = 0
+        mode_counts = np.zeros(NUM_META_MODES, dtype=np.int64)
+        switches = 0
+        total_decs = 0
+
+        for step_k in range(T):
+            # 1. Build meta tokens & select strategic modes for P1 (and self-play P2)
+            x_meta_p1 = tracker_p1.build_token(obs_p1, slot_p1_arch, slot_same_handed, step_dt=step_dt)
+            buf_x[step_k] = x_meta_p1
+            buf_done[step_k] = last_bout_done
+
+            act1_t, lp1_t, val1_t, meta_cache_p1 = meta_pol.act_step(torch.from_numpy(x_meta_p1), meta_cache_p1)
+            act1_np = act1_t.numpy()
+            buf_act[step_k] = act1_np
+            buf_lp[step_k] = lp1_t.numpy()
+            buf_val[step_k] = val1_t.numpy()
+
+            switched = (act1_np != cur_mode_p1) & (last_bout_done < 0.5)
+            switches += int(np.sum(switched))
+            total_decs += N
+            switched_after_loss_p1 = switched & prev_lost_touch_p1
+            cur_mode_p1[:] = act1_np
+            tracker_p1.prev_mode[:] = act1_np
+            for m_i in range(NUM_META_MODES):
+                mode_counts[m_i] += int(np.sum(act1_np == m_i))
+
+            # P2 meta selection for self-play slots
+            m_sp = slot_opp_kind == 2
+            if np.any(m_sp):
+                x_meta_p2 = tracker_p2.build_token(obs_p2, slot_p2_arch, slot_same_handed, step_dt=step_dt)
+                act2_t, _, _, meta_cache_p2 = cur_snap.act_step(torch.from_numpy(x_meta_p2), meta_cache_p2)
+                act2_np = act2_t.numpy()
+                cur_mode_p2[m_sp] = act2_np[m_sp]
+                tracker_p2.prev_mode[m_sp] = act2_np[m_sp]
+
+            tracker_p1.reset_segment(np.ones(N, dtype=bool))
+            tracker_p2.reset_segment(np.ones(N, dtype=bool))
+
+            seg_rew = np.zeros(N, dtype=np.float32)
+            seg_bout_done = np.zeros(N, dtype=bool)
+
+            # 2. Roll forward `seg_decs` Tier-2 tactical decisions (~2.0s of live fencing)
+            for _d in range(seg_decs):
+                sid1 = _pick_skill_id_for_arch(obs_p1, slot_p1_arch, weapon.value)
+                sid2 = _pick_skill_id_for_arch(obs_p2, slot_p2_arch, weapon.value)
+
+                x1_tac = build_tactical_input(obs_p1, prev_p1, sid1, slot_p1_lo_feats, cur_opt_p1, exec_p1.sub_ticks)
+                x2_tac = build_tactical_input(obs_p2, prev_p2, sid2, slot_p2_lo_feats, cur_opt_p2, exec_p2.sub_ticks)
+
+                with torch.no_grad():
+                    logits1, _, kv1, mk1 = v7_tactics.step_logits(torch.from_numpy(x1_tac), tac_cache_p1[0], tac_cache_p1[1])
+                    tac_cache_p1 = (kv1, mk1)
+                    b1 = mode_bias_t[torch.from_numpy(sid1), torch.from_numpy(cur_mode_p1)]  # [N, 10]
+                    t1 = mode_temps_t[torch.from_numpy(cur_mode_p1)].unsqueeze(-1)
+                    opt1_np = torch.distributions.Categorical(logits=(logits1 + b1) / t1).sample().numpy()
+
+                    logits2, _, kv2, mk2 = v7_tactics.step_logits(torch.from_numpy(x2_tac), tac_cache_p2[0], tac_cache_p2[1])
+                    tac_cache_p2 = (kv2, mk2)
+                    b2 = mode_bias_t[torch.from_numpy(sid2), torch.from_numpy(cur_mode_p2)]
+                    t2 = mode_temps_t[torch.from_numpy(cur_mode_p2)].unsqueeze(-1)
+                    opt2_np = torch.distributions.Categorical(logits=(logits2 + b2) / t2).sample().numpy()
+
+                cur_opt_p1[:] = opt1_np
+                cur_opt_p2[:] = opt2_np
+                exec_p1.assign_options(np.arange(N), [skills[sid1[i]].options[opt1_np[i]] for i in range(N)], same_handed=slot_same_handed)
+                exec_p2.assign_options(np.arange(N), [skills[sid2[i]].options[opt2_np[i]] for i in range(N)], same_handed=slot_same_handed)
+
+                # Step physics `dec_every` x 4 = 8 or 12 ticks
+                step_bout_done = np.zeros(N, dtype=bool)
+                for _sub in range(dec_every):
+                    act1_6d = exec_p1.step_15hz(obs_p1, prev_p1, slot_same_handed)
+                    act2_6d = exec_p2.step_15hz(obs_p2, prev_p2, slot_same_handed)
+                    prev_p1[:] = obs_p1
+                    prev_p2[:] = obs_p2
+                    actions = np.stack([act1_6d, act2_6d], axis=1)
+
+                    for _f in range(4):
+                        for lo, hi, env in buckets:
+                            o, _r, done_b, _info = env.step(actions[lo:hi])
+                            obs_p1[lo:hi], obs_p2[lo:hi] = o[:, 0, :], o[:, 1, :]
+                            if np.any(done_b):
+                                step_bout_done[lo:hi] |= done_b
+                                seg_bout_done[lo:hi] |= done_b
+
+                tracker_p1.update(obs_p1)
+                tracker_p2.update(obs_p2)
+
+                # Detect touch score changes & full bout completions (obs[64]=my_score/15, obs[65]=opp_score/15)
+                cur_s1 = np.round(obs_p1[:, 64] * 15.0).astype(np.int32)
+                cur_s2 = np.round(obs_p1[:, 65] * 15.0).astype(np.int32)
+
+                # If auto_reset triggered on bout completion, scores wrapped back to 0!
+                bout_end_now = step_bout_done | ((cur_s1 < prev_scores_p1) | (cur_s2 < prev_scores_p2))
+                scored_touch = (~bout_end_now) & (cur_s1 > prev_scores_p1)
+                conceded_touch = (~bout_end_now) & (cur_s2 > prev_scores_p2)
+
+                if np.any(scored_touch | conceded_touch):
+                    tracker_p1.record_touch_outcome(scored_touch, conceded_touch)
+                    tracker_p2.record_touch_outcome(conceded_touch, scored_touch)
+                    w_only = scored_touch & (~conceded_touch)
+                    l_only = conceded_touch & (~scored_touch)
+                    seg_rew[w_only] += 1.0
+                    seg_rew[l_only] -= 1.0
+                    if adapt_bonus_scale > 0.0:
+                        seg_rew[w_only & switched_after_loss_p1] += adapt_bonus_scale
+                    prev_lost_touch_p1[l_only] = True
+                    prev_lost_touch_p1[w_only] = False
+                    switched_after_loss_p1[w_only | l_only] = False
+
+                    tot_t_w += int(np.sum(w_only))
+                    tot_t_l += int(np.sum(l_only))
+                    touch_num = prev_scores_p1 + prev_scores_p2 + 1
+                    early_w += int(np.sum(w_only & (touch_num <= 4)))
+                    early_l += int(np.sum(l_only & (touch_num <= 4)))
+                    late_w += int(np.sum(w_only & (touch_num >= 5)))
+                    late_l += int(np.sum(l_only & (touch_num >= 5)))
+
+                    touch_reset = scored_touch | conceded_touch
+                    exec_p1.reset_mask(touch_reset)
+                    exec_p2.reset_mask(touch_reset)
+
+                if np.any(bout_end_now):
+                    # Infer bout winner from last pre-reset score (whoever was ahead or reached limit-1)
+                    won_bout = bout_end_now & (prev_scores_p1 >= prev_scores_p2)
+                    lost_bout = bout_end_now & (prev_scores_p2 > prev_scores_p1)
+                    seg_rew[won_bout] += 2.0
+                    seg_rew[lost_bout] -= 2.0
+                    bout_w += int(np.sum(won_bout))
+                    bout_l += int(np.sum(lost_bout))
+
+                    # Reset bout-level state & resample hidden exploiter mode for next bout
+                    done_t = torch.from_numpy(bout_end_now)
+                    BoutMetaTransformer.reset_cache_mask(meta_cache_p1, done_t)
+                    BoutMetaTransformer.reset_cache_mask(meta_cache_p2, done_t)
+                    tac_cache_p1[0][:, done_t, :, :] = 0.0
+                    tac_cache_p1[1][done_t, :] = 0.0
+                    tac_cache_p2[0][:, done_t, :, :] = 0.0
+                    tac_cache_p2[1][done_t, :] = 0.0
+                    exec_p1.reset_mask(bout_end_now)
+                    exec_p2.reset_mask(bout_end_now)
+                    tracker_p1.reset_bout(bout_end_now)
+                    tracker_p2.reset_bout(bout_end_now)
+                    prev_lost_touch_p1[bout_end_now] = False
+                    switched_after_loss_p1[bout_end_now] = False
+                    prev_p1[bout_end_now] = obs_p1[bout_end_now]
+                    prev_p2[bout_end_now] = obs_p2[bout_end_now]
+
+                    # Resample hidden opponent mode on Fixed-Mode Exploiter slots
+                    exp_reset = bout_end_now & (slot_opp_kind == 1)
+                    if np.any(exp_reset):
+                        new_m = rng.integers(0, NUM_META_MODES - 1, size=int(np.sum(exp_reset)))
+                        slot_opp_fixed_mode[exp_reset] = new_m
+                        cur_mode_p2[exp_reset] = new_m
+
+                prev_scores_p1[:] = np.where(bout_end_now, 0, cur_s1)
+                prev_scores_p2[:] = np.where(bout_end_now, 0, cur_s2)
+
+            buf_rew[step_k] = seg_rew
+            last_bout_done = seg_bout_done.astype(np.float32)
+
+        # Bootstrap final value
+        with torch.no_grad():
+            x_last = tracker_p1.build_token(obs_p1, slot_p1_arch, slot_same_handed, step_dt=step_dt)
+            _, _, last_val_t, _ = meta_pol.act_step(torch.from_numpy(x_last), meta_cache_p1)
+            next_val = last_val_t.numpy()
+
+        # GAE (gamma=0.98 across ~2s macro-steps -> ~100s horizon covering full 15-touch bout!)
+        adv = np.zeros((T, N), dtype=np.float32)
+        last_gae = np.zeros(N, dtype=np.float32)
+        for t in reversed(range(T)):
+            if t == T - 1:
+                nt = 1.0 - last_bout_done
+                nv = next_val
+            else:
+                nt = 1.0 - buf_done[t + 1]
+                nv = buf_val[t + 1]
+            delta = buf_rew[t] + args.gamma * nv * nt - buf_val[t]
+            last_gae = delta + args.gamma * args.gae_lambda * nt * last_gae
+            adv[t] = last_gae
+        ret = adv + buf_val
+        adv_norm = (adv - adv.mean()) / (adv.std() + 1e-8)
+
+        # PPO update on GPU (`train_dev`)
+        meta_pol.to(train_dev).train()
+        x_t = torch.from_numpy(buf_x).to(train_dev)
+        act_t = torch.from_numpy(buf_act).to(train_dev)
+        old_lp_t = torch.from_numpy(buf_lp).to(train_dev)
+        done_t = torch.from_numpy(buf_done).to(train_dev)
+        adv_t = torch.from_numpy(adv_norm).to(train_dev)
+        ret_t = torch.from_numpy(ret).to(train_dev)
+
+        mb_size = max(1, N // 4)
+        approx_kl = 0.0
+        ent_val = 0.0
+        n_mb = 0
+        for _ep in range(args.ppo_epochs):
+            perm = torch.randperm(N, device=train_dev)
+            for start in range(0, N, mb_size):
+                b = perm[start : start + mb_size]
+                lp, ent, vals = meta_pol.evaluate_seq(x_t[:, b], act_t[:, b], done_t[:, b])
+                ratio = torch.exp(lp - old_lp_t[:, b])
+                pg1 = -adv_t[:, b] * ratio
+                pg2 = -adv_t[:, b] * torch.clamp(ratio, 1.0 - args.clip_coef, 1.0 + args.clip_coef)
+                pg_loss = torch.max(pg1, pg2).mean()
+                v_loss = 0.5 * ((vals - ret_t[:, b]) ** 2).mean()
+                ent_loss = ent.mean()
+                loss = pg_loss + 0.5 * v_loss - args.ent_coef * ent_loss
+
+                optimizer.zero_grad(set_to_none=True)
+                loss.backward()
+                nn.utils.clip_grad_norm_(meta_pol.parameters(), 0.5)
+                optimizer.step()
+
+                approx_kl += float((old_lp_t[:, b] - lp).mean().item())
+                ent_val += float(ent_loss.item())
+                n_mb += 1
+
+        approx_kl /= max(n_mb, 1)
+        ent_val /= max(n_mb, 1)
+
+        if upd % 25 == 0:
+            snapshots.append(copy.deepcopy(meta_pol).cpu().eval())
+
+        if upd == 1 or upd % args.log_interval == 0 or upd == args.updates:
+            elapsed = max(time.time() - t_start, 1e-3)
+            upd_s = (upd - start_upd) / elapsed
+            t_wr = 100.0 * tot_t_w / max(tot_t_w + tot_t_l, 1)
+            e_wr = 100.0 * early_w / max(early_w + early_l, 1)
+            l_wr = 100.0 * late_w / max(late_w + late_l, 1)
+            b_wr = 100.0 * bout_w / max(bout_w + bout_l, 1)
+            sw_pct = 100.0 * switches / max(total_decs, 1)
+            top_m_idx = int(np.argmax(mode_counts))
+            top_m_pct = 100.0 * mode_counts[top_m_idx] / max(mode_counts.sum(), 1)
+            print(
+                f"[META-{weapon.value.upper()} Upd {upd:4d}/{args.updates}] {upd_s:4.2f} upd/s | "
+                f"tWR={t_wr:5.1f}% (early={e_wr:4.1f}% late={l_wr:4.1f}%) bWR={b_wr:5.1f}% ({bout_w}-{bout_l}) | "
+                f"ent={ent_val:.2f} sw={sw_pct:4.1f}% top={META_MODE_NAMES[top_m_idx][:7]}({top_m_pct:4.1f}%) kl={approx_kl:.4f}"
+            )
+
+        if upd % args.save_interval == 0 or upd == args.updates:
+            torch.save(
+                {
+                    "update": upd,
+                    "policy": meta_pol.cpu().state_dict(),
+                    "optimizer": optimizer.state_dict(),
+                    "mode_logit_bias": mode_bias_np,
+                },
+                out_dir / "latest.pt",
+            )
+            if upd == args.updates or upd % args.save_interval == 0:
+                export_meta_checkpoint(meta_pol, weapon.value, mode_bias_np, out_dir, quiet=(upd != args.updates))
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="v7.1 Bout-Scale Meta-Transformer PPO Trainer")
+    p.add_argument("--weapon", type=str, required=True, choices=["epee", "foil", "sabre"])
+    p.add_argument("--num-envs", type=int, default=64, help="Parallel multi-touch bouts (multiple of 16)")
+    p.add_argument("--bout-score-limit", type=int, default=10, help="Touches per training bout")
+    p.add_argument("--rollout-steps", type=int, default=24, help="0.5 Hz macro-steps per PPO update (~48s/env)")
+    p.add_argument("--updates", type=int, default=400)
+    p.add_argument("--d-model", type=int, default=128)
+    p.add_argument("--n-layers", type=int, default=2)
+    p.add_argument("--n-heads", type=int, default=4)
+    p.add_argument("--seq-len", type=int, default=64)
+    p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--min-lr", type=float, default=3e-5)
+    p.add_argument("--gamma", type=float, default=0.98)
+    p.add_argument("--gae-lambda", type=float, default=0.95)
+    p.add_argument("--clip-coef", type=float, default=0.20)
+    p.add_argument("--ent-coef", type=float, default=0.03)
+    p.add_argument("--ppo-epochs", type=int, default=4)
+    p.add_argument("--mode-boost", type=float, default=1.25)
+    p.add_argument("--mode-dampen", type=float, default=-0.25)
+    p.add_argument("--blade-segments", type=int, default=8)
+    p.add_argument("--tactics-ckpt", type=str, default="")
+    p.add_argument("--micro-skills-dir", type=str, default=str(REPO_ROOT / "checkpoints" / "skills_v7_adversarial"))
+    p.add_argument("--out-dir", type=str, default="")
+    p.add_argument("--resume", action="store_true")
+    p.add_argument("--save-interval", type=int, default=50)
+    p.add_argument("--log-interval", type=int, default=10)
+    p.add_argument("--seed", type=int, default=7101)
+    p.add_argument("--device", type=str, default="auto")
+    args = p.parse_args()
+    if not args.out_dir:
+        args.out_dir = str(REPO_ROOT / "checkpoints" / f"meta_v7_1_{args.weapon}")
+    train_meta(args)
+
+
+if __name__ == "__main__":
+    main()

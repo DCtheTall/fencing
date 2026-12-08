@@ -52,7 +52,97 @@ V61_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v6_1_league_sabre" / "tac
 V7_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v7_league_epee" / "tactics_v6_epee_policy.ts.pt"
 V7_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v7_league_foil" / "tactics_v6_foil_policy.ts.pt"
 V7_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v7_league_sabre" / "tactics_v6_sabre_policy.ts.pt"
+V71_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v7_1_epee" / "meta_v7_1_epee_policy.ts.pt"
+V71_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v7_1_foil" / "meta_v7_1_foil_policy.ts.pt"
+V71_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v7_1_sabre" / "meta_v7_1_sabre_policy.ts.pt"
 _FORCE_CKPT_OVERRIDE: Path | str | None = None
+_FORCE_META_CKPT_OVERRIDE: Path | str | None = None
+
+
+class _BoutMetaRuntime:
+    """Bout-persistent Tier-3 Meta-Transformer runtime state shared across skill switches within a bout."""
+
+    def __init__(self, meta_ckpt: Path, weapon_idx: int, is_sabre: bool) -> None:
+        from rl_skills.meta_transformer import BoutSegmentTracker, NUM_META_MODES
+
+        self.model = _load_ts_model(str(meta_ckpt))
+        self.meta = _load_meta(meta_ckpt)
+        self.weapon_idx = weapon_idx
+        self.seg_decs_limit = 15 if is_sabre else 10  # ~2.0s
+        self.step_dt = (4 * (2 if is_sabre else 3)) / 60.0
+        self.n_layers = int(self.meta.get("n_layers", 2))
+        self.seq_len = int(self.meta.get("seq_len", 64))
+        self.d_model = int(self.meta.get("d_model", 128))
+        self.bias_table = np.asarray(self.meta["mode_logit_bias"], dtype=np.float32)  # [8, 7, 10]
+        self.mode_temps = np.asarray(self.meta.get("mode_temps", [1.0] * NUM_META_MODES), dtype=np.float32)
+
+        self.tracker = BoutSegmentTracker(1, weapon_idx)
+        self.k_cache = torch.zeros(self.n_layers, 1, self.seq_len, self.d_model, dtype=torch.float32)
+        self.v_cache = torch.zeros(self.n_layers, 1, self.seq_len, self.d_model, dtype=torch.float32)
+        self.kv_mask = torch.zeros(1, self.seq_len, dtype=torch.float32)
+        self.active_mode: int = self.bias_table.shape[1] - 1  # NEUTRAL_BASE
+        self.decs_since_meta: int = 999
+        self.prev_s1: int = 0
+        self.prev_s2: int = 0
+        self.prev_time_rem: float = 1.0
+
+    def reset_bout(self) -> None:
+        self.k_cache.zero_()
+        self.v_cache.zero_()
+        self.kv_mask.zero_()
+        self.tracker.reset_bout(np.array([True]))
+        self.active_mode = self.bias_table.shape[1] - 1
+        self.decs_since_meta = 999
+        self.prev_s1 = 0
+        self.prev_s2 = 0
+        self.prev_time_rem = 1.0
+
+    @torch.no_grad()
+    def step_and_get_bias(
+        self,
+        raw: np.ndarray,
+        local_skill_id: int,
+        same_handed: bool,
+        rng: np.random.Generator,
+        deterministic: bool = False,
+    ) -> tuple[np.ndarray, float]:
+        s1 = int(round(float(raw[64]) * 15.0)) if len(raw) >= 66 else 0
+        s2 = int(round(float(raw[65]) * 15.0)) if len(raw) >= 66 else 0
+        t_rem = float(raw[45])
+        if (s1 < self.prev_s1 or s2 < self.prev_s2) or (s1 == 0 and s2 == 0 and t_rem > self.prev_time_rem + 0.05):
+            self.reset_bout()
+
+        touch_happened = (s1 > self.prev_s1) or (s2 > self.prev_s2)
+        if touch_happened:
+            self.tracker.record_touch_outcome(np.array([s1 > self.prev_s1]), np.array([s2 > self.prev_s2]))
+        self.prev_s1, self.prev_s2, self.prev_time_rem = s1, s2, t_rem
+
+        self.tracker.update(raw[None, :])
+        self.decs_since_meta += 1
+
+        if touch_happened or self.decs_since_meta >= self.seg_decs_limit:
+            arch_idx = np.array([local_skill_id // 2], dtype=np.int64)
+            x_m = self.tracker.build_token(raw[None, :], arch_idx, np.array([same_handed], dtype=bool), step_dt=self.step_dt)
+            logits, self.k_cache, self.v_cache, self.kv_mask = self.model(
+                torch.from_numpy(x_m), self.k_cache, self.v_cache, self.kv_mask
+            )
+            arr = logits[0].numpy().astype(np.float64)
+            if deterministic:
+                mode = int(np.argmax(arr))
+            else:
+                arr -= arr.max()
+                p = np.exp(arr)
+                p /= p.sum()
+                mode = int(rng.choice(len(p), p=p))
+            self.active_mode = mode
+            self.tracker.prev_mode[0] = mode
+            self.tracker.reset_segment(np.array([True]))
+            self.decs_since_meta = 0
+
+        return self.bias_table[local_skill_id, self.active_mode], float(self.mode_temps[self.active_mode])
+
+
+_BOUT_META_RUNTIMES: dict[tuple[int, str], _BoutMetaRuntime] = {}
 
 _META_CACHE: dict[str, dict[str, Any]] = {}
 
@@ -105,6 +195,7 @@ class TacticalSkillV5(Skill):
         loadout: Loadout,
         duration_ticks: int = 210,
         ckpt_path: Path | str | None = None,
+        meta_ckpt_path: Path | str | None = None,
         abort_on_opp_row: bool = False,
         abort_on_have_row: bool = False,
         urgent_flip: bool = False,
@@ -129,6 +220,18 @@ class TacticalSkillV5(Skill):
         elif ckpt_path is None:
             ckpt_path = {Weapon.EPEE: V5_EPEE_CKPT, Weapon.FOIL: V5_FOIL_CKPT, Weapon.SABRE: V5_SABRE_CKPT}[weapon]
         self._ckpt_path = Path(ckpt_path)
+        eff_meta_ckpt = _FORCE_META_CKPT_OVERRIDE if _FORCE_META_CKPT_OVERRIDE is not None else meta_ckpt_path
+        self._meta_rt: _BoutMetaRuntime | None = None
+        if eff_meta_ckpt is not None:
+            mp = Path(eff_meta_ckpt)
+            rt_key = (id(self.loadout), str(mp))
+            rt = _BOUT_META_RUNTIMES.get(rt_key)
+            if rt is None:
+                rt = _BoutMetaRuntime(mp, self.weapon_idx, self.is_sabre)
+                if len(_BOUT_META_RUNTIMES) > 64:
+                    _BOUT_META_RUNTIMES.clear()
+                _BOUT_META_RUNTIMES[rt_key] = rt
+            self._meta_rt = rt
         self._meta = _load_meta(self._ckpt_path)
         self._decision_every = int(self._meta.get("decision_every", DECISION_EVERY))
         self._in_dim = int(self._meta.get("in_dim", 104))
@@ -272,6 +375,11 @@ class TacticalSkillV5(Skill):
                     logits, self._kv_cache, self._kv_mask = self._model(torch.from_numpy(x_tac), self._kv_cache, self._kv_mask)
                 else:
                     logits, self._h_tac = self._model(torch.from_numpy(x_tac), self._h_tac)
+                if self._meta_rt is not None:
+                    bias_np, meta_temp = self._meta_rt.step_and_get_bias(
+                        raw, self.local_skill_id, obs.same_handed, self._rng, deterministic=(self.temperature <= 1e-4)
+                    )
+                    logits = (logits + torch.from_numpy(bias_np).unsqueeze(0)) / max(meta_temp, 0.25)
                 new_opt = self._sample_option(logits)
                 if new_opt != self._cur_opt_idx:
                     self._cur_opt_idx = new_opt

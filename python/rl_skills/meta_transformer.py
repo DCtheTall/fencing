@@ -1,0 +1,450 @@
+"""v7.1 0.5 Hz Bout-Scale In-Context Meta-Transformer (Tier 3 Strategic Controller).
+
+Runs once per touch reset and every ~2.0 seconds (0.5 Hz) with a rolling KV-cache that persists
+across the entire 15-touch bout (~25-60 tokens, fitting inside `seq_len=64`).
+
+Selects one of 7 interpretable strategic modes (`0..5` tactical postures + `6: NEUTRAL_BASE`),
+steering the frozen `v7` 5-7.5 Hz Tactics Transformer via a clean category-calibrated residual
+logit bias `Delta_logits[skill_id, mode, 10]` and mode temperature multiplier.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Sequence
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from torch.distributions import Categorical
+
+from rl_skills.tactical_transformer import CausalALiBiBlock
+
+META_OBS_DIM = 40
+NUM_META_MODES = 7
+META_MODE_NAMES = (
+    "PRESS_SURGE",     # 0: High-momentum forward march / balestra / box initiative
+    "GATHER_PROBE",    # 1: Agile +20% choppy-step probes, feints, broken time
+    "COUNTER_TRAP",    # 2: Absorb forward momentum, pull short, stop-hit / parry-riposte
+    "BLADE_DOMINATE",  # 3: Heavy beats, binds, prise-de-fer, opposition drives
+    "EVADE_ANGLE",     # 4: Absence of blade, flicks, esquive/void, whip-overs
+    "CLOSE_INFIGHT",   # 5: Crash-in jam, reprise chains, close infighting remises
+    "NEUTRAL_BASE",    # 6: Pure unmodified v7 Tactics Transformer (zero residual bias)
+)
+
+# Per-mode temperature multipliers applied to Tier-2 option sampling
+META_MODE_TEMPS = (0.90, 1.05, 0.85, 0.90, 1.10, 0.95, 1.00)
+
+# Option label keyword matching for building the [8, 7, 10] residual logit bias table
+_MODE_KEYWORDS: tuple[tuple[str, ...], ...] = (
+    # 0: PRESS_SURGE
+    ("Box", "Launch", "Fleche", "March", "Direct", "AttackInPrep", "LungeTorso", "EdgeCut", "SabreCut", "Balestra", "PrecisionThrust"),
+    # 1: GATHER_PROBE
+    ("Spacing", "Feint", "Disengage", "FalseBeat", "Coupe", "Float", "Probe", "Tempo"),
+    # 2: COUNTER_TRAP
+    ("Pull", "Parry", "StopHit", "HandPick", "BindOut", "Counter", "LowInv", "Sweep", "Yield"),
+    # 3: BLADE_DOMINATE
+    ("Beat", "Bind", "Prise", "Coule", "Opposition", "Line", "Transport", "Centerline"),
+    # 4: EVADE_ANGLE
+    ("Flick", "Absence", "Esquive", "Derobement", "Whip", "SkyHook", "Flank", "Low", "Foot", "UnderGuard"),
+    # 5: CLOSE_INFIGHT
+    ("Crash", "Jam", "Infight", "Remise", "Retract", "Prime", "Quinte", "Breakout"),
+    # 6: NEUTRAL_BASE (always zero)
+    (),
+)
+
+
+def build_mode_logit_bias_from_labels(
+    skill_option_labels: Sequence[Sequence[str]],
+    boost: float = 1.25,
+    dampen: float = -0.25,
+) -> np.ndarray:
+    """Builds a `[num_skills, NUM_META_MODES, num_options]` residual logit bias tensor from option labels.
+
+    Mode 6 (`NEUTRAL_BASE`) is identically 0.0 so the Meta-Transformer can always fall back to
+    pure unmodified `v7` tactics.
+    """
+    num_skills = len(skill_option_labels)
+    num_opts = max((len(x) for x in skill_option_labels), default=10)
+    bias = np.zeros((num_skills, NUM_META_MODES, num_opts), dtype=np.float32)
+
+    for sid, labels in enumerate(skill_option_labels):
+        for m in range(NUM_META_MODES - 1):  # 0..5; mode 6 stays 0.0
+            kws = _MODE_KEYWORDS[m]
+            matched = []
+            for j, lbl in enumerate(labels):
+                if any(kw.lower() in lbl.lower() for kw in kws):
+                    matched.append(j)
+            if matched:
+                # Apply mild dampening to non-matching options and strong boost to matching options
+                bias[sid, m, : len(labels)] = dampen
+                for j in matched:
+                    bias[sid, m, j] = boost
+                # Zero-mean per (skill, mode) row so softmax temperature stays well-calibrated
+                bias[sid, m, : len(labels)] -= bias[sid, m, : len(labels)].mean()
+    return bias
+
+
+def build_mode_logit_bias_from_specs(skills: Sequence, boost: float = 1.25, dampen: float = -0.25) -> np.ndarray:
+    """Convenience wrapper accepting `Sequence[TacticalSkillSpec]`."""
+    labels = [[opt.label for opt in s.options] for s in skills]
+    return build_mode_logit_bias_from_labels(labels, boost=boost, dampen=dampen)
+
+
+class BoutSegmentTracker:
+    """Vectorized `[N]` (or `[1]`) bout-segment feature aggregator producing exact `40-d` meta tokens.
+
+    Shared identically between `meta_v7_1_rl.py` training and `tactical_v5.py` runtime inference
+    to guarantee zero train/serve feature skew.
+    """
+
+    def __init__(self, num_envs: int, weapon_idx: int) -> None:
+        self.N = num_envs
+        self.weapon_oh = np.zeros((num_envs, 3), dtype=np.float32)
+        self.weapon_oh[:, weapon_idx] = 1.0
+
+        # Bout-persistent state (resets only on full bout reset)
+        self.consec_losses = np.zeros(num_envs, dtype=np.float32)
+        self.consec_wins = np.zeros(num_envs, dtype=np.float32)
+        self.last_touch_outcome = np.zeros(num_envs, dtype=np.float32)  # -1, 0, +1
+        self.prev_mode = np.full(num_envs, NUM_META_MODES - 1, dtype=np.int64)  # start NEUTRAL_BASE
+        self.prev_my_score = np.zeros(num_envs, dtype=np.int32)
+        self.prev_opp_score = np.zeros(num_envs, dtype=np.int32)
+
+        # Segment accumulators (reset after each meta token is emitted)
+        self.seg_steps = np.zeros(num_envs, dtype=np.float32)
+        self.opp_dist_sum = np.zeros(num_envs, dtype=np.float32)
+        self.opp_dist_min = np.full(num_envs, 4.0, dtype=np.float32)
+        self.opp_mom_max = np.zeros(num_envs, dtype=np.float32)
+        self.opp_mom_sum = np.zeros(num_envs, dtype=np.float32)
+        self.opp_lunge_sum = np.zeros(num_envs, dtype=np.float32)
+        self.opp_parry_sum = np.zeros(num_envs, dtype=np.float32)
+        self.blade_contact_sum = np.zeros(num_envs, dtype=np.float32)
+        self.closing_sum = np.zeros(num_envs, dtype=np.float32)
+        self.opp_arm_sum = np.zeros(num_envs, dtype=np.float32)
+        self.opp_low_sum = np.zeros(num_envs, dtype=np.float32)
+        self.opp_hi_gear_sum = np.zeros(num_envs, dtype=np.float32)
+
+        self.my_mom_max = np.zeros(num_envs, dtype=np.float32)
+        self.my_hi_gear_sum = np.zeros(num_envs, dtype=np.float32)
+        self.my_dist_sum = np.zeros(num_envs, dtype=np.float32)
+
+    def reset_bout(self, mask: np.ndarray) -> None:
+        if not np.any(mask):
+            return
+        self.consec_losses[mask] = 0.0
+        self.consec_wins[mask] = 0.0
+        self.last_touch_outcome[mask] = 0.0
+        self.prev_mode[mask] = NUM_META_MODES - 1
+        self.prev_my_score[mask] = 0
+        self.prev_opp_score[mask] = 0
+        self.reset_segment(mask)
+
+    def reset_segment(self, mask: np.ndarray) -> None:
+        if not np.any(mask):
+            return
+        self.seg_steps[mask] = 0.0
+        self.opp_dist_sum[mask] = 0.0
+        self.opp_dist_min[mask] = 4.0
+        self.opp_mom_max[mask] = 0.0
+        self.opp_mom_sum[mask] = 0.0
+        self.opp_lunge_sum[mask] = 0.0
+        self.opp_parry_sum[mask] = 0.0
+        self.blade_contact_sum[mask] = 0.0
+        self.closing_sum[mask] = 0.0
+        self.opp_arm_sum[mask] = 0.0
+        self.opp_low_sum[mask] = 0.0
+        self.opp_hi_gear_sum[mask] = 0.0
+        self.my_mom_max[mask] = 0.0
+        self.my_hi_gear_sum[mask] = 0.0
+        self.my_dist_sum[mask] = 0.0
+
+    def update(self, obs: np.ndarray) -> None:
+        """Accumulate one tick (at 5-15 Hz) from raw `obs` of shape `[N, >=69]`."""
+        dist = obs[:, 0] * 7.0
+        closing = obs[:, 1] * 5.0
+        opp_fw = np.round(obs[:, 10] * 7.0).astype(np.int32)
+        opp_arm = obs[:, 12]
+        blade_gap = np.linalg.norm(obs[:, 21:24] - obs[:, 36:39], axis=-1)
+        opp_low = (obs[:, 54] > 0.75).astype(np.float32) if obs.shape[1] > 54 else np.zeros(self.N, dtype=np.float32)
+        my_mom = obs[:, 69] if obs.shape[1] >= 71 else np.zeros(self.N, dtype=np.float32)
+        opp_mom = obs[:, 70] if obs.shape[1] >= 71 else np.zeros(self.N, dtype=np.float32)
+
+        self.seg_steps += 1.0
+        self.opp_dist_sum += dist
+        self.opp_dist_min = np.minimum(self.opp_dist_min, dist)
+        self.opp_mom_max = np.maximum(self.opp_mom_max, opp_mom)
+        self.opp_mom_sum += opp_mom
+        self.opp_lunge_sum += ((opp_fw == 4) | (opp_fw == 5)).astype(np.float32)
+        self.opp_parry_sum += ((blade_gap < 0.25) & (opp_arm < 0.75)).astype(np.float32)
+        self.blade_contact_sum += (blade_gap < 0.22).astype(np.float32)
+        self.closing_sum += closing
+        self.opp_arm_sum += opp_arm
+        self.opp_low_sum += opp_low
+        self.opp_hi_gear_sum += (opp_mom >= 0.50).astype(np.float32)
+
+        self.my_mom_max = np.maximum(self.my_mom_max, my_mom)
+        self.my_hi_gear_sum += (my_mom >= 0.50).astype(np.float32)
+        self.my_dist_sum += dist
+
+    def record_touch_outcome(self, scored_mask: np.ndarray, conceded_mask: np.ndarray) -> None:
+        win_only = scored_mask & (~conceded_mask)
+        loss_only = conceded_mask & (~scored_mask)
+        both = scored_mask & conceded_mask
+        if np.any(win_only):
+            self.last_touch_outcome[win_only] = 1.0
+            self.consec_wins[win_only] = np.minimum(self.consec_wins[win_only] + 1.0, 5.0)
+            self.consec_losses[win_only] = 0.0
+        if np.any(loss_only):
+            self.last_touch_outcome[loss_only] = -1.0
+            self.consec_losses[loss_only] = np.minimum(self.consec_losses[loss_only] + 1.0, 5.0)
+            self.consec_wins[loss_only] = 0.0
+        if np.any(both):
+            self.last_touch_outcome[both] = 0.0
+
+    def build_token(
+        self,
+        obs: np.ndarray,
+        arch_idx: np.ndarray,
+        same_handed: np.ndarray,
+        step_dt: float = 1.0 / 5.0,
+    ) -> np.ndarray:
+        """Builds the `(N, 40)` normalized meta-observation token."""
+        N = self.N
+        out = np.zeros((N, META_OBS_DIM), dtype=np.float32)
+        denom = np.maximum(self.seg_steps, 1.0)
+        has_data = (self.seg_steps > 0.5).astype(np.float32)
+
+        # 1. Bout & Score Context [0:8]
+        my_sc = obs[:, 64] if obs.shape[1] >= 66 else np.zeros(N, dtype=np.float32)   # already /15.0
+        opp_sc = obs[:, 65] if obs.shape[1] >= 66 else np.zeros(N, dtype=np.float32)  # already /15.0
+        out[:, 0] = my_sc
+        out[:, 1] = opp_sc
+        out[:, 2] = my_sc - opp_sc
+        out[:, 3] = obs[:, 45]  # bout time remaining norm
+        out[:, 4] = self.last_touch_outcome
+        out[:, 5] = self.consec_losses / 5.0
+        out[:, 6] = self.consec_wins / 5.0
+        out[:, 7] = np.clip((self.seg_steps * step_dt) / 5.0, 0.0, 1.0)
+
+        # 2. Matchup & Biomechanics [8:18] (10 dims)
+        out[np.arange(N), 8 + np.clip(arch_idx, 0, 3)] = 1.0
+        out[:, 12:15] = self.weapon_oh
+        out[:, 15] = obs[:, 67] if obs.shape[1] >= 69 else 0.0  # my_height_norm
+        out[:, 16] = obs[:, 68] if obs.shape[1] >= 69 else 0.0  # opp_height_norm
+        out[:, 17] = same_handed.astype(np.float32)
+
+        # 3. Opponent Behavior Profile [18:29] (11 dims)
+        out[:, 18] = np.where(has_data > 0.5, (self.opp_dist_sum / denom) / 4.0, obs[:, 0] * 7.0 / 4.0)
+        out[:, 19] = np.where(has_data > 0.5, self.opp_dist_min / 4.0, obs[:, 0] * 7.0 / 4.0)
+        out[:, 20] = self.opp_mom_max
+        out[:, 21] = self.opp_mom_sum / denom
+        out[:, 22] = self.opp_lunge_sum / denom
+        out[:, 23] = self.opp_parry_sum / denom
+        out[:, 24] = self.blade_contact_sum / denom
+        out[:, 25] = np.clip((self.closing_sum / denom) / 3.0, -1.0, 1.0)
+        out[:, 26] = self.opp_arm_sum / denom
+        out[:, 27] = self.opp_low_sum / denom
+        out[:, 28] = self.opp_hi_gear_sum / denom
+
+        # 4. Self Plan & Execution Summary [29:40] (11 dims)
+        out[np.arange(N), 29 + np.clip(self.prev_mode, 0, NUM_META_MODES - 1)] = 1.0  # 29..35 (7 dims)
+        out[:, 36] = self.my_mom_max
+        out[:, 37] = self.my_hi_gear_sum / denom
+        out[:, 38] = np.where(has_data > 0.5, (self.my_dist_sum / denom) / 4.0, obs[:, 0] * 7.0 / 4.0)
+        out[:, 39] = obs[:, 53]  # my leg stamina
+        return out
+
+
+class BoutMetaTransformer(nn.Module):
+    """2-Layer Pre-LN ALiBi Causal Transformer for 0.5 Hz Bout-Scale Strategic Mode Selection."""
+
+    def __init__(
+        self,
+        in_dim: int = META_OBS_DIM,
+        num_modes: int = NUM_META_MODES,
+        d_model: int = 128,
+        n_layers: int = 2,
+        n_heads: int = 4,
+        seq_len: int = 64,
+    ) -> None:
+        super().__init__()
+        self.in_dim = in_dim
+        self.num_modes = num_modes
+        self.d_model = d_model
+        self.hidden_dim = d_model
+        self.n_layers = n_layers
+        self.n_heads = n_heads
+        self.seq_len = seq_len
+
+        self.in_proj = nn.Sequential(
+            nn.LayerNorm(in_dim),
+            nn.Linear(in_dim, d_model),
+            nn.GELU(),
+        )
+        nn.init.orthogonal_(self.in_proj[1].weight, gain=math.sqrt(2.0))
+        nn.init.zeros_(self.in_proj[1].bias)
+
+        self.blocks = nn.ModuleList(
+            [CausalALiBiBlock(d_model=d_model, n_heads=n_heads, ffn_dim=2 * d_model, n_layers=n_layers) for _ in range(n_layers)]
+        )
+        self.final_ln = nn.LayerNorm(d_model)
+
+        self.head_mode = nn.Linear(d_model, num_modes)
+        self.head_val = nn.Linear(d_model, 1)
+        nn.init.orthogonal_(self.head_mode.weight, gain=0.01)
+        nn.init.zeros_(self.head_mode.bias)
+        nn.init.orthogonal_(self.head_val.weight, gain=1.0)
+        nn.init.zeros_(self.head_val.bias)
+
+    def init_cache(self, batch_size: int, device: torch.device | str = "cpu") -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        k_cache = torch.zeros(self.n_layers, batch_size, self.seq_len, self.d_model, device=device)
+        v_cache = torch.zeros(self.n_layers, batch_size, self.seq_len, self.d_model, device=device)
+        kv_mask = torch.zeros(batch_size, self.seq_len, device=device)
+        return k_cache, v_cache, kv_mask
+
+    @staticmethod
+    def reset_cache_mask(cache: tuple[torch.Tensor, torch.Tensor, torch.Tensor], done_mask: torch.Tensor) -> None:
+        if not torch.any(done_mask):
+            return
+        k_c, v_c, kv_m = cache
+        k_c[:, done_mask, :, :] = 0.0
+        v_c[:, done_mask, :, :] = 0.0
+        kv_m[done_mask, :] = 0.0
+
+    def forward_step(
+        self,
+        x: torch.Tensor,
+        cache: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+    ) -> tuple[torch.Tensor, torch.Tensor, tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
+        k_cache, v_cache, kv_mask = cache
+        B = x.shape[0]
+        new_mask = torch.cat([kv_mask[:, 1:], torch.ones(B, 1, device=x.device, dtype=x.dtype)], dim=1)
+
+        h = self.in_proj(x)
+        new_ks = []
+        new_vs = []
+        for idx, blk in enumerate(self.blocks):
+            h, nk, nv = blk.forward_step(h, k_cache[idx], v_cache[idx], new_mask)
+            new_ks.append(nk)
+            new_vs.append(nv)
+
+        h = self.final_ln(h)
+        logits = self.head_mode(h)
+        val = self.head_val(h).squeeze(-1)
+        return logits, val, (torch.stack(new_ks, dim=0), torch.stack(new_vs, dim=0), new_mask)
+
+    @torch.no_grad()
+    def act_step(
+        self,
+        x: torch.Tensor,
+        cache: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+        deterministic: bool = False,
+        temperature: float = 1.0,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
+        logits, val, new_cache = self.forward_step(x, cache)
+        dist = Categorical(logits=logits / max(temperature, 1e-4))
+        act = logits.argmax(dim=-1) if deterministic else dist.sample()
+        lp = dist.log_prob(act)
+        return act, lp, val, new_cache
+
+    def evaluate_seq(
+        self,
+        x_seq: torch.Tensor,
+        act_seq: torch.Tensor,
+        done_seq: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Parallel causal PPO evaluation over `[T, B, D]` sequences.
+
+        `done_seq[t, b]` is 1.0 if a full bout ended BEFORE step `t` (preventing attention across bouts).
+        """
+        T, B, _ = x_seq.shape
+        device = x_seq.device
+
+        # Episode ID per timestep so tokens only attend within the same bout
+        ep_ids = torch.cumsum(done_seq, dim=0).transpose(0, 1)  # [B, T]
+        same_ep = (ep_ids.unsqueeze(2) == ep_ids.unsqueeze(1))  # [B, T, T]
+        idx = torch.arange(T, device=device)
+        dist = idx.unsqueeze(1) - idx.unsqueeze(0)  # [T, T], dist[i,j] = i - j
+        causal_win = (dist >= 0) & (dist < self.seq_len)  # [T, T]
+        allowed = same_ep & causal_win.unsqueeze(0)  # [B, T, T]
+        attn_mask = torch.where(
+            allowed.unsqueeze(1),
+            torch.zeros(1, device=device, dtype=x_seq.dtype),
+            torch.full((1,), -1e9, device=device, dtype=x_seq.dtype),
+        )
+
+        h = self.in_proj(x_seq.transpose(0, 1))  # [B, T, D]
+        for blk in self.blocks:
+            h = blk.forward_seq(h, attn_mask)
+        h = self.final_ln(h)  # [B, T, D]
+
+        logits = self.head_mode(h).transpose(0, 1)  # [T, B, M]
+        vals = self.head_val(h).squeeze(-1).transpose(0, 1)  # [T, B]
+        dist_cat = Categorical(logits=logits)
+        lp = dist_cat.log_prob(act_seq)
+        ent = dist_cat.entropy()
+        return lp, ent, vals
+
+
+class BoutMetaTorchScriptWrapper(nn.Module):
+    """Clean TorchScript wrapper for `BoutMetaTransformer` (`x, k_c, v_c, kv_m -> logits, k_c', v_c', kv_m'`)."""
+
+    def __init__(self, pol: BoutMetaTransformer) -> None:
+        super().__init__()
+        self.pol = pol
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        k_cache: torch.Tensor,
+        v_cache: torch.Tensor,
+        kv_mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        logits, _, (nk, nv, nm) = self.pol.forward_step(x, (k_cache, v_cache, kv_mask))
+        return logits, nk, nv, nm
+
+
+def export_meta_checkpoint(
+    policy: BoutMetaTransformer,
+    weapon_name: str,
+    mode_logit_bias: np.ndarray,
+    out_dir: Path,
+    filename_prefix: str | None = None,
+    quiet: bool = False,
+) -> tuple[Path, Path]:
+    """Exports TorchScript `*_meta_policy.ts.pt` + `*_meta_info.json` (including `mode_logit_bias`)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pol_cpu = policy.cpu().eval()
+    wrapper = BoutMetaTorchScriptWrapper(pol_cpu).eval()
+    ex_x = torch.zeros(1, pol_cpu.in_dim, dtype=torch.float32)
+    ex_k, ex_v, ex_m = pol_cpu.init_cache(1, device="cpu")
+    with torch.no_grad():
+        traced = torch.jit.trace(wrapper, (ex_x, ex_k, ex_v, ex_m))
+
+    prefix = filename_prefix or f"meta_v7_1_{weapon_name}"
+    ts_path = out_dir / f"{prefix}_policy.ts.pt"
+    meta_path = out_dir / f"{prefix}_meta.json"
+    traced.save(str(ts_path))
+
+    info = {
+        "version": "v7.1",
+        "arch": "meta_transformer",
+        "weapon": weapon_name,
+        "in_dim": int(pol_cpu.in_dim),
+        "num_modes": int(pol_cpu.num_modes),
+        "mode_names": list(META_MODE_NAMES),
+        "mode_temps": list(META_MODE_TEMPS),
+        "d_model": int(pol_cpu.d_model),
+        "n_layers": int(pol_cpu.n_layers),
+        "n_heads": int(pol_cpu.n_heads),
+        "seq_len": int(pol_cpu.seq_len),
+        "mode_logit_bias": np.asarray(mode_logit_bias, dtype=np.float32).tolist(),
+    }
+    meta_path.write_text(json.dumps(info, indent=2))
+    if not quiet:
+        print(f"Exported frozen v7.1 Meta-Transformer -> {ts_path}")
+    return ts_path, meta_path
