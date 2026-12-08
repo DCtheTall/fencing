@@ -4,13 +4,22 @@
 
 ### A. Continuous Directional Footwork Momentum (`footwork_momentum ∈ [-1.0, +1.0]`)
 - Signed in facing-relative coordinates (`+1.0` = full forward march momentum, `-1.0` = full backward retreat momentum).
-- **Build-up:** Consecutive same-direction `StepReach`/`StepClose` ticks ramp `footwork_momentum` toward `±1.0`; idle `EnGarde` decays smoothly back toward `0.0`.
+- **Two-Gear Stride Coupling (purely via step hold duration `hold_t`, zero extra buttons):**
+  - **Short / choppy steps (`hold_t < 0.35`, quick taps):** Terminal momentum target **`±0.50` (`+20%` max speed)**. If currently above `|0.50|` from sweeping strides, short steps act as an **active gather / brake**, smoothly bleeding excess momentum down to `±0.50` while keeping Right-of-Way alive so the fencer regains direction-change agility without stopping dead.
+  - **Long sweeping strides (`hold_t >= 0.55`, held advance/retreat):** Terminal momentum target **`±1.00` (`+40%` max speed)** — builds more momentum per stride and unlocks maximum march cruising speed and balestra carry, at the cost of higher stamina burn and heavier reversal inertia.
+  - Idle `EnGarde` decays `footwork_momentum` smoothly back toward `0.0`.
 - **Allometric Height Scaling (`s = height_m / 1.80`):**
-  - **Acceleration / ramp rate:** scales as `s^-0.75` (compact fencers like `1.66m` Kiefer accelerate and reach peak agility faster; tall fencers like `1.94m` Borel/Cheung ramp slower).
-  - **Top-end sustained stride speed:** scales as `s^+0.55` when `|footwork_momentum| > 0.35` (tall fencers achieve higher top cruising speed once rolling, `+15–22%` over stationary step speed).
+  - **Acceleration / momentum ramp rate:** scales as `s^-0.85` (short fencers reach `+20%` agile gear & pivot quickly; tall fencers build speed more gradually due to inertia).
+  - **Top-end sustained speed cap:** scales as `s^+0.45` across both gears (`+40%` baseline at `1.80m` → `~+35%` at `1.66m` compact, `~+45%` at `1.94m` tall once fully rolled up).
   - **Direction-change / braking cost:** reversing direction scales `FootworkState::Planting.remaining` by:
-    `plant_dur = base_delay * (1.0 + 1.4 * |footwork_momentum|) * s^+1.0`
-    with a brief deceleration slide instead of an instantaneous snap to `root_vx = 0.0`. Compact fencers shed momentum and cut direction sharply; tall fencers carry heavier inertia and must use check-steps (`|momentum| ≈ 0`) to stay reversible.
+    `plant_dur = base_delay * (1.0 + 1.6 * |footwork_momentum|) * s^+1.0`
+    with a brief deceleration slide instead of an instantaneous snap to `root_vx = 0.0`.
+  - **Target Balance Calibration (`1.66m` vs `1.80m` vs `1.94m`):**
+    | Height (`s`) | Accel Rate (`s^-0.85`) | Max Speed Bonus (full gear) | Reversal Plant @ `|m|=1.0` |
+    |---|---:|---:|---:|
+    | **`1.66m` (`0.922`)** | **`1.07×`** (snappy) | **`+35%`** | `2.40×` base (quick brake) |
+    | **`1.80m` (`1.000`)** | `1.00×` | `+40%` | `2.60×` base |
+    | **`1.94m` (`1.078`)** | `0.94×` (slower ramp) | **`+45%`** (cruising threat) | `2.80×` base (needs gather-step) |
 
 ### B. Balestra & Reprise (Zero Action-Space Change)
 Triggered via the existing 6 `FootworkCmd` inputs so all `v6`/`v6.1` models warm-start cleanly:
