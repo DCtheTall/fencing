@@ -130,7 +130,7 @@ export class RefCalloutOverlay {
     // Detect replay scrub backwards or match reset
     if (this.lastTick >= 0 && (snap.tick < this.lastTick || snap.tick - this.lastTick > 90)) {
       this.history = [];
-      this.lastRowOwner = snap.rowOwner;
+      this.lastRowOwner = snap.rowOwner === 0 || snap.rowOwner === 1 ? snap.rowOwner : null;
       this.lastRowReason = snap.rowReason;
       this.lastP1Score = snap.p1Score;
       this.lastP2Score = snap.p2Score;
@@ -158,12 +158,27 @@ export class RefCalloutOverlay {
 
     // Track RoW transitions while fencing is live (including lockout buildup)
     if (!halted && hasRow) {
-      if (snap.rowOwner !== this.lastRowOwner || snap.rowReason !== this.lastRowReason) {
-        const text = formatRowPhrase(snap.rowOwner, snap.rowReason);
+      const currOwner: 0 | 1 | null = snap.rowOwner === 0 || snap.rowOwner === 1 ? snap.rowOwner : null;
+      if (currOwner !== this.lastRowOwner || snap.rowReason !== this.lastRowReason) {
+        let effectiveOwner: 0 | 1 | null = currOwner;
+        if (snap.rowReason === "Attack-No" && effectiveOwner === null) {
+          // `clear_owner(AttackNo)` sets rowOwner = None (JS `undefined`/`null`); attribute the
+          // missed attack to the fencer who held Right-of-Way immediately prior.
+          const lastAttackerEv = [...this.history]
+            .reverse()
+            .find((e) => e.owner === 0 || e.owner === 1);
+          effectiveOwner =
+            this.lastRowOwner === 0 || this.lastRowOwner === 1
+              ? this.lastRowOwner
+              : lastAttackerEv?.owner === 0 || lastAttackerEv?.owner === 1
+                ? lastAttackerEv.owner
+                : null;
+        }
+        const text = formatRowPhrase(effectiveOwner, snap.rowReason);
         if (text) {
           const prev = this.history[this.history.length - 1];
-          if (!prev || prev.text !== text) {
-            this.history.push({ owner: snap.rowOwner, reason: snap.rowReason, text });
+          if (!prev || prev.text !== text || prev.owner !== effectiveOwner) {
+            this.history.push({ owner: effectiveOwner, reason: snap.rowReason, text });
             if (this.history.length > 6) {
               this.history.shift();
             }
@@ -198,7 +213,7 @@ export class RefCalloutOverlay {
     }
 
     this.lastTick = snap.tick;
-    this.lastRowOwner = snap.rowOwner;
+    this.lastRowOwner = snap.rowOwner === 0 || snap.rowOwner === 1 ? snap.rowOwner : null;
     this.lastRowReason = snap.rowReason;
     this.lastP1Score = snap.p1Score;
     this.lastP2Score = snap.p2Score;
