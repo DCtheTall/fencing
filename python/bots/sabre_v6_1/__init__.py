@@ -1,9 +1,9 @@
-"""Sabre v6 Olympian bots (7.5 Hz Tactical RL + tightened StaminaRecover + urgent_flip)."""
+"""Sabre v6.1 Transformer Olympian bots (7.5 Hz Tactical RL + tightened StaminaRecover + urgent_flip)."""
 
-from bots.sabre_v6.box_parry_bot import BoxParryBot
-from bots.sabre_v6.off_the_line_bot import OffTheLineBot
-from bots.sabre_v6.pull_short_bot import PullShortBot
-from bots.sabre_v6.sky_hook_bot import SkyHookBot
+from .box_parry_bot import BoxParryBot
+from .off_the_line_bot import OffTheLineBot
+from .pull_short_bot import PullShortBot
+from .sky_hook_bot import SkyHookBot
 
 ALL_SABRE_V2_BOTS = [OffTheLineBot, PullShortBot, BoxParryBot, SkyHookBot]
 __all__ = ["OffTheLineBot", "PullShortBot", "BoxParryBot", "SkyHookBot", "ALL_SABRE_V2_BOTS"]
