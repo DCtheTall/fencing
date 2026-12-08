@@ -36,7 +36,7 @@ if str(REPO_ROOT / "python") not in sys.path:
 
 from fencing_sdk.rl.vec_env import _make_sim_env
 from fencing_sdk.types import BladeFirmness, FencerStats, Loadout, Weapon
-from rl_skills.common import AUG_OBS_DIM, OBS_DIM, WEAPON_TO_IDX, compute_kinematic_features, select_devices
+from rl_skills.common import AUG_OBS_DIM, OBS_DIM, WEAPON_TO_IDX, compute_kinematic_features, load_state_dict_expand_obs, select_devices
 from rl_skills.tactical_transformer import TacticalOptionTransformer, TracedTacticalTxStep
 
 # Frozen v4.5 micro-skill TorchScript checkpoints
@@ -357,7 +357,11 @@ class BatchedMicroExecutor:
             self.mod_b = torch.jit.load(str(mroot / "skills_v6_blade_defense" / "skills_v6_blade_defense_policy.ts.pt"), map_location="cpu").eval()
             self.mod_c = torch.jit.load(str(mroot / "skills_v6_offense_execution" / "skills_v6_offense_execution_policy.ts.pt"), map_location="cpu").eval()
             self.num_a, self.num_b, self.num_c = 8, 13, 16
-            self.micro_obs_dim = 69
+            meta_a = mroot / "skills_v6_footwork_evasion" / "skills_v6_footwork_evasion_meta.json"
+            if meta_a.exists():
+                self.micro_obs_dim = int(json.loads(meta_a.read_text()).get("obs_dim", 69))
+            else:
+                self.micro_obs_dim = 69
         else:
             self.mod_a = torch.jit.load(str(V45_A_CKPT), map_location="cpu").eval()
             self.mod_b = torch.jit.load(str(V45_B_CKPT), map_location="cpu").eval()
@@ -968,8 +972,8 @@ def train_weapon_tactics(
         if not ckpt_p.exists():
             raise FileNotFoundError(f"--resume requested but missing {ckpt_p}")
         ck = torch.load(ckpt_p, map_location="cpu", weights_only=False)
-        policy.load_state_dict(ck["policy"])
-        if "optimizer" in ck:
+        exp = load_state_dict_expand_obs(policy, ck["policy"])
+        if "optimizer" in ck and not exp:
             optimizer.load_state_dict(ck["optimizer"])
             for st in optimizer.state.values():
                 for k, v in st.items():
@@ -978,15 +982,17 @@ def train_weapon_tactics(
         start_upd = int(ck.get("update", 0))
         if "best_val_score" in ck:
             best_val_score = tuple(ck["best_val_score"])
-        print(f"Resumed tactics_v5_{weapon.value} from {ckpt_p} (upd={start_upd})")
+        tag = " [expanded obs_dim, fresh Adam]" if exp else ""
+        print(f"Resumed tactics_v5_{weapon.value} from {ckpt_p} (upd={start_upd}){tag}")
     elif args.resume_from:
         ckpt_p = Path(args.resume_from)
         if not ckpt_p.exists():
             raise FileNotFoundError(f"--resume-from requested but missing {ckpt_p}")
         ck = torch.load(ckpt_p, map_location="cpu", weights_only=False)
-        policy.load_state_dict(ck["policy"])
+        exp = load_state_dict_expand_obs(policy, ck["policy"])
         start_upd = 0
-        print(f"Warm-started tactics_v5_{weapon.value} from {ckpt_p} (prior upd={ck.get('update', '?')}) -> {out_dir}")
+        tag = " [expanded obs_dim]" if exp else ""
+        print(f"Warm-started tactics_v5_{weapon.value} from {ckpt_p} (prior upd={ck.get('update', '?')}) -> {out_dir}{tag}")
 
     snapshots: deque[TacticalOptionGRU] = deque(maxlen=6)
     snapshots.append(copy.deepcopy(policy).cpu().eval())

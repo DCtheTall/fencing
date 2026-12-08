@@ -98,6 +98,44 @@ def ortho_init(layer: nn.Module, gain: float = math.sqrt(2.0)) -> nn.Module:
     return layer
 
 
+def load_state_dict_expand_obs(model: nn.Module, state_dict: dict[str, torch.Tensor]) -> bool:
+    """Load `state_dict` into `model`, seamlessly expanding input layers if `OBS_DIM` grew (e.g. v6 69 -> v7 71).
+
+    Because feature vectors are laid out as `[raw_obs (0..OBS_DIM), kin_9, extra...]`, new observation columns
+    are inserted at `insert_at = OBS_DIM - delta` (zero-padded for Linear weights & LayerNorm bias, ones for
+    LayerNorm weight) so all existing kinematic/weapon/skill/goal columns remain 100% aligned.
+    Returns True if any parameter tensor was expanded.
+    """
+    model_sd = model.state_dict()
+    expanded = False
+    adapted: dict[str, torch.Tensor] = {}
+    for k, v in state_dict.items():
+        if k in model_sd and v.shape != model_sd[k].shape:
+            target = model_sd[k]
+            if v.ndim == 2 and target.ndim == 2 and v.shape[0] == target.shape[0] and v.shape[1] < target.shape[1]:
+                delta = target.shape[1] - v.shape[1]
+                insert_at = max(0, OBS_DIM - delta)
+                new_t = torch.zeros_like(target, device=v.device, dtype=v.dtype)
+                new_t[:, :insert_at] = v[:, :insert_at]
+                new_t[:, insert_at + delta :] = v[:, insert_at:]
+                adapted[k] = new_t
+                expanded = True
+                continue
+            if v.ndim == 1 and target.ndim == 1 and v.shape[0] < target.shape[0]:
+                delta = target.shape[0] - v.shape[0]
+                insert_at = max(0, OBS_DIM - delta)
+                fill_val = 1.0 if k.endswith(".weight") else 0.0
+                new_t = torch.full_like(target, fill_val, device=v.device, dtype=v.dtype)
+                new_t[:insert_at] = v[:insert_at]
+                new_t[insert_at + delta :] = v[insert_at:]
+                adapted[k] = new_t
+                expanded = True
+                continue
+        adapted[k] = v
+    model.load_state_dict(adapted)
+    return expanded
+
+
 class MultiSkillGRU(nn.Module):
     """Goal-conditioned multi-skill recurrent policy with exact 6D `sim-core` hybrid heads."""
 

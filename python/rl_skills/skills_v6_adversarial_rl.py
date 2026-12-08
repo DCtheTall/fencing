@@ -47,6 +47,7 @@ from rl_skills.common import (
     TrainConfig,
     compute_kinematic_features,
     export_checkpoint,
+    load_state_dict_expand_obs,
     select_devices,
 )
 from rl_skills.skills_v6_footwork_evasion_rl import (
@@ -749,13 +750,14 @@ def main() -> None:
         ckpt_file = stage1_root / gname / "latest.pt"
         if ckpt_file.exists():
             ck = torch.load(ckpt_file, map_location="cpu", weights_only=False)
-            pol.load_state_dict(ck["policy"])
-            print(f"Loaded Stage 1 {gname} from {ckpt_file} (upd={ck.get('update', '?')})")
-        elif not args.allow_fresh:
+            exp = load_state_dict_expand_obs(pol, ck["policy"])
+            tag = " [expanded obs_dim]" if exp else ""
+            print(f"Loaded Stage 1 {gname} from {ckpt_file} (upd={ck.get('update', '?')}){tag}")
+        elif not args.allow_fresh and not args.resume and not args.resume_from:
             raise FileNotFoundError(f"Missing Stage 1 checkpoint: {ckpt_file} (pass --allow-fresh for smoke testing)")
         else:
-            print(f"[allow-fresh] Initialized fresh {gname} (h={hdim}, skills={n_sk})")
-        # Always anchor historical snapshot ring with Stage 1 pretrained weights
+            print(f"[init] Initialized {gname} (h={hdim}, skills={n_sk})")
+        # Always anchor historical snapshot ring with initial weights
         snapshots[grp].append(copy.deepcopy(pol).cpu().eval())
         opt = torch.optim.Adam(pol.parameters(), lr=args.lr, eps=1e-5)
         if args.resume:
@@ -763,8 +765,8 @@ def main() -> None:
             if not res_file.exists():
                 raise FileNotFoundError(f"--resume requested but missing {res_file}")
             rck = torch.load(res_file, map_location="cpu", weights_only=False)
-            pol.load_state_dict(rck["policy"])
-            if "optimizer" in rck:
+            exp = load_state_dict_expand_obs(pol, rck["policy"])
+            if "optimizer" in rck and not exp:
                 opt.load_state_dict(rck["optimizer"])
                 for st in opt.state.values():
                     for k, v in st.items():
@@ -772,7 +774,18 @@ def main() -> None:
                             st[k] = v.to(train_dev)
             start_upd = max(start_upd, int(rck.get("update", 0)))
             snapshots[grp].append(copy.deepcopy(pol).cpu().eval())
-            print(f"Resumed Phase 1.5 {gname} from {res_file} (upd={rck.get('update', '?')})")
+            tag = " [expanded obs_dim, fresh Adam]" if exp else ""
+            print(f"Resumed Phase 1.5 {gname} from {res_file} (upd={rck.get('update', '?')}){tag}")
+        elif args.resume_from:
+            res_file = resume_root / gname / "latest.pt"
+            if not res_file.exists():
+                raise FileNotFoundError(f"--resume-from requested but missing {res_file}")
+            rck = torch.load(res_file, map_location="cpu", weights_only=False)
+            exp = load_state_dict_expand_obs(pol, rck["policy"])
+            snapshots[grp].clear()
+            snapshots[grp].append(copy.deepcopy(pol).cpu().eval())
+            tag = " [expanded obs_dim]" if exp else ""
+            print(f"Warm-started Phase 1.5 {gname} from {res_file} (prior upd={rck.get('update', '?')} -> upd=0){tag}")
         policies[grp] = pol
         optimizers[grp] = opt
 

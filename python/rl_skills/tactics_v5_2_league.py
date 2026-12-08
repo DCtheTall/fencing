@@ -95,6 +95,9 @@ class StyleBonusTracker:
         self.h_cat = np.zeros((num_envs, H), dtype=np.int32)
         self.h_opp_rec = np.zeros((num_envs, H), dtype=bool)
         self.h_have_row = np.zeros((num_envs, H), dtype=bool)
+        self.h_my_mom = np.zeros((num_envs, H), dtype=np.float32)
+        self.h_opp_mom = np.zeros((num_envs, H), dtype=np.float32)
+        self.h_my_vx = np.zeros((num_envs, H), dtype=np.float32)
 
     def reset_mask(self, done_idxs: np.ndarray) -> None:
         if len(done_idxs) == 0:
@@ -110,6 +113,9 @@ class StyleBonusTracker:
         self.h_cat[done_idxs] = 0
         self.h_opp_rec[done_idxs] = False
         self.h_have_row[done_idxs] = False
+        self.h_my_mom[done_idxs] = 0.0
+        self.h_opp_mom[done_idxs] = 0.0
+        self.h_my_vx[done_idxs] = 0.0
 
     def record_decision(self, obs_p1: np.ndarray, slot_sid: np.ndarray, opt_idx: np.ndarray) -> None:
         idx = np.arange(self.N)
@@ -124,6 +130,10 @@ class StyleBonusTracker:
         self.h_cat[idx, p] = self.opt_cat[slot_sid, opt_idx]
         self.h_opp_rec[idx, p] = np.round(obs_p1[:, 10] * 7.0).astype(np.int32) == 6
         self.h_have_row[idx, p] = obs_p1[:, 43] > 0.5
+        self.h_my_vx[idx, p] = obs_p1[:, 3] * 5.0
+        if obs_p1.shape[1] >= 71:
+            self.h_my_mom[idx, p] = obs_p1[:, 69]
+            self.h_opp_mom[idx, p] = obs_p1[:, 70]
         self.ptr += 1
 
     def compute_bonus(
@@ -173,6 +183,14 @@ class StyleBonusTracker:
             max_dist = float(self.h_dist[i].max())
             min_arm = float(self.h_arm[i].min())
             line_changed = len(set(self.h_line[i].tolist())) > 1
+            cur_my_mom = float(o[69]) if o.shape[0] >= 71 else 0.0
+            cur_opp_mom = float(o[70]) if o.shape[0] >= 71 else 0.0
+            max_my_mom = max(float(self.h_my_mom[i].max()), cur_my_mom)
+            max_opp_mom = max(float(self.h_opp_mom[i].max()), cur_opp_mom)
+            max_my_vx = max(float(self.h_my_vx[i].max()), my_vx)
+            v7_surge = max_my_mom >= 0.50
+            v7_leap_close = max_my_vx >= 2.20 and (max_dist - dist) >= 0.45
+            v7_opp_mom_punish = max_opp_mom >= 0.45
 
             hits = 0
             if self.weapon_idx == 0:  # EPEE
@@ -262,6 +280,27 @@ class StyleBonusTracker:
                         hits += 1
                     if (opp_lunging or opp_arm > 0.55) and dist >= 1.80:
                         hits += 1
+
+            # v7 Momentum & Forward-Leap / Balestra / Reprise Archetype Bonuses
+            if self.weapon_idx == 0:  # EPEE
+                if arch in (0, 1) and v7_opp_mom_punish:  # HandSniperBot, PriseDeFerBot
+                    hits += 1
+                if arch in (2, 3) and v7_leap_close:  # FootTouchBot, FlecheFlickerBot
+                    hits += 1
+                if arch == 3 and v7_surge:  # FlecheFlickerBot
+                    hits += 1
+            elif self.weapon_idx == 1:  # FOIL
+                if arch == 1 and v7_surge:  # DynamicFlickerBot
+                    hits += 1
+                if arch in (0, 2) and v7_leap_close:  # PointControlBot, InFighterBot
+                    hits += 1
+                if arch == 3 and v7_opp_mom_punish:  # AbsenceBaiterBot
+                    hits += 1
+            else:  # SABRE
+                if arch in (0, 2, 3) and v7_surge:  # OffTheLineBot, BoxParryBot, SkyHookBot
+                    hits += 1
+                if arch == 1 and v7_opp_mom_punish:  # PullShortBot
+                    hits += 1
 
             bonus[i] = min(0.25, 0.10 * hits)
         return bonus
