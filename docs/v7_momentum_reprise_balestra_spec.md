@@ -1,0 +1,42 @@
+# v7 Design Spec: Allometric Footwork Momentum, Balestra, Reprise & Momentum Style Bonuses
+
+## 1. Engine Physics (`crates/sim-core/src/fencer.rs` & `sim_py`)
+
+### A. Continuous Directional Footwork Momentum (`footwork_momentum ∈ [-1.0, +1.0]`)
+- Signed in facing-relative coordinates (`+1.0` = full forward march momentum, `-1.0` = full backward retreat momentum).
+- **Build-up:** Consecutive same-direction `StepReach`/`StepClose` ticks ramp `footwork_momentum` toward `±1.0`; idle `EnGarde` decays smoothly back toward `0.0`.
+- **Allometric Height Scaling (`s = height_m / 1.80`):**
+  - **Acceleration / ramp rate:** scales as `s^-0.75` (compact fencers like `1.66m` Kiefer accelerate and reach peak agility faster; tall fencers like `1.94m` Borel/Cheung ramp slower).
+  - **Top-end sustained stride speed:** scales as `s^+0.55` when `|footwork_momentum| > 0.35` (tall fencers achieve higher top cruising speed once rolling, `+15–22%` over stationary step speed).
+  - **Direction-change / braking cost:** reversing direction scales `FootworkState::Planting.remaining` by:
+    `plant_dur = base_delay * (1.0 + 1.4 * |footwork_momentum|) * s^+1.0`
+    with a brief deceleration slide instead of an instantaneous snap to `root_vx = 0.0`. Compact fencers shed momentum and cut direction sharply; tall fencers carry heavier inertia and must use check-steps (`|momentum| ≈ 0`) to stay reversible.
+
+### B. Balestra & Reprise (Zero Action-Space Change)
+Triggered via the existing 6 `FootworkCmd` inputs so all `v6`/`v6.1` models warm-start cleanly:
+- **Balestra (forward hop-lunge):** Pressing `Lunge` while `footwork_momentum >= 0.35` (or mid-forward `StepReach`) launches a balestra-boosted lunge (`+12%` initial drive speed, `+10%` reach, slight vertical hip hop).
+- **Reprise (forward recovery → second lunge):** Pressing `Lunge` (or `Advance` → `Lunge`) during `LungeHold` or early `LungeRecover` pulls the rear foot forward to the front foot (forward recovery) and immediately chains a second lunge.
+
+### C. Observations (`OBS_DIM: 69 → 71`)
+Append 2 normalized floats to ego observations:
+- `obs[69] = my_momentum` (`[-1.0, +1.0]`)
+- `obs[70] = opp_momentum` (`[-1.0, +1.0]`)
+
+All `v6` / `v6.1` checkpoints warm-start seamlessly by zero-padding the 2 new input columns in the first encoder layer.
+
+---
+
+## 2. RL Warm-Start & Momentum Style Bonuses
+
+### A. Minimal Autonomous Warm-Start Pipeline (~1.5–2 hours total, no from-scratch retrain)
+1. **Stage-1.5 Adversarial Fine-Tuning (warm-started from `v6` Stage-1.5 `u=2000`):** ~500–800 updates so all 37 micro-skills recalibrate advance-lunge carry, balestra bursts, reprise chains, and braking/reversal timing.
+2. **Stage-2.2 PFSP League (warm-started from `v6.1` 2-Layer ALiBi Transformer League):** ~400–600 updates so the Transformer learns to exploit `my_momentum` and `opp_momentum` across touches.
+
+### B. New `v7` Momentum & Leap Archetype Style Bonuses (strictly gated on `ep_scored`, `+0.10` each, cap `+0.25`)
+Added to `StyleBonusTracker` in `python/rl_skills/tactics_v5_2_league.py`:
+1. **High-Momentum Surge Finish** (`OffTheLineBot`, `BoxParryBot`, `SkyHookBot`, `FlecheFlickerBot`, `DynamicFlickerBot`):
+   - Reward `+0.10` when scoring with strong forward carry (`max(my_momentum) >= 0.50` in the last `0.8s`) — encouraging authentic high-speed marches, balestra-lunges, and explosive box initiatives.
+2. **Forward-Leap / Balestra / Reprise Distance-Close** (`InFighterBot`, `PointControlBot`, `FlecheFlickerBot`, `FootTouchBot`):
+   - Reward `+0.10` when scoring right after a forward leap / balestra / reprise or high-speed forward distance-steal (`max(my_vx) >= 2.2 m/s` or balestra/reprise trigger in last `0.8s`) that closes inside an opponent's extension without getting hit.
+3. **Opponent-Momentum Counter-Punish** (`PullShortBot`, `HandSniperBot`, `AbsenceBaiterBot`, `PriseDeFerBot`):
+   - Reward `+0.10` when scoring while the opponent is over-committed forward (`max(opp_momentum) >= 0.45` in the last `0.8s`) — rewarding defensive counter-attackers and pull-short specialists for punishing opponents who can't brake in time.
