@@ -119,14 +119,34 @@ class TacticalSkillV5(Skill):
         self._ckpt_path = Path(ckpt_path)
         self._meta = _load_meta(self._ckpt_path)
         self._decision_every = int(self._meta.get("decision_every", DECISION_EVERY))
+        self._in_dim = int(self._meta.get("in_dim", 104))
+        # in_dim = (obs_dim + 9) + 8 (skill_oh) + 4 (tempo) + 10 (loadout) + 6 (opt_ctx) = obs_dim + 37
+        self._obs_dim = self._in_dim - 37
         self._options = self._meta["skills"][self.local_skill_id]["options"]
         self._model = _load_ts_model(str(self._ckpt_path))
         self._h_tac = torch.zeros(1, 1, int(self._meta["hidden_dim"]), dtype=torch.float32)
 
-        # Frozen v4.5 sub-skill models (shared via _load_ts_model LRU cache)
-        self._mod_a = _load_ts_model(str(V45_A_CKPT))
-        self._mod_b = _load_ts_model(str(V45_B_CKPT))
-        self._mod_c = _load_ts_model(str(V45_C_CKPT))
+        # Frozen sub-skill models (v4.5 default for v5.x; v6 Stage-1.5 when specified in meta)
+        micro_root = self._meta.get("micro_skills_root")
+        if micro_root:
+            mroot = Path(micro_root)
+            if not mroot.is_absolute():
+                mroot = Path(__file__).resolve().parents[3] / mroot
+            self._mod_a = _load_ts_model(str(mroot / "skills_v6_footwork_evasion" / "skills_v6_footwork_evasion_policy.ts.pt"))
+            self._mod_b = _load_ts_model(str(mroot / "skills_v6_blade_defense" / "skills_v6_blade_defense_policy.ts.pt"))
+            self._mod_c = _load_ts_model(str(mroot / "skills_v6_offense_execution" / "skills_v6_offense_execution_policy.ts.pt"))
+            self._num_a = int(self._meta.get("num_a", 8))
+            self._num_b = int(self._meta.get("num_b", 13))
+            self._num_c = int(self._meta.get("num_c", 16))
+            self._micro_obs_dim = int(self._meta.get("micro_obs_dim", 69))
+        else:
+            self._mod_a = _load_ts_model(str(V45_A_CKPT))
+            self._mod_b = _load_ts_model(str(V45_B_CKPT))
+            self._mod_c = _load_ts_model(str(V45_C_CKPT))
+            self._num_a = NUM_V45_A
+            self._num_b = NUM_V45_B
+            self._num_c = NUM_V45_C
+            self._micro_obs_dim = 67
         self._h_a = torch.zeros(1, 1, HID_V45_A, dtype=torch.float32)
         self._h_b = torch.zeros(1, 1, HID_V45_B, dtype=torch.float32)
         self._h_c = torch.zeros(1, 1, HID_V45_C, dtype=torch.float32)
@@ -184,7 +204,12 @@ class TacticalSkillV5(Skill):
         if self.ticks % self.FRAME_SKIP == 0:
             raw = obs.raw
             prev = raw if self._prev_raw is None else self._prev_raw
-            aug = _compute_kinematic_single(raw, prev, self.FRAME_SKIP / 60.0)
+            aug = _compute_kinematic_single(raw[: self._obs_dim], prev[: self._obs_dim], self.FRAME_SKIP / 60.0)
+            aug_m = (
+                aug
+                if self._micro_obs_dim == self._obs_dim
+                else _compute_kinematic_single(raw[: self._micro_obs_dim], prev[: self._micro_obs_dim], self.FRAME_SKIP / 60.0)
+            )
             self._prev_raw = raw.copy()
 
             # Optional event-triggered immediate tactical re-decision (used in Epee)
@@ -243,14 +268,14 @@ class TacticalSkillV5(Skill):
             else:
                 g = adjust_goal_for_handedness(kind, loc_id, opt_spec.get("goal", []), obs.same_handed)
                 if kind == "A":
-                    mod, h_ref, n_sk = self._mod_a, self._h_a, NUM_V45_A
+                    mod, h_ref, n_sk = self._mod_a, self._h_a, self._num_a
                 elif kind == "B":
-                    mod, h_ref, n_sk = self._mod_b, self._h_b, NUM_V45_B
+                    mod, h_ref, n_sk = self._mod_b, self._h_b, self._num_b
                 else:
-                    mod, h_ref, n_sk = self._mod_c, self._h_c, NUM_V45_C
+                    mod, h_ref, n_sk = self._mod_c, self._h_c, self._num_c
                 s_oh = np.zeros(n_sk, dtype=np.float32)
                 s_oh[loc_id] = 1.0
-                x_m = np.concatenate([aug, self._w_oh, s_oh, g], axis=0)[None, :]
+                x_m = np.concatenate([aug_m, self._w_oh, s_oh, g], axis=0)[None, :]
                 sab_t = torch.tensor([self.is_sabre], dtype=torch.bool)
                 a_t, h_next = mod(torch.from_numpy(x_m), h_ref, sab_t)
                 if kind == "A":

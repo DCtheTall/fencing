@@ -36,7 +36,7 @@ def _label_to_cat_mask(label: str) -> int:
     m = 0
     if "Parry" in label:
         m |= CAT_PARRY
-    if "Bind" in label or "PriseDeFer" in label or "Coule" in label:
+    if "Bind" in label or "PriseDeFer" in label or "Coule" in label or "CounterBindOut" in label:
         m |= CAT_BIND
     if "Absence" in label:
         m |= CAT_ABSENCE
@@ -44,7 +44,7 @@ def _label_to_cat_mask(label: str) -> int:
         m |= CAT_PULL
     if "Beat" in label or "SweepParry" in label:
         m |= CAT_BEAT
-    if "Retract" in label or "Infighting" in label:
+    if "Retract" in label or "Infighting" in label or "CrashInJam" in label:
         m |= CAT_RETRACT
     if "Float" in label or "CheckFwd" in label or "ShieldedMarch" in label:
         m |= CAT_FLOAT
@@ -304,41 +304,69 @@ def load_v44_bot_classes(weapon: Weapon) -> list[type]:
     return [OffTheLineBot, PullShortBot, BoxParryBot, SkyHookBot]
 
 
+def load_v52_bot_classes(weapon: Weapon) -> list[type]:
+    if weapon == Weapon.EPEE:
+        from bots.epee_v5_2 import FlecheFlickerBot, FootTouchBot, HandSniperBot, PriseDeFerBot
+        return [HandSniperBot, PriseDeFerBot, FootTouchBot, FlecheFlickerBot]
+    if weapon == Weapon.FOIL:
+        from bots.foil_v5_2 import AbsenceBaiterBot, DynamicFlickerBot, InFighterBot, PointControlBot
+        return [PointControlBot, DynamicFlickerBot, InFighterBot, AbsenceBaiterBot]
+    from bots.sabre_v5_2 import BoxParryBot, OffTheLineBot, PullShortBot, SkyHookBot
+    return [OffTheLineBot, PullShortBot, BoxParryBot, SkyHookBot]
+
+
 def run_fast_live_validation(
     policy: torch.nn.Module,
     weapon_name: str,
     skills: Sequence,
     out_dir: Path,
     export_fn,
+    blade_segments: int = 16,
+    v6_mode: bool = False,
 ) -> tuple[float, float]:
-    """Runs a 24-bout 10-touch live validation vs v4.5 + v4.4 + v3.3 (4 archetypes x RvR/RvL) to pick best_policy."""
+    """Runs a 24-bout 10-touch live validation vs prior bot generations (4 archetypes x RvR/RvL) to pick best_policy."""
     import fencing_sdk.skills.tactical_v5 as tv5
     from bots.fie_tournament_v5 import V5_BY_WEAPON
     from bots.sabre_v5_2 import ALL_SABRE_V2_BOTS as SABRE_V52_BOTS
     from bots.fie_tournament_v4_5 import V45_BY_WEAPON
     from bots.fie_tournament_v4_4 import V44_BY_WEAPON, V33_BY_WEAPON
 
-    tmp = Path(tempfile.mkdtemp(prefix=f"v52_val_{weapon_name}_"))
+    tmp = Path(tempfile.mkdtemp(prefix=f"{'v6' if v6_mode else 'v52'}_val_{weapon_name}_"))
     export_fn(policy, weapon_name, skills, tmp, quiet=True)
-    ts_path = tmp / f"tactics_v5_{weapon_name}_policy.ts.pt"
+    ts_prefix = f"tactics_{'v6' if v6_mode else 'v5'}_{weapon_name}"
+    ts_path = tmp / f"{ts_prefix}_policy.ts.pt"
 
     attr = {"epee": "V5_EPEE_CKPT", "foil": "V5_FOIL_CKPT", "sabre": "V5_SABRE_CKPT"}[weapon_name]
     prev_ckpt = getattr(tv5, attr)
-    setattr(tv5, attr, ts_path)
     wins = 0
     total = 0
     ind_sum = 0
     try:
         v5_bots = SABRE_V52_BOTS if weapon_name == "sabre" else V5_BY_WEAPON[weapon_name]
-        for opp_idx, opp_bots in enumerate((V45_BY_WEAPON[weapon_name], V44_BY_WEAPON[weapon_name], V33_BY_WEAPON[weapon_name])):
+        w_enum = {"epee": Weapon.EPEE, "foil": Weapon.FOIL, "sabre": Weapon.SABRE}[weapon_name]
+        opp_sets = (
+            (load_v52_bot_classes(w_enum), V45_BY_WEAPON[weapon_name], V44_BY_WEAPON[weapon_name])
+            if v6_mode
+            else (V45_BY_WEAPON[weapon_name], V44_BY_WEAPON[weapon_name], V33_BY_WEAPON[weapon_name])
+        )
+        for opp_idx, opp_bots in enumerate(opp_sets):
             for b_i, (c_new, c_old) in enumerate(zip(v5_bots, opp_bots)):
                 for b_lh, off in ((False, 0), (True, 50)):
-                    a = c_new(left_handed=False)
+                    # Instantiate opponent with original ckpt first (important when opp is v5.2!),
+                    # then swap attr to candidate ts_path for candidate instantiation!
+                    setattr(tv5, attr, prev_ckpt)
                     b = c_old(left_handed=b_lh)
+                    setattr(tv5, attr, ts_path)
+                    a = c_new(left_handed=False)
+                    # Apply v6 Olympic height to candidate a when validating v6
+                    if v6_mode:
+                        sk_lo = skills[b_i * 2].base_loadout
+                        from dataclasses import replace as _dc_replace
+                        a.loadout = _dc_replace(a.loadout, height_m=sk_lo.height_m)
                     res = run_match(
                         a, b, seed=16100 + opp_idx * 200 + b_i * 10 + off,
                         score_limit=10, bout_duration_secs=180.0, max_ticks=12000,
-                        blade_segments=16, max_actions_per_sec=15,
+                        blade_segments=blade_segments, max_actions_per_sec=15,
                     )
                     if res.score_p1 > res.score_p2:
                         wins += 1

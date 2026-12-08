@@ -59,8 +59,8 @@ FIRMNESS_ORDER = [
 ]
 
 # Micro-skill local IDs whose goal[0] encodes left/right side bias and should flip in RvL
-_SIDE_FLIP_A = {3, 6}  # FlecheBurst (pass_side in goal[2] handled separately), SabreShieldedMarch
-_SIDE_FLIP_B = {0, 1, 2, 4, 5, 6, 9, 10, 11}
+_SIDE_FLIP_A = {3, 6, 7}  # FlecheBurst (goal[2]), SabreShieldedMarch (goal[1]), CrashInJam (goal[0])
+_SIDE_FLIP_B = {0, 1, 2, 4, 5, 6, 9, 10, 11, 12}  # incl. #39 CounterAttackBindOut (goal[0])
 _SIDE_FLIP_C = {0, 11, 13, 14}
 
 
@@ -74,6 +74,8 @@ def adjust_goal_for_handedness(kind: str, local_id: int, goal: Sequence[float], 
             g[2] = -g[2]  # pass_side
         elif kind == "A" and local_id == 6:
             g[1] = -g[1]  # shield_side
+        elif kind == "A" and local_id == 7:
+            g[0] = -g[0]  # CrashInJam jam_side
         elif kind == "B" and local_id == 5:
             g[1] = -g[1]  # PriseDeFer side_bias
         elif kind == "B" and local_id in _SIDE_FLIP_B:
@@ -136,8 +138,11 @@ def jitter_loadout(
     firm_delta: int,
     stat_rng: np.random.Generator,
     apply_stat_jitter: bool = True,
+    apply_height_jitter: bool = False,
+    apply_arc_jitter: bool = False,
 ) -> tuple[Loadout, tuple[float, ...]]:
-    """Applies +/- 1 blade firmness jitter and +/- 1 60-pt fencer stat jitter (re-balanced to 60)."""
+    """Applies +/- 1 blade firmness jitter, +/- 1 60-pt stat jitter (re-balanced to 60),
+    and (in v6) +/- 3 cm height jitter & +/- 0.15 cm rest_arc_cm jitter (Foil/Epee)."""
     f_idx = FIRMNESS_ORDER.index(base.firmness)
     new_f_idx = int(np.clip(f_idx + firm_delta, 0, len(FIRMNESS_ORDER) - 1))
     new_firm = FIRMNESS_ORDER[new_f_idx]
@@ -154,15 +159,24 @@ def jitter_loadout(
             cands = np.flatnonzero(pts < 16)
             pts[int(stat_rng.choice(cands))] += 1
 
+    new_height = float(base.height_m)
+    if apply_height_jitter:
+        new_height = float(np.clip(base.height_m + stat_rng.uniform(-0.03, 0.03), 1.62, 1.98))
+
+    new_arc = float(base.rest_arc_cm)
+    if apply_arc_jitter and base.weapon != Weapon.SABRE:
+        new_arc = float(np.clip(base.rest_arc_cm + stat_rng.uniform(-0.15, 0.15), 0.0, 1.0))
+
     stats = FencerStats.from_60pt(*[float(x) for x in pts])
     new_lo = Loadout(
         weapon=base.weapon,
         left_handed=base.left_handed,
         french_grip=base.french_grip,
         firmness=new_firm,
-        rest_arc_cm=base.rest_arc_cm,
+        rest_arc_cm=new_arc,
         initial_stance=base.initial_stance,
         stats=stats,
+        height_m=new_height,
     )
     return new_lo, tuple(stats.to_list())
 
@@ -268,23 +282,34 @@ def export_tactical_checkpoint(
     quiet: bool = False,
     filename_prefix: str | None = None,
     decision_every: int = DECISION_EVERY,
+    version: str = "v5",
+    micro_skills_root: str | None = None,
+    num_a: int = NUM_V45_A,
+    num_b: int = NUM_V45_B,
+    num_c: int = NUM_V45_C,
+    micro_obs_dim: int = 67,
 ) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     wrapper = _TracedTacticalStep(copy.deepcopy(policy).cpu().eval())
     ex_x = torch.zeros(1, policy.in_dim, dtype=torch.float32)
     ex_h = torch.zeros(1, 1, policy.hidden_dim, dtype=torch.float32)
     traced = torch.jit.trace(wrapper, (ex_x, ex_h))
-    prefix = filename_prefix if filename_prefix is not None else f"tactics_v5_{weapon_name}"
+    prefix = filename_prefix if filename_prefix is not None else f"tactics_{version}_{weapon_name}"
     ts_path = out_dir / f"{prefix}_policy.ts.pt"
     traced.save(str(ts_path))
     meta = {
-        "group_name": f"tactics_v5_{weapon_name}",
+        "group_name": f"tactics_{version}_{weapon_name}",
         "weapon": weapon_name,
         "in_dim": policy.in_dim,
         "num_skills": policy.num_skills,
         "num_options": policy.num_options,
         "hidden_dim": policy.hidden_dim,
         "decision_every": int(decision_every),
+        "num_a": int(num_a),
+        "num_b": int(num_b),
+        "num_c": int(num_c),
+        "micro_obs_dim": int(micro_obs_dim),
+        **({"micro_skills_root": str(micro_skills_root)} if micro_skills_root else {}),
         "skills": [
             {
                 "local_id": s.local_id,
@@ -301,22 +326,33 @@ def export_tactical_checkpoint(
     meta_path = out_dir / f"{prefix}_meta.json"
     meta_path.write_text(json.dumps(meta, indent=2))
     if not quiet:
-        print(f"Exported frozen v5 Tactical TorchScript -> {ts_path}")
+        print(f"Exported frozen {version} Tactical TorchScript -> {ts_path}")
 
 
 class BatchedMicroExecutor:
-    """Runs frozen v4.5 TorchScript micro-skills (A/B/C) + vectorized atomic primitives at 15 Hz."""
+    """Runs frozen TorchScript micro-skills (v4.5 or v6 Stage-1.5 A/B/C) + vectorized atomic primitives at 15 Hz."""
 
-    def __init__(self, num_envs: int, weapon_idx: int) -> None:
+    def __init__(self, num_envs: int, weapon_idx: int, micro_root: Path | None = None, is_v6: bool = False) -> None:
         self.N = num_envs
         self.weapon_idx = weapon_idx
         self.is_sabre = weapon_idx == 2
+        self.is_v6 = is_v6
         self.w_oh = np.zeros((num_envs, 3), dtype=np.float32)
         self.w_oh[:, weapon_idx] = 1.0
 
-        self.mod_a = torch.jit.load(str(V45_A_CKPT), map_location="cpu").eval()
-        self.mod_b = torch.jit.load(str(V45_B_CKPT), map_location="cpu").eval()
-        self.mod_c = torch.jit.load(str(V45_C_CKPT), map_location="cpu").eval()
+        if is_v6:
+            mroot = micro_root or (REPO_ROOT / "checkpoints" / "skills_v6_adversarial")
+            self.mod_a = torch.jit.load(str(mroot / "skills_v6_footwork_evasion" / "skills_v6_footwork_evasion_policy.ts.pt"), map_location="cpu").eval()
+            self.mod_b = torch.jit.load(str(mroot / "skills_v6_blade_defense" / "skills_v6_blade_defense_policy.ts.pt"), map_location="cpu").eval()
+            self.mod_c = torch.jit.load(str(mroot / "skills_v6_offense_execution" / "skills_v6_offense_execution_policy.ts.pt"), map_location="cpu").eval()
+            self.num_a, self.num_b, self.num_c = 8, 13, 16
+            self.micro_obs_dim = 69
+        else:
+            self.mod_a = torch.jit.load(str(V45_A_CKPT), map_location="cpu").eval()
+            self.mod_b = torch.jit.load(str(V45_B_CKPT), map_location="cpu").eval()
+            self.mod_c = torch.jit.load(str(V45_C_CKPT), map_location="cpu").eval()
+            self.num_a, self.num_b, self.num_c = NUM_V45_A, NUM_V45_B, NUM_V45_C
+            self.micro_obs_dim = 67
 
         self.h_a = torch.zeros(1, num_envs, HID_V45_A, dtype=torch.float32)
         self.h_b = torch.zeros(1, num_envs, HID_V45_B, dtype=torch.float32)
@@ -359,12 +395,12 @@ class BatchedMicroExecutor:
         """Computes 6D motor actions for all N envs in batched mode."""
         N = self.N
         act = np.zeros((N, 6), dtype=np.float32)
-        aug = compute_kinematic_features(obs, prev_obs, 4 / 60.0)
+        aug = compute_kinematic_features(obs[:, : self.micro_obs_dim], prev_obs[:, : self.micro_obs_dim], 4 / 60.0)
 
         for grp_code, mod, h_buf, n_sk in (
-            (0, self.mod_a, self.h_a, NUM_V45_A),
-            (1, self.mod_b, self.h_b, NUM_V45_B),
-            (2, self.mod_c, self.h_c, NUM_V45_C),
+            (0, self.mod_a, self.h_a, self.num_a),
+            (1, self.mod_b, self.h_b, self.num_b),
+            (2, self.mod_c, self.h_c, self.num_c),
         ):
             m = self.kind == grp_code
             if not np.any(m):
@@ -730,9 +766,18 @@ def train_weapon_tactics(
     weapon: Weapon,
     skills: Sequence[TacticalSkillSpec],
     default_out_dir: str,
+    v6_mode: bool = False,
 ) -> None:
-    parser = argparse.ArgumentParser(description=f"Train v5 {weapon.value.upper()} Archetype Tactical RL Skills (8 skills).")
+    ver_tag = "v6" if v6_mode else "v5"
+    parser = argparse.ArgumentParser(description=f"Train {ver_tag} {weapon.value.upper()} Archetype Tactical RL Skills (8 skills).")
     parser.add_argument("--num-envs", type=int, default=192, help="Total parallel envs (multiple of 48 recommended)")
+    parser.add_argument("--blade-segments", type=int, default=8 if v6_mode else 16, help="Elastic blade segments")
+    parser.add_argument(
+        "--micro-skills-dir",
+        type=str,
+        default=str(REPO_ROOT / "checkpoints" / ("skills_v6_adversarial" if v6_mode else "skills_v1_adversarial_v4_5")),
+        help="Directory containing frozen Stage-1.5 micro-skill checkpoints",
+    )
     parser.add_argument("--updates", type=int, default=2000)
     parser.add_argument("--rollout-steps", type=int, default=32, help="5-Hz tactical decisions per rollout (32 = 6.4 s)")
     parser.add_argument("--lr", type=float, default=3e-4)
@@ -788,9 +833,12 @@ def train_weapon_tactics(
     slot_opp_mode = np.zeros(N, dtype=np.int64)
     v45_classes, v33_classes = _load_adversarial_bot_classes(weapon) if args.adversarial else ([], [])
     v44_classes = []
+    v52_classes = []
     if args.league:
-        from rl_skills.tactics_v5_2_league import PFSPTracker, StyleBonusTracker, load_v44_bot_classes, run_fast_live_validation
+        from rl_skills.tactics_v5_2_league import PFSPTracker, StyleBonusTracker, load_v44_bot_classes, load_v52_bot_classes, run_fast_live_validation
         v44_classes = load_v44_bot_classes(weapon)
+        if v6_mode:
+            v52_classes = load_v52_bot_classes(weapon)
     adv_bots_by_slot: dict[int, object] = {}
 
     # Collect all 4 base archetype loadouts for opponent pool variety
@@ -804,17 +852,23 @@ def train_weapon_tactics(
                 p1_lo, _ = jitter_loadout(
                     sk.base_loadout, sk.base_stats_60,
                     0 if args.no_jitter else f_delta,
-                    rng, apply_stat_jitter=(not args.no_jitter),
+                    rng,
+                    apply_stat_jitter=(not args.no_jitter),
+                    apply_height_jitter=(v6_mode and not args.no_jitter),
+                    apply_arc_jitter=(v6_mode and not args.no_jitter),
                 )
                 opp_arch_idx = (b_idx + 1) % 4
                 opp_base = arch_loadouts[opp_arch_idx]
+                p2_h = float(np.clip(opp_base.height_m + (rng.uniform(-0.03, 0.03) if (v6_mode and not args.no_jitter) else 0.0), 1.62, 1.98))
+                p2_arc = float(np.clip(opp_base.rest_arc_cm + (rng.uniform(-0.15, 0.15) if (v6_mode and not args.no_jitter and weapon != Weapon.SABRE) else 0.0), 0.0, 1.0))
                 p2_lo = Loadout(
                     weapon=weapon,
                     left_handed=opp_lh,
                     french_grip=opp_base.french_grip,
                     firmness=opp_base.firmness,
-                    rest_arc_cm=opp_base.rest_arc_cm,
+                    rest_arc_cm=p2_arc,
                     stats=opp_base.stats,
+                    height_m=p2_h,
                 )
                 env = _make_sim_env(
                     num_envs=envs_per_bucket,
@@ -825,7 +879,7 @@ def train_weapon_tactics(
                     bout_duration_secs=180.0,
                     auto_reset=True,
                     record_replays=False,
-                    blade_segments=16,
+                    blade_segments=args.blade_segments,
                 )
                 hi = offset + envs_per_bucket
                 buckets.append((offset, hi, env))
@@ -843,15 +897,15 @@ def train_weapon_tactics(
                             slot_opp_mode[slot_i] = 1
                         elif r < 12:  # 15% stochastic self-play (T=0.6)
                             slot_opp_mode[slot_i] = 5
-                        elif r < 14:  # 10% LIVE v4.5 bots
+                        elif r < 14:  # 10% LIVE v5.2 (v6) or v4.5 (v5)
                             slot_opp_mode[slot_i] = 3
-                            adv_bots_by_slot[slot_i] = v45_classes[opp_arch_idx](left_handed=opp_lh)
-                        elif r < 16:  # 10% LIVE v4.4 bots
+                            adv_bots_by_slot[slot_i] = (v52_classes if v6_mode else v45_classes)[opp_arch_idx](left_handed=opp_lh)
+                        elif r < 16:  # 10% LIVE v4.5 (v6) or v4.4 (v5)
                             slot_opp_mode[slot_i] = 6
-                            adv_bots_by_slot[slot_i] = v44_classes[opp_arch_idx](left_handed=opp_lh)
-                        elif r < 17:  # 5% LIVE v3.3 bots
+                            adv_bots_by_slot[slot_i] = (v45_classes if v6_mode else v44_classes)[opp_arch_idx](left_handed=opp_lh)
+                        elif r < 17:  # 5% LIVE v4.4 (v6) or v3.3 (v5)
                             slot_opp_mode[slot_i] = 4
-                            adv_bots_by_slot[slot_i] = v33_classes[opp_arch_idx](left_handed=opp_lh)
+                            adv_bots_by_slot[slot_i] = (v44_classes if v6_mode else v33_classes)[opp_arch_idx](left_handed=opp_lh)
                         else:  # 15% targeted stress drills
                             slot_opp_mode[slot_i] = 0
                     elif args.adversarial:
@@ -908,8 +962,9 @@ def train_weapon_tactics(
     snapshots: deque[TacticalOptionGRU] = deque(maxlen=6)
     snapshots.append(copy.deepcopy(policy).cpu().eval())
 
-    exec_p1 = BatchedMicroExecutor(N, weapon_idx)
-    exec_p2 = BatchedMicroExecutor(N, weapon_idx)
+    micro_root = Path(args.micro_skills_dir)
+    exec_p1 = BatchedMicroExecutor(N, weapon_idx, micro_root=micro_root, is_v6=v6_mode)
+    exec_p2 = BatchedMicroExecutor(N, weapon_idx, micro_root=micro_root, is_v6=v6_mode)
     if args.adversarial:
         exec_p2.kind[(slot_opp_mode == 3) | (slot_opp_mode == 4) | (slot_opp_mode == 6)] = -1
 
@@ -1273,15 +1328,28 @@ def train_weapon_tactics(
             )
             sk_opt_counts[:] = 0
 
+        exp_kw = dict(
+            decision_every=dec_every,
+            version=ver_tag,
+            micro_skills_root=str(micro_root.relative_to(REPO_ROOT)) if v6_mode and micro_root.is_relative_to(REPO_ROOT) else (str(micro_root) if v6_mode else None),
+            num_a=exec_p1.num_a,
+            num_b=exec_p1.num_b,
+            num_c=exec_p1.num_c,
+            micro_obs_dim=exec_p1.micro_obs_dim,
+        )
         if args.league and (upd % args.eval_interval == 0 or upd == args.updates):
-            _exp = lambda pol, wn, sks, od, **kw: export_tactical_checkpoint(pol, wn, sks, od, decision_every=dec_every, **kw)
-            val_wr, val_ind = run_fast_live_validation(policy.cpu(), weapon.value, skills, out_dir, _exp)
+            _exp = lambda pol, wn, sks, od, **kw: export_tactical_checkpoint(pol, wn, sks, od, **exp_kw, **kw)
+            val_wr, val_ind = run_fast_live_validation(
+                policy.cpu(), weapon.value, skills, out_dir, _exp,
+                blade_segments=args.blade_segments, v6_mode=v6_mode,
+            )
             is_best = (val_wr, val_ind) > best_val_score
             if is_best:
                 best_val_score = (val_wr, val_ind)
-                export_tactical_checkpoint(policy.cpu(), weapon.value, skills, out_dir, quiet=True, filename_prefix="best", decision_every=dec_every)
+                export_tactical_checkpoint(policy.cpu(), weapon.value, skills, out_dir, quiet=True, filename_prefix="best", **exp_kw)
             tag_b = " ** NEW BEST -> best_policy.ts.pt **" if is_best else ""
-            print(f"  >> VAL [{weapon.value.upper()} u={upd:4d}] vs(v4.5+v4.4+v3.3 24b): WR={val_wr:5.1f}% Ind={val_ind:+.2f}/b{tag_b}")
+            val_lbl = "v5.2+v4.5+v4.4" if v6_mode else "v4.5+v4.4+v3.3"
+            print(f"  >> VAL [{weapon.value.upper()} u={upd:4d}] vs({val_lbl} 24b): WR={val_wr:5.1f}% Ind={val_ind:+.2f}/b{tag_b}")
 
         if upd % args.save_interval == 0 or upd == args.updates:
             torch.save(
@@ -1289,4 +1357,4 @@ def train_weapon_tactics(
                 out_dir / "latest.pt",
             )
             if upd == args.updates:
-                export_tactical_checkpoint(policy.cpu(), weapon.value, skills, out_dir, decision_every=dec_every)
+                export_tactical_checkpoint(policy.cpu(), weapon.value, skills, out_dir, **exp_kw)

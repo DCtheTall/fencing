@@ -113,6 +113,16 @@ class NeuralFootworkSkill(Skill):
         self._eff_frame_skip = int(round(self.FRAME_SKIP + (1.0 - self.skill_level) * 6.0))
         self._rng = np.random.default_rng(seed)
         self._model = _load_ts_model(str(ckpt_path))
+        # Backward-compat with 67-dim (v0/v1/v4.5) and 69-dim (v6+) TorchScript checkpoints
+        self._obs_dim = 67
+        try:
+            first_w = next(p for p in self._model.parameters() if p.ndim == 1)
+            # in_dim = obs_dim + 9 (kinematics) + 3 (weapon) + NUM_SKILLS + 6 (goal)
+            inferred = int(first_w.shape[0]) - (9 + 3 + self.NUM_SKILLS + 6)
+            if inferred in (67, 69):
+                self._obs_dim = inferred
+        except StopIteration:
+            pass
         self._h = torch.zeros(1, 1, self.HIDDEN_DIM, dtype=torch.float32)
         self._prev_raw: np.ndarray | None = None
         self._cached = RawAction()
@@ -133,9 +143,10 @@ class NeuralFootworkSkill(Skill):
 
     def step(self, obs: ObservationView) -> tuple[RawAction, SkillStatus]:
         if self.ticks % self._eff_frame_skip == 0:
-            prev = obs.raw if self._prev_raw is None else self._prev_raw
-            kin = _compute_kinematic_single(obs.raw, prev, dt=self._eff_frame_skip / 60.0)
-            self._prev_raw = obs.raw.copy()
+            raw = obs.raw[: self._obs_dim]
+            prev = raw if self._prev_raw is None else self._prev_raw
+            kin = _compute_kinematic_single(raw, prev, dt=self._eff_frame_skip / 60.0)
+            self._prev_raw = raw.copy()
 
             w_oh = np.zeros(3, dtype=np.float32)
             w_oh[_WEAPON_TO_IDX.get(obs.weapon.value, 0)] = 1.0
