@@ -32,6 +32,7 @@ from rl_skills.tactics_v5_common import (
     ATOM_LUNGE_ARM,
     ATOM_LUNGE_FOOT,
     ATOM_LUNGE_TORSO,
+    ATOM_RETRACT_CLOSE,
     ATOM_RETREAT_GUARD,
     ATOM_STAMINA_RECOVER,
     OptionSpec,

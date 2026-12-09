@@ -835,7 +835,7 @@ def train_weapon_tactics(
     dec_every = max(1, int(args.decision_every))
     use_30hz_adv = bool(args.adversarial and weapon == Weapon.SABRE and dec_every <= 2)
 
-    assert len(skills) == 8, f"Expected 8 tactical skills for {weapon.value}, got {len(skills)}"
+    assert len(skills) in (8, 12), f"Expected 8 or 12 tactical skills for {weapon.value}, got {len(skills)}"
     for s in skills:
         assert len(s.options) == NUM_OPTIONS, f"{s.name} must define {NUM_OPTIONS} options, got {len(s.options)}"
 
@@ -846,9 +846,10 @@ def train_weapon_tactics(
     is_foil = weapon == Weapon.FOIL
     is_epee = weapon == Weapon.EPEE
 
-    # Build 48 buckets: 8 skills x 2 handedness (RvR/RvL) x 3 firmness/stat jitter variants
-    envs_per_bucket = max(2, args.num_envs // 48)
-    N = envs_per_bucket * 48
+    # Build 6 * len(skills) buckets: len(skills) x 2 handedness (RvR/RvL) x 3 firmness/stat jitter variants
+    n_buckets = len(skills) * 6
+    envs_per_bucket = max(2, args.num_envs // n_buckets)
+    N = envs_per_bucket * n_buckets
     buckets = []
     slot_sid = np.zeros(N, dtype=np.int64)
     slot_same_handed = np.ones(N, dtype=bool)
