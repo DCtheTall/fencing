@@ -150,7 +150,7 @@ export class ReplayTheatreBrowser {
           </div>
         </div>
         <div class="theatre-render-row">
-          <button id="btn-theatre-render" class="theatre-render-btn" type="button" disabled title="Render the loaded replay to a headless 1280×720 canvas and download .webm for ffmpeg">
+          <button id="btn-theatre-render" class="theatre-render-btn" type="button" disabled title="Render the loaded replay to a headless 854×480 canvas with scoreboard &amp; ref calls and download .webm">
             Render Video (.webm)
           </button>
           <div id="theatre-render-progress" class="theatre-progress" style="display:none">

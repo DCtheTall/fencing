@@ -774,8 +774,8 @@ async function bootstrap(): Promise<void> {
       .renderAndDownload({
         replayJson: lastReplayJson,
         baseName: renderBaseName,
-        width: 1280,
-        height: 720,
+        width: 854,
+        height: 480,
         fencerGender: visualSettings.fencerGender,
         visualSettings,
         wasmMemory: wasmExports.memory,

@@ -14,9 +14,21 @@ interface PhraseEvent {
   text: string;
 }
 
-interface CallLine {
+export interface CallLine {
   text: string;
   owner?: number | null; // 0 = Left (light red tint), 1 = Right (light green tint), null = white
+}
+
+export interface RenderedRefCallLine {
+  text: string;
+  owner?: number | null;
+  isVerdict: boolean;
+  ageMs: number;
+}
+
+export interface RefCallRenderState {
+  lines: RenderedRefCallLine[];
+  fadeAlpha: number;
 }
 
 const STEP_DELAY_MS = 320;
@@ -410,5 +422,103 @@ export class RefCalloutOverlay {
       this.clearDisplay();
     }, allShownAt + holdAfterAllMs + FADE_OUT_MS);
     this.timers.push(fadeId, clearId);
+  }
+}
+
+/**
+ * Timestamp-driven Referee Callout tracker for offscreen 2D Canvas `.webm` video rendering.
+ * Reuses the exact phrase-classification and pause-clamping logic of `RefCalloutOverlay`
+ * without DOM nodes or `window.setTimeout` jitter.
+ */
+export class HeadlessRefCalloutTracker {
+  private readonly delegate: RefCalloutOverlay;
+  private activeCalls: CallLine[] = [];
+  private seqStartMs = 0;
+  private stepDelayMs = STEP_DELAY_MS;
+  private holdAfterAllMs = HOLD_AFTER_ALL_MS;
+  private pauseAtTick: number | null = null;
+  private lastTick = -1;
+
+  constructor() {
+    // Reuse RefCalloutOverlay's exact RoW history & sequence builder via a detached dummy host
+    const dummy = document.createElement("div");
+    this.delegate = new RefCalloutOverlay(dummy);
+    // Intercept playSequence by overriding on instance so no timers/DOM mutations run
+    (this.delegate as unknown as {
+      playSequence: (
+        calls: CallLine[],
+        pauseAtTick: number,
+        stepDelayMs?: number,
+        holdAfterAllMs?: number,
+      ) => void;
+    }).playSequence = (
+      calls: CallLine[],
+      pauseAtTick: number,
+      stepDelayMs: number = STEP_DELAY_MS,
+      holdAfterAllMs: number = HOLD_AFTER_ALL_MS,
+    ) => {
+      this.activeCalls = calls;
+      this.seqStartMs = this.currentNowMs;
+      this.stepDelayMs = stepDelayMs;
+      this.holdAfterAllMs = holdAfterAllMs;
+      this.pauseAtTick = pauseAtTick;
+    };
+  }
+
+  private currentNowMs = 0;
+
+  public update(snap: HudSnapshot, nowMs: number): void {
+    this.currentNowMs = nowMs;
+    this.lastTick = snap.tick;
+    this.delegate.update(snap);
+  }
+
+  private totalDurationMs(): number {
+    if (this.activeCalls.length === 0) return 0;
+    return (this.activeCalls.length - 1) * this.stepDelayMs + this.holdAfterAllMs + FADE_OUT_MS;
+  }
+
+  public isActive(nowMs: number): boolean {
+    if (this.activeCalls.length === 0) return false;
+    return nowMs - this.seqStartMs < this.totalDurationMs();
+  }
+
+  public isHolding(nowMs: number): boolean {
+    if (!this.isActive(nowMs)) return false;
+    return this.pauseAtTick === null || this.lastTick >= this.pauseAtTick;
+  }
+
+  public getPauseAtTick(nowMs: number): number | null {
+    return this.isActive(nowMs) ? this.pauseAtTick : null;
+  }
+
+  public getRenderState(nowMs: number): RefCallRenderState | null {
+    if (this.activeCalls.length === 0) return null;
+    const elapsed = nowMs - this.seqStartMs;
+    const total = this.totalDurationMs();
+    if (elapsed < 0 || elapsed >= total) {
+      this.activeCalls = [];
+      this.pauseAtTick = null;
+      return null;
+    }
+
+    const lines: RenderedRefCallLine[] = [];
+    for (let i = 0; i < this.activeCalls.length; i++) {
+      const startAt = i * this.stepDelayMs;
+      if (elapsed >= startAt) {
+        const line = this.activeCalls[i];
+        lines.push({
+          text: line.text,
+          owner: line.owner,
+          isVerdict: i === this.activeCalls.length - 1,
+          ageMs: elapsed - startAt,
+        });
+      }
+    }
+
+    const fadeStart = (this.activeCalls.length - 1) * this.stepDelayMs + this.holdAfterAllMs;
+    const fadeAlpha =
+      elapsed <= fadeStart ? 1.0 : Math.max(0, 1 - (elapsed - fadeStart) / FADE_OUT_MS);
+    return { lines, fadeAlpha };
   }
 }

@@ -145,6 +145,7 @@ export class WireframeRenderer {
   private width = 1;
   private height = 1;
   private pixelArtEnabled = false;
+  private model3dOutline1px = false;
   private pixelArtPipeline: GPURenderPipeline;
   private pixelArtBindGroupLayout: GPUBindGroupLayout;
   private pixelArtBindGroup: GPUBindGroup | null = null;
@@ -499,6 +500,11 @@ export class WireframeRenderer {
     this.pixelArtEnabled = enabled;
   }
 
+  /** Enables a crisp 1px black outer silhouette stroke for `model3d` (used in 480p headless renders). */
+  public setModel3dOutline1px(enabled: boolean): void {
+    this.model3dOutline1px = enabled;
+  }
+
   public setFencerGender(gender: FencerGender): void {
     this.model3d.setFencerGender(gender);
   }
@@ -639,8 +645,9 @@ export class WireframeRenderer {
       this.model3d.renderShadowMap(encoder, viewProj, boneFloatView, clampedBones, useCel3d);
     }
 
-    // Pass 1 (Cel Shaded or 3D Pixel Art): Render offscreen MRT G-buffer for silhouette outline compositing
-    if ((useCel3d || (useModel3d && usePixelArt)) && clampedBones > 0) {
+    // Pass 1 (Cel Shaded, 3D Pixel Art, or Headless 1px 3D Outline): Render offscreen MRT G-buffer
+    const useModel3dOutline = useModel3d && (usePixelArt || this.model3dOutline1px);
+    if ((useCel3d || useModel3dOutline) && clampedBones > 0) {
       this.model3d.renderCelGbuffer(encoder, targetW, targetH, viewProj, boneFloatView, clampedBones, useCel3d);
     }
 
@@ -686,6 +693,8 @@ export class WireframeRenderer {
       if (clampedBones > 0) {
         if (usePixelArt) {
           this.model3d.drawCelComposite(pass, "pixel_3d");
+        } else if (this.model3dOutline1px) {
+          this.model3d.drawCelComposite(pass, "outline_3d_1px");
         } else {
           this.model3d.draw(pass, viewProj, boneFloatView, clampedBones);
         }

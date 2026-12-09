@@ -727,6 +727,7 @@ export class Model3DRenderer {
   private outlinePipeline: GPURenderPipeline;
   private pixelOutlinePipeline: GPURenderPipeline;
   private pixel3dOutlinePipeline: GPURenderPipeline;
+  private outline3d1pxPipeline: GPURenderPipeline;
   private outlineBindGroupLayout: GPUBindGroupLayout;
   private p1TouchLight: [number, number, number, number] = [0.16, 0.38, 0.65, 0.0];
   private p2TouchLight: [number, number, number, number] = [0.16, 0.38, 0.65, 0.0];
@@ -1045,6 +1046,25 @@ export class Model3DRenderer {
       fragment: {
         module: outlineShader,
         entryPoint: "fs_pixel_3d",
+        targets: [
+          {
+            format,
+            blend: {
+              color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha", operation: "add" },
+              alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
+            },
+          },
+        ],
+      },
+      primitive: { topology: "triangle-list" },
+      depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "always" },
+    });
+    this.outline3d1pxPipeline = device.createRenderPipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [this.outlineBindGroupLayout] }),
+      vertex: { module: outlineShader, entryPoint: "vs_main" },
+      fragment: {
+        module: outlineShader,
+        entryPoint: "fs_outline_3d_1px",
         targets: [
           {
             format,
@@ -2188,14 +2208,19 @@ export class Model3DRenderer {
     celPass.end();
   }
 
-  public drawCelComposite(pass: GPURenderPassEncoder, mode: "cel" | "pixel_cel" | "pixel_3d" = "cel"): void {
+  public drawCelComposite(
+    pass: GPURenderPassEncoder,
+    mode: "cel" | "pixel_cel" | "pixel_3d" | "outline_3d_1px" = "cel",
+  ): void {
     if (!this.ready || !this.outlineBindGroup) return;
     const pipe =
-      mode === "pixel_3d"
-        ? this.pixel3dOutlinePipeline
-        : mode === "pixel_cel"
-          ? this.pixelOutlinePipeline
-          : this.outlinePipeline;
+      mode === "outline_3d_1px"
+        ? this.outline3d1pxPipeline
+        : mode === "pixel_3d"
+          ? this.pixel3dOutlinePipeline
+          : mode === "pixel_cel"
+            ? this.pixelOutlinePipeline
+            : this.outlinePipeline;
     pass.setPipeline(pipe);
     pass.setBindGroup(0, this.outlineBindGroup);
     pass.draw(3);

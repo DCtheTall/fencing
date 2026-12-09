@@ -328,3 +328,80 @@ fn fs_pixel_3d(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> 
 
   return vec4<f32>(centerCol.rgb, 1.0);
 }
+
+@fragment
+fn fs_outline_3d_1px(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
+  let dims = vec2<i32>(textureDimensions(celColorTex));
+  let p = vec2<i32>(fragPos.xy);
+
+  let centerCol = loadColorMask(p, dims);
+  let centerMask = centerCol.a > 0.5;
+  let blackInk = vec3<f32>(0.0, 0.0, 0.0);
+
+  // --- 1. Outside foreground: crisp 1px black outer silhouette stroke for 3D models (glow halo for lightsaber blades) ---
+  if (!centerMask) {
+    var minBladeD2 = 99;
+    var bladeTag = 0.0;
+    var hitsBody = false;
+
+    for (var dy = -2; dy <= 2; dy = dy + 1) {
+      for (var dx = -2; dx <= 2; dx = dx + 1) {
+        let d2 = dx * dx + dy * dy;
+        if (d2 == 0 || d2 > 5) {
+          continue;
+        }
+        let q = p + vec2<i32>(dx, dy);
+        let qCol = loadColorMask(q, dims);
+        if (qCol.a > 0.5) {
+          let qTag = loadNormDepth(q, dims).a;
+          if (isSaberBlade(qTag)) {
+            if (d2 < minBladeD2) {
+              minBladeD2 = d2;
+              bladeTag = qTag;
+            }
+          } else if (d2 == 1) {
+            // Single-pixel (4-neighbor) black outer stroke around 3D models & guard/handle
+            hitsBody = true;
+          }
+        }
+      }
+    }
+
+    if (minBladeD2 <= 5) {
+      let glowCol = saberTeamColor(bladeTag);
+      let haloAlpha = select(select(0.28, 0.58, minBladeD2 <= 2), 0.92, minBladeD2 == 1);
+      if (hitsBody) {
+        return vec4<f32>(mix(blackInk, glowCol, haloAlpha), 1.0);
+      }
+      return vec4<f32>(glowCol, haloAlpha);
+    }
+    if (hitsBody) {
+      return vec4<f32>(blackInk, 1.0);
+    }
+    discard;
+  }
+
+  // --- 2. Inside foreground: preserve 3D shading untouched; keep lightsaber core + adjacent plasma wrap glowing ---
+  let ndC = loadNormDepth(p, dims);
+  if (isSaberBlade(ndC.a)) {
+    let glowCol = saberTeamColor(ndC.a);
+    let hotCore = mix(glowCol, vec3<f32>(1.0, 0.99, 0.98), 0.72);
+    return vec4<f32>(hotCore, 1.0);
+  }
+
+  let ndL = loadNormDepth(p + vec2<i32>(-1,  0), dims);
+  let ndR = loadNormDepth(p + vec2<i32>( 1,  0), dims);
+  let ndU = loadNormDepth(p + vec2<i32>( 0, -1), dims);
+  let ndD = loadNormDepth(p + vec2<i32>( 0,  1), dims);
+  var adjBladeTag = 0.0;
+  if (isSaberBlade(ndL.a)) { adjBladeTag = ndL.a; }
+  else if (isSaberBlade(ndR.a)) { adjBladeTag = ndR.a; }
+  else if (isSaberBlade(ndU.a)) { adjBladeTag = ndU.a; }
+  else if (isSaberBlade(ndD.a)) { adjBladeTag = ndD.a; }
+  if (adjBladeTag > 1.5) {
+    let glowCol = saberTeamColor(adjBladeTag);
+    return vec4<f32>(mix(centerCol.rgb, glowCol, 0.45), 1.0);
+  }
+
+  return vec4<f32>(centerCol.rgb, 1.0);
+}

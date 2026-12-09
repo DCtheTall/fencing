@@ -7,6 +7,7 @@ import {
   type WireframeStyle,
 } from "../renderer/wireframePipeline";
 import type { HudSnapshot } from "../ui/formSandbox";
+import { HeadlessRefCalloutTracker, type RefCallRenderState } from "../ui/refCallout";
 import type { ReplayLoadSummary } from "./theater";
 
 export interface HeadlessVisualSettings {
@@ -52,10 +53,10 @@ export class HeadlessReplayRenderer {
     this.active = true;
     this.cancelled = false;
 
-    const width = opts.width ?? 1280;
-    const height = opts.height ?? 720;
+    const width = opts.width ?? 854;
+    const height = opts.height ?? 480;
 
-    // Offscreen hidden canvas (kept in DOM with tiny opacity so Chrome/Safari paint every captureStream frame)
+    // Offscreen WebGPU canvas + 2D composite canvas (kept in DOM with tiny opacity so Chrome/Safari paint every frame)
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
@@ -64,12 +65,31 @@ export class HeadlessReplayRenderer {
       `opacity:0.001;pointer-events:none;z-index:-1;`;
     document.body.appendChild(canvas);
 
+    const compCanvas = document.createElement("canvas");
+    compCanvas.width = width;
+    compCanvas.height = height;
+    compCanvas.style.cssText =
+      `position:fixed;left:-10000px;top:0;width:${width}px;height:${height}px;` +
+      `opacity:0.001;pointer-events:none;z-index:-1;`;
+    document.body.appendChild(compCanvas);
+    const compCtx = compCanvas.getContext("2d");
+    if (!compCtx) {
+      canvas.remove();
+      compCanvas.remove();
+      this.active = false;
+      throw new Error("Could not create 2D composite context for headless replay render.");
+    }
+
     let renderer: WireframeRenderer | null = null;
     let match: WasmMatch | null = null;
     let stream: MediaStream | null = null;
     let recorder: MediaRecorder | null = null;
 
     try {
+      // Ensure Bangers webfont is loaded before rendering ref callouts onto 2D canvas
+      if (typeof document !== "undefined" && document.fonts?.ready) {
+        await document.fonts.ready;
+      }
       opts.onProgress?.(0, 0, 1, "Initializing headless WebGPU canvas...");
       renderer = await WireframeRenderer.create(canvas, opts.fencerGender);
       await renderer.waitForAssets();
@@ -77,6 +97,7 @@ export class HeadlessReplayRenderer {
 
       renderer.setWireframeStyle(opts.visualSettings.style);
       renderer.setPixelArtMode(opts.visualSettings.pixelArt);
+      renderer.setModel3dOutline1px(true);
       renderer.setOverheadLight(opts.visualSettings.overheadLight);
       renderer.setLightsaberMode(opts.visualSettings.lightsaber);
 
@@ -94,6 +115,7 @@ export class HeadlessReplayRenderer {
 
       const camera = new ArenaCamera();
       camera.setMode("side");
+      const refTracker = new HeadlessRefCalloutTracker();
 
       const mimeCandidates = [
         "video/webm;codecs=vp9",
@@ -101,13 +123,13 @@ export class HeadlessReplayRenderer {
         "video/webm",
       ];
       const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
-      stream = canvas.captureStream(60);
+      stream = compCanvas.captureStream(60);
       const chunks: Blob[] = [];
       recorder = new MediaRecorder(
         stream,
         mimeType
-          ? { mimeType, videoBitsPerSecond: 12_000_000 }
-          : { videoBitsPerSecond: 12_000_000 },
+          ? { mimeType, videoBitsPerSecond: 4_000_000 }
+          : { videoBitsPerSecond: 4_000_000 },
       );
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) chunks.push(ev.data);
@@ -175,10 +197,13 @@ export class HeadlessReplayRenderer {
         if (activeMarkers.length > 24) activeMarkers.shift();
       };
 
-      const drawTick = (tick: number, dt: number) => {
+      const drawTick = (tick: number, dt: number, nowMs: number, updateCallout: boolean) => {
         match!.seek_replay(tick);
         const snap = match!.hud_snapshot() as HudSnapshot;
-        pushMarker(snap);
+        if (updateCallout) {
+          pushMarker(snap);
+          refTracker.update(snap, nowMs);
+        }
 
         for (let i = activeMarkers.length - 1; i >= 0; i--) {
           const k = activeMarkers[i].kind;
@@ -200,16 +225,31 @@ export class HeadlessReplayRenderer {
         const torsoView = new Float32Array(opts.wasmMemory.buffer, torsoPtr, torsoFloatLen);
         const vp = camera.computeViewProj(width / height);
         renderer!.render(vp, boneView, boneCount, torsoView, torsoCount, activeMarkers, camera.getEyePos());
+
+        // Composite WebGPU frame + Broadcast Scoreboard HUD + Sequential Ref Callouts onto compCanvas
+        // (HUD & callouts draw in canonical 1280×720 coordinates scaled to the output resolution)
+        compCtx.clearRect(0, 0, width, height);
+        compCtx.drawImage(canvas, 0, 0, width, height);
+        compCtx.save();
+        compCtx.scale(width / 1280, height / 720);
+        drawScoreboardHud(compCtx, 1280, snap);
+        const refState = refTracker.getRenderState(nowMs);
+        if (refState) {
+          drawRefCallouts(compCtx, 1280, 720, refState);
+        }
+        compCtx.restore();
       };
 
       // Prime frame 0 before starting MediaRecorder so stream starts on a clean frame
-      drawTick(0, 1 / 60);
+      const startTime = performance.now();
+      drawTick(0, 1 / 60, startTime, true);
       recorder.start(250);
 
-      // Step in real-time 60 Hz cadence so MediaRecorder timestamps match 1.0x playback for ffmpeg
-      const startTime = performance.now();
+      // Step in real-time 60 Hz cadence, pausing cleanly during ref callout holds just like Theatre playback
       let lastNow = startTime;
+      let simTimeSec = 0;
       let currentTick = 0;
+      let endHoldStartMs: number | null = null;
 
       await new Promise<void>((resolve) => {
         const stepFrame = (now: number) => {
@@ -219,26 +259,49 @@ export class HeadlessReplayRenderer {
           }
           const dt = Math.min(Math.max((now - lastNow) / 1000, 1 / 240), 0.1);
           lastNow = now;
-          const elapsedSec = (now - startTime) / 1000;
-          const targetTick = Math.min(totalTicks, Math.floor(elapsedSec * 60));
 
-          if (targetTick > currentTick) {
-            // Advance intermediate ticks so spark markers aren't missed on any frame drop
-            for (let t = currentTick + 1; t < targetTick; t++) {
-              match!.seek_replay(t);
-              pushMarker(match!.hud_snapshot() as HudSnapshot);
+          const holding = refTracker.isHolding(now);
+          if (!holding && currentTick < totalTicks) {
+            simTimeSec += dt;
+            let targetTick = Math.min(totalTicks, Math.floor(simTimeSec * 60));
+            const clampTick = refTracker.getPauseAtTick(now);
+            if (clampTick !== null && targetTick > clampTick) {
+              targetTick = clampTick;
+              simTimeSec = targetTick / 60;
             }
-            currentTick = targetTick;
+
+            if (targetTick > currentTick) {
+              // Advance intermediate ticks so spark markers & RoW history aren't missed on any frame drop
+              for (let t = currentTick + 1; t <= targetTick; t++) {
+                match!.seek_replay(t);
+                const s = match!.hud_snapshot() as HudSnapshot;
+                pushMarker(s);
+                refTracker.update(s, now);
+                const nextClamp = refTracker.getPauseAtTick(now);
+                if (nextClamp !== null && t >= nextClamp) {
+                  targetTick = t;
+                  simTimeSec = t / 60;
+                  break;
+                }
+              }
+              currentTick = targetTick;
+            }
           }
 
-          drawTick(currentTick, dt);
+          drawTick(currentTick, dt, now, false);
           const pct = Math.min(100, Math.round((currentTick / totalTicks) * 100));
           opts.onProgress?.(pct, currentTick, totalTicks, `Rendering ${width}×${height}... ${pct}%`);
 
           if (currentTick >= totalTicks) {
-            // Hold final frame ~300ms so the last touch/result is clearly visible
-            window.setTimeout(() => resolve(), 300);
-            return;
+            // Wait until the final referee callout finishes + 300ms tail hold
+            if (!refTracker.isActive(now)) {
+              if (endHoldStartMs === null) {
+                endHoldStartMs = now;
+              } else if (now - endHoldStartMs >= 300) {
+                resolve();
+                return;
+              }
+            }
           }
           requestAnimationFrame(stepFrame);
         };
@@ -277,7 +340,244 @@ export class HeadlessReplayRenderer {
       match?.free();
       renderer?.destroy();
       canvas.remove();
+      compCanvas.remove();
       this.active = false;
     }
   }
+}
+
+function roundRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const rr = Math.min(r, w * 0.5, h * 0.5);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.lineTo(x + w - rr, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+  ctx.lineTo(x + w, y + h - rr);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+  ctx.lineTo(x + rr, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+  ctx.lineTo(x, y + rr);
+  ctx.quadraticCurveTo(x, y, x + rr, y);
+  ctx.closePath();
+}
+
+function formatClock(secs: number): string {
+  const s = Math.max(0, Math.ceil(secs));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${rem.toString().padStart(2, "0")}`;
+}
+
+/** Draws the top-center Olympic broadcast scoreboard HUD onto the 2D composite canvas. */
+function drawScoreboardHud(ctx: CanvasRenderingContext2D, width: number, snap: HudSnapshot): void {
+  const cx = width * 0.5;
+  ctx.save();
+
+  // 1. Weapon / Priority top pill
+  const weaponLabel =
+    snap.weapon === "foil" ? "FOIL" : snap.weapon === "sabre" ? "SABRE" : "ÉPÉE";
+  const pillText =
+    snap.priorityFencer === 0
+      ? `${weaponLabel} · PRIORITY RED`
+      : snap.priorityFencer === 1
+        ? `${weaponLabel} · PRIORITY GREEN`
+        : weaponLabel;
+
+  ctx.font = "800 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  const pillW = Math.max(76, ctx.measureText(pillText).width + 26);
+  const pillH = 22;
+  const pillX = cx - pillW * 0.5;
+  const pillY = 12;
+
+  roundRectPath(ctx, pillX, pillY, pillW, pillH, 11);
+  ctx.fillStyle = "rgba(10, 16, 28, 0.86)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(110, 175, 230, 0.42)";
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+
+  ctx.fillStyle = snap.priorityFencer !== null ? "#ffd475" : "#9ed8ff";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(pillText, cx, pillY + pillH * 0.5 + 0.5);
+
+  // 2. Main scoreboard bar
+  const barW = 472;
+  const barH = 54;
+  const barX = cx - barW * 0.5;
+  const barY = pillY + pillH + 6;
+
+  roundRectPath(ctx, barX, barY, barW, barH, 11);
+  ctx.fillStyle = "rgba(10, 15, 26, 0.88)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(110, 175, 230, 0.34)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Center clock box
+  const clockW = 92;
+  const clockX = cx - clockW * 0.5;
+  ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
+  ctx.fillRect(clockX, barY + 4, clockW, barH - 8);
+
+  ctx.font = "800 24px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.fillStyle = "#f2f7ff";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(formatClock(snap.boutClockSecs), cx, barY + barH * 0.5 + 1);
+
+  // Left (RED / P1) side
+  const leftPadX = barX + 14;
+  const p1ScoreX = clockX - 28;
+  ctx.font = "800 30px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  ctx.fillStyle = "#ff7878";
+  ctx.textAlign = "center";
+  ctx.fillText(String(snap.p1Score), p1ScoreX, barY + barH * 0.5 + 1);
+
+  ctx.font = "800 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  ctx.fillStyle = "#ffb8b8";
+  ctx.textAlign = "left";
+  ctx.fillText("RED", leftPadX, barY + 18);
+
+  if (snap.p1Light || snap.p1OffTarget) {
+    ctx.font = "800 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    ctx.fillStyle = snap.p1Light ? "#ff5c5c" : "#ffffff";
+    ctx.textAlign = "right";
+    ctx.fillText(snap.p1Light ? "TOUCH" : "OFF-TARGET", p1ScoreX - 28, barY + 18);
+  }
+
+  // P1 touch lamp bar
+  const lampW = p1ScoreX - 28 - leftPadX;
+  const lampY = barY + 30;
+  roundRectPath(ctx, leftPadX, lampY, lampW, 12, 6);
+  if (snap.p1Light) {
+    ctx.shadowColor = "rgba(255, 68, 68, 0.9)";
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = "#ff4545";
+  } else if (snap.p1OffTarget) {
+    ctx.shadowColor = "rgba(255, 255, 255, 0.85)";
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = "#f4f7fb";
+  } else {
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "rgba(255, 90, 90, 0.16)";
+  }
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // Right (GREEN / P2) side
+  const rightPadX = barX + barW - 14;
+  const p2ScoreX = clockX + clockW + 28;
+  ctx.font = "800 30px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  ctx.fillStyle = "#52f5a8";
+  ctx.textAlign = "center";
+  ctx.fillText(String(snap.p2Score), p2ScoreX, barY + barH * 0.5 + 1);
+
+  ctx.font = "800 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  ctx.fillStyle = "#aefcd0";
+  ctx.textAlign = "right";
+  ctx.fillText("GREEN", rightPadX, barY + 18);
+
+  if (snap.p2Light || snap.p2OffTarget) {
+    ctx.font = "800 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    ctx.fillStyle = snap.p2Light ? "#36f59f" : "#ffffff";
+    ctx.textAlign = "left";
+    ctx.fillText(snap.p2Light ? "TOUCH" : "OFF-TARGET", p2ScoreX + 28, barY + 18);
+  }
+
+  // P2 touch lamp bar
+  const rLampX = p2ScoreX + 28;
+  const rLampW = rightPadX - rLampX;
+  roundRectPath(ctx, rLampX, lampY, rLampW, 12, 6);
+  if (snap.p2Light) {
+    ctx.shadowColor = "rgba(42, 245, 148, 0.9)";
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = "#2cf095";
+  } else if (snap.p2OffTarget) {
+    ctx.shadowColor = "rgba(255, 255, 255, 0.85)";
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = "#f4f7fb";
+  } else {
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "rgba(54, 245, 159, 0.16)";
+  }
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  ctx.restore();
+}
+
+/** Draws sequential Bangers-font referee callouts with exact pop/fade and red/green fencer tints. */
+function drawRefCallouts(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  state: RefCallRenderState,
+): void {
+  if (state.lines.length === 0 || state.fadeAlpha <= 0.001) return;
+  const cx = width * 0.5;
+  const startY = Math.round(height * 0.23);
+
+  ctx.save();
+  ctx.globalAlpha = state.fadeAlpha;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineJoin = "round";
+
+  let cursorY = startY;
+  for (const line of state.lines) {
+    const fontSize = line.isVerdict ? 64 : 52;
+    // Match CSS `@keyframes ref-call-pop` (220ms spring pop 0.55 -> 1.07 -> 1.0)
+    const p = Math.min(1, line.ageMs / 220);
+    let scale = 1.0;
+    let yOff = 0;
+    if (p < 0.7) {
+      const t = p / 0.7;
+      scale = 0.55 + (1.07 - 0.55) * (1 - (1 - t) * (1 - t));
+      yOff = 14 * (1 - t);
+    } else {
+      const t = (p - 0.7) / 0.3;
+      scale = 1.07 - 0.07 * t;
+    }
+
+    const fillColor = line.isVerdict
+      ? "#ffffff"
+      : line.owner === 0
+        ? "#ffb0b0"
+        : line.owner === 1
+          ? "#aefcd0"
+          : "#ffffff";
+
+    ctx.save();
+    ctx.translate(cx, cursorY + yOff);
+    ctx.scale(scale, scale);
+    ctx.font = `900 ${fontSize}px "Bangers", Impact, "Arial Black", sans-serif`;
+
+    // Crisp drop shadow + thick black comic outline
+    ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
+    ctx.shadowOffsetX = 3;
+    ctx.shadowOffsetY = 5;
+    ctx.shadowBlur = 10;
+    ctx.strokeStyle = "#000000";
+    ctx.lineWidth = line.isVerdict ? 9 : 7.5;
+    ctx.strokeText(line.text, 0, 0);
+
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.fillStyle = fillColor;
+    ctx.fillText(line.text, 0, 0);
+    ctx.restore();
+
+    cursorY += line.isVerdict ? 66 : 56;
+  }
+
+  ctx.restore();
 }
