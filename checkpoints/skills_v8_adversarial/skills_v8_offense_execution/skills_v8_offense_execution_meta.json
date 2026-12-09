@@ -1,0 +1,270 @@
+{
+  "group": "skills_v8_offense_execution",
+  "obs_dim": 71,
+  "aug_obs_dim": 80,
+  "policy_in_dim": 108,
+  "hidden_dim": 256,
+  "frame_skip": 4,
+  "blade_segments": 8,
+  "skills": [
+    {
+      "local_id": 0,
+      "global_id": 3,
+      "name": "Feint_Disengage_Evade",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "feint_line_bias",
+        "target_y",
+        "target_z"
+      ]
+    },
+    {
+      "local_id": 1,
+      "global_id": 6,
+      "name": "Precision_Thrust_360",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "target_y",
+        "target_z",
+        "commitment"
+      ]
+    },
+    {
+      "local_id": 2,
+      "global_id": 7,
+      "name": "Angled_Flick_Thrust",
+      "weapons": [
+        "foil",
+        "epee"
+      ],
+      "goal_names": [
+        "target_y",
+        "target_z",
+        "whip_angle"
+      ]
+    },
+    {
+      "local_id": 3,
+      "global_id": 10,
+      "name": "Limb_Stop_Hit_Snipe",
+      "weapons": [
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "target_limb_idx",
+        "max_ext_depth"
+      ]
+    },
+    {
+      "local_id": 4,
+      "global_id": 12,
+      "name": "Edge_Cut_Arc_360",
+      "weapons": [
+        "sabre"
+      ],
+      "goal_names": [
+        "cut_zone_idx",
+        "approach_angle_norm"
+      ]
+    },
+    {
+      "local_id": 5,
+      "global_id": 18,
+      "name": "Coupe_Cut_Over_Entry",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "target_y",
+        "target_z",
+        "lift_clearance_m"
+      ]
+    },
+    {
+      "local_id": 6,
+      "global_id": 19,
+      "name": "Infighting_Close_Remise",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "target_y",
+        "target_z",
+        "elbow_tuck_bias"
+      ]
+    },
+    {
+      "local_id": 7,
+      "global_id": 20,
+      "name": "Derobement_Blade_Evade",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "anchor_y",
+        "anchor_z",
+        "evasion_radius_m"
+      ]
+    },
+    {
+      "local_id": 8,
+      "global_id": 22,
+      "name": "Epee_Bell_Guard_Hand_Pick",
+      "weapons": [
+        "epee"
+      ],
+      "goal_names": [
+        "hand_sector",
+        "guard_clearance_m"
+      ]
+    },
+    {
+      "local_id": 9,
+      "global_id": 23,
+      "name": "Under_Guard_Flank_Flick",
+      "weapons": [
+        "foil",
+        "epee"
+      ],
+      "goal_names": [
+        "low_target_y",
+        "low_target_z",
+        "inversion_roll"
+      ]
+    },
+    {
+      "local_id": 10,
+      "global_id": 24,
+      "name": "Sabre_Whip_Over_Parry_Cut",
+      "weapons": [
+        "sabre"
+      ],
+      "goal_names": [
+        "over_parry_target",
+        "whip_timing_offset"
+      ]
+    },
+    {
+      "local_id": 11,
+      "global_id": 33,
+      "name": "Absence_Of_Blade_Entry",
+      "weapons": [
+        "foil",
+        "sabre",
+        "epee"
+      ],
+      "goal_names": [
+        "absence_side",
+        "entry_tempo"
+      ]
+    },
+    {
+      "local_id": 12,
+      "global_id": 34,
+      "name": "Attack_In_Prep_Snap",
+      "weapons": [
+        "foil",
+        "sabre",
+        "epee"
+      ],
+      "goal_names": [
+        "snap_urgency",
+        "target_y"
+      ]
+    },
+    {
+      "local_id": 13,
+      "global_id": 35,
+      "name": "False_Beat_Bait_Entry",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "bait_side",
+        "finish_y"
+      ]
+    },
+    {
+      "local_id": 14,
+      "global_id": 36,
+      "name": "Coule_Glide_Pressure_Entry",
+      "weapons": [
+        "foil",
+        "epee"
+      ],
+      "goal_names": [
+        "glide_side",
+        "drive_bias"
+      ]
+    },
+    {
+      "local_id": 15,
+      "global_id": 37,
+      "name": "Sabre_Centerline_Point_Thrust",
+      "weapons": [
+        "sabre"
+      ],
+      "goal_names": [
+        "thrust_height",
+        "commitment"
+      ]
+    },
+    {
+      "local_id": 16,
+      "global_id": 46,
+      "name": "Overhead_Prime_Quinte_Infight",
+      "weapons": [
+        "foil",
+        "epee"
+      ],
+      "goal_names": [
+        "use_quinte",
+        "drop_dy"
+      ]
+    },
+    {
+      "local_id": 17,
+      "global_id": 47,
+      "name": "Low_Septime_Duck_Infight",
+      "weapons": [
+        "foil",
+        "epee"
+      ],
+      "goal_names": [
+        "duck_depth",
+        "up_dy"
+      ]
+    },
+    {
+      "local_id": 18,
+      "global_id": 48,
+      "name": "Forward_Reprise_Chain",
+      "weapons": [
+        "epee",
+        "foil",
+        "sabre"
+      ],
+      "goal_names": [
+        "reprise_dy",
+        "urgency"
+      ]
+    }
+  ]
+}

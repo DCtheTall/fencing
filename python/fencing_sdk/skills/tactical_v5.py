@@ -55,6 +55,12 @@ V7_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v7_league_sabre" / "tactic
 V71_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v7_1_league_epee" / "best_policy.ts.pt"
 V71_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v7_1_league_foil" / "best_policy.ts.pt"
 V71_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v7_1_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
+V8_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v8_league_epee" / "tactics_v6_epee_policy.ts.pt"
+V8_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v8_league_foil" / "tactics_v6_foil_policy.ts.pt"
+V8_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v8_league_sabre" / "tactics_v6_sabre_policy.ts.pt"
+V8_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v8_league_epee" / "meta_v7_1_epee_policy.ts.pt"
+V8_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v8_league_foil" / "meta_v7_1_foil_policy.ts.pt"
+V8_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v8_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
 _FORCE_CKPT_OVERRIDE: Path | str | None = None
 _FORCE_META_CKPT_OVERRIDE: Path | str | None = None
 
@@ -186,6 +192,28 @@ _FINISHING_LABELS = frozenset({
     "V45SabreWhipOver",
     "V45SkyhookCounter",
     "V45UnderGuardFlick",
+    "V6AngledFlick",
+    "V6AttackInPrep",
+    "V6BoxLaunch",
+    "V6CouleGlide",
+    "V6CoupeCutOver",
+    "V6EdgeCutArc",
+    "V6EpeeHandPick",
+    "V6FeintDisengage",
+    "V6FlecheBurst",
+    "V6InfightingRemise",
+    "V6LimbStopHit",
+    "V6LimbStopHitFoot",
+    "V6PrecisionThrust",
+    "V6SabreCenterlineThrust",
+    "V6SabreWhipOver",
+    "V6SkyhookCounter",
+    "V6UnderGuardFlick",
+    "V8BalestraBurst",
+    "V8ForwardRepriseChain",
+    "V8OverheadPrimeQuinteInfight",
+    "V8OverheadQuinteInfight",
+    "V8LowSeptimeDuckInfight",
 })
 
 
@@ -459,7 +487,7 @@ def _bind_tactical(weapon: Weapon, local_id: int, cls_name: str) -> type:
     return _V5Skill
 
 
-# Épée (8)
+# Épée (12: 4 original + 2 v8 Olympians)
 KanoSecondIntentionSnipe = _bind_tactical(Weapon.EPEE, 0, "KanoSecondIntentionSnipe")
 KanoScoreAwareAntiDouble = _bind_tactical(Weapon.EPEE, 1, "KanoScoreAwareAntiDouble")
 BorelPhoneBoothBindChain = _bind_tactical(Weapon.EPEE, 2, "BorelPhoneBoothBindChain")
@@ -468,8 +496,12 @@ LimardoHighFeintLowDive = _bind_tactical(Weapon.EPEE, 4, "LimardoHighFeintLowDiv
 LimardoTempoChessTrap = _bind_tactical(Weapon.EPEE, 5, "LimardoTempoChessTrap")
 CannoneBrokenTimeFleche = _bind_tactical(Weapon.EPEE, 6, "CannoneBrokenTimeFleche")
 CannoneDuckVoidCounterTrap = _bind_tactical(Weapon.EPEE, 7, "CannoneDuckVoidCounterTrap")
+KongSouthpawAbsorbTrap = _bind_tactical(Weapon.EPEE, 8, "KongSouthpawAbsorbTrap")
+KongClutchCounterSurge = _bind_tactical(Weapon.EPEE, 9, "KongClutchCounterSurge")
+ParkBalestraReprisePiston = _bind_tactical(Weapon.EPEE, 10, "ParkBalestraReprisePiston")
+ParkInfightPrimeArmTrap = _bind_tactical(Weapon.EPEE, 11, "ParkInfightPrimeArmTrap")
 
-# Foil (8)
+# Foil (12: 4 original + 2 v8 Olympians)
 FoconiItalianRoWMarch = _bind_tactical(Weapon.FOIL, 0, "FoconiItalianRoWMarch")
 FoconiClassicalParryMatrix = _bind_tactical(Weapon.FOIL, 1, "FoconiClassicalParryMatrix")
 CheungFloatingPointMarch = _bind_tactical(Weapon.FOIL, 2, "CheungFloatingPointMarch")
@@ -478,8 +510,12 @@ KieferDistanceStealCollapse = _bind_tactical(Weapon.FOIL, 4, "KieferDistanceStea
 KieferClosePocketInfight = _bind_tactical(Weapon.FOIL, 5, "KieferClosePocketInfight")
 ChoupenitchAbsenceTrap = _bind_tactical(Weapon.FOIL, 6, "ChoupenitchAbsenceTrap")
 ChoupenitchCounterPrepPunish = _bind_tactical(Weapon.FOIL, 7, "ChoupenitchCounterPrepPunish")
+BianchiFrogmanDuckVoid = _bind_tactical(Weapon.FOIL, 8, "BianchiFrogmanDuckVoid")
+BianchiAerialInfightBurst = _bind_tactical(Weapon.FOIL, 9, "BianchiAerialInfightBurst")
+MassialasSouthpawMisura = _bind_tactical(Weapon.FOIL, 10, "MassialasSouthpawMisura")
+MassialasPrecisionCounterTime = _bind_tactical(Weapon.FOIL, 11, "MassialasPrecisionCounterTime")
 
-# Sabre (8)
+# Sabre (12: 4 original + 2 v8 Olympians)
 OhDualGearBoxInit = _bind_tactical(Weapon.SABRE, 0, "OhDualGearBoxInit")
 OhHandednessCompoundFinish = _bind_tactical(Weapon.SABRE, 1, "OhHandednessCompoundFinish")
 SzilagyiRazorEdgePullShort = _bind_tactical(Weapon.SABRE, 2, "SzilagyiRazorEdgePullShort")
@@ -488,3 +524,7 @@ BazadzeStandGroundBoxWall = _bind_tactical(Weapon.SABRE, 4, "BazadzeStandGroundB
 BazadzeHeavyMarchPunish = _bind_tactical(Weapon.SABRE, 5, "BazadzeHeavyMarchPunish")
 DershwitzHighPrepWhipOver = _bind_tactical(Weapon.SABRE, 6, "DershwitzHighPrepWhipOver")
 DershwitzArmSnipeCounterCut = _bind_tactical(Weapon.SABRE, 7, "DershwitzArmSnipeCounterCut")
+HeathcockStutterBoxPrep = _bind_tactical(Weapon.SABRE, 8, "HeathcockStutterBoxPrep")
+HeathcockExplosiveBalestraFinish = _bind_tactical(Weapon.SABRE, 9, "HeathcockExplosiveBalestraFinish")
+SameleSouthpawCounterTime = _bind_tactical(Weapon.SABRE, 10, "SameleSouthpawCounterTime")
+SameleParryRipostePoint = _bind_tactical(Weapon.SABRE, 11, "SameleParryRipostePoint")
