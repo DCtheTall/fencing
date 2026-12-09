@@ -1,4 +1,4 @@
-export type CameraMode = "side" | "orbit" | "front34" | "shoulder";
+export type CameraMode = "side" | "orbit" | "front34" | "shoulder" | "firstPerson";
 
 export class ArenaCamera {
   public mode: CameraMode = "side";
@@ -8,6 +8,8 @@ export class ArenaCamera {
   public targetX = -2.0;
   public targetY = 1.05;
   public targetZ = 0.0;
+  private fpEye: [number, number, number] = [-1.84, 1.56, 0.0];
+  private fpTarget: [number, number, number] = [2.0, 1.28, 0.0];
 
   private dragging = false;
   private lastX = 0;
@@ -78,6 +80,11 @@ export class ArenaCamera {
       this.orbitPitch = 0.14;
       this.orbitDistance = 2.05;
       this.targetY = 1.28;
+    } else if (mode === "firstPerson") {
+      this.orbitYaw = -Math.PI * 0.5;
+      this.orbitPitch = 0.0;
+      this.orbitDistance = 0.1;
+      this.targetY = 1.45;
     } else {
       this.orbitYaw = 0.42;
       this.orbitPitch = 0.28;
@@ -90,7 +97,21 @@ export class ArenaCamera {
     this.targetX += (focusX - this.targetX) * 0.12;
   }
 
+  /** Positions the first-person camera just forward of P1's mask visor looking down the piste at P2. */
+  public updateFirstPerson(eye: [number, number, number], target: [number, number, number]): void {
+    const a = 0.35;
+    this.fpEye[0] += (eye[0] - this.fpEye[0]) * a;
+    this.fpEye[1] += (eye[1] - this.fpEye[1]) * a;
+    this.fpEye[2] += (eye[2] - this.fpEye[2]) * a;
+    this.fpTarget[0] += (target[0] - this.fpTarget[0]) * a;
+    this.fpTarget[1] += (target[1] - this.fpTarget[1]) * a;
+    this.fpTarget[2] += (target[2] - this.fpTarget[2]) * a;
+  }
+
   public getEyePos(): [number, number, number] {
+    if (this.mode === "firstPerson") {
+      return [this.fpEye[0], this.fpEye[1], this.fpEye[2]];
+    }
     const yaw = this.orbitYaw;
     const pitch = this.orbitPitch;
     const dist = this.orbitDistance;
@@ -103,6 +124,11 @@ export class ArenaCamera {
   }
 
   public computeViewProj(aspect: number): Float32Array {
+    if (this.mode === "firstPerson") {
+      const view = lookAt(this.fpEye, this.fpTarget, [0, 1, 0]);
+      const proj = perspectiveWebGPU((64 * Math.PI) / 180, aspect, 0.06, 60.0);
+      return mulMat4(proj, view);
+    }
     const eye = this.getEyePos();
     const view = lookAt(eye, [this.targetX, this.targetY, this.targetZ], [0, 1, 0]);
     const proj = perspectiveWebGPU((42 * Math.PI) / 180, aspect, 0.1, 60.0);

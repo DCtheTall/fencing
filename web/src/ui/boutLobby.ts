@@ -1,0 +1,922 @@
+/**
+ * Pre-Bout Lobby & Live Gamepad Setup Screen (shown outside `?theatre` mode).
+ *
+ * Replaces the cluttered sandbox settings sidebar before bouts begin so players can:
+ * 1. Pick weapon & bout format (5-Touch Pool / 15-Touch DE / Free Practice)
+ * 2. Pick their P1 fencer stat archetype (plus height, handedness, grip, firmness)
+ * 3. Pick their P2 opponent: Idle, Reactive, Aggressive, current v7 bots, or choice prior-gen bots
+ * 4. Connect, test, and configure their gamepad (auto-mirroring for left-handed, haptics, aim curve)
+ */
+
+import type {
+  AimCurveMode,
+  ControllerOrientation,
+  GamepadLiveState,
+  WeaponMode,
+} from "../input/gamepad";
+import type { CameraMode } from "../renderer/camera";
+import type { FencerGender, WireframeStyle } from "../renderer/wireframePipeline";
+import type { BladeFirmnessId } from "./formSandbox";
+
+export interface LobbyVisualSettings {
+  style: WireframeStyle;
+  fencerGender: FencerGender;
+  pixelArt: boolean;
+  overheadLight: boolean;
+  lightsaber: boolean;
+}
+
+export interface FencerArchetypePreset {
+  id: string;
+  weapon: WeaponMode | "all";
+  name: string;
+  subtitle: string;
+  heightM: number;
+  leftHanded: boolean;
+  frenchGrip: boolean;
+  firmness: BladeFirmnessId;
+  /** Zero-sum normalized 6-stat vector: [torque, whip, speed, dirSpeed, stamEff, stamRegen] */
+  stats: [number, number, number, number, number, number];
+}
+
+export interface OpponentOption {
+  id: string;
+  kind: "builtin" | "neural";
+  weapon: WeaponMode | "all";
+  gen: "WASM" | "v7" | "v6.1" | "v5.2" | "v4.5";
+  label: string;
+  tag: string;
+  sparringMode?: number; // 0 = Idle, 1 = Reactive/Guard, 2 = Aggressive
+}
+
+export interface BoutSetupSelection {
+  weapon: WeaponMode;
+  scoreLimit: number;
+  boutDurationSecs: number;
+  cameraMode: CameraMode;
+  p1ArchetypeId: string;
+  p1HeightM: number;
+  p1LeftHanded: boolean;
+  p1FrenchGrip: boolean;
+  p1Firmness: BladeFirmnessId;
+  p1Stats: [number, number, number, number, number, number];
+  opponent: OpponentOption;
+}
+
+export interface BoutLobbyCallbacks {
+  onPreviewChange: (setup: BoutSetupSelection) => void;
+  onStartBout: (setup: BoutSetupSelection) => Promise<void> | void;
+  onCameraChange: (mode: CameraMode) => void;
+  onStyleChange: (style: WireframeStyle) => void;
+  onGenderChange: (gender: FencerGender) => void;
+  onPixelArtChange: (enabled: boolean) => void;
+  onOverheadLightChange: (enabled: boolean) => void;
+  onLightsaberChange: (enabled: boolean) => void;
+  onOrientationChange: (orientation: ControllerOrientation) => void;
+  onHapticsChange: (enabled: boolean) => void;
+  onCurveChange: (mode: AimCurveMode) => void;
+  onTestRumble: () => void;
+  onToggleSandboxPanel: () => void;
+}
+
+export const ARCHETYPE_PRESETS: readonly FencerArchetypePreset[] = [
+  // Shared neutral baseline
+  {
+    id: "balanced",
+    weapon: "all",
+    name: "Balanced Olympic",
+    subtitle: "All-around reference · 1.80 m",
+    heightM: 1.80,
+    leftHanded: false,
+    frenchGrip: false,
+    firmness: "medium",
+    stats: [0, 0, 0, 0, 0, 0],
+  },
+  // Épée
+  {
+    id: "epee_hand_sniper",
+    weapon: "epee",
+    name: "Hand Sniper",
+    subtitle: "Kano · French Grip · Extra Firm",
+    heightM: 1.73,
+    leftHanded: false,
+    frenchGrip: true,
+    firmness: "extraFirm",
+    stats: [0.337, -0.831, 0.003, 0.169, 0.169, 0.169],
+  },
+  {
+    id: "epee_prise_de_fer",
+    weapon: "epee",
+    name: "Prise de Fer",
+    subtitle: "Heavy Bind Power · Tall 1.96 m",
+    heightM: 1.96,
+    leftHanded: false,
+    frenchGrip: false,
+    firmness: "extraFirm",
+    stats: [0.968, -0.86, -0.035, -0.36, 0.145, -0.019],
+  },
+  {
+    id: "epee_foot_touch",
+    weapon: "epee",
+    name: "Foot Touch",
+    subtitle: "Agile Tempo & Reversals · 1.79 m",
+    heightM: 1.79,
+    leftHanded: false,
+    frenchGrip: false,
+    firmness: "firm",
+    stats: [-0.189, -0.519, 0.309, 0.481, -0.015, -0.18],
+  },
+  {
+    id: "epee_fleche_flicker",
+    weapon: "epee",
+    name: "Flèche Flicker",
+    subtitle: "Explosive Speed & Whip · 1.80 m",
+    heightM: 1.80,
+    leftHanded: false,
+    frenchGrip: false,
+    firmness: "flexible",
+    stats: [-0.359, 0.312, 0.306, -0.021, -0.017, -0.348],
+  },
+  // Foil
+  {
+    id: "foil_point_control",
+    weapon: "foil",
+    name: "Point Control",
+    subtitle: "Crisp Precision & Torque · 1.74 m",
+    heightM: 1.74,
+    leftHanded: false,
+    frenchGrip: false,
+    firmness: "extraFirm",
+    stats: [0.503, -0.831, -0.163, 0.169, 0.335, 0.002],
+  },
+  {
+    id: "foil_dynamic_flicker",
+    weapon: "foil",
+    name: "Dynamic Flicker",
+    subtitle: "Tall Whip Flicks · 1.93 m",
+    heightM: 1.93,
+    leftHanded: false,
+    frenchGrip: false,
+    firmness: "flexible",
+    stats: [-0.321, 0.177, 0.014, 0.177, 0.009, 0.007],
+  },
+  {
+    id: "foil_in_fighter",
+    weapon: "foil",
+    name: "In-Fighter",
+    subtitle: "Compact Quick Reversals · 1.66 m",
+    heightM: 1.66,
+    leftHanded: false,
+    frenchGrip: false,
+    firmness: "flexible",
+    stats: [-0.289, 0.204, -0.452, 0.537, 0.363, -0.141],
+  },
+  {
+    id: "foil_absence_baiter",
+    weapon: "foil",
+    name: "Absence Baiter",
+    subtitle: "Long-Range Distance Trap · 1.94 m",
+    heightM: 1.94,
+    leftHanded: false,
+    frenchGrip: false,
+    firmness: "firm",
+    stats: [0.003, -0.664, 0.17, 0.169, 0.335, 0.002],
+  },
+  // Sabre
+  {
+    id: "sabre_off_the_line",
+    weapon: "sabre",
+    name: "Off The Line",
+    subtitle: "Max Box Speed · 1.92 m",
+    heightM: 1.92,
+    leftHanded: false,
+    frenchGrip: false,
+    firmness: "flexible",
+    stats: [-0.548, -0.207, 0.781, 0.127, -0.032, -0.361],
+  },
+  {
+    id: "sabre_pull_short",
+    weapon: "sabre",
+    name: "Pull Short",
+    subtitle: "Elite Reversals & Traps · 1.80 m",
+    heightM: 1.80,
+    leftHanded: false,
+    frenchGrip: false,
+    firmness: "firm",
+    stats: [-0.038, -0.532, 0.292, 0.468, -0.026, -0.356],
+  },
+  {
+    id: "sabre_box_parry",
+    weapon: "sabre",
+    name: "Box Parry",
+    subtitle: "Heavy Quinte & Riposte · 1.86 m",
+    heightM: 1.86,
+    leftHanded: false,
+    frenchGrip: false,
+    firmness: "extraFirm",
+    stats: [0.667, -0.333, -0.5, 0.167, 0.167, -0.167],
+  },
+  {
+    id: "sabre_sky_hook",
+    weapon: "sabre",
+    name: "Sky Hook",
+    subtitle: "Max Whip Overhead Cuts · 1.83 m",
+    heightM: 1.83,
+    leftHanded: false,
+    frenchGrip: false,
+    firmness: "flexible",
+    stats: [-0.34, 0.661, -0.007, -0.005, -0.004, -0.337],
+  },
+];
+
+export const BUILTIN_OPPONENTS: readonly OpponentOption[] = [
+  {
+    id: "builtin:idle",
+    kind: "builtin",
+    weapon: "all",
+    gen: "WASM",
+    label: "Idle Bot",
+    tag: "En-garde target · Drills & momentum practice",
+    sparringMode: 0,
+  },
+  {
+    id: "builtin:reactive",
+    kind: "builtin",
+    weapon: "all",
+    gen: "WASM",
+    label: "Reactive Bot",
+    tag: "Distance guard, parries & counter-ripostes",
+    sparringMode: 1,
+  },
+  {
+    id: "builtin:aggressive",
+    kind: "builtin",
+    weapon: "all",
+    gen: "WASM",
+    label: "Aggressive Bot",
+    tag: "Constant pressure, lunges & tempo attacks",
+    sparringMode: 2,
+  },
+];
+
+const LINE_NAMES = ["Quarte (4)", "Sixte (6)", "Septime (7)", "Octave (8)", "Quinte (5)", "Prime (1)", "Seconde (2)", "Tierce (3)"];
+const STANCE_NAMES = ["Standard", "Deep", "High", "Duck"];
+const STAT_LABELS = ["Torque", "Whip", "Speed", "Reversal", "Stam Eff", "Regen"];
+
+export class BoutLobbyUI {
+  private readonly root: HTMLElement;
+  private readonly cb: BoutLobbyCallbacks;
+  private visible = true;
+  private starting = false;
+
+  private weapon: WeaponMode = "epee";
+  private scoreLimit = 5;
+  private boutDurationSecs = 180;
+  private cameraMode: CameraMode = "side";
+  private p1ArchetypeId = "balanced";
+  private p1HeightM = 1.80;
+  private p1LeftHanded = false;
+  private p1FrenchGrip = false;
+  private p1Firmness: BladeFirmnessId = "medium";
+  private p1Stats: [number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0];
+
+  private neuralOpponents: OpponentOption[] = [];
+  private selectedOpponentId = "builtin:reactive";
+
+  private orientation: ControllerOrientation = "standard";
+  private hapticsEnabled = true;
+  private curveMode: AimCurveMode = "balanced";
+
+  // DOM refs
+  private archListEl!: HTMLElement;
+  private oppListEl!: HTMLElement;
+  private heightSliderEl!: HTMLInputElement;
+  private heightValEl!: HTMLElement;
+  private gripRowEl!: HTMLElement;
+  private startBtnEl!: HTMLButtonElement;
+  private statusMsgEl!: HTMLElement;
+  private gpBannerEl!: HTMLElement;
+  private gpDotEl!: HTMLElement;
+  private gpMoveFillEl!: HTMLElement;
+  private gpLineValEl!: HTMLElement;
+  private gpStanceValEl!: HTMLElement;
+  private gpRefListEl!: HTMLElement;
+  private gpPills: Record<string, HTMLElement> = {};
+  private hapticsChkEl!: HTMLInputElement;
+  private pixelChkEl!: HTMLInputElement;
+  private lightsChkEl!: HTMLInputElement;
+  private saberChkEl!: HTMLInputElement;
+  private genderSegEl!: HTMLElement;
+
+  constructor(container: HTMLElement, cb: BoutLobbyCallbacks) {
+    this.cb = cb;
+    this.root = document.createElement("div");
+    this.root.id = "bout-lobby-overlay";
+    this.root.className = "bout-lobby-overlay";
+    this.root.innerHTML = this.buildMarkup();
+    container.appendChild(this.root);
+
+    this.bindDom();
+    this.renderArchetypes();
+    this.renderOpponents();
+    this.renderControlReference(false);
+    void this.fetchNeuralCatalog();
+  }
+
+  private buildMarkup(): string {
+    return `
+      <div class="bout-lobby-card">
+        <div class="bout-lobby-header">
+          <div class="bout-lobby-brand">
+            <span class="bout-lobby-kicker">BOUT SETUP</span>
+            <h2>CHOOSE YOUR FENCER &amp; OPPONENT</h2>
+          </div>
+          <div class="bout-lobby-top-controls">
+            <div class="lobby-seg" id="lobby-weapon-seg">
+              <button type="button" data-weapon="epee" class="active">Épée</button>
+              <button type="button" data-weapon="foil">Foil</button>
+              <button type="button" data-weapon="sabre">Sabre</button>
+            </div>
+            <div class="lobby-seg" id="lobby-format-seg">
+              <button type="button" data-format="5,180" class="active">5-Touch</button>
+              <button type="button" data-format="15,180">15-Touch</button>
+              <button type="button" data-format="99,0">Practice</button>
+            </div>
+            <div class="lobby-seg" id="lobby-camera-seg">
+              <button type="button" data-cam="side" class="active">Side</button>
+              <button type="button" data-cam="front34">3/4</button>
+              <button type="button" data-cam="shoulder">Shoulder</button>
+              <button type="button" data-cam="firstPerson">1st Person</button>
+            </div>
+            <button type="button" class="lobby-ghost-btn" id="lobby-open-theatre">Replay Theatre</button>
+            <button type="button" class="lobby-ghost-btn" id="lobby-open-sandbox">Tuning</button>
+          </div>
+        </div>
+
+        <div class="bout-lobby-visuals">
+          <div class="lobby-vis-group">
+            <span class="lobby-vis-label">Model</span>
+            <div class="lobby-mini-seg" id="lobby-style-seg">
+              <button type="button" data-style="model3d" class="active">3D</button>
+              <button type="button" data-style="cel3d">Cel</button>
+              <button type="button" data-style="octaTaper">Wire</button>
+            </div>
+          </div>
+          <div class="lobby-vis-group" id="lobby-gender-group">
+            <span class="lobby-vis-label">Gender</span>
+            <div class="lobby-mini-seg" id="lobby-gender-seg">
+              <button type="button" data-gender="female" class="active">Female</button>
+              <button type="button" data-gender="male">Male</button>
+            </div>
+          </div>
+          <div class="lobby-vis-toggles">
+            <label class="lobby-chk"><input type="checkbox" id="lobby-chk-pixel" /> Pixel Art</label>
+            <label class="lobby-chk"><input type="checkbox" id="lobby-chk-lights" checked /> Lights</label>
+            <label class="lobby-chk saber-chk"><input type="checkbox" id="lobby-chk-saber" /> Lightsaber</label>
+          </div>
+        </div>
+
+        <div class="bout-lobby-grid">
+          <!-- Column 1: Player Fencer Archetype -->
+          <section class="lobby-col">
+            <div class="lobby-col-head">
+              <h3>1. Your Fencer (Left · Red)</h3>
+            </div>
+            <div class="lobby-scroll" id="lobby-arch-list"></div>
+            <div class="lobby-custom-box">
+              <div class="lobby-custom-row">
+                <label>Height <strong id="lobby-height-val">1.80 m</strong></label>
+                <input type="range" id="lobby-height-slider" min="1.60" max="2.05" step="0.01" value="1.80" />
+              </div>
+              <div class="lobby-custom-row two-col">
+                <div class="lobby-mini-seg" id="lobby-hand-seg">
+                  <button type="button" data-lh="0" class="active">Right-Handed</button>
+                  <button type="button" data-lh="1">Left-Handed</button>
+                </div>
+                <div class="lobby-mini-seg" id="lobby-grip-seg">
+                  <button type="button" data-fg="0" class="active">Pistol</button>
+                  <button type="button" data-fg="1">French</button>
+                </div>
+              </div>
+              <div class="lobby-custom-row">
+                <div class="lobby-mini-seg" id="lobby-firm-seg">
+                  <button type="button" data-firm="flexible">Flex</button>
+                  <button type="button" data-firm="medium" class="active">Med</button>
+                  <button type="button" data-firm="firm">Firm</button>
+                  <button type="button" data-firm="extraFirm">X-Firm</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Column 2: Opponent Bot Selection -->
+          <section class="lobby-col">
+            <div class="lobby-col-head">
+              <h3>2. Opponent (Right · Green)</h3>
+              <span class="lobby-bridge-pill" id="lobby-bridge-pill">Connecting RL bots…</span>
+            </div>
+            <div class="lobby-scroll" id="lobby-opp-list"></div>
+          </section>
+
+          <!-- Column 3: Gamepad Setup & Live Tester -->
+          <section class="lobby-col">
+            <div class="lobby-col-head">
+              <h3>3. Controller &amp; Gamepad Setup</h3>
+            </div>
+            <div class="lobby-gp-banner" id="lobby-gp-banner">
+              Keyboard &amp; Mouse Active — Connect a gamepad &amp; press any button
+            </div>
+            <div class="lobby-gp-tester">
+              <div class="lobby-reticle-wrap">
+                <div class="lobby-reticle">
+                  <div class="lobby-reticle-ring inner"></div>
+                  <div class="lobby-reticle-cross-h"></div>
+                  <div class="lobby-reticle-cross-v"></div>
+                  <div class="lobby-reticle-dot" id="lobby-gp-dot"></div>
+                </div>
+                <div class="lobby-reticle-meta">
+                  <div>Line: <strong id="lobby-gp-line">Sixte (6)</strong></div>
+                  <div>Stance: <strong id="lobby-gp-stance">Standard</strong></div>
+                </div>
+              </div>
+              <div class="lobby-move-bar-wrap">
+                <span>Retreat</span>
+                <div class="lobby-move-bar"><div class="lobby-move-fill" id="lobby-gp-move"></div></div>
+                <span>Advance</span>
+              </div>
+              <div class="lobby-gp-pills">
+                <span class="gp-pill" data-pill="extend">Extend</span>
+                <span class="gp-pill" data-pill="retract">Retract</span>
+                <span class="gp-pill" data-pill="lunge">Lunge</span>
+                <span class="gp-pill" data-pill="parry">Parry/Shift</span>
+                <span class="gp-pill" data-pill="micro">Micro-Step</span>
+                <span class="gp-pill" data-pill="fleche">Flèche</span>
+              </div>
+            </div>
+
+            <div class="lobby-gp-opts">
+              <div class="lobby-opt-label">Controller Orientation (any handedness)</div>
+              <div class="lobby-mini-seg" id="lobby-orient-seg">
+                <button type="button" data-orient="standard" class="active">Standard</button>
+                <button type="button" data-orient="mirrored">Mirrored</button>
+                <button type="button" data-orient="auto">Auto</button>
+              </div>
+              <div class="lobby-chk-row">
+                <label class="lobby-chk"><input type="checkbox" id="lobby-gp-haptics" checked /> Dual-Rumble Haptics</label>
+                <button type="button" class="lobby-tiny-btn" id="lobby-test-rumble">Test</button>
+              </div>
+              <div class="lobby-mini-seg" id="lobby-curve-seg">
+                <button type="button" data-curve="balanced" class="active">Balanced Curve</button>
+                <button type="button" data-curve="precision">Precision Curve</button>
+              </div>
+            </div>
+
+            <div class="lobby-gp-ref" id="lobby-gp-ref"></div>
+          </section>
+        </div>
+
+        <div class="bout-lobby-footer">
+          <div class="lobby-status-msg" id="lobby-status-msg">Ready — plug in a controller or use Keyboard + Mouse.</div>
+          <button type="button" class="lobby-start-btn" id="lobby-start-btn">
+            START BOUT (FENCE!) <span class="start-hint">or press Start</span>
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  private bindDom(): void {
+    this.archListEl = this.root.querySelector("#lobby-arch-list") as HTMLElement;
+    this.oppListEl = this.root.querySelector("#lobby-opp-list") as HTMLElement;
+    this.heightSliderEl = this.root.querySelector("#lobby-height-slider") as HTMLInputElement;
+    this.heightValEl = this.root.querySelector("#lobby-height-val") as HTMLElement;
+    this.gripRowEl = this.root.querySelector("#lobby-grip-seg") as HTMLElement;
+    this.startBtnEl = this.root.querySelector("#lobby-start-btn") as HTMLButtonElement;
+    this.statusMsgEl = this.root.querySelector("#lobby-status-msg") as HTMLElement;
+    this.gpBannerEl = this.root.querySelector("#lobby-gp-banner") as HTMLElement;
+    this.gpDotEl = this.root.querySelector("#lobby-gp-dot") as HTMLElement;
+    this.gpMoveFillEl = this.root.querySelector("#lobby-gp-move") as HTMLElement;
+    this.gpLineValEl = this.root.querySelector("#lobby-gp-line") as HTMLElement;
+    this.gpStanceValEl = this.root.querySelector("#lobby-gp-stance") as HTMLElement;
+    this.gpRefListEl = this.root.querySelector("#lobby-gp-ref") as HTMLElement;
+    this.hapticsChkEl = this.root.querySelector("#lobby-gp-haptics") as HTMLInputElement;
+    this.pixelChkEl = this.root.querySelector("#lobby-chk-pixel") as HTMLInputElement;
+    this.lightsChkEl = this.root.querySelector("#lobby-chk-lights") as HTMLInputElement;
+    this.saberChkEl = this.root.querySelector("#lobby-chk-saber") as HTMLInputElement;
+    this.genderSegEl = this.root.querySelector("#lobby-gender-group") as HTMLElement;
+
+    this.root.querySelectorAll<HTMLElement>(".gp-pill").forEach((el) => {
+      const k = el.dataset.pill;
+      if (k) this.gpPills[k] = el;
+    });
+
+    // Weapon tabs
+    this.wireSeg("#lobby-weapon-seg", (btn) => {
+      const w = (btn.dataset.weapon ?? "epee") as WeaponMode;
+      this.weapon = w;
+      this.gripRowEl.style.opacity = w === "epee" ? "1" : "0.35";
+      this.gripRowEl.style.pointerEvents = w === "epee" ? "auto" : "none";
+      if (w !== "epee") {
+        this.p1FrenchGrip = false;
+        this.syncSeg("#lobby-grip-seg", "fg", "0");
+      }
+      // Keep balanced or select first archetype of new weapon if current doesn't match
+      const currentArch = ARCHETYPE_PRESETS.find((a) => a.id === this.p1ArchetypeId);
+      if (currentArch && currentArch.weapon !== "all" && currentArch.weapon !== w) {
+        this.applyArchetype("balanced");
+      }
+      // Ensure selected opponent matches weapon
+      const opp = this.getSelectedOpponent();
+      if (opp.weapon !== "all" && opp.weapon !== w) {
+        const firstV7 = this.neuralOpponents.find((o) => o.weapon === w && o.gen === "v7");
+        this.selectedOpponentId = firstV7 ? firstV7.id : "builtin:reactive";
+      }
+      this.renderArchetypes();
+      this.renderOpponents();
+      this.renderControlReference(this.isEffectiveMirrored());
+      this.emitPreview();
+    });
+
+    // Bout format
+    this.wireSeg("#lobby-format-seg", (btn) => {
+      const [lim, dur] = (btn.dataset.format ?? "5,180").split(",").map(Number);
+      this.scoreLimit = lim || 5;
+      this.boutDurationSecs = Number.isFinite(dur) ? dur : 180;
+      this.emitPreview();
+    });
+
+    // Camera view
+    this.wireSeg("#lobby-camera-seg", (btn) => {
+      this.cameraMode = (btn.dataset.cam ?? "side") as CameraMode;
+      this.cb.onCameraChange(this.cameraMode);
+      this.renderControlReference(this.isEffectiveMirrored());
+    });
+
+    // Visuals bar (Model, Gender, Pixel Art, Lights, Lightsaber)
+    this.wireSeg("#lobby-style-seg", (btn) => {
+      this.cb.onStyleChange((btn.dataset.style ?? "model3d") as WireframeStyle);
+    });
+    this.wireSeg("#lobby-gender-seg", (btn) => {
+      this.cb.onGenderChange((btn.dataset.gender ?? "female") as FencerGender);
+    });
+    this.pixelChkEl.addEventListener("change", () => {
+      this.cb.onPixelArtChange(this.pixelChkEl.checked);
+    });
+    this.lightsChkEl.addEventListener("change", () => {
+      this.cb.onOverheadLightChange(this.lightsChkEl.checked);
+    });
+    this.saberChkEl.addEventListener("change", () => {
+      this.cb.onLightsaberChange(this.saberChkEl.checked);
+    });
+
+    // Height slider
+    this.heightSliderEl.addEventListener("input", () => {
+      this.p1HeightM = Number(this.heightSliderEl.value);
+      this.heightValEl.textContent = `${this.p1HeightM.toFixed(2)} m`;
+      this.emitPreview();
+    });
+
+    // Handedness
+    this.wireSeg("#lobby-hand-seg", (btn) => {
+      this.p1LeftHanded = btn.dataset.lh === "1";
+      this.renderControlReference(this.isEffectiveMirrored());
+      this.emitPreview();
+    });
+
+    // Grip (Épée)
+    this.wireSeg("#lobby-grip-seg", (btn) => {
+      this.p1FrenchGrip = btn.dataset.fg === "1";
+      this.emitPreview();
+    });
+
+    // Blade firmness
+    this.wireSeg("#lobby-firm-seg", (btn) => {
+      this.p1Firmness = (btn.dataset.firm ?? "medium") as BladeFirmnessId;
+      this.emitPreview();
+    });
+
+    // Gamepad options
+    this.wireSeg("#lobby-orient-seg", (btn) => {
+      this.orientation = (btn.dataset.orient ?? "standard") as ControllerOrientation;
+      this.cb.onOrientationChange(this.orientation);
+      this.renderControlReference(this.isEffectiveMirrored());
+    });
+    this.hapticsChkEl.addEventListener("change", () => {
+      this.hapticsEnabled = this.hapticsChkEl.checked;
+      this.cb.onHapticsChange(this.hapticsEnabled);
+    });
+    this.root.querySelector("#lobby-test-rumble")?.addEventListener("click", () => {
+      this.cb.onTestRumble();
+    });
+    this.wireSeg("#lobby-curve-seg", (btn) => {
+      this.curveMode = (btn.dataset.curve ?? "balanced") as AimCurveMode;
+      this.cb.onCurveChange(this.curveMode);
+    });
+
+    // Header shortcuts
+    this.root.querySelector("#lobby-open-theatre")?.addEventListener("click", () => {
+      window.location.search = "?theatre";
+    });
+    this.root.querySelector("#lobby-open-sandbox")?.addEventListener("click", () => {
+      this.hide();
+      this.cb.onToggleSandboxPanel();
+    });
+
+    // Start bout CTA
+    this.startBtnEl.addEventListener("click", () => {
+      void this.triggerStart();
+    });
+  }
+
+  private wireSeg(selector: string, onSelect: (btn: HTMLButtonElement) => void): void {
+    const group = this.root.querySelector(selector);
+    if (!group) return;
+    const btns = Array.from(group.querySelectorAll<HTMLButtonElement>("button"));
+    for (const btn of btns) {
+      btn.addEventListener("click", () => {
+        btns.forEach((b) => b.classList.toggle("active", b === btn));
+        onSelect(btn);
+      });
+    }
+  }
+
+  private syncSeg(selector: string, dataKey: string, val: string): void {
+    const group = this.root.querySelector(selector);
+    if (!group) return;
+    group.querySelectorAll<HTMLButtonElement>("button").forEach((b) => {
+      b.classList.toggle("active", b.dataset[dataKey] === val);
+    });
+  }
+
+  private async fetchNeuralCatalog(): Promise<void> {
+    const pill = this.root.querySelector("#lobby-bridge-pill") as HTMLElement | null;
+    try {
+      const resp = await fetch("/api/bot/catalog", { cache: "no-store" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        bots?: Array<{ id: string; weapon: WeaponMode; gen: OpponentOption["gen"]; label: string; tag: string }>;
+      };
+      if (!data.ok || !Array.isArray(data.bots)) throw new Error("Invalid catalog payload");
+      this.neuralOpponents = data.bots.map((b) => ({
+        id: b.id,
+        kind: "neural",
+        weapon: b.weapon,
+        gen: b.gen,
+        label: b.label,
+        tag: b.tag,
+      }));
+      if (pill) {
+        pill.textContent = `RL Bridge Ready (${this.neuralOpponents.length} bots)`;
+        pill.classList.add("ready");
+      }
+      this.renderOpponents();
+    } catch {
+      if (pill) {
+        pill.textContent = "Built-in WASM Bots";
+        pill.classList.add("offline");
+      }
+      this.renderOpponents();
+    }
+  }
+
+  private applyArchetype(id: string): void {
+    const preset = ARCHETYPE_PRESETS.find((a) => a.id === id) ?? ARCHETYPE_PRESETS[0];
+    this.p1ArchetypeId = preset.id;
+    this.p1HeightM = preset.heightM;
+    this.p1FrenchGrip = this.weapon === "epee" && preset.frenchGrip;
+    this.p1Firmness = preset.firmness;
+    this.p1Stats = [...preset.stats];
+
+    this.heightSliderEl.value = preset.heightM.toFixed(2);
+    this.heightValEl.textContent = `${preset.heightM.toFixed(2)} m`;
+    this.syncSeg("#lobby-grip-seg", "fg", this.p1FrenchGrip ? "1" : "0");
+    this.syncSeg("#lobby-firm-seg", "firm", this.p1Firmness);
+  }
+
+  private renderArchetypes(): void {
+    const items = ARCHETYPE_PRESETS.filter((a) => a.weapon === "all" || a.weapon === this.weapon);
+    this.archListEl.innerHTML = items
+      .map((a) => {
+        const active = a.id === this.p1ArchetypeId ? "active" : "";
+        const bars = a.stats
+          .map((v, idx) => {
+            const pct = Math.round(((v + 1) / 2) * 100);
+            const cls = v > 0.12 ? "pos" : v < -0.12 ? "neg" : "mid";
+            return `
+              <div class="arch-stat">
+                <span>${STAT_LABELS[idx]}</span>
+                <div class="arch-bar"><div class="arch-bar-fill ${cls}" style="width:${pct}%"></div></div>
+              </div>
+            `;
+          })
+          .join("");
+        return `
+          <button type="button" class="lobby-choice-card ${active}" data-arch="${a.id}">
+            <div class="choice-top">
+              <strong>${a.name}</strong>
+              <span class="choice-badge">${a.heightM.toFixed(2)}m</span>
+            </div>
+            <div class="choice-sub">${a.subtitle}</div>
+            <div class="arch-stat-grid">${bars}</div>
+          </button>
+        `;
+      })
+      .join("");
+
+    this.archListEl.querySelectorAll<HTMLButtonElement>(".lobby-choice-card").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.arch ?? "balanced";
+        this.applyArchetype(id);
+        this.renderArchetypes();
+        this.emitPreview();
+      });
+    });
+  }
+
+  private renderOpponents(): void {
+    const neuralForWeapon = this.neuralOpponents.filter((o) => o.weapon === this.weapon);
+    const v7Bots = neuralForWeapon.filter((o) => o.gen === "v7");
+    const priorBots = neuralForWeapon.filter((o) => o.gen !== "v7");
+
+    const renderGroup = (title: string, list: readonly OpponentOption[]) => {
+      if (list.length === 0) return "";
+      const cards = list
+        .map((o) => {
+          const active = o.id === this.selectedOpponentId ? "active" : "";
+          const genCls = o.gen === "v7" ? "gen-v7" : o.gen === "WASM" ? "gen-wasm" : "gen-prior";
+          return `
+            <button type="button" class="lobby-choice-card opp-card ${active}" data-opp="${o.id}">
+              <div class="choice-top">
+                <strong>${o.label}</strong>
+                <span class="choice-badge ${genCls}">${o.gen}</span>
+              </div>
+              <div class="choice-sub">${o.tag}</div>
+            </button>
+          `;
+        })
+        .join("");
+      return `<div class="opp-group-title">${title}</div>${cards}`;
+    };
+
+    this.oppListEl.innerHTML = [
+      renderGroup("Built-In Practice & Sparring (Instant)", BUILTIN_OPPONENTS),
+      renderGroup(`Current v7 League Bots (${this.weapon.toUpperCase()})`, v7Bots),
+      renderGroup("Prior-Generation Test Bots", priorBots),
+    ].join("");
+
+    this.oppListEl.querySelectorAll<HTMLButtonElement>(".opp-card").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.selectedOpponentId = btn.dataset.opp ?? "builtin:reactive";
+        this.renderOpponents();
+        this.emitPreview();
+      });
+    });
+  }
+
+  private renderControlReference(mirrored: boolean): void {
+    const moveAxisHint = this.cameraMode === "firstPerson" ? "Up/Dn" : "L/R";
+    const moveStick = `${mirrored ? "Right Stick" : "Left Stick"} (${moveAxisHint})`;
+    const bladeStick = mirrored ? "Left Stick" : "Right Stick";
+    const ext = mirrored ? "LT" : "RT";
+    const ret = mirrored ? "RT" : "LT";
+    const lunge = mirrored ? "LB" : "RB";
+    const parry = mirrored ? "RB" : "LB";
+    const guards = mirrored ? "D-Pad" : "Y / X / B / A";
+    const stance = mirrored ? "Y / A" : "D-Pad Up/Dn";
+    const micro = mirrored ? "X / B" : "D-Pad L/R";
+    const primaryLineHint =
+      this.weapon === "sabre"
+        ? "Top=Quinte(5), In=Quarte(4), Out=Tierce(3), Low=Seconde(2)"
+        : "Top=Sixte(6), In=Quarte(4), Out=Octave(8), Low=Septime(7)";
+
+    this.gpRefListEl.innerHTML = `
+      <div class="ref-title">Active Mapping (${mirrored ? "Mirrored: R-Move / L-Blade" : "Standard: L-Move / R-Blade"})</div>
+      <div class="ref-row"><span>${moveStick}</span><b>Advance / Retreat (v7 Momentum)</b></div>
+      <div class="ref-row"><span>${bladeStick}</span><b>Direct Blade Torque &amp; Flicks</b></div>
+      <div class="ref-row"><span>${ext} / ${ret}</span><b>Extend / Retract Arm</b></div>
+      <div class="ref-row"><span>${lunge}</span><b>Lunge · Balestra (moving) · Reprise (2nd press)</b></div>
+      <div class="ref-row"><span>${parry}</span><b>Tap: Quick Parry · Hold+${guards}: Alt Lines</b></div>
+      <div class="ref-row"><span>${guards}</span><b>${primaryLineHint}</b></div>
+      <div class="ref-row"><span>${stance} / ${micro}</span><b>Stance Depth / Micro-Step Gather-Brake</b></div>
+      <div class="ref-row"><span>${lunge}+${ext}+Fwd</span><b>Flèche · Start: Reset · Select: Curve</b></div>
+    `;
+  }
+
+  public getSelectedOpponent(): OpponentOption {
+    return (
+      BUILTIN_OPPONENTS.find((o) => o.id === this.selectedOpponentId) ??
+      this.neuralOpponents.find((o) => o.id === this.selectedOpponentId) ??
+      BUILTIN_OPPONENTS[1]
+    );
+  }
+
+  private isEffectiveMirrored(): boolean {
+    if (this.orientation === "mirrored") return true;
+    if (this.orientation === "auto") return this.p1LeftHanded;
+    return false;
+  }
+
+  public setCameraMode(mode: CameraMode): void {
+    this.cameraMode = mode;
+    this.syncSeg("#lobby-camera-seg", "cam", mode);
+  }
+
+  public syncVisualSettings(s: LobbyVisualSettings): void {
+    const activeStyle = s.style === "model3d" || s.style === "cel3d" ? s.style : "octaTaper";
+    this.syncSeg("#lobby-style-seg", "style", activeStyle);
+    this.syncSeg("#lobby-gender-seg", "gender", s.fencerGender);
+    this.genderSegEl.style.display = s.style === "model3d" ? "flex" : "none";
+    this.pixelChkEl.checked = s.pixelArt;
+    this.lightsChkEl.checked = s.overheadLight;
+    this.saberChkEl.checked = s.lightsaber;
+  }
+
+  public getSelection(): BoutSetupSelection {
+    return {
+      weapon: this.weapon,
+      scoreLimit: this.scoreLimit,
+      boutDurationSecs: this.boutDurationSecs,
+      cameraMode: this.cameraMode,
+      p1ArchetypeId: this.p1ArchetypeId,
+      p1HeightM: this.p1HeightM,
+      p1LeftHanded: this.p1LeftHanded,
+      p1FrenchGrip: this.p1FrenchGrip,
+      p1Firmness: this.p1Firmness,
+      p1Stats: [...this.p1Stats],
+      opponent: this.getSelectedOpponent(),
+    };
+  }
+
+  private emitPreview(): void {
+    this.cb.onPreviewChange(this.getSelection());
+  }
+
+  public async triggerStart(): Promise<void> {
+    if (this.starting || !this.visible) return;
+    this.starting = true;
+    this.startBtnEl.disabled = true;
+    const sel = this.getSelection();
+    if (sel.opponent.kind === "neural") {
+      this.statusMsgEl.textContent = `Loading ${sel.opponent.label} (${sel.opponent.gen})…`;
+    }
+    try {
+      await this.cb.onStartBout(sel);
+      this.hide();
+    } catch (err) {
+      this.statusMsgEl.textContent = `Failed to load bot: ${err instanceof Error ? err.message : String(err)}`;
+    } finally {
+      this.starting = false;
+      this.startBtnEl.disabled = false;
+    }
+  }
+
+  public updateGamepadPreview(gp: GamepadLiveState): void {
+    if (!this.visible) return;
+    if (gp.connected) {
+      this.gpBannerEl.classList.add("connected");
+      this.gpBannerEl.textContent = `CONNECTED: ${gp.name}${gp.mirrored ? " (LH Mirrored)" : ""}`;
+    } else {
+      this.gpBannerEl.classList.remove("connected");
+      this.gpBannerEl.textContent = "Keyboard & Mouse Active — Connect a gamepad & press any button";
+    }
+
+    // Move reticle dot inside 72x72 circle (radius 30px)
+    const dx = gp.wristYaw * 28;
+    const dy = -gp.wristPitch * 28;
+    this.gpDotEl.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+    this.gpDotEl.classList.toggle("locked", gp.angleLocked);
+
+    // Move horizontal stick bar
+    const pct = Math.abs(gp.moveX) * 50;
+    this.gpMoveFillEl.style.width = `${pct.toFixed(1)}%`;
+    this.gpMoveFillEl.style.left = gp.moveX >= 0 ? "50%" : `${(50 - pct).toFixed(1)}%`;
+
+    this.gpLineValEl.textContent = LINE_NAMES[gp.activeLine] ?? "Sixte (6)";
+    this.gpStanceValEl.textContent = STANCE_NAMES[gp.activeStance] ?? "Standard";
+
+    this.gpPills.extend?.classList.toggle("lit", gp.extendActive);
+    this.gpPills.retract?.classList.toggle("lit", gp.retractActive);
+    this.gpPills.lunge?.classList.toggle("lit", gp.lungeActive);
+    this.gpPills.parry?.classList.toggle("lit", gp.parryShiftActive);
+    this.gpPills.micro?.classList.toggle("lit", gp.microStepDir !== 0);
+    this.gpPills.fleche?.classList.toggle("lit", gp.flecheActive);
+
+    this.syncSeg("#lobby-curve-seg", "curve", gp.curveMode);
+  }
+
+  public isVisible(): boolean {
+    return this.visible;
+  }
+
+  public show(): void {
+    this.visible = true;
+    this.root.classList.remove("hidden");
+    this.statusMsgEl.textContent = "Ready — adjust setup or press Start to fence.";
+  }
+
+  public hide(): void {
+    this.visible = false;
+    this.root.classList.add("hidden");
+  }
+}

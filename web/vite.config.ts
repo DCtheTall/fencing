@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { defineConfig, type Plugin } from "vite";
 
@@ -151,8 +152,180 @@ function replayLibraryPlugin(): Plugin {
   };
 }
 
+class PythonBotBridge {
+  private proc: ChildProcessWithoutNullStreams | null = null;
+  private buf = "";
+  private nextId = 1;
+  private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+
+  constructor(private readonly repoRoot: string) {}
+
+  private ensureRunning(): ChildProcessWithoutNullStreams {
+    if (this.proc && !this.proc.killed && this.proc.exitCode === null) {
+      return this.proc;
+    }
+    const venvPy = path.join(this.repoRoot, ".venv", "bin", "python");
+    const pythonBin = fs.existsSync(venvPy) ? venvPy : "python3";
+    const scriptPath = path.join(this.repoRoot, "web", "scripts", "bot_bridge.py");
+    const pythonPath = path.join(this.repoRoot, "python");
+
+    const proc = spawn(pythonBin, [scriptPath], {
+      cwd: this.repoRoot,
+      env: {
+        ...process.env,
+        PYTHONPATH: process.env.PYTHONPATH
+          ? `${pythonPath}${path.delimiter}${process.env.PYTHONPATH}`
+          : pythonPath,
+      },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+
+    this.buf = "";
+    proc.stderr.on("data", (chunk: Buffer) => {
+      process.stderr.write(chunk);
+    });
+    proc.stdout.setEncoding("utf8");
+    proc.stdout.on("data", (chunk: string) => {
+      this.buf += chunk;
+      let nl = this.buf.indexOf("\n");
+      while (nl !== -1) {
+        const line = this.buf.slice(0, nl).trim();
+        this.buf = this.buf.slice(nl + 1);
+        nl = this.buf.indexOf("\n");
+        if (!line) continue;
+        try {
+          const msg = JSON.parse(line) as { reqId?: number; ok?: boolean; error?: string };
+          const id = msg.reqId;
+          if (typeof id === "number" && this.pending.has(id)) {
+            const p = this.pending.get(id)!;
+            this.pending.delete(id);
+            if (msg.ok) {
+              p.resolve(msg);
+            } else {
+              p.reject(new Error(msg.error ?? "Bot bridge error"));
+            }
+          }
+        } catch {
+          // Ignore malformed stdout lines
+        }
+      }
+    });
+
+    proc.on("exit", () => {
+      for (const p of this.pending.values()) {
+        p.reject(new Error("Python bot bridge exited"));
+      }
+      this.pending.clear();
+      this.proc = null;
+    });
+
+    this.proc = proc;
+    return proc;
+  }
+
+  public call(payload: Record<string, unknown>): Promise<unknown> {
+    const proc = this.ensureRunning();
+    const reqId = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(reqId, { resolve, reject });
+      proc.stdin.write(JSON.stringify({ ...payload, reqId }) + "\n");
+    });
+  }
+
+  public dispose(): void {
+    if (this.proc && !this.proc.killed) {
+      this.proc.kill();
+    }
+    this.proc = null;
+  }
+}
+
+function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    let raw = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk: string) => {
+      raw += chunk;
+      if (raw.length > 256 * 1024) {
+        reject(new Error("Request body too large"));
+      }
+    });
+    req.on("end", () => {
+      try {
+        resolve(raw ? (JSON.parse(raw) as Record<string, unknown>) : {});
+      } catch (e) {
+        reject(e instanceof Error ? e : new Error(String(e)));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function botBridgePlugin(): Plugin {
+  const repoRoot = path.resolve(__dirname, "..");
+  const bridge = new PythonBotBridge(repoRoot);
+
+  const middleware = async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    const rawUrl = req.url ?? "";
+    if (!rawUrl.startsWith("/api/bot/")) {
+      next();
+      return;
+    }
+
+    const url = new URL(rawUrl, "http://127.0.0.1");
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+
+    try {
+      if (url.pathname === "/api/bot/catalog" && req.method === "GET") {
+        const result = await bridge.call({ cmd: "catalog" });
+        res.statusCode = 200;
+        res.end(JSON.stringify(result));
+        return;
+      }
+      if (url.pathname === "/api/bot/select" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const result = await bridge.call({ cmd: "select", botId: body.botId, seed: body.seed ?? 42 });
+        res.statusCode = 200;
+        res.end(JSON.stringify(result));
+        return;
+      }
+      if (url.pathname === "/api/bot/reset" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const result = await bridge.call({ cmd: "reset", seed: body.seed ?? 42 });
+        res.statusCode = 200;
+        res.end(JSON.stringify(result));
+        return;
+      }
+      if (url.pathname === "/api/bot/act" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const result = await bridge.call({ cmd: "act", obs: body.obs });
+        res.statusCode = 200;
+        res.end(JSON.stringify(result));
+        return;
+      }
+      next();
+    } catch (err) {
+      res.statusCode = 500;
+      res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+    }
+  };
+
+  return {
+    name: "fencing-bot-bridge",
+    configureServer(server) {
+      server.middlewares.use(middleware);
+      server.httpServer?.once("close", () => bridge.dispose());
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(middleware);
+      server.httpServer?.once("close", () => bridge.dispose());
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [replayLibraryPlugin()],
+  plugins: [replayLibraryPlugin(), botBridgePlugin()],
   server: {
     host: "127.0.0.1",
     port: 5173,

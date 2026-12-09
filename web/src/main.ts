@@ -10,6 +10,8 @@ import {
 } from "./replay/theater";
 import { HeadlessReplayRenderer } from "./replay/headlessRender";
 import { ReplayTheatreBrowser } from "./ui/replayTheatre";
+import { BoutLobbyUI, type BoutSetupSelection } from "./ui/boutLobby";
+import type { GamepadLiveState } from "./input/gamepad";
 import {
   FormSandboxUI,
   type BalanceTuning,
@@ -81,6 +83,7 @@ async function bootstrap(): Promise<void> {
   let sandboxMode: SandboxMode = "playground";
   let sparringMode: SparringOpponent = 1; // ReactiveGuard default
   let boutScoreLimit = 5;
+  let boutDurationSecs = 180.0;
   let postureDummyMode: PostureDummyMode = "stationary";
   let targetMode: TargetBladeMode = "static";
   let targetLine: number = GUARD_LINE.SIXTE;
@@ -97,6 +100,7 @@ async function bootstrap(): Promise<void> {
   let p2Stats: number[] = [0, 0, 0, 0, 0, 0];
   let p1HeightM = 1.80;
   let p2HeightM = 1.80;
+  let p2ShoeColor: [number, number, number] | null = null;
 
   const setupArenaPositions = () => {
     // Loading a replay adopts its recorded segment count & weapon; restore the user's choice afterwards.
@@ -117,9 +121,9 @@ async function bootstrap(): Promise<void> {
     renderer.setFrenchGrip(0, p1FrenchGrip);
     renderer.setFrenchGrip(1, p2FrenchGrip);
     renderer.setShoeColor(0, null);
-    renderer.setShoeColor(1, null);
+    renderer.setShoeColor(1, p2ShoeColor);
     if (sandboxMode === "playground") {
-      match.start_bout(42, boutScoreLimit, 180.0);
+      match.start_bout(42, boutScoreLimit, boutDurationSecs);
     } else {
       match.start_bout(42, 0, 0.0); // Unlimited clock/score in isolated sandboxes
       if (sandboxMode === "posture") {
@@ -145,8 +149,48 @@ async function bootstrap(): Promise<void> {
   setupArenaPositions();
 
   const input = new SandboxInputController();
-  input.attach(canvas, () => sandboxMode !== "form" && sandboxMode !== "replay" && camera.mode !== "orbit");
+  input.attach(canvas, () => {
+    const lobbyOpen = boutLobby?.isVisible() ?? false;
+    return !lobbyOpen && sandboxMode !== "form" && sandboxMode !== "replay" && camera.mode !== "orbit";
+  });
   const theater = new ReplayTheaterController();
+  let boutLobby: BoutLobbyUI | null = null;
+  let activeNeuralBotId: string | null = null;
+  let neuralActInFlight = false;
+  let neuralTickCounter = 0;
+  let latestNeuralAct = {
+    footwork: FOOTWORK.IDLE as number,
+    arm: ARM.NEUTRAL as number,
+    line: GUARD_LINE.SIXTE as number,
+    wristPitch: 0,
+    wristYaw: 0,
+    stance: 0,
+  };
+  let prevP1Form = "";
+
+  const resetNeuralBot = async () => {
+    latestNeuralAct = {
+      footwork: FOOTWORK.IDLE,
+      arm: ARM.NEUTRAL,
+      line: weaponMode === "sabre" ? GUARD_LINE.TIERCE : GUARD_LINE.SIXTE,
+      wristPitch: 0,
+      wristYaw: 0,
+      stance: 0,
+    };
+    neuralTickCounter = 0;
+    if (activeNeuralBotId) {
+      try {
+        await fetch("/api/bot/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ seed: 42 }),
+        });
+      } catch {
+        // Non-fatal if bridge unavailable
+      }
+    }
+  };
+
   input.onReset = () => {
     if (sandboxMode === "replay") {
       if (theater.loaded) {
@@ -156,6 +200,7 @@ async function bootstrap(): Promise<void> {
       }
     } else {
       setupArenaPositions();
+      void resetNeuralBot();
     }
   };
   let playbackSpeed = 1.0;
@@ -199,6 +244,13 @@ async function bootstrap(): Promise<void> {
           }
         }
         lastBladeSparkPos = [ev.x, ev.y, ev.z];
+        if (sandboxMode !== "replay") {
+          input.triggerHaptic(ev.kind === "Blade Beat" ? "parry" : "clash");
+        }
+      } else if (ev.kind === "Tip Hit") {
+        if (sandboxMode !== "replay") {
+          input.triggerHaptic("touch");
+        }
       } else if (ev.kind === "Corps-a-Corps Halt") {
         const isRepeat = snap.tick >= lastCorpsTick && snap.tick - lastCorpsTick <= 6;
         lastCorpsTick = snap.tick;
@@ -269,14 +321,53 @@ async function bootstrap(): Promise<void> {
     const p1 = input.sample();
 
     if (sandboxMode === "playground") {
-      match.step_with_sparring(
-        p1.footwork,
-        p1.arm,
-        p1.line,
-        p1.wristPitch,
-        p1.wristYaw,
-        sparringMode,
-      );
+      if (activeNeuralBotId !== null) {
+        // Live Python neural bot (v7 / v6.1 / v5.2 / v4.5): non-blocking 30 Hz inference poll
+        neuralTickCounter += 1;
+        if (!neuralActInFlight && neuralTickCounter % 2 === 0) {
+          neuralActInFlight = true;
+          const obs = Array.from(match.ego_observation(1));
+          void fetch("/api/bot/act", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ obs }),
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data: { ok?: boolean; action?: typeof latestNeuralAct } | null) => {
+              if (data?.ok && data.action) {
+                latestNeuralAct = data.action;
+              }
+            })
+            .catch(() => {
+              // Hold last action on transient error
+            })
+            .finally(() => {
+              neuralActInFlight = false;
+            });
+        }
+        match.set_desired_stance(1, latestNeuralAct.stance);
+        match.step(
+          p1.footwork,
+          p1.arm,
+          p1.line,
+          p1.wristPitch,
+          p1.wristYaw,
+          latestNeuralAct.footwork,
+          latestNeuralAct.arm,
+          latestNeuralAct.line,
+          latestNeuralAct.wristPitch,
+          latestNeuralAct.wristYaw,
+        );
+      } else {
+        match.step_with_sparring(
+          p1.footwork,
+          p1.arm,
+          p1.line,
+          p1.wristPitch,
+          p1.wristYaw,
+          sparringMode,
+        );
+      }
     } else {
       let p2Footwork: number = FOOTWORK.IDLE;
       let p2Arm: number = ARM.NEUTRAL;
@@ -667,6 +758,7 @@ async function bootstrap(): Promise<void> {
     const s = renderer.getVisualSettings();
     ui.syncVisualSettings(s);
     theatreBrowser?.syncVisualSettings(s);
+    boutLobby?.syncVisualSettings(s);
   };
   const triggerHeadlessRender = () => {
     if (headlessRenderer.isRendering()) {
@@ -746,9 +838,214 @@ async function bootstrap(): Promise<void> {
   syncAllVisualUis();
 
   const launchParams = new URLSearchParams(window.location.search);
-  if (launchParams.has("theatre") || launchParams.has("theater")) {
+  const isTheatreLaunch = launchParams.has("theatre") || launchParams.has("theater");
+
+  // Compact in-bout floating controls (Setup button + Camera switcher + Gamepad Mini-Reticle HUD Pill)
+  const inBoutBar = document.createElement("div");
+  inBoutBar.className = "in-bout-bar hidden";
+  inBoutBar.innerHTML = `
+    <button type="button" id="btn-open-lobby" class="in-bout-btn">Bout Setup (Esc)</button>
+    <div class="in-bout-cam-seg" id="in-bout-cam-seg">
+      <button type="button" data-cam="side" class="active">Side</button>
+      <button type="button" data-cam="front34">3/4</button>
+      <button type="button" data-cam="shoulder">Shoulder</button>
+      <button type="button" data-cam="firstPerson">1st</button>
+    </div>
+    <div id="gp-hud-pill" class="gp-hud-pill hidden">
+      <div class="gp-mini-reticle"><div class="gp-mini-dot" id="gp-mini-dot"></div></div>
+      <div class="gp-hud-meta">
+        <span class="gp-hud-name" id="gp-hud-name">GAMEPAD</span>
+        <span class="gp-hud-sub" id="gp-hud-sub">Sixte · Standard</span>
+      </div>
+    </div>
+  `;
+  hudRoot.appendChild(inBoutBar);
+  const inBoutCamBtns = Array.from(inBoutBar.querySelectorAll<HTMLButtonElement>("#in-bout-cam-seg button"));
+  const setActiveCameraView = (mode: "side" | "front34" | "shoulder" | "firstPerson" | "orbit") => {
+    camera.setMode(mode);
+    input.setFirstPersonMoveAxis(mode === "firstPerson");
+    inBoutCamBtns.forEach((b) => b.classList.toggle("active", b.dataset.cam === mode));
+    boutLobby?.setCameraMode(mode);
+  };
+  for (const btn of inBoutCamBtns) {
+    btn.addEventListener("click", () => {
+      const m = (btn.dataset.cam ?? "side") as "side" | "front34" | "shoulder" | "firstPerson";
+      setActiveCameraView(m);
+    });
+  }
+  const gpHudPill = inBoutBar.querySelector("#gp-hud-pill") as HTMLElement;
+  const gpMiniDot = inBoutBar.querySelector("#gp-mini-dot") as HTMLElement;
+  const gpHudName = inBoutBar.querySelector("#gp-hud-name") as HTMLElement;
+  const gpHudSub = inBoutBar.querySelector("#gp-hud-sub") as HTMLElement;
+  const LINE_SHORT = ["Quarte", "Sixte", "Septime", "Octave", "Quinte", "Prime", "Seconde", "Tierce"];
+  const STANCE_SHORT = ["Std", "Deep", "High", "Duck"];
+
+  const updateInBoutGamepadHud = (gp: GamepadLiveState) => {
+    if (!gp.connected || (boutLobby?.isVisible() ?? false) || sandboxMode === "replay") {
+      gpHudPill.classList.add("hidden");
+      return;
+    }
+    gpHudPill.classList.remove("hidden");
+    gpMiniDot.style.transform = `translate(${(gp.wristYaw * 12).toFixed(1)}px, ${(-gp.wristPitch * 12).toFixed(1)}px)`;
+    gpMiniDot.classList.toggle("locked", gp.angleLocked);
+    gpHudName.textContent = `${gp.mirrored ? "LH · " : ""}${gp.curveMode === "precision" ? "PREC" : "BAL"}`;
+    gpHudSub.textContent = `${LINE_SHORT[gp.activeLine] ?? "Sixte"} · ${STANCE_SHORT[gp.activeStance] ?? "Std"}`;
+  };
+
+  const applyLobbyPreview = (setup: BoutSetupSelection) => {
+    const weaponChanged = weaponMode !== setup.weapon;
+    weaponMode = setup.weapon;
+    boutScoreLimit = setup.scoreLimit;
+    boutDurationSecs = setup.boutDurationSecs;
+    p1HeightM = setup.p1HeightM;
+    p1LeftHanded = setup.p1LeftHanded;
+    p1FrenchGrip = setup.weapon === "epee" && setup.p1FrenchGrip;
+    p1Stats = [...setup.p1Stats];
+    input.setWeaponMode(setup.weapon);
+    input.setHandedness(setup.p1LeftHanded);
+    if (weaponChanged) {
+      match.set_weapon(setup.weapon);
+      ui.syncWeaponRom(setup.weapon);
+      ui.applyFirmnessPreset(setup.weapon, setup.p1Firmness, true);
+    } else {
+      ui.applyFirmnessPreset(setup.weapon, setup.p1Firmness, true);
+    }
+    renderer.setWeapon(setup.weapon);
+    setupArenaPositions();
+  };
+
+  if (isTheatreLaunch) {
     ui.activateModeTab("replay");
     theatreBrowser.open(launchParams.get("replay") ?? undefined);
+  } else {
+    document.body.classList.add("lobby-mode");
+    sandboxMode = "playground";
+    paused = true;
+
+    boutLobby = new BoutLobbyUI(hudRoot, {
+      onPreviewChange: (setup) => {
+        applyLobbyPreview(setup);
+      },
+      onStartBout: async (setup) => {
+        applyLobbyPreview(setup);
+        if (setup.opponent.kind === "neural") {
+          const resp = await fetch("/api/bot/select", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ botId: setup.opponent.id, seed: 42 }),
+          });
+          const data = (await resp.json()) as {
+            ok?: boolean;
+            error?: string;
+            loadout?: {
+              heightM: number;
+              leftHanded: boolean;
+              frenchGrip: boolean;
+              stats: number[];
+              shoeColor: [number, number, number] | null;
+            };
+          };
+          if (!resp.ok || !data.ok || !data.loadout) {
+            throw new Error(data.error ?? `HTTP ${resp.status}`);
+          }
+          activeNeuralBotId = setup.opponent.id;
+          p2HeightM = data.loadout.heightM;
+          p2LeftHanded = data.loadout.leftHanded;
+          p2FrenchGrip = setup.weapon === "epee" && data.loadout.frenchGrip;
+          const bs = data.loadout.stats;
+          p2Stats = [bs[0] ?? 0, bs[1] ?? 0, bs[2] ?? 0, bs[3] ?? 0, bs[4] ?? 0, bs[5] ?? 0];
+          p2ShoeColor = data.loadout.shoeColor;
+          latestNeuralAct = {
+            footwork: FOOTWORK.IDLE,
+            arm: ARM.NEUTRAL,
+            line: setup.weapon === "sabre" ? GUARD_LINE.TIERCE : GUARD_LINE.SIXTE,
+            wristPitch: 0,
+            wristYaw: 0,
+            stance: 0,
+          };
+          neuralTickCounter = 0;
+        } else {
+          activeNeuralBotId = null;
+          sparringMode = (setup.opponent.sparringMode ?? 1) as SparringOpponent;
+          p2HeightM = 1.80;
+          p2LeftHanded = false;
+          p2FrenchGrip = false;
+          p2Stats = [0, 0, 0, 0, 0, 0];
+          p2ShoeColor = null;
+        }
+
+        sandboxMode = "playground";
+        setActiveCameraView(setup.cameraMode);
+        setupArenaPositions();
+        input.centerWrist();
+        paused = false;
+        document.body.classList.add("lobby-mode");
+        inBoutBar.classList.remove("hidden");
+      },
+      onCameraChange: (mode) => setActiveCameraView(mode),
+      onStyleChange: (style) => {
+        renderer.setWireframeStyle(style);
+        syncAllVisualUis();
+      },
+      onGenderChange: (gender) => {
+        renderer.setFencerGender(gender);
+        syncAllVisualUis();
+      },
+      onPixelArtChange: (enabled) => {
+        const cur = renderer.getVisualSettings();
+        if (enabled && cur.style !== "model3d" && cur.style !== "cel3d") {
+          renderer.setWireframeStyle("model3d");
+        }
+        renderer.setPixelArtMode(enabled);
+        syncAllVisualUis();
+      },
+      onOverheadLightChange: (enabled) => {
+        renderer.setOverheadLight(enabled);
+        syncAllVisualUis();
+      },
+      onLightsaberChange: (enabled) => {
+        if (enabled) {
+          renderer.setOverheadLight(false);
+        }
+        renderer.setLightsaberMode(enabled);
+        syncAllVisualUis();
+      },
+      onOrientationChange: (orientation) => input.setControllerOrientation(orientation),
+      onHapticsChange: (enabled) => input.setHapticsEnabled(enabled),
+      onCurveChange: (mode) => input.setCurveMode(mode),
+      onTestRumble: () => input.triggerHaptic("touch"),
+      onToggleSandboxPanel: () => {
+        document.body.classList.remove("lobby-mode");
+        inBoutBar.classList.remove("hidden");
+        paused = false;
+      },
+    });
+
+    input.gamepad.onStartBout = () => {
+      void boutLobby?.triggerStart();
+    };
+
+    inBoutBar.querySelector("#btn-open-lobby")?.addEventListener("click", () => {
+      paused = true;
+      document.body.classList.add("lobby-mode");
+      inBoutBar.classList.add("hidden");
+      boutLobby?.show();
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Escape" && !input.pointerLocked && sandboxMode !== "replay" && boutLobby) {
+        if (!boutLobby.isVisible()) {
+          paused = true;
+          document.body.classList.add("lobby-mode");
+          inBoutBar.classList.add("hidden");
+          boutLobby.show();
+        }
+      }
+    });
+
+    // Apply initial lobby defaults to the live 3D preview
+    applyLobbyPreview(boutLobby.getSelection());
+    syncAllVisualUis();
   }
 
   const resizeCanvas = () => {
@@ -773,7 +1070,10 @@ async function bootstrap(): Promise<void> {
 
     const refHolding = ui.isRefCalloutHolding();
 
-    if (sandboxMode === "replay") {
+    if (boutLobby?.isVisible()) {
+      const gp = input.pollGamepadLobby();
+      boutLobby.updateGamepadPreview(gp);
+    } else if (sandboxMode === "replay") {
       let nextTick = refHolding ? null : theater.advance(dt);
       const clampTick = ui.getRefPauseAtTick();
       if (nextTick !== null && clampTick !== null && nextTick > clampTick) {
@@ -826,10 +1126,21 @@ async function bootstrap(): Promise<void> {
     }
 
     const snap = match.hud_snapshot() as HudSnapshot;
+    if (
+      sandboxMode !== "replay" &&
+      !(boutLobby?.isVisible() ?? false) &&
+      snap.p1Footwork === "Direction Plant" &&
+      prevP1Form !== "Direction Plant"
+    ) {
+      input.triggerHaptic("plant");
+    }
+    prevP1Form = snap.p1Footwork;
+    updateInBoutGamepadHud(input.getGamepadState());
     ui.updateHud(snap);
     renderer.setTouchLights(snap.p1Light, snap.p2Light, snap.p1OffTarget, snap.p2OffTarget);
     const showMidpoint =
       camera.mode !== "shoulder" &&
+      camera.mode !== "firstPerson" &&
       (sandboxMode === "playground" ||
         sandboxMode === "replay" ||
         (sandboxMode === "blade" && targetMode !== "solo") ||
@@ -842,6 +1153,17 @@ async function bootstrap(): Promise<void> {
     const floatLen = match.bones_f32_len();
     const boneCount = match.bones_count();
     const boneView = new Float32Array(wasmExports.memory.buffer, ptr, floatLen);
+
+    if (camera.mode === "firstPerson" && boneView.length >= 24) {
+      // Bone 2 (offset 16) is P1's neck -> head_top; place camera just forward of mask visor
+      // and pitch slightly downward so guard, bladework, and low lines stay clearly in view.
+      const eyeX = 0.5 * (boneView[16] + boneView[20]) + 0.16;
+      const eyeY = 0.45 * boneView[17] + 0.55 * boneView[21];
+      const eyeZ = 0.5 * (boneView[18] + boneView[22]);
+      const lookX = Math.max(eyeX + 1.8, snap.p2X);
+      const lookY = Math.max(0.62, eyeY - 0.52);
+      camera.updateFirstPerson([eyeX, eyeY, eyeZ], [lookX, lookY, 0.0]);
+    }
 
     const torsoPtr = match.torso_verts_ptr();
     const torsoFloatLen = match.torso_verts_f32_len();

@@ -3,9 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 use sim_core::{
-    compute_sparring_input, ArmCmd, BalanceParams, BladeFirmness, BladeParams, BoneInstance,
-    BoutConfig, EventKind, FootworkCmd, FormParams, GuardLine, InputState, MatchState, PrismVertex,
-    ReplayLog, SparringMode, StanceDepth, Weapon, DEFAULT_BLADE_SEGMENTS, DEFAULT_FENCER_HEIGHT_M,
+    compute_sparring_input, write_ego_observation, ArmCmd, BalanceParams, BladeFirmness,
+    BladeParams, BoneInstance, BoutConfig, EventKind, FootworkCmd, FormParams, GuardLine,
+    InputState, MatchState, PrismVertex, ReplayLog, SparringMode, StanceDepth, Weapon,
+    DEFAULT_BLADE_SEGMENTS, DEFAULT_FENCER_HEIGHT_M, OBS_DIM,
 };
 use wasm_bindgen::prelude::*;
 
@@ -741,6 +742,27 @@ impl WasmMatch {
     /// Total ticks available in the current replay log.
     pub fn replay_total_ticks(&self) -> u32 {
         self.replay.frames.len() as u32
+    }
+
+    /// Returns the 71-float ego-centric observation vector for fencer `idx` (`0` = P1, `1` = P2)
+    /// so external neural bots (`v7`, `v6.1`, `v5.2`, `v4.5`) can run live against the WASM sim.
+    pub fn ego_observation(&self, idx: usize) -> Vec<f32> {
+        let mut out = vec![0.0_f32; OBS_DIM];
+        if idx < 2 {
+            write_ego_observation(&self.state, idx, &mut out);
+        }
+        out
+    }
+
+    /// Updates bout score limit (e.g. `5` pool / `15` DE / `99` free practice) and duration (seconds).
+    pub fn set_bout_config(&mut self, score_limit: u8, bout_duration_secs: f64) {
+        self.state.bout_config.score_limit = score_limit.max(1);
+        self.state.bout_config.bout_duration_secs = if bout_duration_secs.is_finite() {
+            bout_duration_secs.clamp(0.0, 600.0)
+        } else {
+            180.0
+        };
+        self.state.bout_clock_secs = self.state.bout_config.bout_duration_secs;
     }
 
     /// Raw pointer to the contiguous `BoneInstance` array in WASM linear memory (`8 * f32` per bone).

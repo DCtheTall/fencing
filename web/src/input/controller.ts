@@ -1,28 +1,21 @@
-export const FOOTWORK = {
-  IDLE: 0,
-  ADVANCE: 1,
-  RETREAT: 2,
-  LUNGE: 3,
-  RECOVER: 4,
-  FLECHE: 5,
-} as const;
+import {
+  GamepadInputDriver,
+  type AimCurveMode,
+  type ControllerOrientation,
+  type GamepadLiveState,
+  type HapticEvent,
+  type WeaponMode,
+} from "./gamepad";
+import {
+  ARM,
+  FOOTWORK,
+  GUARD_LINE,
+  STANCE,
+  STANCE_DEPTH,
+  type FencerInput,
+} from "./types";
 
-export const ARM = {
-  NEUTRAL: 0,
-  EXTEND: 1,
-  RETRACT: 2,
-} as const;
-
-export const GUARD_LINE = {
-  QUARTE: 0,
-  SIXTE: 1,
-  SEPTIME: 2,
-  OCTAVE: 3,
-  QUINTE: 4,
-  PRIME: 5,
-  SECONDE: 6,
-  TIERCE: 7,
-} as const;
+export { ARM, FOOTWORK, GUARD_LINE, STANCE, STANCE_DEPTH, type FencerInput };
 
 const GUARD_LINE_CYCLE: readonly number[] = [
   GUARD_LINE.PRIME,
@@ -35,14 +28,6 @@ const GUARD_LINE_CYCLE: readonly number[] = [
   GUARD_LINE.OCTAVE,
 ];
 
-export const STANCE_DEPTH = {
-  STANDARD: 0,
-  DEEP: 1,
-  HIGH: 2,
-  /** Quick parry-riposte crouch: shrinks target space & boosts blade control, slower footwork & highest stamina burn. */
-  DUCK: 3,
-} as const;
-
 /** Ordered from lowest crouch to most upright so Up/Down shift cleanly through tiers. */
 const STANCE_ORDER: readonly number[] = [
   STANCE_DEPTH.DUCK,
@@ -50,15 +35,6 @@ const STANCE_ORDER: readonly number[] = [
   STANCE_DEPTH.STANDARD,
   STANCE_DEPTH.HIGH,
 ];
-
-export interface FencerInput {
-  footwork: number;
-  arm: number;
-  line: number;
-  wristPitch: number;
-  wristYaw: number;
-  stance: number;
-}
 
 export class SandboxInputController {
   private keys = new Set<string>();
@@ -83,6 +59,55 @@ export class SandboxInputController {
   public onLineChange?: (line: number) => void;
   public onStanceChange?: (stance: number) => void;
   public onPointerLockChange?: (locked: boolean) => void;
+
+  public readonly gamepad = new GamepadInputDriver();
+  public activeSource: "kbm" | "gamepad" = "kbm";
+
+  constructor() {
+    this.gamepad.onReset = () => this.onReset?.();
+    this.gamepad.onStanceChange = (stance) => {
+      this.activeStance = stance;
+      this.onStanceChange?.(stance);
+    };
+  }
+
+  public setWeaponMode(weapon: WeaponMode): void {
+    this.gamepad.setWeaponMode(weapon);
+    this.activeLine = weapon === "sabre" ? GUARD_LINE.TIERCE : GUARD_LINE.SIXTE;
+  }
+
+  public setHandedness(leftHanded: boolean): void {
+    this.gamepad.leftHanded = leftHanded;
+  }
+
+  public setControllerOrientation(orientation: ControllerOrientation): void {
+    this.gamepad.orientation = orientation;
+  }
+
+  public setFirstPersonMoveAxis(enabled: boolean): void {
+    this.gamepad.firstPersonMoveAxis = enabled;
+  }
+
+  public setHapticsEnabled(enabled: boolean): void {
+    this.gamepad.hapticsEnabled = enabled;
+  }
+
+  public setCurveMode(mode: AimCurveMode): void {
+    this.gamepad.curveMode = mode;
+  }
+
+  public triggerHaptic(event: HapticEvent): void {
+    this.gamepad.triggerHaptic(event);
+  }
+
+  public pollGamepadLobby(): GamepadLiveState {
+    this.gamepad.poll(true);
+    return this.gamepad.getLiveState();
+  }
+
+  public getGamepadState(): GamepadLiveState {
+    return this.gamepad.getLiveState();
+  }
 
   public attach(canvas: HTMLCanvasElement, shouldAllowPointerLock: () => boolean): () => void {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -226,6 +251,10 @@ export class SandboxInputController {
   }
 
   public sample(): FencerInput {
+    const prevLine = this.activeLine;
+    const prevStance = this.activeStance;
+    const { input: gpInput, hasActivity: gpActive } = this.gamepad.poll(false);
+
     let footwork: number = FOOTWORK.IDLE;
 
     if (this.queuedFootwork !== null) {
@@ -248,6 +277,37 @@ export class SandboxInputController {
     } else if (this.mouseRetract) {
       arm = ARM.RETRACT;
     }
+
+    const kbmActive =
+      footwork !== FOOTWORK.IDLE ||
+      this.mouseExtend ||
+      this.mouseRetract ||
+      this.pointerLocked ||
+      this.keys.size > 0;
+
+    if (gpActive) {
+      this.activeSource = "gamepad";
+    } else if (kbmActive) {
+      this.activeSource = "kbm";
+    }
+
+    if (this.activeSource === "gamepad" && this.gamepad.getLiveState().connected) {
+      if (gpInput.line !== prevLine) {
+        this.activeLine = gpInput.line;
+        this.onLineChange?.(this.activeLine);
+      }
+      if (gpInput.stance !== prevStance) {
+        this.activeStance = gpInput.stance;
+        this.onStanceChange?.(this.activeStance);
+      }
+      this.wristPitch = gpInput.wristPitch;
+      this.wristYaw = gpInput.wristYaw;
+      return gpInput;
+    }
+
+    // Keep gamepad synced with KBM line/stance changes
+    this.gamepad.setLine(this.activeLine);
+    this.gamepad.setStance(this.activeStance);
 
     let pitch = this.wristPitch;
     let yaw = this.wristYaw;
