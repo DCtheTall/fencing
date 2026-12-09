@@ -3597,4 +3597,53 @@ mod tests {
             duck_leg.fencers[0].pose.sword_wrist.x
         );
     }
+
+    #[test]
+    fn infighting_blends_prevent_one_frame_arm_flicker() {
+        let mut m = MatchState::new(Weapon::Foil, 8010);
+        let idle = InputState::default();
+        let prime_ret = InputState::new(FootworkCmd::Idle, ArmCmd::Retract, GuardLine::Prime, 0.0, 0.0);
+        let quinte_ret = InputState::new(FootworkCmd::Idle, ArmCmd::Retract, GuardLine::Quinte, 0.0, 0.0);
+        let quarte_ret = InputState::new(FootworkCmd::Idle, ArmCmd::Retract, GuardLine::Quarte, 0.0, 0.0);
+        let duck_sep = InputState::new(FootworkCmd::Idle, ArmCmd::Retract, GuardLine::Septime, 0.0, 0.0)
+            .with_stance(StanceDepth::Duck);
+
+        // Settle into retracted Prime first
+        for _ in 0..45 {
+            m.step(prime_ret, idle);
+        }
+        assert!(
+            m.fencers[0].prime_infight_blend > 0.95,
+            "Held retracted Prime must converge prime_infight_blend -> 1.0 (got {:.3})",
+            m.fencers[0].prime_infight_blend
+        );
+
+        // Rapidly oscillate across Prime / Quarte / Quinte / Duck-Septime on alternating ticks:
+        // single-tick shoulder-relative wrist & elbow jumps must stay bounded by the ~62.5 ms slew
+        // (previously jumped ~0.45-0.55 m in a single tick on hard enum switches).
+        let seq = [quarte_ret, prime_ret, quinte_ret, prime_ret, duck_sep, quarte_ret];
+        let mut max_wrist_jump = 0.0_f64;
+        let mut max_elbow_jump = 0.0_f64;
+        let mut prev_wrist_rel = m.fencers[0].pose.sword_wrist - m.fencers[0].pose.sword_shoulder;
+        let mut prev_elbow_rel = m.fencers[0].pose.sword_elbow - m.fencers[0].pose.sword_shoulder;
+        for &cmd in &seq {
+            m.step(cmd, idle);
+            let wr = m.fencers[0].pose.sword_wrist - m.fencers[0].pose.sword_shoulder;
+            let er = m.fencers[0].pose.sword_elbow - m.fencers[0].pose.sword_shoulder;
+            max_wrist_jump = max_wrist_jump.max((wr - prev_wrist_rel).length());
+            max_elbow_jump = max_elbow_jump.max((er - prev_elbow_rel).length());
+            prev_wrist_rel = wr;
+            prev_elbow_rel = er;
+        }
+        assert!(
+            max_wrist_jump < 0.18 && max_elbow_jump < 0.18,
+            "1-tick infighting line oscillation must stay smooth (max_wrist_jump={max_wrist_jump:.3}m, max_elbow_jump={max_elbow_jump:.3}m)"
+        );
+
+        // Resetting on touch must zero all 3 infighting blends cleanly
+        m.reset_en_garde_center();
+        assert_eq!(m.fencers[0].prime_infight_blend, 0.0);
+        assert_eq!(m.fencers[0].quinte_infight_blend, 0.0);
+        assert_eq!(m.fencers[0].duck_septime_blend, 0.0);
+    }
 }
