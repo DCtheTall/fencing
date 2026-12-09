@@ -8,6 +8,21 @@ export type { FencerGender };
 import { BladeTrailRenderer } from "./bladeTrailRenderer";
 import { SparkRenderer } from "./sparkRenderer";
 
+/** Returns true during pause phases between touches/halts where pre-action stance snaps can occur. */
+export function isBetweenTouchesPhase(matchPhase: string): boolean {
+  const p = matchPhase.toUpperCase();
+  if (p === "FENCE" || p.startsWith("LOCKOUT") || p.startsWith("MATCH OVER")) {
+    return false;
+  }
+  return (
+    p.includes("TOUCH") ||
+    p.includes("HALT") ||
+    p.includes("OFF-TARGET") ||
+    p.includes("SIMULTANEOUS") ||
+    p.includes("EN GARDE")
+  );
+}
+
 const MAX_BONES = 256;
 const BONE_BYTE_STRIDE = 32; // 8 * f32
 const MAX_PRISMS = 8;
@@ -146,6 +161,9 @@ export class WireframeRenderer {
   private height = 1;
   private pixelArtEnabled = false;
   private model3dOutline1px = false;
+  private betweenTouches = false;
+  private smoothedBones = new Float32Array(MAX_BONES * 8);
+  private smoothedBoneCount = 0;
   private pixelArtPipeline: GPURenderPipeline;
   private pixelArtBindGroupLayout: GPUBindGroupLayout;
   private pixelArtBindGroup: GPUBindGroup | null = null;
@@ -505,6 +523,16 @@ export class WireframeRenderer {
     this.model3dOutline1px = enabled;
   }
 
+  /** Enables smooth visual bone slewing during between-touches pauses so pre-action stance changes aren't choppy. */
+  public setBetweenTouches(active: boolean): void {
+    this.betweenTouches = active;
+  }
+
+  /** Resets visual pose smoothing state (call on replay seek / bout reset so scrubbing snaps cleanly). */
+  public resetPoseSmoothing(): void {
+    this.smoothedBoneCount = 0;
+  }
+
   public setFencerGender(gender: FencerGender): void {
     this.model3d.setFencerGender(gender);
   }
@@ -591,16 +619,51 @@ export class WireframeRenderer {
     torsoCount = 0,
     markers: ContactMarker[] = [],
     eyePos: [number, number, number] = [0.0, 1.9, 5.5],
+    dt = 1 / 60,
   ): void {
     const clampedBones = Math.min(boneCount, MAX_BONES);
     const clampedPrisms = Math.min(torsoCount, MAX_PRISMS);
+    let activeBones = boneFloatView;
+    if (clampedBones > 0) {
+      const floatCount = clampedBones * 8;
+      if (!this.betweenTouches) {
+        // Active fencing: zero latency, keep smoothed buffer synced for seamless transition into halt/touch pause
+        this.smoothedBones.set(boneFloatView.subarray(0, floatCount), 0);
+        this.smoothedBoneCount = clampedBones;
+      } else {
+        const p2Off = (clampedBones >> 1) * 8;
+        const teleported =
+          this.smoothedBoneCount !== clampedBones ||
+          Math.abs(boneFloatView[0] - this.smoothedBones[0]) > 0.30 ||
+          (p2Off < floatCount && Math.abs(boneFloatView[p2Off] - this.smoothedBones[p2Off]) > 0.30);
+        if (teleported) {
+          this.smoothedBones.set(boneFloatView.subarray(0, floatCount), 0);
+          this.smoothedBoneCount = clampedBones;
+        } else {
+          // Frame-rate-independent exponential slew (~95 ms time constant; ~0.1605 at 60 Hz)
+          const alpha = 1 - Math.exp(-Math.max(0, dt) * 10.5);
+          for (let i = 0; i < clampedBones; i++) {
+            const o = i * 8;
+            this.smoothedBones[o + 0] += (boneFloatView[o + 0] - this.smoothedBones[o + 0]) * alpha;
+            this.smoothedBones[o + 1] += (boneFloatView[o + 1] - this.smoothedBones[o + 1]) * alpha;
+            this.smoothedBones[o + 2] += (boneFloatView[o + 2] - this.smoothedBones[o + 2]) * alpha;
+            this.smoothedBones[o + 3] = boneFloatView[o + 3];
+            this.smoothedBones[o + 4] += (boneFloatView[o + 4] - this.smoothedBones[o + 4]) * alpha;
+            this.smoothedBones[o + 5] += (boneFloatView[o + 5] - this.smoothedBones[o + 5]) * alpha;
+            this.smoothedBones[o + 6] += (boneFloatView[o + 6] - this.smoothedBones[o + 6]) * alpha;
+            this.smoothedBones[o + 7] = boneFloatView[o + 7];
+          }
+        }
+        activeBones = this.smoothedBones;
+      }
+    }
     this.device.queue.writeBuffer(this.cameraBuffer, 0, viewProj.buffer as ArrayBuffer, viewProj.byteOffset, 64);
     if (clampedBones > 0) {
       this.device.queue.writeBuffer(
         this.boneStorageBuffer,
         0,
-        boneFloatView.buffer as ArrayBuffer,
-        boneFloatView.byteOffset,
+        activeBones.buffer as ArrayBuffer,
+        activeBones.byteOffset,
         clampedBones * BONE_BYTE_STRIDE,
       );
     }
@@ -649,13 +712,13 @@ export class WireframeRenderer {
 
     // Pass 0: Render 1024x1024 directional shadow map (cast shadows on piste, floor, and fencers)
     if (use3dArena && clampedBones > 0) {
-      this.model3d.renderShadowMap(encoder, viewProj, boneFloatView, clampedBones, useCel3d);
+      this.model3d.renderShadowMap(encoder, viewProj, activeBones, clampedBones, useCel3d);
     }
 
     // Pass 1 (Cel Shaded, 3D Pixel Art, or Headless 1px 3D Outline): Render offscreen MRT G-buffer
     const useModel3dOutline = useModel3d && (usePixelArt || this.model3dOutline1px);
     if ((useCel3d || useModel3dOutline) && clampedBones > 0) {
-      this.model3d.renderCelGbuffer(encoder, targetW, targetH, viewProj, boneFloatView, clampedBones, useCel3d);
+      this.model3d.renderCelGbuffer(encoder, targetW, targetH, viewProj, activeBones, clampedBones, useCel3d);
     }
 
     const swapView = this.context.getCurrentTexture().createView();
@@ -703,7 +766,7 @@ export class WireframeRenderer {
         } else if (this.model3dOutline1px) {
           this.model3d.drawCelComposite(pass, "outline_3d_1px");
         } else {
-          this.model3d.draw(pass, viewProj, boneFloatView, clampedBones);
+          this.model3d.draw(pass, viewProj, activeBones, clampedBones);
         }
       }
     } else {
@@ -754,7 +817,7 @@ export class WireframeRenderer {
       this.bladeTrails.updateAndDraw(
         pass,
         this.lineBindGroup,
-        boneFloatView,
+        activeBones,
         clampedBones,
         use3dArena ? this.model3d.lastBladeTips : undefined,
         saberActive,

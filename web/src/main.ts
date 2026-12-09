@@ -1,7 +1,12 @@
 import "./style.css";
 import initWasm, { WasmMatch } from "./wasm-pkg/sim_wasm";
 import { ArenaCamera } from "./renderer/camera";
-import { WireframeRenderer, type ContactMarker, type FencerGender } from "./renderer/wireframePipeline";
+import {
+  isBetweenTouchesPhase,
+  WireframeRenderer,
+  type ContactMarker,
+  type FencerGender,
+} from "./renderer/wireframePipeline";
 import { ARM, FOOTWORK, GUARD_LINE, SandboxInputController } from "./input/controller";
 import {
   attachReplayDropZone,
@@ -208,6 +213,7 @@ async function bootstrap(): Promise<void> {
       if (theater.loaded) {
         const t = theater.seek(0);
         match.seek_replay(t);
+        renderer.resetPoseSmoothing();
         ui.setReplayTick(t, theater.totalTicks);
       }
     } else {
@@ -491,6 +497,7 @@ async function bootstrap(): Promise<void> {
     // Restart cleanly from tick 0 at 1.0x speed so the recording captures the entire bout
     const t0 = theater.seek(0);
     match.seek_replay(t0);
+    renderer.resetPoseSmoothing();
     activeMarkers.length = 0;
     theater.speed = 1.0;
     theater.playing = true;
@@ -534,6 +541,7 @@ async function bootstrap(): Promise<void> {
       ui.setReplayLoaded(summary);
       theatreBrowser?.setReplayAvailable(true);
       activeMarkers.length = 0;
+      renderer.resetPoseSmoothing();
     } catch (err) {
       console.error("Failed to load replay:", err);
     }
@@ -667,6 +675,7 @@ async function bootstrap(): Promise<void> {
     onReplaySeek: (tick) => {
       const t = theater.seek(tick);
       match.seek_replay(t);
+      renderer.resetPoseSmoothing();
       ui.setReplayTick(t, theater.totalTicks);
       pushTickMarker(match.hud_snapshot() as HudSnapshot);
     },
@@ -682,6 +691,7 @@ async function bootstrap(): Promise<void> {
     onReplayStepDelta: (delta) => {
       const t = theater.stepDelta(delta);
       match.seek_replay(t);
+      renderer.resetPoseSmoothing();
       ui.setReplayTick(t, theater.totalTicks);
       ui.setReplayPlaying(false);
       pushTickMarker(match.hud_snapshot() as HudSnapshot);
@@ -1167,6 +1177,7 @@ async function bootstrap(): Promise<void> {
     updateInBoutGamepadHud(input.getGamepadState());
     ui.updateHud(snap);
     renderer.setTouchLights(snap.p1Light, snap.p2Light, snap.p1OffTarget, snap.p2OffTarget);
+    renderer.setBetweenTouches(isBetweenTouchesPhase(snap.matchPhase));
     const showMidpoint =
       camera.mode !== "shoulder" &&
       camera.mode !== "firstPerson" &&
@@ -1202,7 +1213,7 @@ async function bootstrap(): Promise<void> {
     const aspect = canvas.width / Math.max(1, canvas.height);
     const viewProj = camera.computeViewProj(aspect);
     const eyePos = camera.getEyePos();
-    renderer.render(viewProj, boneView, boneCount, torsoView, torsoCount, activeMarkers, eyePos);
+    renderer.render(viewProj, boneView, boneCount, torsoView, torsoCount, activeMarkers, eyePos, dt);
 
     requestAnimationFrame(frame);
   };

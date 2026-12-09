@@ -1,6 +1,7 @@
 import { WasmMatch } from "../wasm-pkg/sim_wasm";
 import { ArenaCamera } from "../renderer/camera";
 import {
+  isBetweenTouchesPhase,
   WireframeRenderer,
   type ContactMarker,
   type FencerGender,
@@ -204,6 +205,7 @@ export class HeadlessReplayRenderer {
       const drawTick = (tick: number, dt: number, nowMs: number, updateCallout: boolean) => {
         match!.seek_replay(tick);
         const snap = match!.hud_snapshot() as HudSnapshot;
+        renderer!.setBetweenTouches(isBetweenTouchesPhase(snap.matchPhase));
         if (updateCallout) {
           pushMarker(snap);
           refTracker.update(snap, nowMs);
@@ -228,7 +230,7 @@ export class HeadlessReplayRenderer {
         const torsoCount = match!.torso_count();
         const torsoView = new Float32Array(opts.wasmMemory.buffer, torsoPtr, torsoFloatLen);
         const vp = camera.computeViewProj(width / height);
-        renderer!.render(vp, boneView, boneCount, torsoView, torsoCount, activeMarkers, camera.getEyePos());
+        renderer!.render(vp, boneView, boneCount, torsoView, torsoCount, activeMarkers, camera.getEyePos(), dt);
 
         // Composite WebGPU frame + Broadcast Scoreboard HUD + Sequential Ref Callouts onto compCanvas
         // (HUD & callouts draw in canonical 1280×720 coordinates scaled to the output resolution)
