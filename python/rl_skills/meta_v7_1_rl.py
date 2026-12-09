@@ -39,6 +39,7 @@ from rl_skills.meta_transformer import (
     META_MODE_TEMPS,
     META_OBS_DIM,
     NUM_META_MODES,
+    WEAPON_MODE_NAMES,
     BoutMetaTransformer,
     BoutSegmentTracker,
     build_mode_logit_bias_from_specs,
@@ -137,6 +138,7 @@ def run_meta_live_validation(
     wins = losses = ts = tr = 0
     for b_idx, cls in enumerate(bots):
         for b_left, swap, off in ((False, False, 0), (True, False, 50), (False, True, 100), (True, True, 150)):
+            tv5._BOUT_META_RUNTIMES.clear()
             a = _wrap_meta(_apply_height_mode(cls(left_handed=False), "olympic"), str(ts_path))
             b = _apply_height_mode(cls(left_handed=b_left), "olympic")
             seed = 81000 + w_idx * 1000 + b_idx * 10 + off
@@ -177,7 +179,10 @@ def train_meta(args: argparse.Namespace) -> None:
     v7_tactics = _load_frozen_v7_tactics(weapon.value, tactics_ckpt)
 
     micro_root = Path(args.micro_skills_dir)
-    mode_bias_np = build_mode_logit_bias_from_specs(skills, boost=args.mode_boost, dampen=args.mode_dampen)  # [8, 7, 10]
+    mode_names = WEAPON_MODE_NAMES.get(weapon.value, META_MODE_NAMES)
+    mode_bias_np = build_mode_logit_bias_from_specs(
+        skills, weapon_name=weapon.value, boost=args.mode_boost, dampen=args.mode_dampen
+    )  # [8, 5, 10]
     mode_bias_t = torch.from_numpy(mode_bias_np)
     mode_temps_t = torch.tensor(META_MODE_TEMPS, dtype=torch.float32)
 
@@ -234,16 +239,16 @@ def train_meta(args: argparse.Namespace) -> None:
             cursor = hi
 
     # Opponent mode assignment per env slot:
-    #   0 = Frozen v7 neutral (40%)
-    #   1 = Fixed-Mode Exploiter (35%, hidden mode 0..5 for entire bout)
-    #   2 = Self-Play Meta-Transformer snapshot (25%)
+    #   0 = Frozen v7 neutral (55%)
+    #   1 = Fixed-Mode Exploiter (25%, hidden mode 0..3 for entire bout)
+    #   2 = Self-Play Meta-Transformer snapshot (20%)
     slot_opp_kind = np.zeros(N, dtype=np.int64)
     slot_opp_fixed_mode = np.full(N, NUM_META_MODES - 1, dtype=np.int64)
     for i in range(N):
         r = i % 20
-        if r < 8:
+        if r < 11:
             slot_opp_kind[i] = 0
-        elif r < 15:
+        elif r < 16:
             slot_opp_kind[i] = 1
             slot_opp_fixed_mode[i] = int(rng.integers(0, NUM_META_MODES - 1))
         else:
@@ -397,13 +402,13 @@ def train_meta(args: argparse.Namespace) -> None:
                     logits1, _, kv1, mk1 = v7_tactics.step_logits(torch.from_numpy(x1_tac), tac_cache_p1[0], tac_cache_p1[1])
                     tac_cache_p1 = (kv1, mk1)
                     b1 = mode_bias_t[torch.from_numpy(sid1), torch.from_numpy(cur_mode_p1)]  # [N, 10]
-                    t1 = mode_temps_t[torch.from_numpy(cur_mode_p1)].unsqueeze(-1)
+                    t1 = mode_temps_t[torch.from_numpy(cur_mode_p1)].unsqueeze(-1) * args.tac_temp
                     opt1_np = torch.distributions.Categorical(logits=(logits1 + b1) / t1).sample().numpy()
 
                     logits2, _, kv2, mk2 = v7_tactics.step_logits(torch.from_numpy(x2_tac), tac_cache_p2[0], tac_cache_p2[1])
                     tac_cache_p2 = (kv2, mk2)
                     b2 = mode_bias_t[torch.from_numpy(sid2), torch.from_numpy(cur_mode_p2)]
-                    t2 = mode_temps_t[torch.from_numpy(cur_mode_p2)].unsqueeze(-1)
+                    t2 = mode_temps_t[torch.from_numpy(cur_mode_p2)].unsqueeze(-1) * args.tac_temp
                     opt2_np = torch.distributions.Categorical(logits=(logits2 + b2) / t2).sample().numpy()
 
                 cur_opt_p1[:] = opt1_np
@@ -580,7 +585,7 @@ def train_meta(args: argparse.Namespace) -> None:
             print(
                 f"[META-{weapon.value.upper()} Upd {upd:4d}/{args.updates}] {upd_s:4.2f} upd/s | "
                 f"tWR={t_wr:5.1f}% (early={e_wr:4.1f}% late={l_wr:4.1f}%) bWR={b_wr:5.1f}% ({bout_w}-{bout_l}) | "
-                f"ent={ent_val:.2f} sw={sw_pct:4.1f}% top={META_MODE_NAMES[top_m_idx][:7]}({top_m_pct:4.1f}%) kl={approx_kl:.4f}"
+                f"ent={ent_val:.2f} sw={sw_pct:4.1f}% top={mode_names[top_m_idx][:7]}({top_m_pct:4.1f}%) kl={approx_kl:.4f}"
             )
 
         if args.eval_interval > 0 and (upd % args.eval_interval == 0 or upd == args.updates):
@@ -627,8 +632,9 @@ def main() -> None:
     p.add_argument("--clip-coef", type=float, default=0.20)
     p.add_argument("--ent-coef", type=float, default=0.015)
     p.add_argument("--ppo-epochs", type=int, default=4)
-    p.add_argument("--mode-boost", type=float, default=1.65)
-    p.add_argument("--mode-dampen", type=float, default=-0.35)
+    p.add_argument("--mode-boost", type=float, default=0.55)
+    p.add_argument("--mode-dampen", type=float, default=-0.15)
+    p.add_argument("--tac-temp", type=float, default=0.50, help="Tier-2 sampling temp matching live bot operating sharpness")
     p.add_argument("--eval-interval", type=int, default=100)
     p.add_argument("--blade-segments", type=int, default=8)
     p.add_argument("--tactics-ckpt", type=str, default="")

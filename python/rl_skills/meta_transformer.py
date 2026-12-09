@@ -24,74 +24,90 @@ from torch.distributions import Categorical
 from rl_skills.tactical_transformer import CausalALiBiBlock
 
 META_OBS_DIM = 40
-NUM_META_MODES = 7
+NUM_META_MODES = 5
 META_MODE_NAMES = (
-    "PRESS_SURGE",     # 0: High-momentum forward march / balestra / box initiative
-    "GATHER_PROBE",    # 1: Agile +20% choppy-step probes, feints, broken time
-    "COUNTER_TRAP",    # 2: Absorb forward momentum, pull short, stop-hit / parry-riposte
-    "BLADE_DOMINATE",  # 3: Heavy beats, binds, prise-de-fer, opposition drives
-    "EVADE_ANGLE",     # 4: Absence of blade, flicks, esquive/void, whip-overs
-    "CLOSE_INFIGHT",   # 5: Crash-in jam, reprise chains, close infighting remises
-    "NEUTRAL_BASE",    # 6: Pure unmodified v7 Tactics Transformer (zero residual bias)
+    "MODE_0",
+    "MODE_1",
+    "MODE_2",
+    "MODE_3",
+    "NEUTRAL_BASE",
 )
 
-# Per-mode temperature multipliers applied to Tier-2 option sampling
-META_MODE_TEMPS = (0.90, 1.05, 0.85, 0.90, 1.10, 0.95, 1.00)
+WEAPON_MODE_NAMES: dict[str, tuple[str, ...]] = {
+    "epee": ("PATIENT_SNIPE", "BLADE_DRIVE", "COUNTER_DEFEND", "EXPLOSIVE_SURGE", "NEUTRAL_BASE"),
+    "foil": ("MARCH_PRESS", "BROKEN_EVADE", "COUNTER_PARRY", "BLADE_INFIGHT", "NEUTRAL_BASE"),
+    "sabre": ("BOX_SURGE", "PULL_COUNTER", "PARRY_BEAT", "WHIP_DISRUPT", "NEUTRAL_BASE"),
+}
 
-# Option label keyword matching for building the [8, 7, 10] residual logit bias table
-_MODE_KEYWORDS: tuple[tuple[str, ...], ...] = (
-    # 0: PRESS_SURGE
-    ("Box", "Launch", "Fleche", "March", "Direct", "AttackInPrep", "LungeTorso", "EdgeCut", "SabreCut", "Balestra", "PrecisionThrust"),
-    # 1: GATHER_PROBE
-    ("Spacing", "Feint", "Disengage", "FalseBeat", "Coupe", "Float", "Probe", "Tempo"),
-    # 2: COUNTER_TRAP
-    ("Pull", "Parry", "StopHit", "HandPick", "BindOut", "Counter", "LowInv", "Sweep", "Yield"),
-    # 3: BLADE_DOMINATE
-    ("Beat", "Bind", "Prise", "Coule", "Opposition", "Line", "Transport", "Centerline"),
-    # 4: EVADE_ANGLE
-    ("Flick", "Absence", "Esquive", "Derobement", "Whip", "SkyHook", "Flank", "Low", "Foot", "UnderGuard"),
-    # 5: CLOSE_INFIGHT
-    ("Crash", "Jam", "Infight", "Remise", "Retract", "Prime", "Quinte", "Breakout"),
-    # 6: NEUTRAL_BASE (always zero)
-    (),
-)
+# Gentle per-mode temperature multipliers applied to Tier-2 option sampling
+META_MODE_TEMPS = (0.95, 1.02, 0.92, 0.98, 1.00)
+
+# Weapon-tailored option label keyword matching (ensuring rich, balanced coverage across all 4 active modes)
+_WEAPON_MODE_KEYWORDS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "epee": (
+        ("HandPick", "Foot", "Low", "StopHit", "PrecisionThrust", "Spacing", "Retreat", "CheckBack", "Absence"),
+        ("Bind", "Prise", "Beat", "Coule", "Opposition", "Line", "Transport", "Advance"),
+        ("Parry", "Pull", "BindOut", "Counter", "Sweep", "Yield", "ExtendedCounter", "LowInv"),
+        ("Fleche", "Flick", "Lunge", "AttackInPrep", "Crash", "Infight", "Remise", "Esquive", "Feint", "Disengage", "Flank"),
+        (),
+    ),
+    "foil": (
+        ("Box", "Launch", "Lunge", "Direct", "AttackInPrep", "PrecisionThrust", "Advance", "March"),
+        ("Absence", "Flick", "Esquive", "Feint", "Disengage", "Coupe", "Float", "Derobement", "Flank", "Low"),
+        ("Parry", "Pull", "BindOut", "Counter", "Sweep", "Yield", "Retreat", "CheckBack", "Spacing", "Line"),
+        ("Beat", "Bind", "Prise", "Coule", "Crash", "Jam", "Infight", "Remise", "Retract", "Prime", "Quinte", "Breakout"),
+        (),
+    ),
+    "sabre": (
+        ("Box", "Launch", "EdgeCut", "SabreCut", "March", "Direct", "Centerline", "Lunge", "Advance"),
+        ("Pull", "StopHit", "SkyHook", "Counter", "Retreat", "CheckBack", "Spacing"),
+        ("Parry", "Beat", "Line", "Sweep", "LowInv", "ExtendedCounter", "BindOut"),
+        ("Whip", "Feint", "Disengage", "Absence", "AttackInPrep", "Crash", "Infight", "Remise", "FalseBeat", "Esquive"),
+        (),
+    ),
+}
 
 
 def build_mode_logit_bias_from_labels(
     skill_option_labels: Sequence[Sequence[str]],
-    boost: float = 1.25,
-    dampen: float = -0.25,
+    weapon_name: str = "foil",
+    boost: float = 0.55,
+    dampen: float = -0.15,
 ) -> np.ndarray:
-    """Builds a `[num_skills, NUM_META_MODES, num_options]` residual logit bias tensor from option labels.
+    """Builds a `[num_skills, NUM_META_MODES, num_options]` weapon-tailored residual logit bias tensor.
 
-    Mode 6 (`NEUTRAL_BASE`) is identically 0.0 so the Meta-Transformer can always fall back to
+    Mode 4 (`NEUTRAL_BASE`) is identically 0.0 so the Meta-Transformer can always fall back to
     pure unmodified `v7` tactics.
     """
     num_skills = len(skill_option_labels)
     num_opts = max((len(x) for x in skill_option_labels), default=10)
     bias = np.zeros((num_skills, NUM_META_MODES, num_opts), dtype=np.float32)
+    kw_table = _WEAPON_MODE_KEYWORDS.get(weapon_name, _WEAPON_MODE_KEYWORDS["foil"])
 
     for sid, labels in enumerate(skill_option_labels):
-        for m in range(NUM_META_MODES - 1):  # 0..5; mode 6 stays 0.0
-            kws = _MODE_KEYWORDS[m]
+        for m in range(NUM_META_MODES - 1):  # 0..3; mode 4 stays 0.0
+            kws = kw_table[m]
             matched = []
             for j, lbl in enumerate(labels):
                 if any(kw.lower() in lbl.lower() for kw in kws):
                     matched.append(j)
             if matched:
-                # Apply mild dampening to non-matching options and strong boost to matching options
                 bias[sid, m, : len(labels)] = dampen
                 for j in matched:
                     bias[sid, m, j] = boost
-                # Zero-mean per (skill, mode) row so softmax temperature stays well-calibrated
                 bias[sid, m, : len(labels)] -= bias[sid, m, : len(labels)].mean()
     return bias
 
 
-def build_mode_logit_bias_from_specs(skills: Sequence, boost: float = 1.25, dampen: float = -0.25) -> np.ndarray:
+def build_mode_logit_bias_from_specs(
+    skills: Sequence,
+    weapon_name: str = "foil",
+    boost: float = 0.55,
+    dampen: float = -0.15,
+) -> np.ndarray:
     """Convenience wrapper accepting `Sequence[TacticalSkillSpec]`."""
     labels = [[opt.label for opt in s.options] for s in skills]
-    return build_mode_logit_bias_from_labels(labels, boost=boost, dampen=dampen)
+    return build_mode_logit_bias_from_labels(labels, weapon_name=weapon_name, boost=boost, dampen=dampen)
 
 
 class BoutSegmentTracker:
@@ -436,7 +452,7 @@ def export_meta_checkpoint(
         "weapon": weapon_name,
         "in_dim": int(pol_cpu.in_dim),
         "num_modes": int(pol_cpu.num_modes),
-        "mode_names": list(META_MODE_NAMES),
+        "mode_names": list(WEAPON_MODE_NAMES.get(weapon_name, META_MODE_NAMES)),
         "mode_temps": list(META_MODE_TEMPS),
         "d_model": int(pol_cpu.d_model),
         "n_layers": int(pol_cpu.n_layers),
