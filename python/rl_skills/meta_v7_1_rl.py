@@ -679,7 +679,7 @@ def main() -> None:
     p.add_argument("--out-dir", type=str, default="")
     p.add_argument("--resume", action="store_true")
     p.add_argument("--resume-from", type=str, default="", help="Warm-start from a prior Meta-Transformer latest.pt")
-    p.add_argument("--pfsp-league", action="store_true", help="50% PFSP self-play Meta snapshots + archetype meta-style rewards")
+    p.add_argument("--pfsp-league", action="store_true", help="50%% PFSP self-play Meta snapshots + archetype meta-style rewards")
     p.add_argument("--meta-style-bonus", type=float, default=0.0, help="Gated touch-score bonus for archetype-aligned meta mode (auto 0.12 if --pfsp-league)")
     p.add_argument("--save-interval", type=int, default=50)
     p.add_argument("--log-interval", type=int, default=10)
