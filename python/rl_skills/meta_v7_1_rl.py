@@ -218,6 +218,9 @@ def train_meta(args: argparse.Namespace) -> None:
             lo2 = arch_loadouts[a2]
             p2_left = bool((a1 + a2) % 2 == 1)
             same_h = (lo1.left_handed == p2_left)
+            # Height jitter (+/- 8 cm, plus 1.80m coverage on alternating buckets) so Meta-RL generalizes to 1.80m & Olympic heights
+            p1_h = 1.80 if ((a1 + a2) % 4 == 0) else float(np.clip(lo1.height_m + rng.uniform(-0.08, 0.08), 1.62, 1.98))
+            p2_h = 1.80 if ((a1 + a2) % 4 == 2) else float(np.clip(lo2.height_m + rng.uniform(-0.08, 0.08), 1.62, 1.98))
             env = sim_py.ParallelFencingEnv(
                 num_envs=envs_per_bucket,
                 weapon=weapon.value,
@@ -237,8 +240,8 @@ def train_meta(args: argparse.Namespace) -> None:
                 p2_firmness=lo2.firmness.value,
                 p1_rest_arc_cm=lo1.rest_arc_cm,
                 p2_rest_arc_cm=lo2.rest_arc_cm,
-                p1_height_m=lo1.height_m,
-                p2_height_m=lo2.height_m,
+                p1_height_m=p1_h,
+                p2_height_m=p2_h,
                 momentum_enabled=True,
             )
             hi = cursor + envs_per_bucket
@@ -394,8 +397,9 @@ def train_meta(args: argparse.Namespace) -> None:
             buf_x[step_k] = x_meta_p1
             buf_done[step_k] = last_bout_done
 
-            act1_t, lp1_t, val1_t, meta_cache_p1 = meta_pol.act_step(torch.from_numpy(x_meta_p1), meta_cache_p1)
+            act1_t, gate1_t, lp1_t, val1_t, meta_cache_p1 = meta_pol.act_step(torch.from_numpy(x_meta_p1), meta_cache_p1)
             act1_np = act1_t.numpy()
+            cur_gate_p1 = gate1_t.unsqueeze(-1)  # [N, 1]
             buf_act[step_k] = act1_np
             buf_lp[step_k] = lp1_t.numpy()
             buf_val[step_k] = val1_t.numpy()
@@ -411,11 +415,13 @@ def train_meta(args: argparse.Namespace) -> None:
 
             # P2 meta selection for self-play slots
             m_sp = slot_opp_kind == 2
+            cur_gate_p2 = torch.ones(N, 1, dtype=torch.float32)
             if np.any(m_sp):
                 x_meta_p2 = tracker_p2.build_token(obs_p2, slot_p2_arch, slot_same_handed, step_dt=step_dt)
-                act2_t, _, _, meta_cache_p2 = cur_snap.act_step(torch.from_numpy(x_meta_p2), meta_cache_p2)
+                act2_t, gate2_t, _, _, meta_cache_p2 = cur_snap.act_step(torch.from_numpy(x_meta_p2), meta_cache_p2)
                 act2_np = act2_t.numpy()
                 cur_mode_p2[m_sp] = act2_np[m_sp]
+                cur_gate_p2[m_sp, 0] = gate2_t[m_sp]
                 tracker_p2.prev_mode[m_sp] = act2_np[m_sp]
 
             tracker_p1.reset_segment(np.ones(N, dtype=bool))
@@ -435,13 +441,13 @@ def train_meta(args: argparse.Namespace) -> None:
                 with torch.no_grad():
                     logits1, _, kv1, mk1 = v7_tactics.step_logits(torch.from_numpy(x1_tac), tac_cache_p1[0], tac_cache_p1[1])
                     tac_cache_p1 = (kv1, mk1)
-                    b1 = mode_bias_t[torch.from_numpy(sid1), torch.from_numpy(cur_mode_p1)]  # [N, 10]
+                    b1 = mode_bias_t[torch.from_numpy(sid1), torch.from_numpy(cur_mode_p1)] * cur_gate_p1  # [N, 10]
                     t1 = mode_temps_t[torch.from_numpy(cur_mode_p1)].unsqueeze(-1) * args.tac_temp
                     opt1_np = torch.distributions.Categorical(logits=(logits1 + b1) / t1).sample().numpy()
 
                     logits2, _, kv2, mk2 = v7_tactics.step_logits(torch.from_numpy(x2_tac), tac_cache_p2[0], tac_cache_p2[1])
                     tac_cache_p2 = (kv2, mk2)
-                    b2 = mode_bias_t[torch.from_numpy(sid2), torch.from_numpy(cur_mode_p2)]
+                    b2 = mode_bias_t[torch.from_numpy(sid2), torch.from_numpy(cur_mode_p2)] * cur_gate_p2
                     t2 = mode_temps_t[torch.from_numpy(cur_mode_p2)].unsqueeze(-1) * args.tac_temp
                     opt2_np = torch.distributions.Categorical(logits=(logits2 + b2) / t2).sample().numpy()
 
@@ -549,7 +555,7 @@ def train_meta(args: argparse.Namespace) -> None:
         # Bootstrap final value
         with torch.no_grad():
             x_last = tracker_p1.build_token(obs_p1, slot_p1_arch, slot_same_handed, step_dt=step_dt)
-            _, _, last_val_t, _ = meta_pol.act_step(torch.from_numpy(x_last), meta_cache_p1)
+            _, _, _, last_val_t, _ = meta_pol.act_step(torch.from_numpy(x_last), meta_cache_p1)
             next_val = last_val_t.numpy()
 
         # GAE (gamma=0.98 across ~2s macro-steps -> ~100s horizon covering full 15-touch bout!)

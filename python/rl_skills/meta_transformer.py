@@ -310,9 +310,12 @@ class BoutMetaTransformer(nn.Module):
         self.final_ln = nn.LayerNorm(d_model)
 
         self.head_mode = nn.Linear(d_model, num_modes)
+        self.head_gate = nn.Linear(d_model, 1)
         self.head_val = nn.Linear(d_model, 1)
         nn.init.orthogonal_(self.head_mode.weight, gain=0.01)
         nn.init.zeros_(self.head_mode.bias)
+        nn.init.orthogonal_(self.head_gate.weight, gain=0.01)
+        nn.init.constant_(self.head_gate.bias, 0.85)  # sigmoid(0.85) ~= 0.70 initial strength
         nn.init.orthogonal_(self.head_val.weight, gain=1.0)
         nn.init.zeros_(self.head_val.bias)
 
@@ -350,8 +353,9 @@ class BoutMetaTransformer(nn.Module):
 
         h = self.final_ln(h)
         logits = self.head_mode(h)
+        gate = torch.sigmoid(self.head_gate(h)).squeeze(-1)
         val = self.head_val(h).squeeze(-1)
-        return logits, val, (torch.stack(new_ks, dim=0), torch.stack(new_vs, dim=0), new_mask)
+        return logits, gate, val, (torch.stack(new_ks, dim=0), torch.stack(new_vs, dim=0), new_mask)
 
     @torch.no_grad()
     def act_step(
@@ -360,12 +364,12 @@ class BoutMetaTransformer(nn.Module):
         cache: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
         deterministic: bool = False,
         temperature: float = 1.0,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
-        logits, val, new_cache = self.forward_step(x, cache)
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
+        logits, gate, val, new_cache = self.forward_step(x, cache)
         dist = Categorical(logits=logits / max(temperature, 1e-4))
         act = logits.argmax(dim=-1) if deterministic else dist.sample()
         lp = dist.log_prob(act)
-        return act, lp, val, new_cache
+        return act, gate, lp, val, new_cache
 
     def evaluate_seq(
         self,
@@ -419,9 +423,9 @@ class BoutMetaTorchScriptWrapper(nn.Module):
         k_cache: torch.Tensor,
         v_cache: torch.Tensor,
         kv_mask: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        logits, _, (nk, nv, nm) = self.pol.forward_step(x, (k_cache, v_cache, kv_mask))
-        return logits, nk, nv, nm
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        logits, gate, _, (nk, nv, nm) = self.pol.forward_step(x, (k_cache, v_cache, kv_mask))
+        return logits, gate, nk, nv, nm
 
 
 def export_meta_checkpoint(

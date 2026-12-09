@@ -81,6 +81,7 @@ class _BoutMetaRuntime:
         self.v_cache = torch.zeros(self.n_layers, 1, self.seq_len, self.d_model, dtype=torch.float32)
         self.kv_mask = torch.zeros(1, self.seq_len, dtype=torch.float32)
         self.active_mode: int = self.bias_table.shape[1] - 1  # NEUTRAL_BASE
+        self.active_gate: float = 1.0
         self.decs_since_meta: int = 999
         self.prev_s1: int = 0
         self.prev_s2: int = 0
@@ -123,9 +124,15 @@ class _BoutMetaRuntime:
         if touch_happened or self.decs_since_meta >= self.seg_decs_limit:
             arch_idx = np.array([local_skill_id // 2], dtype=np.int64)
             x_m = self.tracker.build_token(raw[None, :], arch_idx, np.array([same_handed], dtype=bool), step_dt=self.step_dt)
-            logits, self.k_cache, self.v_cache, self.kv_mask = self.model(
+            out = self.model(
                 torch.from_numpy(x_m), self.k_cache, self.v_cache, self.kv_mask
             )
+            if len(out) == 5:
+                logits, gate_t, self.k_cache, self.v_cache, self.kv_mask = out
+                self.active_gate = float(gate_t[0].item())
+            else:
+                logits, self.k_cache, self.v_cache, self.kv_mask = out
+                self.active_gate = 1.0
             arr = logits[0].numpy().astype(np.float64)
             if deterministic:
                 mode = int(np.argmax(arr))
@@ -139,7 +146,7 @@ class _BoutMetaRuntime:
             self.tracker.reset_segment(np.array([True]))
             self.decs_since_meta = 0
 
-        return self.bias_table[local_skill_id, self.active_mode], float(self.mode_temps[self.active_mode])
+        return self.bias_table[local_skill_id, self.active_mode] * self.active_gate, float(self.mode_temps[self.active_mode])
 
 
 _BOUT_META_RUNTIMES: dict[tuple[int, str], _BoutMetaRuntime] = {}
