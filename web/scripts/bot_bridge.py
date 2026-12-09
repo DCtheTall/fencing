@@ -57,6 +57,7 @@ def serialize_loadout(loadout: Any) -> dict[str, Any]:
         "restArcCm": float(loadout.rest_arc_cm),
         "stats": [round(float(x), 4) for x in loadout.stats.to_list()],
         "shoeColor": list(loadout.shoe_color) if loadout.shoe_color is not None else None,
+        "gender": getattr(loadout, "gender", None),
     }
 
 

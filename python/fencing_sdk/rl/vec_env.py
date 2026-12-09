@@ -54,6 +54,8 @@ def _make_sim_env(
             p2_shoe_color=list(p2_loadout.shoe_color) if p2_loadout.shoe_color is not None else None,
             p1_height_m=p1_loadout.height_m,
             p2_height_m=p2_loadout.height_m,
+            p1_gender=p1_loadout.gender,
+            p2_gender=p2_loadout.gender,
             momentum_enabled=momentum_enabled,
             infighting_enabled=infighting_enabled,
         )

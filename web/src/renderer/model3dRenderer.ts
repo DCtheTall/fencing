@@ -1007,7 +1007,7 @@ export class Model3DRenderer {
   private animeFencerSlots: [DrawSlot, DrawSlot] | null = null;
   private animeFoilFencerSlots: [DrawSlot, DrawSlot] | null = null;
   private animeSabreFencerSlots: [DrawSlot, DrawSlot] | null = null;
-  private fencerGender: FencerGender = "female";
+  private fencerGenders: [FencerGender, FencerGender] = ["female", "female"];
   private maleLoadPromise: Promise<void> | null = null;
   private epeeSlots: [DrawSlot, DrawSlot] | null = null;
   private epeeFrenchSlots: [DrawSlot, DrawSlot] | null = null;
@@ -1040,9 +1040,15 @@ export class Model3DRenderer {
 
   public ready = false;
 
-  constructor(device: GPUDevice, format: GPUTextureFormat, fencerGender: FencerGender = "female") {
+  constructor(
+    device: GPUDevice,
+    format: GPUTextureFormat,
+    fencerGender: FencerGender | [FencerGender, FencerGender] = "female",
+  ) {
     this.device = device;
-    this.fencerGender = fencerGender;
+    this.fencerGenders = Array.isArray(fencerGender)
+      ? [fencerGender[0], fencerGender[1]]
+      : [fencerGender, fencerGender];
     this.sampler = device.createSampler({
       magFilter: "linear",
       minFilter: "linear",
@@ -1333,13 +1339,30 @@ export class Model3DRenderer {
   }
 
   public getFencerGender(): FencerGender {
-    return this.fencerGender;
+    return this.fencerGenders[0];
+  }
+
+  public getFencerGenders(): [FencerGender, FencerGender] {
+    return [this.fencerGenders[0], this.fencerGenders[1]];
   }
 
   public setFencerGender(gender: FencerGender): void {
-    this.fencerGender = gender;
+    this.fencerGenders = [gender, gender];
     if (gender === "male" && !this.maleFencerAsset) {
       void this.ensureMaleAssets();
+    }
+  }
+
+  public setFencerGenderFor(idx: 0 | 1, gender: FencerGender): void {
+    this.fencerGenders[idx] = gender;
+    if (gender === "male" && !this.maleFencerAsset) {
+      void this.ensureMaleAssets();
+    }
+  }
+
+  public async ensureGenderAssetsLoaded(): Promise<void> {
+    if (this.fencerGenders[0] === "male" || this.fencerGenders[1] === "male") {
+      await this.ensureMaleAssets();
     }
   }
 
@@ -1511,7 +1534,7 @@ export class Model3DRenderer {
       this.createDrawSlot(this.sabreAsset.texture),
       this.createDrawSlot(this.sabreAsset.texture),
     ];
-    if (this.fencerGender === "male") {
+    if (this.fencerGenders[0] === "male" || this.fencerGenders[1] === "male") {
       await this.ensureMaleAssets();
     }
     this.ready = true;
@@ -2265,47 +2288,20 @@ export class Model3DRenderer {
     pass.setPipeline(pipeline);
     pass.setBindGroup(0, cameraGroup);
 
-    // 1. Draw Skinned Fencers:
-    //    - cel-shaded (`useCelNormals`) uses the androgynous anime fencer model (ignoring ?gender=)
-    //    - realistic 3D respects ?gender=male|female
+    // 1. Draw Skinned Fencers (per-team 3D gender selection):
+    //    - cel-shaded (`useCelNormals`) uses the androgynous anime fencer model
+    //    - realistic 3D selects male or female model independently for P1 (team 0) and P2 (team 1)
     const useAnime =
       useCelNormals &&
       this.animeFencerAsset !== null &&
       this.animeFencerSlots !== null &&
       this.animeFoilFencerSlots !== null &&
       this.animeSabreFencerSlots !== null;
-    const useMale =
-      !useCelNormals &&
-      this.fencerGender === "male" &&
+    const maleReady =
       this.maleFencerAsset !== null &&
       this.maleFencerSlots !== null &&
       this.maleFoilFencerSlots !== null &&
       this.maleSabreFencerSlots !== null;
-    const fa = useAnime ? this.animeFencerAsset! : useMale ? this.maleFencerAsset! : this.fencerAsset;
-    pass.setVertexBuffer(0, fa.posBuffer);
-    pass.setVertexBuffer(1, useCelNormals ? fa.celNormBuffer : fa.normBuffer);
-    pass.setVertexBuffer(2, fa.uvBuffer);
-    pass.setVertexBuffer(3, fa.jointBuffer);
-    pass.setVertexBuffer(4, fa.weightBuffer);
-    pass.setIndexBuffer(fa.indexBuffer, "uint32");
-
-    const activeFencerSlots = useAnime
-      ? this.activeWeapon === "foil"
-        ? this.animeFoilFencerSlots!
-        : this.activeWeapon === "sabre"
-          ? this.animeSabreFencerSlots!
-          : this.animeFencerSlots!
-      : useMale
-        ? this.activeWeapon === "foil"
-          ? this.maleFoilFencerSlots!
-          : this.activeWeapon === "sabre"
-            ? this.maleSabreFencerSlots!
-            : this.maleFencerSlots!
-        : this.activeWeapon === "foil"
-          ? this.foilFencerSlots
-          : this.activeWeapon === "sabre"
-            ? this.sabreFencerSlots
-            : this.fencerSlots;
     const solvedHands: Array<{
       palmPos: Vec3;
       handBasis: [Vec3, Vec3, Vec3];
@@ -2313,6 +2309,32 @@ export class Model3DRenderer {
       poseForSolver: ExtractedPose;
     }> = [];
     for (const { pose, team } of poses) {
+      const useMale = !useCelNormals && this.fencerGenders[team === 1 ? 1 : 0] === "male" && maleReady;
+      const fa = useAnime ? this.animeFencerAsset! : useMale ? this.maleFencerAsset! : this.fencerAsset;
+      const activeFencerSlots = useAnime
+        ? this.activeWeapon === "foil"
+          ? this.animeFoilFencerSlots!
+          : this.activeWeapon === "sabre"
+            ? this.animeSabreFencerSlots!
+            : this.animeFencerSlots!
+        : useMale
+          ? this.activeWeapon === "foil"
+            ? this.maleFoilFencerSlots!
+            : this.activeWeapon === "sabre"
+              ? this.maleSabreFencerSlots!
+              : this.maleFencerSlots!
+          : this.activeWeapon === "foil"
+            ? this.foilFencerSlots
+            : this.activeWeapon === "sabre"
+              ? this.sabreFencerSlots
+              : this.fencerSlots;
+      pass.setVertexBuffer(0, fa.posBuffer);
+      pass.setVertexBuffer(1, useCelNormals ? fa.celNormBuffer : fa.normBuffer);
+      pass.setVertexBuffer(2, fa.uvBuffer);
+      pass.setVertexBuffer(3, fa.jointBuffer);
+      pass.setVertexBuffer(4, fa.weightBuffer);
+      pass.setIndexBuffer(fa.indexBuffer, "uint32");
+
       const slot = activeFencerSlots[team];
       const mirrored = isLeftHandedPose(pose, team === 0 ? 1 : -1);
       const poseForSolver = mirrored ? mirrorPoseZ(pose) : pose;

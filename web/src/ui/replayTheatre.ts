@@ -7,11 +7,12 @@ export interface TheatreVisualSettings {
   overheadLight: boolean;
   lightsaber: boolean;
   fencerGender: FencerGender;
+  fencerGenders: [FencerGender, FencerGender];
 }
 
 export interface TheatreVisualCallbacks {
   onStyleChange: (style: WireframeStyle) => void;
-  onGenderChange: (gender: FencerGender) => void;
+  onGenderChange: (idx: 0 | 1, gender: FencerGender) => void;
   onPixelArtChange: (enabled: boolean) => void;
   onOverheadLightChange: (enabled: boolean) => void;
   onLightsaberChange: (enabled: boolean) => void;
@@ -140,8 +141,10 @@ export class ReplayTheatreBrowser {
             <button data-tstyle="octaTaper" type="button">Wire</button>
           </div>
           <div class="btn-row" id="theatre-gender-btns">
-            <button data-tgender="female" type="button" class="active">Female</button>
-            <button data-tgender="male" type="button">Male</button>
+            <button data-tidx="0" data-tgender="female" type="button" class="active">P1 F</button>
+            <button data-tidx="0" data-tgender="male" type="button">P1 M</button>
+            <button data-tidx="1" data-tgender="female" type="button" class="active">P2 F</button>
+            <button data-tidx="1" data-tgender="male" type="button">P2 M</button>
           </div>
           <div class="theatre-toggles">
             <label class="toggle-inline" style="color:#93e5ff"><input type="checkbox" id="theatre-chk-pixel" /> Pixel Art</label>
@@ -223,7 +226,8 @@ export class ReplayTheatreBrowser {
     }
     for (const btn of this.genderButtons) {
       btn.addEventListener("click", () => {
-        visualCb?.onGenderChange(btn.dataset.tgender as FencerGender);
+        const idx = btn.dataset.tidx === "1" ? 1 : 0;
+        visualCb?.onGenderChange(idx, btn.dataset.tgender as FencerGender);
       });
     }
     this.chkPixelArt.addEventListener("change", () => {
@@ -244,7 +248,8 @@ export class ReplayTheatreBrowser {
     }
     this.genderRow.style.display = s.style === "model3d" ? "flex" : "none";
     for (const btn of this.genderButtons) {
-      btn.classList.toggle("active", btn.dataset.tgender === s.fencerGender);
+      const idx = btn.dataset.tidx === "1" ? 1 : 0;
+      btn.classList.toggle("active", btn.dataset.tgender === s.fencerGenders[idx]);
     }
     this.chkPixelArt.checked = s.pixelArt;
     this.chkLights.checked = s.overheadLight;

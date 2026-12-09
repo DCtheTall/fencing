@@ -22,7 +22,8 @@ export interface HeadlessRenderOptions {
   baseName: string;
   width?: number;
   height?: number;
-  fencerGender: FencerGender;
+  fencerGender?: FencerGender;
+  fencerGenders?: [FencerGender, FencerGender];
   visualSettings: HeadlessVisualSettings;
   wasmMemory: WebAssembly.Memory;
   onProgress?: (pct: number, tick: number, totalTicks: number, status: string) => void;
@@ -91,7 +92,10 @@ export class HeadlessReplayRenderer {
         await document.fonts.ready;
       }
       opts.onProgress?.(0, 0, 1, "Initializing headless WebGPU canvas...");
-      renderer = await WireframeRenderer.create(canvas, opts.fencerGender);
+      const initialGenders: [FencerGender, FencerGender] = opts.fencerGenders
+        ? [opts.fencerGenders[0], opts.fencerGenders[1]]
+        : [opts.fencerGender ?? "female", opts.fencerGender ?? "female"];
+      renderer = await WireframeRenderer.create(canvas, initialGenders);
       await renderer.waitForAssets();
       if (this.cancelled) return false;
 

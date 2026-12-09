@@ -21,6 +21,7 @@ import type { BladeFirmnessId } from "./formSandbox";
 export interface LobbyVisualSettings {
   style: WireframeStyle;
   fencerGender: FencerGender;
+  fencerGenders: [FencerGender, FencerGender];
   pixelArt: boolean;
   overheadLight: boolean;
   lightsaber: boolean;
@@ -68,7 +69,7 @@ export interface BoutLobbyCallbacks {
   onStartBout: (setup: BoutSetupSelection) => Promise<void> | void;
   onCameraChange: (mode: CameraMode) => void;
   onStyleChange: (style: WireframeStyle) => void;
-  onGenderChange: (gender: FencerGender) => void;
+  onGenderChange: (idx: 0 | 1, gender: FencerGender) => void;
   onPixelArtChange: (enabled: boolean) => void;
   onOverheadLightChange: (enabled: boolean) => void;
   onLightsaberChange: (enabled: boolean) => void;
@@ -363,10 +364,15 @@ export class BoutLobbyUI {
             </div>
           </div>
           <div class="lobby-vis-group" id="lobby-gender-group">
-            <span class="lobby-vis-label">Gender</span>
-            <div class="lobby-mini-seg" id="lobby-gender-seg">
-              <button type="button" data-gender="female" class="active">Female</button>
-              <button type="button" data-gender="male">Male</button>
+            <span class="lobby-vis-label">P1</span>
+            <div class="lobby-mini-seg" id="lobby-p1-gender-seg">
+              <button type="button" data-gender="female" class="active">F</button>
+              <button type="button" data-gender="male">M</button>
+            </div>
+            <span class="lobby-vis-label" style="margin-left:4px">P2</span>
+            <div class="lobby-mini-seg" id="lobby-p2-gender-seg">
+              <button type="button" data-gender="female" class="active">F</button>
+              <button type="button" data-gender="male">M</button>
             </div>
           </div>
           <div class="lobby-vis-toggles">
@@ -556,8 +562,11 @@ export class BoutLobbyUI {
     this.wireSeg("#lobby-style-seg", (btn) => {
       this.cb.onStyleChange((btn.dataset.style ?? "model3d") as WireframeStyle);
     });
-    this.wireSeg("#lobby-gender-seg", (btn) => {
-      this.cb.onGenderChange((btn.dataset.gender ?? "female") as FencerGender);
+    this.wireSeg("#lobby-p1-gender-seg", (btn) => {
+      this.cb.onGenderChange(0, (btn.dataset.gender ?? "female") as FencerGender);
+    });
+    this.wireSeg("#lobby-p2-gender-seg", (btn) => {
+      this.cb.onGenderChange(1, (btn.dataset.gender ?? "female") as FencerGender);
     });
     this.pixelChkEl.addEventListener("change", () => {
       this.cb.onPixelArtChange(this.pixelChkEl.checked);
@@ -825,7 +834,8 @@ export class BoutLobbyUI {
   public syncVisualSettings(s: LobbyVisualSettings): void {
     const activeStyle = s.style === "model3d" || s.style === "cel3d" ? s.style : "octaTaper";
     this.syncSeg("#lobby-style-seg", "style", activeStyle);
-    this.syncSeg("#lobby-gender-seg", "gender", s.fencerGender);
+    this.syncSeg("#lobby-p1-gender-seg", "gender", s.fencerGenders[0]);
+    this.syncSeg("#lobby-p2-gender-seg", "gender", s.fencerGenders[1]);
     this.genderSegEl.style.display = s.style === "model3d" ? "flex" : "none";
     this.pixelChkEl.checked = s.pixelArt;
     this.lightsChkEl.checked = s.overheadLight;

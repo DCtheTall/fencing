@@ -9,6 +9,8 @@ export interface ReplayLoadSummary {
   p2FrenchGrip?: boolean;
   p1ShoeColor?: [number, number, number] | null;
   p2ShoeColor?: [number, number, number] | null;
+  p1Gender?: string | null;
+  p2Gender?: string | null;
   p1FinalScore: number;
   p2FinalScore: number;
   expectedHash: string;

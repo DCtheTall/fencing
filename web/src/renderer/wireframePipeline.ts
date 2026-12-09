@@ -188,7 +188,7 @@ export class WireframeRenderer {
     format: GPUTextureFormat,
     width: number,
     height: number,
-    fencerGender: FencerGender = "female",
+    fencerGender: FencerGender | [FencerGender, FencerGender] = "female",
   ) {
     this.device = device;
     this.context = context;
@@ -449,7 +449,7 @@ export class WireframeRenderer {
 
   public static async create(
     canvas: HTMLCanvasElement,
-    fencerGender: FencerGender = "female",
+    fencerGender: FencerGender | [FencerGender, FencerGender] = "female",
   ): Promise<WireframeRenderer> {
     if (!navigator.gpu) {
       throw new Error("WebGPU is not supported in this browser. Use Chrome, Edge, or Safari with WebGPU enabled.");
@@ -509,12 +509,17 @@ export class WireframeRenderer {
     this.model3d.setFencerGender(gender);
   }
 
+  public setFencerGenderFor(idx: 0 | 1, gender: FencerGender): void {
+    this.model3d.setFencerGenderFor(idx, gender);
+  }
+
   public getVisualSettings(): {
     style: WireframeStyle;
     pixelArt: boolean;
     overheadLight: boolean;
     lightsaber: boolean;
     fencerGender: FencerGender;
+    fencerGenders: [FencerGender, FencerGender];
   } {
     return {
       style: this.activeStyle,
@@ -522,11 +527,13 @@ export class WireframeRenderer {
       overheadLight: this.model3d.overheadLightEnabled,
       lightsaber: this.model3d.lightsaberModeEnabled,
       fencerGender: this.model3d.getFencerGender(),
+      fencerGenders: this.model3d.getFencerGenders(),
     };
   }
 
   public async waitForAssets(): Promise<void> {
     await this.model3dLoadPromise;
+    await this.model3d.ensureGenderAssetsLoaded();
   }
 
   public destroy(): void {

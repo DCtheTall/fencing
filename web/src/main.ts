@@ -28,10 +28,19 @@ import {
   MIN_BLADE_SEGMENTS,
 } from "./ui/formSandbox";
 
-function resolveGenderFlag(): FencerGender {
+function parseGenderStr(raw: string | null | undefined, fallback: FencerGender): FencerGender {
+  const s = (raw ?? "").trim().toLowerCase();
+  if (s === "male") return "male";
+  if (s === "female") return "female";
+  return fallback;
+}
+
+function resolveGenderFlags(): [FencerGender, FencerGender] {
   const params = new URLSearchParams(window.location.search);
-  const raw = (params.get("gender") ?? "female").toLowerCase();
-  return raw === "male" ? "male" : "female";
+  const base = parseGenderStr(params.get("gender"), "female");
+  const p1 = parseGenderStr(params.get("p1gender"), base);
+  const p2 = parseGenderStr(params.get("p2gender"), base);
+  return [p1, p2];
 }
 
 function resolveWeaponFlag(): WeaponMode {
@@ -64,11 +73,12 @@ async function bootstrap(): Promise<void> {
   const canvas = document.getElementById("gpu-canvas") as HTMLCanvasElement;
   const hudRoot = document.getElementById("hud-overlay") as HTMLElement;
 
+  const initialGenders = resolveGenderFlags();
   let renderer: WireframeRenderer;
   let wasmExports: Awaited<ReturnType<typeof initWasm>>;
   try {
     wasmExports = await initWasm();
-    renderer = await WireframeRenderer.create(canvas, resolveGenderFlag());
+    renderer = await WireframeRenderer.create(canvas, initialGenders);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     hudRoot.innerHTML = `<div class="error-banner"><h2>WebGPU / WASM Initialization Error</h2><p>${message}</p></div>`;
@@ -76,6 +86,8 @@ async function bootstrap(): Promise<void> {
   }
 
   const match = new WasmMatch(42);
+  match.set_fencer_gender(0, initialGenders[0]);
+  match.set_fencer_gender(1, initialGenders[1]);
   const camera = new ArenaCamera();
   camera.setMode("side");
   camera.attachPointerControls(canvas);
@@ -503,6 +515,15 @@ async function bootstrap(): Promise<void> {
       renderer.setFrenchGrip(1, Boolean(summary.p2FrenchGrip));
       renderer.setShoeColor(0, summary.p1ShoeColor ?? null);
       renderer.setShoeColor(1, summary.p2ShoeColor ?? null);
+      if (summary.p1Gender === "male" || summary.p1Gender === "female") {
+        renderer.setFencerGenderFor(0, summary.p1Gender);
+        match.set_fencer_gender(0, summary.p1Gender);
+      }
+      if (summary.p2Gender === "male" || summary.p2Gender === "female") {
+        renderer.setFencerGenderFor(1, summary.p2Gender);
+        match.set_fencer_gender(1, summary.p2Gender);
+      }
+      syncAllVisualUis();
       if (fileName) {
         lastReplayBaseName = fileName.replace(/\.replay\.json$/i, "").replace(/\.json$/i, "");
       } else {
@@ -776,7 +797,7 @@ async function bootstrap(): Promise<void> {
         baseName: renderBaseName,
         width: 854,
         height: 480,
-        fencerGender: visualSettings.fencerGender,
+        fencerGenders: visualSettings.fencerGenders,
         visualSettings,
         wasmMemory: wasmExports.memory,
         onProgress: (pct, _tick, _total, status) => {
@@ -810,8 +831,9 @@ async function bootstrap(): Promise<void> {
         renderer.setWireframeStyle(style);
         syncAllVisualUis();
       },
-      onGenderChange: (gender) => {
-        renderer.setFencerGender(gender);
+      onGenderChange: (idx, gender) => {
+        renderer.setFencerGenderFor(idx, gender);
+        match.set_fencer_gender(idx, gender);
         syncAllVisualUis();
       },
       onPixelArtChange: (enabled) => {
@@ -943,6 +965,7 @@ async function bootstrap(): Promise<void> {
               frenchGrip: boolean;
               stats: number[];
               shoeColor: [number, number, number] | null;
+              gender?: string | null;
             };
           };
           if (!resp.ok || !data.ok || !data.loadout) {
@@ -955,6 +978,11 @@ async function bootstrap(): Promise<void> {
           const bs = data.loadout.stats;
           p2Stats = [bs[0] ?? 0, bs[1] ?? 0, bs[2] ?? 0, bs[3] ?? 0, bs[4] ?? 0, bs[5] ?? 0];
           p2ShoeColor = data.loadout.shoeColor;
+          if (data.loadout.gender === "male" || data.loadout.gender === "female") {
+            renderer.setFencerGenderFor(1, data.loadout.gender);
+            match.set_fencer_gender(1, data.loadout.gender);
+            syncAllVisualUis();
+          }
           latestNeuralAct = {
             footwork: FOOTWORK.IDLE,
             arm: ARM.NEUTRAL,
@@ -987,8 +1015,9 @@ async function bootstrap(): Promise<void> {
         renderer.setWireframeStyle(style);
         syncAllVisualUis();
       },
-      onGenderChange: (gender) => {
-        renderer.setFencerGender(gender);
+      onGenderChange: (idx, gender) => {
+        renderer.setFencerGenderFor(idx, gender);
+        match.set_fencer_gender(idx, gender);
         syncAllVisualUis();
       },
       onPixelArtChange: (enabled) => {

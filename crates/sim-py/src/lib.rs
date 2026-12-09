@@ -132,6 +132,10 @@ struct ReplayFileJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     p2_shoe_color: Option<[f32; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    p1_gender: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    p2_gender: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     halt_resume_half_sep: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     momentum_enabled: Option<bool>,
@@ -167,6 +171,7 @@ pub struct ParallelFencingEnv {
     fencer_firmness: [Option<BladeFirmness>; 2],
     fencer_rest_arc: [f64; 2],
     shoe_colors: [Option<[f32; 3]>; 2],
+    fencer_genders: [Option<String>; 2],
     momentum_enabled: bool,
     infighting_enabled: bool,
 }
@@ -200,6 +205,8 @@ impl ParallelFencingEnv {
         p2_shoe_color = None,
         p1_height_m = DEFAULT_FENCER_HEIGHT_M,
         p2_height_m = DEFAULT_FENCER_HEIGHT_M,
+        p1_gender = None,
+        p2_gender = None,
         momentum_enabled = true,
         infighting_enabled = true
     ))]
@@ -230,6 +237,8 @@ impl ParallelFencingEnv {
         p2_shoe_color: Option<[f32; 3]>,
         p1_height_m: f64,
         p2_height_m: f64,
+        p1_gender: Option<&str>,
+        p2_gender: Option<&str>,
         momentum_enabled: bool,
         infighting_enabled: bool,
     ) -> PyResult<Self> {
@@ -330,6 +339,18 @@ impl ParallelFencingEnv {
                 episode: 0,
             });
         }
+        let parse_gender = |g: Option<&str>| -> PyResult<Option<String>> {
+            match g.map(|s| s.trim().to_ascii_lowercase()) {
+                None => Ok(None),
+                Some(ref s) if s.is_empty() => Ok(None),
+                Some(ref s) if s == "female" || s == "male" => Ok(Some(s.clone())),
+                Some(other) => Err(PyValueError::new_err(format!(
+                    "unknown fencer gender '{other}' (expected 'female', 'male', or None)"
+                ))),
+            }
+        };
+        let fencer_genders = [parse_gender(p1_gender)?, parse_gender(p2_gender)?];
+
         Ok(Self {
             slots,
             num_envs,
@@ -347,6 +368,7 @@ impl ParallelFencingEnv {
             fencer_firmness,
             fencer_rest_arc,
             shoe_colors: [p1_shoe_color, p2_shoe_color],
+            fencer_genders,
             momentum_enabled,
             infighting_enabled,
         })
@@ -830,6 +852,8 @@ impl ParallelFencingEnv {
             p2_rest_arc_cm: slot.state.fencer_blade_overrides[1].map(|b| b.rest_arc_cm).unwrap_or(0.0),
             p1_shoe_color: self.shoe_colors[0],
             p2_shoe_color: self.shoe_colors[1],
+            p1_gender: self.fencer_genders[0].clone(),
+            p2_gender: self.fencer_genders[1].clone(),
             halt_resume_half_sep: Some(slot.state.halt_resume_half_sep),
             momentum_enabled: Some(slot.state.momentum_enabled),
             infighting_enabled: Some(slot.state.infighting_enabled),

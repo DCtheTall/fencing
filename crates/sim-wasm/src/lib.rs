@@ -134,6 +134,10 @@ struct ReplayFileJson {
     p1_shoe_color: Option<[f32; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     p2_shoe_color: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    p1_gender: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    p2_gender: Option<String>,
     /// Halt-resume half-separation (FIE t.22.5 = `1.75`; omitted in legacy replays -> `1.15`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     halt_resume_half_sep: Option<f64>,
@@ -158,6 +162,8 @@ pub struct ReplayLoadSummary {
     pub p2_french_grip: bool,
     pub p1_shoe_color: Option<[f32; 3]>,
     pub p2_shoe_color: Option<[f32; 3]>,
+    pub p1_gender: Option<String>,
+    pub p2_gender: Option<String>,
     pub p1_final_score: u8,
     pub p2_final_score: u8,
     pub expected_hash: String,
@@ -207,6 +213,7 @@ pub struct WasmMatch {
     bones: Vec<BoneInstance>,
     torso_verts: Vec<PrismVertex>,
     desired_stances: [StanceDepth; 2],
+    fencer_genders: [Option<String>; 2],
 }
 
 #[wasm_bindgen]
@@ -225,6 +232,22 @@ impl WasmMatch {
             bones,
             torso_verts,
             desired_stances: [StanceDepth::Standard; 2],
+            fencer_genders: [None, None],
+        }
+    }
+
+    /// Sets the optional 3D model gender metadata (`"female"` | `"male"`) for fencer `idx` (`0` = P1, `1` = P2)
+    /// so exported `.replay.json` files preserve per-fencer 3D model gender.
+    pub fn set_fencer_gender(&mut self, idx: usize, gender: Option<String>) {
+        if idx < 2 {
+            self.fencer_genders[idx] = gender.and_then(|g| {
+                let s = g.trim().to_ascii_lowercase();
+                if s == "female" || s == "male" {
+                    Some(s)
+                } else {
+                    None
+                }
+            });
         }
     }
 
@@ -626,6 +649,8 @@ impl WasmMatch {
             p2_rest_arc_cm: self.state.fencer_blade_overrides[1].map(|b| b.rest_arc_cm).unwrap_or(0.0),
             p1_shoe_color: None,
             p2_shoe_color: None,
+            p1_gender: self.fencer_genders[0].clone(),
+            p2_gender: self.fencer_genders[1].clone(),
             halt_resume_half_sep: Some(self.state.halt_resume_half_sep),
             momentum_enabled: Some(self.state.momentum_enabled),
             infighting_enabled: Some(self.state.infighting_enabled),
@@ -722,6 +747,8 @@ impl WasmMatch {
             p2_french_grip: file.p2_french_grip,
             p1_shoe_color: file.p1_shoe_color,
             p2_shoe_color: file.p2_shoe_color,
+            p1_gender: file.p1_gender.clone(),
+            p2_gender: file.p2_gender.clone(),
             p1_final_score: sim_state.scores[0],
             p2_final_score: sim_state.scores[1],
             expected_hash: file.final_hash,
