@@ -38,10 +38,58 @@ function cross(a: Vec3, b: Vec3): Vec3 {
     a[0] * b[1] - a[1] * b[0],
   ];
 }
+function dot3(a: Vec3, b: Vec3): number {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-6, edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
 function norm(a: Vec3, fallback: Vec3 = [0, 1, 0]): Vec3 {
   const l = Math.hypot(a[0], a[1], a[2]);
   if (l < 1e-6) return fallback;
   return [a[0] / l, a[1] / l, a[2] / l];
+}
+/** Rotates vector `v` around unit `axis` by `angle` radians (Rodrigues' formula). */
+function rotateVecAroundAxis(v: Vec3, axis: Vec3, angle: number): Vec3 {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  const kdv = dot3(axis, v);
+  const kxv = cross(axis, v);
+  return [
+    v[0] * c + kxv[0] * s + axis[0] * kdv * (1 - c),
+    v[1] * c + kxv[1] * s + axis[1] * kdv * (1 - c),
+    v[2] * c + kxv[2] * s + axis[2] * kdv * (1 - c),
+  ];
+}
+/**
+ * Applies a minimum-twist swing rotation taking `fromDir` toward `toDir` (scaled by `fraction`,
+ * clamped to `maxAngle` rad) to all three vectors of `basis`.
+ */
+function swingBasis(
+  basis: [Vec3, Vec3, Vec3],
+  fromDir: Vec3,
+  toDir: Vec3,
+  fraction = 1.0,
+  maxAngle = Math.PI,
+): [Vec3, Vec3, Vec3] {
+  const f = norm(fromDir, [1, 0, 0]);
+  const t = norm(toDir, f);
+  const d = Math.max(-1, Math.min(1, dot3(f, t)));
+  const rawAngle = Math.acos(d);
+  if (rawAngle < 1e-4) return basis;
+  let axis = cross(f, t);
+  if (Math.hypot(axis[0], axis[1], axis[2]) < 1e-4) {
+    const alt: Vec3 = Math.abs(f[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    axis = cross(f, alt);
+  }
+  axis = norm(axis, [0, 1, 0]);
+  const ang = Math.min(maxAngle, rawAngle * fraction);
+  return [
+    norm(rotateVecAroundAxis(basis[0], axis, ang), basis[0]),
+    norm(rotateVecAroundAxis(basis[1], axis, ang), basis[1]),
+    norm(rotateVecAroundAxis(basis[2], axis, ang), basis[2]),
+  ];
 }
 
 /**
@@ -88,7 +136,12 @@ function solveAnatomicalWrist(
   rArmUpLive: Vec3,
   prevRoll: number,
   frenchGrip = false,
-): { foreLive: [Vec3, Vec3, Vec3]; handLive: [Vec3, Vec3, Vec3]; roll: number } {
+): {
+  foreProxLive: [Vec3, Vec3, Vec3];
+  foreDistLive: [Vec3, Vec3, Vec3];
+  handLive: [Vec3, Vec3, Vec3];
+  roll: number;
+} {
   const [fx, foreDorsal, foreUlnar] = makeBasis(rForeLiveDir, rArmUpLive);
   const foreRadial = scale(foreUlnar, -1);
 
@@ -140,15 +193,19 @@ function solveAnatomicalWrist(
   // Strictly obstruct at biological pronation/supination limits (never wrap to opposite side)
   const clampedRoll = Math.max(-MAX_PRONATION, Math.min(MAX_SUPINATION, targetRoll));
 
-  // Distribute 55% of pronation/supination twist onto the forearm bone to eliminate wrist pinching
-  const foreRoll = clampedRoll * 0.55;
+  // Pure anatomical elbow-to-wrist radius-over-ulna roll distribution:
+  // - Proximal forearm (elbow end): 0% pronation roll -> pure 1-DOF hinge, zero elbow twist pinch
+  // - Distal forearm (virtual RightForeArmRoll): 65% pronation roll
+  // - Wrist / hand: 100% pronation roll
+  const foreProxLive = makeBasis(fx, foreDorsal);
+  const foreRoll = clampedRoll * 0.65;
   const cf = Math.cos(foreRoll);
   const sf = Math.sin(foreRoll);
   const foreDorsalRolled = norm(
     sub(scale(foreDorsal, cf), scale(foreRadial, sf)),
     foreDorsal,
   );
-  const foreLive = makeBasis(fx, foreDorsalRolled);
+  const foreDistLive = makeBasis(fx, foreDorsalRolled);
 
   // Full clamped roll frame for the wrist joint's anatomical flexion/deviation axes
   const cr = Math.cos(clampedRoll);
@@ -216,7 +273,7 @@ function solveAnatomicalWrist(
   const clampedRadial = norm(sub(wRadial, scale(clampedFwd, radialDotFwd)), wRadial);
   const handLive = makeBasis(clampedFwd, clampedRadial);
 
-  return { foreLive, handLive, roll: clampedRoll };
+  return { foreProxLive, foreDistLive, handLive, roll: clampedRoll };
 }
 
 /** Writes a column-major WebGPU [0, 1] orthographic directional light ViewProj matrix into `out` at `offset`. */
@@ -283,12 +340,52 @@ function makeBasis(primary: Vec3, hintUp: Vec3): [Vec3, Vec3, Vec3] {
   return [x, y, z];
 }
 
+/** Converts a proper 3x3 rotation matrix `R` (row-major elements `m00..m22`) to a unit quaternion `(x, y, z, w)`. */
+function mat3ToQuat(
+  m00: number, m01: number, m02: number,
+  m10: number, m11: number, m12: number,
+  m20: number, m21: number, m22: number,
+): [number, number, number, number] {
+  const trace = m00 + m11 + m22;
+  let qx: number;
+  let qy: number;
+  let qz: number;
+  let qw: number;
+  if (trace > 0) {
+    const s = 2.0 * Math.sqrt(trace + 1.0);
+    qw = 0.25 * s;
+    qx = (m21 - m12) / s;
+    qy = (m02 - m20) / s;
+    qz = (m10 - m01) / s;
+  } else if (m00 > m11 && m00 > m22) {
+    const s = 2.0 * Math.sqrt(1.0 + m00 - m11 - m22);
+    qw = (m21 - m12) / s;
+    qx = 0.25 * s;
+    qy = (m01 + m10) / s;
+    qz = (m02 + m20) / s;
+  } else if (m11 > m22) {
+    const s = 2.0 * Math.sqrt(1.0 + m11 - m00 - m22);
+    qw = (m02 - m20) / s;
+    qx = (m01 + m10) / s;
+    qy = 0.25 * s;
+    qz = (m12 + m21) / s;
+  } else {
+    const s = 2.0 * Math.sqrt(1.0 + m22 - m00 - m11);
+    qw = (m10 - m01) / s;
+    qx = (m02 + m20) / s;
+    qy = (m12 + m21) / s;
+    qz = 0.25 * s;
+  }
+  const invL = 1.0 / Math.max(1e-8, Math.hypot(qx, qy, qz, qw));
+  return [qx * invL, qy * invL, qz * invL, qw * invL];
+}
+
 /**
- * Writes the transform M that maps rest frame (pRest, basisRest) -> live frame (pLive, basisLive)
- * into `out` at `offset` (16 floats, column-major), with optional `axialScale` along the primary
- * bone axis (`lx0`) to bridge minor GLB-vs-physics bone length differences cleanly.
+ * Writes a volume-preserving Dual Quaternion + Scale `JointTransform` (16 floats = 64 bytes)
+ * mapping rest frame `(pRest, bRest)` -> live frame `(pLive, bLive)` with uniform height scale
+ * and optional `axialScale` along the primary bone axis (`rx0 -> lx0`).
  */
-function writeFrameDeltaMatrix(
+function writeFrameDeltaDQ(
   out: Float32Array,
   offset: number,
   pRest: Vec3,
@@ -299,13 +396,8 @@ function writeFrameDeltaMatrix(
   uniformScale = 1.0,
 ): void {
   const [rx0, ry0, rz0] = bRest;
-  const [lx0Raw, ly0Raw, lz0Raw] = bLive;
-  const sx = axialScale * uniformScale;
-  const lx0 = sx === 1.0 ? lx0Raw : scale(lx0Raw, sx);
-  const ly0 = uniformScale === 1.0 ? ly0Raw : scale(ly0Raw, uniformScale);
-  const lz0 = uniformScale === 1.0 ? lz0Raw : scale(lz0Raw, uniformScale);
-  // R = L * R0^T where columns of L are [lx0, ly0, lz0] and rows of R0^T are [rx0, ry0, rz0]
-  // R[row][col] = lx0[row]*rx0[col] + ly0[row]*ry0[col] + lz0[row]*rz0[col]
+  const [lx0, ly0, lz0] = bLive;
+  // Pure rigid rotation R = L * R0^T (det = +1)
   const r00 = lx0[0] * rx0[0] + ly0[0] * ry0[0] + lz0[0] * rz0[0];
   const r10 = lx0[1] * rx0[0] + ly0[1] * ry0[0] + lz0[1] * rz0[0];
   const r20 = lx0[2] * rx0[0] + ly0[2] * ry0[0] + lz0[2] * rz0[0];
@@ -318,29 +410,42 @@ function writeFrameDeltaMatrix(
   const r12 = lx0[1] * rx0[2] + ly0[1] * ry0[2] + lz0[1] * rz0[2];
   const r22 = lx0[2] * rx0[2] + ly0[2] * ry0[2] + lz0[2] * rz0[2];
 
-  const tx = pLive[0] - (r00 * pRest[0] + r01 * pRest[1] + r02 * pRest[2]);
-  const ty = pLive[1] - (r10 * pRest[0] + r11 * pRest[1] + r12 * pRest[2]);
-  const tz = pLive[2] - (r20 * pRest[0] + r21 * pRest[1] + r22 * pRest[2]);
+  const [qx, qy, qz, qw] = mat3ToQuat(r00, r01, r02, r10, r11, r12, r20, r21, r22);
 
-  out[offset + 0] = r00;
-  out[offset + 1] = r10;
-  out[offset + 2] = r20;
-  out[offset + 3] = 0;
+  // Rigid translation for uniformly scaled rest coordinates: t = pLive - R * (pRest * uniformScale)
+  const psx = pRest[0] * uniformScale;
+  const psy = pRest[1] * uniformScale;
+  const psz = pRest[2] * uniformScale;
+  const tx = pLive[0] - (r00 * psx + r01 * psy + r02 * psz);
+  const ty = pLive[1] - (r10 * psx + r11 * psy + r12 * psz);
+  const tz = pLive[2] - (r20 * psx + r21 * psy + r22 * psz);
 
-  out[offset + 4] = r01;
-  out[offset + 5] = r11;
-  out[offset + 6] = r21;
-  out[offset + 7] = 0;
+  // Dual quaternion encoding: qDual = 0.5 * (tx, ty, tz, 0) * qReal
+  const dx = 0.5 * (tx * qw + ty * qz - tz * qy);
+  const dy = 0.5 * (-tx * qz + ty * qw + tz * qx);
+  const dz = 0.5 * (tx * qy - ty * qx + tz * qw);
+  const dw = 0.5 * (-tx * qx - ty * qy - tz * qz);
 
-  out[offset + 8] = r02;
-  out[offset + 9] = r12;
-  out[offset + 10] = r22;
-  out[offset + 11] = 0;
-
-  out[offset + 12] = tx;
-  out[offset + 13] = ty;
-  out[offset + 14] = tz;
-  out[offset + 15] = 1;
+  // qReal (0..3)
+  out[offset + 0] = qx;
+  out[offset + 1] = qy;
+  out[offset + 2] = qz;
+  out[offset + 3] = qw;
+  // qDual (4..7)
+  out[offset + 4] = dx;
+  out[offset + 5] = dy;
+  out[offset + 6] = dz;
+  out[offset + 7] = dw;
+  // restAxisDs (8..11)
+  out[offset + 8] = rx0[0];
+  out[offset + 9] = rx0[1];
+  out[offset + 10] = rx0[2];
+  out[offset + 11] = axialScale - 1.0;
+  // pivotScale (12..15)
+  out[offset + 12] = psx;
+  out[offset + 13] = psy;
+  out[offset + 14] = psz;
+  out[offset + 15] = uniformScale;
 }
 
 /** Transforms a rest-space point `p` by the rigid frame delta (pRest, bRest) -> (pLive, bLive). */
@@ -698,15 +803,158 @@ function mirrorPoseZ(p: ExtractedPose): ExtractedPose {
   };
 }
 
-/** Post-multiplies `count` column-major 4x4 joint matrices in `out` by `diag(1, 1, -1, 1)` (exact Z-reflection). */
-function mirrorJointMatricesZ(out: Float32Array, count: number): void {
-  for (let j = 0; j < count; j++) {
-    const off = j * 16;
-    out[off + 2] = -out[off + 2];
-    out[off + 6] = -out[off + 6];
-    out[off + 10] = -out[off + 10];
-    out[off + 14] = -out[off + 14];
+/**
+ * Injects 3 runtime virtual arm-twist bones (`virtual:RightArmRoll`, `virtual:RightForeArmRoll`,
+ * `virtual:LeftArmRoll`) into a standard 65-joint Mixamo fencer mesh by smoothly splitting upper-arm
+ * and forearm skin weights along each bone's rest axis. This distributes humeral twist across the
+ * bicep (keeping the deltoid smooth) and radius-over-ulna pronation across the forearm (keeping the
+ * elbow a pure twist-free hinge).
+ */
+function injectVirtualArmTwistBones(
+  parsed: ParsedGlbMesh,
+  jointIndexByName: Map<string, number>,
+  restPos: Vec3[],
+): { joints: Uint16Array; weights: Float32Array } {
+  const rArmIdx = jointIndexByName.get("mixamorig:RightArm");
+  const rForeIdx = jointIndexByName.get("mixamorig:RightForeArm");
+  const rHandIdx = jointIndexByName.get("mixamorig:RightHand");
+  const lArmIdx = jointIndexByName.get("mixamorig:LeftArm");
+  const lForeIdx = jointIndexByName.get("mixamorig:LeftForeArm");
+
+  if (
+    rArmIdx === undefined ||
+    rForeIdx === undefined ||
+    rHandIdx === undefined ||
+    lArmIdx === undefined ||
+    lForeIdx === undefined ||
+    parsed.jointNames.length + 3 > MAX_JOINTS
+  ) {
+    return { joints: parsed.joints, weights: parsed.weights };
   }
+
+  const rArmRollIdx = parsed.jointNames.length;
+  const rForeRollIdx = rArmRollIdx + 1;
+  const lArmRollIdx = rArmRollIdx + 2;
+
+  parsed.jointNames.push("virtual:RightArmRoll", "virtual:RightForeArmRoll", "virtual:LeftArmRoll");
+  jointIndexByName.set("virtual:RightArmRoll", rArmRollIdx);
+  jointIndexByName.set("virtual:RightForeArmRoll", rForeRollIdx);
+  jointIndexByName.set("virtual:LeftArmRoll", lArmRollIdx);
+  restPos.push(restPos[rArmIdx], restPos[rForeIdx], restPos[lArmIdx]);
+
+  const splits: Array<{
+    srcIdx: number;
+    dstIdx: number;
+    start: Vec3;
+    axis: Vec3;
+    len: number;
+    e0: number;
+    e1: number;
+  }> = [
+    {
+      srcIdx: rArmIdx,
+      dstIdx: rArmRollIdx,
+      start: restPos[rArmIdx],
+      axis: norm(sub(restPos[rForeIdx], restPos[rArmIdx]), [-1, 0, 0]),
+      len: Math.max(1e-4, dist(restPos[rArmIdx], restPos[rForeIdx])),
+      e0: 0.15,
+      e1: 0.85,
+    },
+    {
+      srcIdx: rForeIdx,
+      dstIdx: rForeRollIdx,
+      start: restPos[rForeIdx],
+      axis: norm(sub(restPos[rHandIdx], restPos[rForeIdx]), [-1, 0, 0]),
+      len: Math.max(1e-4, dist(restPos[rForeIdx], restPos[rHandIdx])),
+      e0: 0.12,
+      e1: 0.88,
+    },
+    {
+      srcIdx: lArmIdx,
+      dstIdx: lArmRollIdx,
+      start: restPos[lArmIdx],
+      axis: norm(sub(restPos[lForeIdx], restPos[lArmIdx]), [1, 0, 0]),
+      len: Math.max(1e-4, dist(restPos[lArmIdx], restPos[lForeIdx])),
+      e0: 0.15,
+      e1: 0.85,
+    },
+  ];
+
+  const joints = new Uint16Array(parsed.joints);
+  const weights = new Float32Array(parsed.weights);
+  const pos = parsed.positions;
+  const vertCount = pos.length / 3;
+
+  for (let v = 0; v < vertCount; v++) {
+    const o = v * 4;
+    const vx = pos[v * 3 + 0];
+    const vy = pos[v * 3 + 1];
+    const vz = pos[v * 3 + 2];
+
+    for (const sp of splits) {
+      let srcSlot = -1;
+      for (let k = 0; k < 4; k++) {
+        if (joints[o + k] === sp.srcIdx && weights[o + k] > 1e-4) {
+          srcSlot = k;
+          break;
+        }
+      }
+      if (srcSlot < 0) continue;
+
+      const t =
+        ((vx - sp.start[0]) * sp.axis[0] +
+          (vy - sp.start[1]) * sp.axis[1] +
+          (vz - sp.start[2]) * sp.axis[2]) /
+        sp.len;
+      const u = smoothstep(sp.e0, sp.e1, t);
+      if (u <= 0.005) continue;
+
+      const wSrc = weights[o + srcSlot];
+      if (u >= 0.995) {
+        joints[o + srcSlot] = sp.dstIdx;
+        continue;
+      }
+
+      // Find an empty slot (or replace the smallest non-src influence if smaller than split weight)
+      let targetSlot = -1;
+      let minOtherW = Infinity;
+      let minOtherSlot = -1;
+      for (let k = 0; k < 4; k++) {
+        if (k === srcSlot) continue;
+        if (weights[o + k] <= 1e-4) {
+          targetSlot = k;
+          break;
+        }
+        if (weights[o + k] < minOtherW) {
+          minOtherW = weights[o + k];
+          minOtherSlot = k;
+        }
+      }
+
+      const wDist = wSrc * u;
+      const wProx = wSrc * (1 - u);
+      if (targetSlot >= 0) {
+        weights[o + srcSlot] = wProx;
+        joints[o + targetSlot] = sp.dstIdx;
+        weights[o + targetSlot] = wDist;
+      } else if (minOtherSlot >= 0 && minOtherW < Math.min(wProx, wDist)) {
+        weights[o + srcSlot] = wProx;
+        joints[o + minOtherSlot] = sp.dstIdx;
+        weights[o + minOtherSlot] = wDist;
+        const sum = weights[o] + weights[o + 1] + weights[o + 2] + weights[o + 3];
+        if (sum > 1e-5) {
+          weights[o] /= sum;
+          weights[o + 1] /= sum;
+          weights[o + 2] /= sum;
+          weights[o + 3] /= sum;
+        }
+      } else if (u > 0.5) {
+        joints[o + srcSlot] = sp.dstIdx;
+      }
+    }
+  }
+
+  return { joints, weights };
 }
 
 export class Model3DRenderer {
@@ -1277,6 +1525,22 @@ export class Model3DRenderer {
       return buf;
     };
 
+    const jointIndexByName = new Map<string, number>();
+    const restPos: Vec3[] = [];
+    for (let i = 0; i < parsed.jointNames.length; i++) {
+      jointIndexByName.set(parsed.jointNames[i], i);
+      restPos.push([
+        parsed.restWorldPositions[i * 3 + 0],
+        parsed.restWorldPositions[i * 3 + 1],
+        parsed.restWorldPositions[i * 3 + 2],
+      ]);
+    }
+    const { joints: finalJoints, weights: finalWeights } = injectVirtualArmTwistBones(
+      parsed,
+      jointIndexByName,
+      restPos,
+    );
+
     const posBuffer = mkBuf(parsed.positions, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
     const normBuffer = mkBuf(parsed.normals, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
     const celNormBuffer =
@@ -1287,8 +1551,8 @@ export class Model3DRenderer {
           )
         : normBuffer;
     const uvBuffer = mkBuf(parsed.uvs, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
-    const jointBuffer = mkBuf(parsed.joints, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
-    const weightBuffer = mkBuf(parsed.weights, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
+    const jointBuffer = mkBuf(finalJoints, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
+    const weightBuffer = mkBuf(finalWeights, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
     const indexBuffer = mkBuf(parsed.indices, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST);
 
     let texture: GPUTexture;
@@ -1308,17 +1572,6 @@ export class Model3DRenderer {
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
       });
       this.device.queue.writeTexture({ texture }, new Uint8Array([235, 238, 242, 255]), { bytesPerRow: 4 }, [1, 1]);
-    }
-
-    const jointIndexByName = new Map<string, number>();
-    const restPos: Vec3[] = [];
-    for (let i = 0; i < parsed.jointNames.length; i++) {
-      jointIndexByName.set(parsed.jointNames[i], i);
-      restPos.push([
-        parsed.restWorldPositions[i * 3 + 0],
-        parsed.restWorldPositions[i * 3 + 1],
-        parsed.restWorldPositions[i * 3 + 2],
-      ]);
     }
 
     return {
@@ -1357,9 +1610,9 @@ export class Model3DRenderer {
     });
     const jointScratch = new Float32Array(MAX_JOINTS * 16);
     for (let i = 0; i < MAX_JOINTS; i++) {
-      jointScratch[i * 16 + 0] = 1;
-      jointScratch[i * 16 + 5] = 1;
-      jointScratch[i * 16 + 10] = 1;
+      // Identity JointTransform: qReal=(0,0,0,1), qDual=(0,0,0,0), restAxisDs=(1,0,0,0), pivotScale=(0,0,0,1)
+      jointScratch[i * 16 + 3] = 1;
+      jointScratch[i * 16 + 8] = 1;
       jointScratch[i * 16 + 15] = 1;
     }
     return {
@@ -1399,11 +1652,13 @@ export class Model3DRenderer {
     const hipsRestPos = getRest("mixamorig:Hips");
     const neckRestPos = getRest("mixamorig:Neck");
     const headRestPos = getRest("mixamorig:Head");
+    const rShRestPos = getRest("mixamorig:RightShoulder");
     const rArmRestPos = getRest("mixamorig:RightArm");
     const rForeRestPos = getRest("mixamorig:RightForeArm");
     const rHandRestPos = getRest("mixamorig:RightHand");
     const rThumb1RestPos = getRest("mixamorig:RightHandThumb1");
     const rThumb4RestPos = getRest("mixamorig:RightHandThumb4");
+    const lShRestPos = getRest("mixamorig:LeftShoulder");
     const lArmRestPos = getRest("mixamorig:LeftArm");
     const lForeRestPos = getRest("mixamorig:LeftForeArm");
     const lHandRestPos = getRest("mixamorig:LeftHand");
@@ -1424,10 +1679,39 @@ export class Model3DRenderer {
       transformPointByFrameDelta(p, hipsRestPos, torsoBasisRest, pose.pelvis, torsoBasisLive, bodyScale);
 
     const neckLivePos = xformTorso(neckRestPos);
-    const rArmLivePos = xformTorso(rArmRestPos);
-    const lArmLivePos = xformTorso(lArmRestPos);
+    const rShLivePos = xformTorso(rShRestPos);
+    const lShLivePos = xformTorso(lShRestPos);
+    const rArmBasePos = xformTorso(rArmRestPos);
+    const lArmBasePos = xformTorso(lArmRestPos);
     const rUpLegLivePos = xformTorso(rUpLegRestPos);
     const lUpLegLivePos = xformTorso(lUpLegRestPos);
+
+    // Scapulohumeral clavicle follow: RightShoulder / LeftShoulder naturally elevate and protract
+    // ~30% toward the upper arm, splitting extreme shoulder bends across two joints so the deltoid
+    // and armpit fabric stay smooth instead of pinching.
+    const rClavRestLiveDir = norm(sub(rArmBasePos, rShLivePos), shoulderLeftToRight);
+    const rUpperApproxDir = norm(sub(pose.swordElbow, rArmBasePos), rClavRestLiveDir);
+    const rShBasisLive = swingBasis(torsoBasisLive, rClavRestLiveDir, rUpperApproxDir, 0.30, 0.42);
+    const rArmLivePos = transformPointByFrameDelta(
+      rArmRestPos,
+      rShRestPos,
+      torsoBasisRest,
+      rShLivePos,
+      rShBasisLive,
+      bodyScale,
+    );
+
+    const lClavRestLiveDir = norm(sub(lArmBasePos, lShLivePos), scale(shoulderLeftToRight, -1));
+    const lUpperApproxDir = norm(sub(pose.offElbow, lArmBasePos), lClavRestLiveDir);
+    const lShBasisLive = swingBasis(torsoBasisLive, lClavRestLiveDir, lUpperApproxDir, 0.28, 0.38);
+    const lArmLivePos = transformPointByFrameDelta(
+      lArmRestPos,
+      lShRestPos,
+      torsoBasisRest,
+      lShLivePos,
+      lShBasisLive,
+      bodyScale,
+    );
 
     // Head looks toward the opponent (along sword-shoulder direction), with smooth neck half-turn
     const opponentDir = norm(
@@ -1447,15 +1731,29 @@ export class Model3DRenderer {
     const rForeLivePos = add(pose.swordElbow, scale(sub(rArmLivePos, pose.swordShoulder), 0.5));
     const rUpperLiveDir = norm(sub(rForeLivePos, rArmLivePos), opponentDir);
     const rForeApproxDir = norm(sub(pose.swordWrist, rForeLivePos), rUpperLiveDir);
+    // Minimum-twist shoulder reference up (parallel-transported from clavicle frame)
+    const rClavLiveDir = norm(sub(rArmLivePos, rShLivePos), rClavRestLiveDir);
+    const rArmRefUp = swingBasis(rShBasisLive, rClavLiveDir, rUpperLiveDir, 1.0, Math.PI)[0];
     const rHingeRaw = cross(rUpperLiveDir, rForeApproxDir);
     const rHingeLen = Math.hypot(rHingeRaw[0], rHingeRaw[1], rHingeRaw[2]);
-    const rArmUpLive =
-      rHingeLen > 0.12
-        ? norm(add(rHingeRaw, scale(torsoUp, 0.18)), torsoUp)
-        : torsoUp;
+    const rHingeBlend = smoothstep(0.08, 0.30, rHingeLen);
+    const rHingeDir =
+      rHingeLen > 1e-4 ? norm(add(rHingeRaw, scale(rArmRefUp, 0.14)), rArmRefUp) : rArmRefUp;
+    const rArmUpLive = norm(
+      add(scale(rArmRefUp, 1.0 - rHingeBlend), scale(rHingeDir, rHingeBlend)),
+      rArmRefUp,
+    );
 
     const rArmRest = makeBasis(sub(rForeRestPos, rArmRestPos), restUp);
     const rArmLive = makeBasis(rUpperLiveDir, rArmUpLive);
+    // Split humeral axial twist: proximal RightArm takes 35% (keeps deltoid smooth), distal RightArmRoll takes 100%
+    const [, rRefY, rRefZ] = makeBasis(rUpperLiveDir, rArmRefUp);
+    const rHumeralTwist = Math.atan2(dot3(rArmUpLive, rRefZ), dot3(rArmUpLive, rRefY));
+    const rArmProxUp = norm(
+      add(scale(rRefY, Math.cos(rHumeralTwist * 0.35)), scale(rRefZ, Math.sin(rHumeralTwist * 0.35))),
+      rRefY,
+    );
+    const rArmProxLive = makeBasis(rUpperLiveDir, rArmProxUp);
     const rForeRest = makeBasis(sub(rHandRestPos, rForeRestPos), restUp);
 
     // Unified right-hand rest basis (fingertips = -X, thumb/radial = +Z, dorsal = +Y)
@@ -1464,7 +1762,8 @@ export class Model3DRenderer {
     const useFrench = this.activeWeapon === "epee" && this.frenchGrip[team];
     const rHandRest = makeBasis([-1, 0, 0], restFwd);
     const {
-      foreLive: rForeLiveRaw,
+      foreProxLive: rForeProxRaw,
+      foreDistLive: rForeDistRaw,
       handLive: rHandLive,
       roll: solvedRoll,
     } = solveAnatomicalWrist(
@@ -1512,7 +1811,8 @@ export class Model3DRenderer {
       scale(rHandLive[2], 0.015 * bodyScale),
     );
     const rForeLiveDir = norm(sub(rHandLivePos, rForeLivePos), rForeApproxDir);
-    const rForeLive = makeBasis(rForeLiveDir, rForeLiveRaw[1]);
+    const rForeProxLive = makeBasis(rForeLiveDir, rForeProxRaw[1]);
+    const rForeDistLive = makeBasis(rForeLiveDir, rForeDistRaw[1]);
     const rUpperScale = Math.max(
       0.80,
       Math.min(1.25, dist(rArmLivePos, rForeLivePos) / Math.max(1e-4, dist(rArmRestPos, rForeRestPos) * bodyScale)),
@@ -1540,27 +1840,35 @@ export class Model3DRenderer {
     // --- Off Arm (LEFT arm in Mixamo, rest dir +X, elbow flex hinge = cross(fore, upper) -> +Y in rest) ---
     const lUpperLiveDir = norm(sub(pose.offElbow, pose.offShoulder), scale(opponentDir, -1));
     const lForeLiveDir = norm(sub(pose.offHand, pose.offElbow), lUpperLiveDir);
+    const lClavLiveDir = norm(sub(lArmLivePos, lShLivePos), lClavRestLiveDir);
+    const lArmRefUp = swingBasis(lShBasisLive, lClavLiveDir, lUpperLiveDir, 1.0, Math.PI)[0];
     const lHingeRaw = cross(lForeLiveDir, lUpperLiveDir);
     const lHingeLen = Math.hypot(lHingeRaw[0], lHingeRaw[1], lHingeRaw[2]);
-    const lArmUpLive =
-      lHingeLen > 0.12
-        ? norm(add(lHingeRaw, scale(torsoUp, 0.18)), torsoUp)
-        : torsoUp;
+    const lHingeBlend = smoothstep(0.08, 0.30, lHingeLen);
+    const lHingeDir =
+      lHingeLen > 1e-4 ? norm(add(lHingeRaw, scale(lArmRefUp, 0.14)), lArmRefUp) : lArmRefUp;
+    const lArmUpLive = norm(
+      add(scale(lArmRefUp, 1.0 - lHingeBlend), scale(lHingeDir, lHingeBlend)),
+      lArmRefUp,
+    );
 
     const lArmRest = makeBasis(sub(lForeRestPos, lArmRestPos), restUp);
     const lArmLive = makeBasis(lUpperLiveDir, lArmUpLive);
+    const [, lRefY, lRefZ] = makeBasis(lUpperLiveDir, lArmRefUp);
+    const lHumeralTwist = Math.atan2(dot3(lArmUpLive, lRefZ), dot3(lArmUpLive, lRefY));
+    const lArmProxUp = norm(
+      add(scale(lRefY, Math.cos(lHumeralTwist * 0.35)), scale(lRefZ, Math.sin(lHumeralTwist * 0.35))),
+      lRefY,
+    );
+    const lArmProxLive = makeBasis(lUpperLiveDir, lArmProxUp);
     const lForeRest = makeBasis(sub(lHandRestPos, lForeRestPos), restUp);
     const lForeLive = makeBasis(lForeLiveDir, lArmUpLive);
 
-    // Off-hand (LEFT hand): palm facing toward opponent with 30 deg anatomical wrist flexion
-    // In rest pose (glTF Y-up): left fingers = +X, left palm normal = -Y.
+    // Off-hand (LEFT hand): oriented parallel to the torso (palm facing same direction as chest `torsoFwd`,
+    // across-the-palm parallel to across the chest) so the wrist has ~0 deg twist in en-garde.
+    // In rest pose (glTF Y-up): left fingers = +X, left palm normal = -Y, thumb/index = +Z.
     const lHandRest = makeBasis([1, 0, 0], [0, -1, 0]);
-    const [lfx, lfy] = makeBasis(lForeLiveDir, opponentDir);
-    const cos30 = Math.cos(Math.PI / 6);
-    const sin30 = Math.sin(Math.PI / 6);
-    const lHandDirLive = add(scale(lfx, cos30), scale(lfy, sin30));
-    const lHandPalmLive = sub(scale(lfy, cos30), scale(lfx, sin30));
-    const lHandLive = makeBasis(lHandDirLive, lHandPalmLive);
+    const lHandLive = makeBasis(lForeLiveDir, torsoFwd);
 
     const lForeLivePos = add(lArmLivePos, scale(lUpperLiveDir, dist(lArmRestPos, lForeRestPos) * bodyScale));
     const lHandLivePos = add(lForeLivePos, scale(lForeLiveDir, dist(lForeRestPos, lHandRestPos) * bodyScale));
@@ -1611,48 +1919,56 @@ export class Model3DRenderer {
         name === "mixamorig:Hips" ||
         name === "mixamorig:Spine" ||
         name === "mixamorig:Spine1" ||
-        name === "mixamorig:Spine2" ||
-        name === "mixamorig:RightShoulder" ||
-        name === "mixamorig:LeftShoulder"
+        name === "mixamorig:Spine2"
       ) {
-        // Unified rigid torso core (zero waist/chest/clavicle stretching or pinching)
-        writeFrameDeltaMatrix(out, off, hipsRestPos, torsoBasisRest, pose.pelvis, torsoBasisLive, 1.0, bodyScale);
+        // Unified rigid torso core (zero waist/chest stretching)
+        writeFrameDeltaDQ(out, off, hipsRestPos, torsoBasisRest, pose.pelvis, torsoBasisLive, 1.0, bodyScale);
+      } else if (name === "mixamorig:RightShoulder") {
+        writeFrameDeltaDQ(out, off, rShRestPos, torsoBasisRest, rShLivePos, rShBasisLive, 1.0, bodyScale);
+      } else if (name === "mixamorig:LeftShoulder") {
+        writeFrameDeltaDQ(out, off, lShRestPos, torsoBasisRest, lShLivePos, lShBasisLive, 1.0, bodyScale);
       } else if (name === "mixamorig:Neck") {
-        writeFrameDeltaMatrix(out, off, neckRestPos, torsoBasisRest, neckLivePos, neckBasisLive, 1.0, bodyScale);
+        writeFrameDeltaDQ(out, off, neckRestPos, torsoBasisRest, neckLivePos, neckBasisLive, 1.0, bodyScale);
       } else if (name === "mixamorig:Head" || name === "mixamorig:HeadTop_End") {
-        writeFrameDeltaMatrix(out, off, headRestPos, torsoBasisRest, headLivePos, headBasisLive, 1.0, bodyScale);
+        writeFrameDeltaDQ(out, off, headRestPos, torsoBasisRest, headLivePos, headBasisLive, 1.0, bodyScale);
       } else if (name === "mixamorig:RightArm") {
-        writeFrameDeltaMatrix(out, off, rArmRestPos, rArmRest, rArmLivePos, rArmLive, rUpperScale, bodyScale);
+        writeFrameDeltaDQ(out, off, rArmRestPos, rArmRest, rArmLivePos, rArmProxLive, rUpperScale, bodyScale);
+      } else if (name === "virtual:RightArmRoll") {
+        writeFrameDeltaDQ(out, off, rArmRestPos, rArmRest, rArmLivePos, rArmLive, rUpperScale, bodyScale);
       } else if (name === "mixamorig:RightForeArm") {
-        writeFrameDeltaMatrix(out, off, rForeRestPos, rForeRest, rForeLivePos, rForeLive, rForeScale, bodyScale);
+        writeFrameDeltaDQ(out, off, rForeRestPos, rForeRest, rForeLivePos, rForeProxLive, rForeScale, bodyScale);
+      } else if (name === "virtual:RightForeArmRoll") {
+        writeFrameDeltaDQ(out, off, rForeRestPos, rForeRest, rForeLivePos, rForeDistLive, rForeScale, bodyScale);
       } else if (
         (this.activeWeapon === "epee" || this.activeWeapon === "foil") &&
         !useFrench &&
         name.startsWith("mixamorig:RightHandThumb")
       ) {
-        writeFrameDeltaMatrix(out, off, rThumb1RestPos, rThumbRest, rThumb1LivePos, rThumbLive, 1.0, bodyScale);
+        writeFrameDeltaDQ(out, off, rThumb1RestPos, rThumbRest, rThumb1LivePos, rThumbLive, 1.0, bodyScale);
       } else if (name.startsWith("mixamorig:RightHand")) {
-        writeFrameDeltaMatrix(out, off, rHandRestPos, rHandRest, rHandLivePos, rHandLive, 1.0, bodyScale);
+        writeFrameDeltaDQ(out, off, rHandRestPos, rHandRest, rHandLivePos, rHandLive, 1.0, bodyScale);
       } else if (name === "mixamorig:LeftArm") {
-        writeFrameDeltaMatrix(out, off, lArmRestPos, lArmRest, lArmLivePos, lArmLive, 1.0, bodyScale);
+        writeFrameDeltaDQ(out, off, lArmRestPos, lArmRest, lArmLivePos, lArmProxLive, 1.0, bodyScale);
+      } else if (name === "virtual:LeftArmRoll") {
+        writeFrameDeltaDQ(out, off, lArmRestPos, lArmRest, lArmLivePos, lArmLive, 1.0, bodyScale);
       } else if (name === "mixamorig:LeftForeArm") {
-        writeFrameDeltaMatrix(out, off, lForeRestPos, lForeRest, lForeLivePos, lForeLive, 1.0, bodyScale);
+        writeFrameDeltaDQ(out, off, lForeRestPos, lForeRest, lForeLivePos, lForeLive, 1.0, bodyScale);
       } else if (name.startsWith("mixamorig:LeftHand")) {
-        writeFrameDeltaMatrix(out, off, lHandRestPos, lHandRest, lHandLivePos, lHandLive, 1.0, bodyScale);
+        writeFrameDeltaDQ(out, off, lHandRestPos, lHandRest, lHandLivePos, lHandLive, 1.0, bodyScale);
       } else if (name === "mixamorig:RightUpLeg") {
-        writeFrameDeltaMatrix(out, off, rUpLegRestPos, rUpLegRest, rUpLegLivePos, rUpLegLive, 1.0, bodyScale);
+        writeFrameDeltaDQ(out, off, rUpLegRestPos, rUpLegRest, rUpLegLivePos, rUpLegLive, 1.0, bodyScale);
       } else if (name === "mixamorig:RightLeg") {
-        writeFrameDeltaMatrix(out, off, rLegRestPos, rLegRest, rLegLivePos, rLegLive, 1.0, bodyScale);
+        writeFrameDeltaDQ(out, off, rLegRestPos, rLegRest, rLegLivePos, rLegLive, 1.0, bodyScale);
       } else if (name.startsWith("mixamorig:RightFoot") || name.startsWith("mixamorig:RightToe")) {
-        writeFrameDeltaMatrix(out, off, rFootRestPos, rFootRest, rFootLivePos, rFootLive, 1.0, bodyScale);
+        writeFrameDeltaDQ(out, off, rFootRestPos, rFootRest, rFootLivePos, rFootLive, 1.0, bodyScale);
       } else if (name === "mixamorig:LeftUpLeg") {
-        writeFrameDeltaMatrix(out, off, lUpLegRestPos, lUpLegRest, lUpLegLivePos, lUpLegLive, 1.0, bodyScale);
+        writeFrameDeltaDQ(out, off, lUpLegRestPos, lUpLegRest, lUpLegLivePos, lUpLegLive, 1.0, bodyScale);
       } else if (name === "mixamorig:LeftLeg") {
-        writeFrameDeltaMatrix(out, off, lLegRestPos, lLegRest, lLegLivePos, lLegLive, 1.0, bodyScale);
+        writeFrameDeltaDQ(out, off, lLegRestPos, lLegRest, lLegLivePos, lLegLive, 1.0, bodyScale);
       } else if (name.startsWith("mixamorig:LeftFoot") || name.startsWith("mixamorig:LeftToe")) {
-        writeFrameDeltaMatrix(out, off, lFootRestPos, lFootRest, lFootLivePos, lFootLive, 1.0, bodyScale);
+        writeFrameDeltaDQ(out, off, lFootRestPos, lFootRest, lFootLivePos, lFootLive, 1.0, bodyScale);
       } else {
-        writeFrameDeltaMatrix(out, off, hipsRestPos, torsoBasisRest, pose.pelvis, torsoBasisLive, 1.0, bodyScale);
+        writeFrameDeltaDQ(out, off, hipsRestPos, torsoBasisRest, pose.pelvis, torsoBasisLive, 1.0, bodyScale);
       }
     }
 
@@ -1756,7 +2072,7 @@ export class Model3DRenderer {
     const guardOrigin = nodes[0];
 
     // Joint 0: Rigid bell guard + grip pinned exactly at real-world `nodes[0]`
-    writeFrameDeltaMatrix(out, 0, [0, 0, 0], weaponRestBasis, guardOrigin, guardLiveBasis);
+    writeFrameDeltaDQ(out, 0, [0, 0, 0], weaponRestBasis, guardOrigin, guardLiveBasis);
 
     const tipX = this.weaponTipX[this.activeWeapon];
     let tipWorld: Vec3 = nodes[segCount];
@@ -1772,7 +2088,7 @@ export class Model3DRenderer {
         (p0[1] + p1[1]) * 0.5,
         (p0[2] + p1[2]) * 0.5,
       ];
-      writeFrameDeltaMatrix(out, (1 + s) * 16, pRestMid, weaponRestBasis, pLiveMid, segLiveBasis);
+      writeFrameDeltaDQ(out, (1 + s) * 16, pRestMid, weaponRestBasis, pLiveMid, segLiveBasis);
       if (s === segCount - 1) {
         // Exact world-space position of the rendered 3D blade mesh tip
         tipWorld = add(pLiveMid, scale(segDir, tipX - pRestMid[0]));
@@ -2001,16 +2317,13 @@ export class Model3DRenderer {
       const mirrored = isLeftHandedPose(pose, team === 0 ? 1 : -1);
       const poseForSolver = mirrored ? mirrorPoseZ(pose) : pose;
       const solvedHand = this.solveFencerJoints(fa, poseForSolver, team === 1 ? 1 : 0, slot.jointScratch);
-      if (mirrored) {
-        mirrorJointMatricesZ(slot.jointScratch, Math.min(fa.parsed.jointNames.length, MAX_JOINTS));
-      }
       solvedHands.push({ ...solvedHand, mirrored, poseForSolver });
       this.device.queue.writeBuffer(slot.jointStorageBuffer, 0, slot.jointScratch.buffer as ArrayBuffer, 0, MAX_JOINTS * 64);
 
-      // Identity model matrix (skinning matrices already output world coordinates)
+      // Identity model matrix (or Z-mirror for left-handed fencers so dual quaternions stay proper det=+1 rotations)
       const u = slot.objScratch;
       u.fill(0);
-      u[0] = 1; u[5] = 1; u[10] = 1; u[15] = 1;
+      u[0] = 1; u[5] = 1; u[10] = mirrored ? -1 : 1; u[15] = 1;
       // Subtle tint to distinguish P1 (crisp warm white) vs P2 (cool ice white)
       if (team === 0) {
         u[16] = 1.02; u[17] = 1.01; u[18] = 0.99; u[19] = 0.22;
@@ -2070,8 +2383,6 @@ export class Model3DRenderer {
       const sh = solvedHands[idx];
       const tip = this.solveWeaponJoints(sh.poseForSolver, sh, slot.jointScratch);
       if (sh.mirrored) {
-        const clampedSegs = Math.max(1, Math.min(MAX_JOINTS - 1, sh.poseForSolver.bladeNodes.length - 1));
-        mirrorJointMatricesZ(slot.jointScratch, 1 + clampedSegs);
         this.lastBladeTips[team] = [tip[0], tip[1], -tip[2]];
       } else {
         this.lastBladeTips[team] = tip;
@@ -2080,7 +2391,7 @@ export class Model3DRenderer {
 
       const u = slot.objScratch;
       u.fill(0);
-      u[0] = 1; u[5] = 1; u[10] = 1; u[15] = 1; // Identity model (skinning outputs world coordinates)
+      u[0] = 1; u[5] = 1; u[10] = sh.mirrored ? -1 : 1; u[15] = 1; // Identity (or Z-mirror for left-handed)
       u[16] = 1.0; u[17] = 1.0; u[18] = 1.0; u[19] = 0.65; // shiny steel specular
       u[20] = 1.0; // useSkin = true (elastic N-segment blade!)
       u[21] = 0.30; // rimStrength

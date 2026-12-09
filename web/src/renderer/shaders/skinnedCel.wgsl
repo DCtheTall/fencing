@@ -16,11 +16,18 @@ struct ObjectUniform {
   shoeTint: vec4<f32>,  // rgb = archetype shoe tint color, a = blend strength (0 = disabled)
 };
 
+struct JointTransform {
+  qReal: vec4<f32>,      // unit quaternion (x, y, z, w) for rigid rotation R = L * R0^T
+  qDual: vec4<f32>,      // dual quaternion encoding translation t = pLive - R * (pRest * uniformScale)
+  restAxisDs: vec4<f32>, // xyz = rest primary bone axis (rx0), w = axialScale - 1.0
+  pivotScale: vec4<f32>, // xyz = pRest * uniformScale, w = uniformScale
+};
+
 @group(0) @binding(0) var<uniform> camera: CameraUniform;
 @group(0) @binding(1) var shadowMap: texture_depth_2d;
 @group(0) @binding(2) var shadowSampler: sampler_comparison;
 @group(1) @binding(0) var<uniform> obj: ObjectUniform;
-@group(1) @binding(1) var<storage, read> jointMatrices: array<mat4x4<f32>>;
+@group(1) @binding(1) var<storage, read> jointTransforms: array<JointTransform>;
 @group(1) @binding(2) var baseColorTex: texture_2d<f32>;
 @group(1) @binding(3) var baseColorSampler: sampler;
 
@@ -57,6 +64,11 @@ fn encodeOct(n: vec3<f32>) -> vec2<f32> {
   return p;
 }
 
+fn quatRotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
+  let t = 2.0 * cross(q.xyz, v);
+  return v + q.w * t + cross(q.xyz, t);
+}
+
 @vertex
 fn vs_main(v: VertexIn) -> VertexOut {
   var skinnedPos = vec4<f32>(v.position, 1.0);
@@ -66,13 +78,57 @@ fn vs_main(v: VertexIn) -> VertexOut {
     let wSum = v.weights.x + v.weights.y + v.weights.z + v.weights.w;
     if (wSum > 0.0001) {
       let invW = 1.0 / wSum;
-      let m =
-        jointMatrices[v.joints.x] * (v.weights.x * invW) +
-        jointMatrices[v.joints.y] * (v.weights.y * invW) +
-        jointMatrices[v.joints.z] * (v.weights.z * invW) +
-        jointMatrices[v.joints.w] * (v.weights.w * invW);
-      skinnedPos = m * vec4<f32>(v.position, 1.0);
-      skinnedNorm = (m * vec4<f32>(v.normal, 0.0)).xyz;
+      let w0 = v.weights.x * invW;
+      let w1 = v.weights.y * invW;
+      let w2 = v.weights.z * invW;
+      let w3 = v.weights.w * invW;
+
+      let j0 = jointTransforms[v.joints.x];
+      let j1 = jointTransforms[v.joints.y];
+      let j2 = jointTransforms[v.joints.z];
+      let j3 = jointTransforms[v.joints.w];
+
+      var qRef = j0.qReal;
+      var maxW = w0;
+      if (w1 > maxW) { qRef = j1.qReal; maxW = w1; }
+      if (w2 > maxW) { qRef = j2.qReal; maxW = w2; }
+      if (w3 > maxW) { qRef = j3.qReal; }
+
+      let s0 = select(1.0, -1.0, dot(qRef, j0.qReal) < 0.0);
+      let s1 = select(1.0, -1.0, dot(qRef, j1.qReal) < 0.0);
+      let s2 = select(1.0, -1.0, dot(qRef, j2.qReal) < 0.0);
+      let s3 = select(1.0, -1.0, dot(qRef, j3.qReal) < 0.0);
+
+      let qr = j0.qReal * (w0 * s0) + j1.qReal * (w1 * s1) + j2.qReal * (w2 * s2) + j3.qReal * (w3 * s3);
+      let qd = j0.qDual * (w0 * s0) + j1.qDual * (w1 * s1) + j2.qDual * (w2 * s2) + j3.qDual * (w3 * s3);
+      let invLen = inverseSqrt(max(dot(qr, qr), 1e-12));
+      let r = qr * invLen;
+      let d = qd * invLen;
+
+      let uScale = j0.pivotScale.w * w0 + j1.pivotScale.w * w1 + j2.pivotScale.w * w2 + j3.pivotScale.w * w3;
+      let pScaled = v.position * uScale;
+      let trans = 2.0 * (r.w * d.xyz - d.w * r.xyz + cross(r.xyz, d.xyz));
+      var pos = quatRotate(r, pScaled) + trans;
+
+      if (w0 > 0.0 && abs(j0.restAxisDs.w) > 1e-4) {
+        let proj = max(0.0, dot(pScaled - j0.pivotScale.xyz, j0.restAxisDs.xyz));
+        pos += quatRotate(j0.qReal, j0.restAxisDs.xyz) * (proj * j0.restAxisDs.w * w0);
+      }
+      if (w1 > 0.0 && abs(j1.restAxisDs.w) > 1e-4) {
+        let proj = max(0.0, dot(pScaled - j1.pivotScale.xyz, j1.restAxisDs.xyz));
+        pos += quatRotate(j1.qReal, j1.restAxisDs.xyz) * (proj * j1.restAxisDs.w * w1);
+      }
+      if (w2 > 0.0 && abs(j2.restAxisDs.w) > 1e-4) {
+        let proj = max(0.0, dot(pScaled - j2.pivotScale.xyz, j2.restAxisDs.xyz));
+        pos += quatRotate(j2.qReal, j2.restAxisDs.xyz) * (proj * j2.restAxisDs.w * w2);
+      }
+      if (w3 > 0.0 && abs(j3.restAxisDs.w) > 1e-4) {
+        let proj = max(0.0, dot(pScaled - j3.pivotScale.xyz, j3.restAxisDs.xyz));
+        pos += quatRotate(j3.qReal, j3.restAxisDs.xyz) * (proj * j3.restAxisDs.w * w3);
+      }
+
+      skinnedPos = vec4<f32>(pos, 1.0);
+      skinnedNorm = quatRotate(r, v.normal);
     }
   }
 
