@@ -141,6 +141,8 @@ struct ReplayFileJson {
     momentum_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     infighting_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    infighting_smooth_enabled: Option<bool>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -857,6 +859,7 @@ impl ParallelFencingEnv {
             halt_resume_half_sep: Some(slot.state.halt_resume_half_sep),
             momentum_enabled: Some(slot.state.momentum_enabled),
             infighting_enabled: Some(slot.state.infighting_enabled),
+            infighting_smooth_enabled: Some(slot.state.infighting_smooth_enabled),
             final_hash: format!("{:016x}", slot.replay.final_hash),
             scores: slot.state.scores,
             frames: slot

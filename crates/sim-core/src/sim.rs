@@ -206,6 +206,9 @@ pub struct MatchState {
     /// Close-quarters sword-arm binds & high-shoulder Prime (1) / Quinte (5) infighting retraction.
     /// Defaults to `true` for new matches; legacy replays omitting this field load with `false`.
     pub infighting_enabled: bool,
+    /// Slewed infighting pose blends (~62.5 ms) preventing 1-frame arm flicker.
+    /// Defaults to `true` for new matches; pre-smooth `v8.1` replays omitting this field load with `false`.
+    pub infighting_smooth_enabled: bool,
 }
 
 /// FIE Article t.22.5 compliant halt-resume half-separation (`1.75 m` -> `3.50 m` center-to-center),
@@ -275,6 +278,7 @@ impl MatchState {
             halt_resume_half_sep: FIE_HALT_RESUME_HALF_SEP,
             momentum_enabled: true,
             infighting_enabled: true,
+            infighting_smooth_enabled: true,
         }
     }
 
@@ -283,6 +287,19 @@ impl MatchState {
         self.infighting_enabled = enabled;
         for f in &mut self.fencers {
             f.infighting_enabled = enabled;
+        }
+    }
+
+    /// Enables or disables slewed infighting pose blends (`false` preserves bit-exact pre-smooth `v8.1` replays).
+    pub fn set_infighting_smooth_enabled(&mut self, enabled: bool) {
+        self.infighting_smooth_enabled = enabled;
+        for f in &mut self.fencers {
+            f.infighting_smooth_enabled = enabled;
+            if !enabled {
+                f.prime_infight_blend = 0.0;
+                f.quinte_infight_blend = 0.0;
+                f.duck_septime_blend = 0.0;
+            }
         }
     }
 
@@ -386,6 +403,7 @@ impl MatchState {
         let halt_resume_half_sep = self.halt_resume_half_sep;
         let momentum_enabled = self.momentum_enabled;
         let infighting_enabled = self.infighting_enabled;
+        let infighting_smooth_enabled = self.infighting_smooth_enabled;
         *self = Self::with_params(
             weapon,
             seed,
@@ -399,6 +417,7 @@ impl MatchState {
         self.halt_resume_half_sep = halt_resume_half_sep;
         self.set_momentum_enabled(momentum_enabled);
         self.set_infighting_enabled(infighting_enabled);
+        self.set_infighting_smooth_enabled(infighting_smooth_enabled);
         for i in 0..2 {
             if handedness[i] < 0.0 {
                 self.set_handedness(i, true);
@@ -477,6 +496,7 @@ impl MatchState {
             self.fencers[idx].stats = self.fencer_stats[idx];
             self.fencers[idx].momentum_enabled = self.momentum_enabled;
             self.fencers[idx].infighting_enabled = self.infighting_enabled;
+            self.fencers[idx].infighting_smooth_enabled = self.infighting_smooth_enabled;
             if (self.fencer_heights[idx] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[idx].set_height_m(self.fencer_heights[idx]);
             }
@@ -519,6 +539,7 @@ impl MatchState {
             self.fencers[i].stats = self.fencer_stats[i];
             self.fencers[i].momentum_enabled = self.momentum_enabled;
             self.fencers[i].infighting_enabled = self.infighting_enabled;
+            self.fencers[i].infighting_smooth_enabled = self.infighting_smooth_enabled;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }
@@ -561,6 +582,7 @@ impl MatchState {
             self.fencers[i].stats = self.fencer_stats[i];
             self.fencers[i].momentum_enabled = self.momentum_enabled;
             self.fencers[i].infighting_enabled = self.infighting_enabled;
+            self.fencers[i].infighting_smooth_enabled = self.infighting_smooth_enabled;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }
@@ -597,6 +619,7 @@ impl MatchState {
             self.fencers[i].stats = self.fencer_stats[i];
             self.fencers[i].momentum_enabled = self.momentum_enabled;
             self.fencers[i].infighting_enabled = self.infighting_enabled;
+            self.fencers[i].infighting_smooth_enabled = self.infighting_smooth_enabled;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }

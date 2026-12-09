@@ -609,6 +609,9 @@ pub struct FencerState {
     /// Toggle for close-quarters sword-arm binds and high-shoulder Prime (1) / Quinte (5) infighting
     /// retraction. Defaults to `true` for new matches; set `false` for bit-exact legacy replays.
     pub infighting_enabled: bool,
+    /// Toggle for slewed infighting pose blends (~62.5 ms) that prevent 1-frame arm flicker.
+    /// Defaults to `true` for new matches; set `false` for bit-exact pre-smooth `v8.1` replays.
+    pub infighting_smooth_enabled: bool,
     /// Continuous directional footwork momentum in `[-1.0, +1.0]` (`+1.0` forward march, `-1.0` retreat).
     pub footwork_momentum: f64,
     /// Previous tick's footwork command (used for rising-edge reprise detection).
@@ -968,6 +971,7 @@ impl FencerState {
             reversal_window: 0.0,
             momentum_enabled: true,
             infighting_enabled: true,
+            infighting_smooth_enabled: true,
             footwork_momentum: 0.0,
             prev_footwork_cmd: FootworkCmd::Idle,
             footwork: FootworkState::EnGarde,
@@ -1929,28 +1933,45 @@ impl FencerState {
 
         // Smooth infighting retraction pose blends (~62.5 ms time constant matching line_y/line_lat)
         // so 1-tick guard-line or stance oscillations never cause sudden arm/elbow/wrist snaps.
+        // Gated behind `infighting_smooth_enabled` so pre-smooth v8.1 replays stay bit-identical.
         let retract_blend = clamp((0.35 - self.arm_extension) / 0.35, 0.0, 1.0);
-        let target_prime_infight = if self.infighting_enabled && self.guard_line == GuardLine::Prime {
-            retract_blend
+        let infight_down_bonus = if self.infighting_smooth_enabled {
+            let target_prime_infight = if self.infighting_enabled && self.guard_line == GuardLine::Prime {
+                retract_blend
+            } else {
+                0.0
+            };
+            let target_quinte_infight = if self.infighting_enabled && self.guard_line == GuardLine::Quinte {
+                retract_blend
+            } else {
+                0.0
+            };
+            let target_duck_septime = if self.infighting_enabled
+                && self.guard_line == GuardLine::Septime
+                && self.stance == StanceDepth::Duck
+            {
+                retract_blend
+            } else {
+                0.0
+            };
+            self.prime_infight_blend += (target_prime_infight - self.prime_infight_blend) * line_alpha;
+            self.quinte_infight_blend += (target_quinte_infight - self.quinte_infight_blend) * line_alpha;
+            self.duck_septime_blend += (target_duck_septime - self.duck_septime_blend) * line_alpha;
+            0.51 * self.prime_infight_blend + 0.25 * self.quinte_infight_blend
         } else {
-            0.0
+            let infight_retract = if self.infighting_enabled
+                && matches!(self.guard_line, GuardLine::Prime | GuardLine::Quinte)
+            {
+                retract_blend
+            } else {
+                0.0
+            };
+            if self.guard_line == GuardLine::Prime {
+                0.51 * infight_retract
+            } else {
+                0.25 * infight_retract
+            }
         };
-        let target_quinte_infight = if self.infighting_enabled && self.guard_line == GuardLine::Quinte {
-            retract_blend
-        } else {
-            0.0
-        };
-        let target_duck_septime = if self.infighting_enabled
-            && self.guard_line == GuardLine::Septime
-            && self.stance == StanceDepth::Duck
-        {
-            retract_blend
-        } else {
-            0.0
-        };
-        self.prime_infight_blend += (target_prime_infight - self.prime_infight_blend) * line_alpha;
-        self.quinte_infight_blend += (target_quinte_infight - self.quinte_infight_blend) * line_alpha;
-        self.duck_septime_blend += (target_duck_septime - self.duck_septime_blend) * line_alpha;
 
         // Target wrist aim from mouse-torque / bot input + guard-line natural blade bias.
         // In Sabre en-garde (Quarte/Sixte with neutral arm), the blade is held upright (nearly
@@ -1965,8 +1986,6 @@ impl FencerState {
             GuardLine::Septime | GuardLine::Octave => (-0.14, 0.0),
         };
         let max_pitch_up = clamp(blade_params.max_wrist_pitch_up, 0.25, 1.45);
-        // Prime (1) infighting retraction adds ~+15° more downward pronation (+0.51 rad vs +0.25 rad in Quinte)
-        let infight_down_bonus = 0.51 * self.prime_infight_blend + 0.25 * self.quinte_infight_blend;
         let max_pitch_down = clamp(
             clamp(blade_params.max_wrist_pitch_down, 0.25, 1.05) + infight_down_bonus,
             0.25,
@@ -2318,7 +2337,7 @@ impl FencerState {
         let quinte_blend = clamp((self.line_y - 0.12) / 0.22, 0.0, 1.0);
         let raw_neck_y_delta =
             clamp((self.head_y_spring.y - raw_neck.y) * 0.45, -0.012 * hs, 0.006 * hs);
-        let neck_y_delta = if self.infighting_enabled {
+        let neck_y_delta = if self.infighting_enabled && self.infighting_smooth_enabled {
             raw_neck_y_delta * (1.0 - self.quinte_infight_blend.max(quinte_blend))
         } else if self.guard_line == GuardLine::Quinte {
             0.0
@@ -2334,7 +2353,31 @@ impl FencerState {
         // blade parry/bind recoil subtly torques the upper spine visually while keeping the
         // tactical wrist anchor rock-solid on the active guard line.
         let retract_blend = clamp((0.35 - self.arm_extension) / 0.35, 0.0, 1.0);
-        let high_infight_blend = clamp(self.prime_infight_blend + self.quinte_infight_blend, 0.0, 1.0);
+        let prime_w = if self.infighting_smooth_enabled {
+            self.prime_infight_blend
+        } else if self.infighting_enabled && self.guard_line == GuardLine::Prime {
+            retract_blend
+        } else {
+            0.0
+        };
+        let quinte_w = if self.infighting_smooth_enabled {
+            self.quinte_infight_blend
+        } else if self.infighting_enabled && self.guard_line == GuardLine::Quinte {
+            retract_blend
+        } else {
+            0.0
+        };
+        let duck_sep_w = if self.infighting_smooth_enabled {
+            self.duck_septime_blend
+        } else if self.infighting_enabled
+            && self.guard_line == GuardLine::Septime
+            && self.stance == StanceDepth::Duck
+        {
+            retract_blend
+        } else {
+            0.0
+        };
+        let high_infight_blend = clamp(prime_w + quinte_w, 0.0, 1.0);
         let recoil_yaw = clamp(self.recoil_yaw_spring.y, -0.09, 0.09);
         let recoil_shoulder_y = clamp(self.recoil_shoulder_y_spring.y, -0.022, 0.022) * hs;
         let base_yaw = self.torso_yaw - 0.16 * retract_blend;
@@ -2463,9 +2506,30 @@ impl FencerState {
             + up.scale(self.line_y * hs)
             + shoulder_axis.scale(-0.02 * hs);
         let mut wrist_target = base_wrist_target.lerp(inside_retract_wrist, inside_retract);
-        let total_infight =
-            self.prime_infight_blend + self.quinte_infight_blend + self.duck_septime_blend;
-        if total_infight > 1e-6 {
+        let total_infight = prime_w + quinte_w + duck_sep_w;
+        if !self.infighting_smooth_enabled {
+            if high_infight_blend > 0.0 {
+                let infight_wrist = if self.guard_line == GuardLine::Quinte {
+                    base_sword_shoulder
+                        + fwd.scale(-0.14 * hs)
+                        + up.scale(0.40 * hs)
+                        + right.scale(0.08 * hs)
+                } else {
+                    base_sword_shoulder
+                        + fwd.scale(0.02 * hs)
+                        + chest_front.scale(0.15 * hs)
+                        + up.scale(0.24 * hs)
+                        + right.scale(-0.10 * hs)
+                };
+                wrist_target = wrist_target.lerp(infight_wrist, high_infight_blend);
+            } else if duck_sep_w > 0.0 {
+                let duck_septime_wrist = chest
+                    + chest_front.scale(0.20 * hs)
+                    + fwd.scale(-0.14 * hs)
+                    + up.scale(-0.24 * hs);
+                wrist_target = wrist_target.lerp(duck_septime_wrist, duck_sep_w);
+            }
+        } else if total_infight > 1e-6 {
             // Smoothly blend Prime (1), Quinte (5), and Duck + Septime (7) infighting retraction
             // targets using the slewed blend weights so rapid guard-line toggles never flicker.
             let prime_wrist = base_sword_shoulder
@@ -2481,9 +2545,9 @@ impl FencerState {
                 + chest_front.scale(0.20 * hs)
                 + fwd.scale(-0.14 * hs)
                 + up.scale(-0.24 * hs);
-            let blended_infight_wrist = (prime_wrist.scale(self.prime_infight_blend)
-                + quinte_wrist.scale(self.quinte_infight_blend)
-                + duck_septime_wrist.scale(self.duck_septime_blend))
+            let blended_infight_wrist = (prime_wrist.scale(prime_w)
+                + quinte_wrist.scale(quinte_w)
+                + duck_septime_wrist.scale(duck_sep_w))
             .scale(1.0 / total_infight);
             wrist_target = wrist_target.lerp(blended_infight_wrist, clamp(total_infight, 0.0, 1.0));
         }
@@ -2500,13 +2564,21 @@ impl FencerState {
             .lerp(quinte_elbow_pole, quinte_blend)
             + right.scale(elbow_n + recoil_yaw * 0.6)
             + up.scale(recoil_shoulder_y * 2.5);
-        if total_infight > 1e-6 {
+        if !self.infighting_smooth_enabled {
+            if high_infight_blend > 0.0 {
+                let high_infight_pole = up.scale(0.82) + right.scale(0.65) + fwd.scale(-0.45);
+                sword_elbow_pole = sword_elbow_pole.lerp(high_infight_pole, high_infight_blend);
+            } else if duck_sep_w > 0.0 {
+                let duck_septime_pole = up.scale(-0.85) + chest_front.scale(0.50) + fwd.scale(0.15);
+                sword_elbow_pole = sword_elbow_pole.lerp(duck_septime_pole, duck_sep_w);
+            }
+        } else if total_infight > 1e-6 {
             let high_infight_pole = up.scale(0.82) + right.scale(0.65) + fwd.scale(-0.45);
             // Keep upper arm & forearm parallel with the FRONT of the torso (`chest_front`) while drawing back
             let duck_septime_pole = up.scale(-0.85) + chest_front.scale(0.50) + fwd.scale(0.15);
-            let high_w = self.prime_infight_blend + self.quinte_infight_blend;
+            let high_w = prime_w + quinte_w;
             let blended_pole = (high_infight_pole.scale(high_w)
-                + duck_septime_pole.scale(self.duck_septime_blend))
+                + duck_septime_pole.scale(duck_sep_w))
             .scale(1.0 / total_infight);
             sword_elbow_pole = sword_elbow_pole.lerp(blended_pole, clamp(total_infight, 0.0, 1.0));
         }
@@ -2725,7 +2797,7 @@ impl FencerState {
             h.write_f64(self.footwork_momentum);
             h.write_u8(self.prev_footwork_cmd as u8);
         }
-        if self.infighting_enabled {
+        if self.infighting_enabled && self.infighting_smooth_enabled {
             h.write_f64(self.prime_infight_blend);
             h.write_f64(self.quinte_infight_blend);
             h.write_f64(self.duck_septime_blend);

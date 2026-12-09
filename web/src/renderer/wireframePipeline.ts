@@ -642,16 +642,73 @@ export class WireframeRenderer {
         } else {
           // Frame-rate-independent exponential slew (~95 ms time constant; ~0.1605 at 60 Hz)
           const alpha = 1 - Math.exp(-Math.max(0, dt) * 10.5);
+          // Relax bent blade segments back toward a straight forte axis during touch/halt pauses
+          // so blades don't stay frozen curved in mid-air while fencers adjust stance between touches.
+          let inBlade = false;
+          let bladeTeam = -1;
+          let guardX = 0;
+          let guardY = 0;
+          let guardZ = 0;
+          let dirX = 1;
+          let dirY = 0;
+          let dirZ = 0;
+          let accumLen = 0;
+
           for (let i = 0; i < clampedBones; i++) {
             const o = i * 8;
-            this.smoothedBones[o + 0] += (boneFloatView[o + 0] - this.smoothedBones[o + 0]) * alpha;
-            this.smoothedBones[o + 1] += (boneFloatView[o + 1] - this.smoothedBones[o + 1]) * alpha;
-            this.smoothedBones[o + 2] += (boneFloatView[o + 2] - this.smoothedBones[o + 2]) * alpha;
+            const style = boneFloatView[o + 7];
+            const localStyle = style % 10.0;
+            const team = style >= 9.5 ? 1 : 0;
+            const isBladeSeg = localStyle > 1.5 && localStyle < 2.5;
+
+            let tx0 = boneFloatView[o + 0];
+            let ty0 = boneFloatView[o + 1];
+            let tz0 = boneFloatView[o + 2];
+            let tx1 = boneFloatView[o + 4];
+            let ty1 = boneFloatView[o + 5];
+            let tz1 = boneFloatView[o + 6];
+
+            if (isBladeSeg) {
+              const segDx = tx1 - tx0;
+              const segDy = ty1 - ty0;
+              const segDz = tz1 - tz0;
+              const segLen = Math.hypot(segDx, segDy, segDz);
+              if (!inBlade || bladeTeam !== team) {
+                inBlade = true;
+                bladeTeam = team;
+                guardX = tx0;
+                guardY = ty0;
+                guardZ = tz0;
+                if (segLen > 1e-5) {
+                  dirX = segDx / segLen;
+                  dirY = segDy / segLen;
+                  dirZ = segDz / segLen;
+                } else {
+                  dirX = team === 0 ? 1 : -1;
+                  dirY = 0;
+                  dirZ = 0;
+                }
+                accumLen = 0;
+              }
+              tx0 = guardX + dirX * accumLen;
+              ty0 = guardY + dirY * accumLen;
+              tz0 = guardZ + dirZ * accumLen;
+              accumLen += segLen;
+              tx1 = guardX + dirX * accumLen;
+              ty1 = guardY + dirY * accumLen;
+              tz1 = guardZ + dirZ * accumLen;
+            } else {
+              inBlade = false;
+            }
+
+            this.smoothedBones[o + 0] += (tx0 - this.smoothedBones[o + 0]) * alpha;
+            this.smoothedBones[o + 1] += (ty0 - this.smoothedBones[o + 1]) * alpha;
+            this.smoothedBones[o + 2] += (tz0 - this.smoothedBones[o + 2]) * alpha;
             this.smoothedBones[o + 3] = boneFloatView[o + 3];
-            this.smoothedBones[o + 4] += (boneFloatView[o + 4] - this.smoothedBones[o + 4]) * alpha;
-            this.smoothedBones[o + 5] += (boneFloatView[o + 5] - this.smoothedBones[o + 5]) * alpha;
-            this.smoothedBones[o + 6] += (boneFloatView[o + 6] - this.smoothedBones[o + 6]) * alpha;
-            this.smoothedBones[o + 7] = boneFloatView[o + 7];
+            this.smoothedBones[o + 4] += (tx1 - this.smoothedBones[o + 4]) * alpha;
+            this.smoothedBones[o + 5] += (ty1 - this.smoothedBones[o + 5]) * alpha;
+            this.smoothedBones[o + 6] += (tz1 - this.smoothedBones[o + 6]) * alpha;
+            this.smoothedBones[o + 7] = style;
           }
         }
         activeBones = this.smoothedBones;

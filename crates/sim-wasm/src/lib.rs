@@ -147,6 +147,9 @@ struct ReplayFileJson {
     /// Close-quarters sword-arm binds & Prime/Quinte high-shoulder infighting (omitted in legacy replays -> `false`).
     #[serde(default, alias = "infighting_enabled", skip_serializing_if = "Option::is_none")]
     infighting_enabled: Option<bool>,
+    /// Slewed infighting pose blends (omitted in pre-smooth `v8.1` replays -> `false`).
+    #[serde(default, alias = "infighting_smooth_enabled", skip_serializing_if = "Option::is_none")]
+    infighting_smooth_enabled: Option<bool>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -654,6 +657,7 @@ impl WasmMatch {
             halt_resume_half_sep: Some(self.state.halt_resume_half_sep),
             momentum_enabled: Some(self.state.momentum_enabled),
             infighting_enabled: Some(self.state.infighting_enabled),
+            infighting_smooth_enabled: Some(self.state.infighting_smooth_enabled),
             final_hash: format!("{:016x}", self.replay.final_hash),
             scores: self.state.scores,
             frames,
@@ -681,6 +685,8 @@ impl WasmMatch {
         sim_state.set_momentum_enabled(file.momentum_enabled.unwrap_or(false));
         // Legacy replays lacking `infightingEnabled` replay bit-identically without sword-arm binds / Prime-Quinte lift
         sim_state.set_infighting_enabled(file.infighting_enabled.unwrap_or(false));
+        // Pre-smooth v8.1 replays lacking `infightingSmoothEnabled` replay bit-identically with instant infighting poses
+        sim_state.set_infighting_smooth_enabled(file.infighting_smooth_enabled.unwrap_or(false));
         if file.p1_left_handed {
             sim_state.set_handedness(0, true);
         }
