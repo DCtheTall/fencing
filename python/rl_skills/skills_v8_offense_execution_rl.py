@@ -757,11 +757,11 @@ class GroupCV8MicroEnv:
             rew[m15] += np.where(ok15, 1.30 + speed_bonus[m15], np.where(scored[m15] & (~got_hit[m15]), -0.10, 0.0)) - np.where(got_hit[m15], 0.55, 0.0)
             success[m15] = ok15
 
-        # --- Skill 16 (#46): Overhead_Prime_Quinte_Infight (v8 retracted Prime 1 / Quinte 5 close touch!) ---
+        # --- Skill 16 (#46): Overhead_Prime_Quinte_Infight (v8 retracted Prime=5 / Quinte=4 close touch!) ---
         m16 = self.slot_skill == 16
         if np.any(m16):
-            g_line = np.round(self.obs_p1[m16, 8] * 7.0).astype(np.int32)
-            in_pq = (dist[m16] < 1.50) & ((g_line == 0) | (g_line == 4)) & (my_arm[m16] < 0.55)
+            g_line = np.round(self.obs_p1[m16, 8] * 3.0).astype(np.int32)
+            in_pq = (dist[m16] < 1.50) & ((g_line == 5) | (g_line == 4)) & (my_arm[m16] < 0.55)
             first_pq = in_pq & (~self.ep_pq_infight[m16])
             self.ep_pq_infight[m16] |= in_pq
             rew[m16] += np.where(first_pq, 0.35, 0.0)
@@ -770,12 +770,12 @@ class GroupCV8MicroEnv:
             rew[m16] += np.where(ok16, 1.35 + speed_bonus[m16], np.where(scored[m16] & (~got_hit[m16]), 0.10, 0.0)) - np.where(got_hit[m16], 0.55, 0.0)
             success[m16] = ok16
 
-        # --- Skill 17 (#47): Low_Septime_Duck_Infight (v8 Duck Stance + retracted Line 7 Septime close touch!) ---
+        # --- Skill 17 (#47): Low_Septime_Duck_Infight (v8 Duck Stance + retracted Septime=2 close touch!) ---
         m17 = self.slot_skill == 17
         if np.any(m17):
-            g_line = np.round(self.obs_p1[m17, 8] * 7.0).astype(np.int32)
+            g_line = np.round(self.obs_p1[m17, 8] * 3.0).astype(np.int32)
             is_duck = self.obs_p1[m17, 52] > 0.75
-            in_sd = (dist[m17] < 1.55) & is_duck & (g_line == 6) & (my_arm[m17] < 0.60)
+            in_sd = (dist[m17] < 1.55) & is_duck & (g_line == 2) & (my_arm[m17] < 0.60)
             first_sd = in_sd & (~self.ep_septime_duck[m17])
             self.ep_septime_duck[m17] |= in_sd
             rew[m17] += np.where(first_sd, 0.40, 0.0)

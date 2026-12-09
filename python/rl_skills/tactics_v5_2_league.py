@@ -282,11 +282,11 @@ class StyleBonusTracker:
                         hits += 1
 
             # v7 Momentum & Forward-Leap / Balestra / Reprise + v8 Infighting Archetype Bonuses
-            g_line = int(round(float(o[8]) * 7.0))
+            g_line = int(round(float(o[8]) * 3.0))
             is_duck_now = float(o[52]) > 0.75
             opp_bl_now = float(o[50])
-            v8_pq_infight = dist < 1.50 and g_line in (0, 4) and arm_ext < 0.60
-            v8_septime_duck = dist < 1.55 and is_duck_now and g_line == 6 and arm_ext < 0.65
+            v8_pq_infight = dist < 1.50 and g_line in (4, 5) and arm_ext < 0.60
+            v8_septime_duck = dist < 1.55 and is_duck_now and g_line == 2 and arm_ext < 0.65
             v8_arm_trap = dist < 1.45 and opp_bl_now > 0.14
 
             if self.weapon_idx == 0:  # EPEE
