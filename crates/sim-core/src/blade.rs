@@ -666,7 +666,7 @@ impl BladeState {
         is_sabre: bool,
     ) {
         let max_pitch_up = clamp(params.max_wrist_pitch_up, 0.25, 1.45);
-        let max_pitch_down = clamp(params.max_wrist_pitch_down, 0.25, 1.05);
+        let max_pitch_down = clamp(params.max_wrist_pitch_down, 0.25, 1.52);
         let max_yaw = clamp(params.max_wrist_yaw, 0.25, 1.30);
         // Save previous node positions for swept-capsule CCD
         self.prev_nodes = self.nodes;

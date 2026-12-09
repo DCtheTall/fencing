@@ -950,6 +950,38 @@ pub fn resolve_blade_body_collisions(
     defender_curr_pose: &SkeletonPose,
     is_p1_attacker: bool,
 ) -> Option<SimEvent> {
+    resolve_blade_body_collisions_ex(
+        tick,
+        dt,
+        attacker_facing,
+        attacker_wrist,
+        attacker_blade,
+        defender_prev_pose,
+        defender_curr_pose,
+        is_p1_attacker,
+        false,
+    )
+}
+
+/// Extended blade-vs-body collision resolver supporting close-quarters sword-arm binds when
+/// `infighting_enabled == true`.
+///
+/// When enabled, sweeping the defender's **sword arm** (capsules 2 & 3: upper sword arm and
+/// forearm) against the *side/edge* of the opponent's blade (`axial_align < 0.55`) delivers
+/// firmer push-out, full-blade linear carry, and `bind_loss` wrist torque suppression (capped at
+/// `0.72`) without interfering with point-on axial tip thrusts or granting Foil Parry-Riposte.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_blade_body_collisions_ex(
+    tick: u32,
+    dt: f64,
+    attacker_facing: f64,
+    attacker_wrist: Vec3,
+    attacker_blade: &mut BladeState,
+    defender_prev_pose: &SkeletonPose,
+    defender_curr_pose: &SkeletonPose,
+    is_p1_attacker: bool,
+    infighting_enabled: bool,
+) -> Option<SimEvent> {
     let capsules = fencer_body_capsules(defender_prev_pose, defender_curr_pose);
     let mut strongest: Option<SimEvent> = None;
     let mut collided = false;
@@ -957,7 +989,7 @@ pub fn resolve_blade_body_collisions(
     let n = attacker_blade.segments;
     for s in 0..n {
         let blade_r = attacker_blade.seg_radius(s);
-        for cap in &capsules {
+        for (cap_idx, cap) in capsules.iter().enumerate() {
             let r_sum = blade_r + cap.radius;
             if let Some(hit) = swept_segment_capsule_ccd(
                 attacker_blade.prev_nodes[s],
@@ -981,12 +1013,28 @@ pub fn resolve_blade_body_collisions(
                 // `hit.normal` points from blade (A) toward body (B); positive closing means blade moving into body
                 let closing = (blade_vel - body_vel).dot(hit.normal).max(0.0);
                 let inv_m = attacker_blade.effective_inv_mass(s, hit.u_a);
+                let seg_axis = (attacker_blade.nodes[s + 1] - attacker_blade.nodes[s])
+                    .normalize_or(Vec3::new(attacker_facing, 0.0, 0.0));
+                let axial_align = hit.normal.dot(seg_axis).max(0.0);
+
+                // Capsules 2 & 3 are the defender's sword upper-arm and sword forearm
+                let is_sword_arm_bind =
+                    infighting_enabled && (cap_idx == 2 || cap_idx == 3) && axial_align < 0.55;
+
                 // Padded fencing jacket: zero bounce (restitution = 0.0), gentle compliant push-out,
                 // and strong jacket velocity damping to prevent high-frequency contact chatter/flicker.
+                // Sword-arm side binds use firmer push-out & active bind_loss suppression.
                 let is_torso = cap.zone == TargetZone::Torso;
-                let bias_gain = if is_torso { 0.10 } else { 0.14 };
+                let bias_gain = if is_sword_arm_bind {
+                    0.24
+                } else if is_torso {
+                    0.10
+                } else {
+                    0.14
+                };
+                let max_j = if is_sword_arm_bind { 2.20 } else { 1.35 };
                 let bias = (hit.penetration / dt) * bias_gain;
-                let j_mag = clamp((0.65 * closing + bias) / inv_m, 0.0, 1.35);
+                let j_mag = clamp((0.65 * closing + bias) / inv_m, 0.0, max_j);
 
                 // Padded jacket absorbs blade oscillation energy on contact
                 let retain = if is_torso { 0.68 } else { 0.76 };
@@ -996,9 +1044,6 @@ pub fn resolve_blade_body_collisions(
                     let push_out = -hit.normal.scale(j_mag);
                     attacker_blade.apply_contact_impulse(attacker_facing, s, hit.u_a, push_out);
                     // Coaxial body compression buckles the elastic blade into a realistic bow
-                    let seg_axis = (attacker_blade.nodes[s + 1] - attacker_blade.nodes[s])
-                        .normalize_or(Vec3::new(attacker_facing, 0.0, 0.0));
-                    let axial_align = hit.normal.dot(seg_axis).max(0.0);
                     if axial_align > 0.30 {
                         attacker_blade.apply_coaxial_buckle(
                             attacker_facing,
@@ -1007,8 +1052,17 @@ pub fn resolve_blade_body_collisions(
                             -hit.normal,
                         );
                     }
-                    // Gentle linear arm pushback when forte/mid-blade (proximal half) presses into torso/arms
-                    if 2 * s < n {
+                    // Linear arm pushback: sword-arm binds carry the opponent's blade out of line across
+                    // the whole blade and suppress their wrist PD torque via `bind_loss`.
+                    if is_sword_arm_bind {
+                        let lin_scale = if 2 * s < n { 0.28 } else { 0.14 };
+                        attacker_blade.apply_arm_linear_impulse(push_out.scale(lin_scale));
+                        if closing > 0.12 || hit.penetration > 0.006 {
+                            let bind_rate = 16.0 + 10.0 * clamp(closing, 0.0, 2.0);
+                            attacker_blade.bind_loss =
+                                clamp(attacker_blade.bind_loss + bind_rate * dt, 0.0, 0.72);
+                        }
+                    } else if 2 * s < n {
                         attacker_blade.apply_arm_linear_impulse(push_out.scale(0.16));
                     }
                     collided = true;
@@ -1040,6 +1094,72 @@ pub fn resolve_blade_body_collisions(
         );
     }
     strongest
+}
+
+/// Prevents a fencer's own blade from phasing through their own sword forearm during deep
+/// infighting retractions (Prime 1, Quinte 5, Duck Septime 7).
+///
+/// Trims the forearm capsule to `[elbow .. 72% toward wrist]` so the bell-guard attachment at
+/// the wrist never self-collides, and resolves outward blade deflection without emitting combat
+/// events or `bind_loss`.
+pub fn resolve_self_forearm_collision(
+    dt: f64,
+    facing: f64,
+    wrist: Vec3,
+    blade: &mut BladeState,
+    prev_pose: &SkeletonPose,
+    curr_pose: &SkeletonPose,
+) {
+    let s_scale = if curr_pose.body_scale > 0.0 {
+        curr_pose.body_scale
+    } else {
+        1.0
+    };
+    let prev_a = prev_pose.sword_elbow;
+    let prev_b = prev_pose.sword_elbow.lerp(prev_pose.sword_wrist, 0.72);
+    let curr_a = curr_pose.sword_elbow;
+    let curr_b = curr_pose.sword_elbow.lerp(curr_pose.sword_wrist, 0.72);
+    let arm_r = 0.044 * s_scale;
+
+    let n = blade.segments;
+    let mut collided = false;
+    for seg in 0..n {
+        let r_sum = blade.seg_radius(seg) + arm_r;
+        if let Some(hit) = swept_segment_capsule_ccd(
+            blade.prev_nodes[seg],
+            blade.prev_nodes[seg + 1],
+            blade.nodes[seg],
+            blade.nodes[seg + 1],
+            prev_a,
+            prev_b,
+            curr_a,
+            curr_b,
+            r_sum,
+        ) {
+            if seg == 0 && hit.u_a < 0.25 {
+                continue;
+            }
+            let blade_vel = (blade.nodes[seg].lerp(blade.nodes[seg + 1], hit.u_a)
+                - blade.prev_nodes[seg].lerp(blade.prev_nodes[seg + 1], hit.u_a))
+            .scale(1.0 / dt);
+            let arm_vel =
+                (curr_a.lerp(curr_b, hit.u_b) - prev_a.lerp(prev_b, hit.u_b)).scale(1.0 / dt);
+            let closing = (blade_vel - arm_vel).dot(hit.normal).max(0.0);
+            let inv_m = blade.effective_inv_mass(seg, hit.u_a);
+            let bias = (hit.penetration / dt) * 0.28;
+            let j_mag = clamp((0.75 * closing + bias) / inv_m, 0.0, 2.40);
+            blade.damp_on_jacket_contact(seg, 0.78);
+            if j_mag > 1e-5 {
+                let push_out = -hit.normal.scale(j_mag);
+                blade.apply_contact_impulse(facing, seg, hit.u_a, push_out);
+                collided = true;
+            }
+        }
+    }
+
+    if collided {
+        blade.rebuild_nodes(facing, wrist + blade.arm_deflection);
+    }
 }
 
 /// FIE minimum coaxial tip-button depression force for Foil (`500 g`, Article m.11).

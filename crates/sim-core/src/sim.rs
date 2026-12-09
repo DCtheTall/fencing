@@ -5,11 +5,12 @@ use crate::blade::{
     MAX_FIE_REST_ARC_CM,
 };
 use crate::collision::{
-    detect_sabre_cut, detect_tip_hit_with_force, resolve_blade_body_collisions,
+    detect_sabre_cut, detect_tip_hit_with_force, resolve_blade_body_collisions_ex,
     resolve_blade_collisions_with_guard, resolve_body_collision,
-    resolve_sabre_finger_guard_collisions, sabre_finger_guard_segment_handed,
-    tip_blocked_by_bell_guard, EventKind, SimEvent, TargetZone, BELL_GUARD_DEPTH,
-    FIE_EPEE_MIN_TIP_FORCE_N, FIE_FOIL_MIN_TIP_FORCE_N, SABRE_FINGER_GUARD_RADIUS,
+    resolve_sabre_finger_guard_collisions, resolve_self_forearm_collision,
+    sabre_finger_guard_segment_handed, tip_blocked_by_bell_guard, EventKind, SimEvent, TargetZone,
+    BELL_GUARD_DEPTH, FIE_EPEE_MIN_TIP_FORCE_N, FIE_FOIL_MIN_TIP_FORCE_N,
+    SABRE_FINGER_GUARD_RADIUS,
 };
 use crate::fencer::{
     BalanceParams, BoneInstance, FencerState, FencerStats, FormParams, PrismVertex,
@@ -202,6 +203,9 @@ pub struct MatchState {
     /// v7 biomechanical footwork momentum, balestra hop-lunge, and reprise toggle.
     /// Defaults to `true` for new `v7+` matches; legacy replays omitting this field load with `false`.
     pub momentum_enabled: bool,
+    /// Close-quarters sword-arm binds & high-shoulder Prime (1) / Quinte (5) infighting retraction.
+    /// Defaults to `true` for new matches; legacy replays omitting this field load with `false`.
+    pub infighting_enabled: bool,
 }
 
 /// FIE Article t.22.5 compliant halt-resume half-separation (`1.75 m` -> `3.50 m` center-to-center),
@@ -270,6 +274,15 @@ impl MatchState {
             fencer_firmness: [None, None],
             halt_resume_half_sep: FIE_HALT_RESUME_HALF_SEP,
             momentum_enabled: true,
+            infighting_enabled: true,
+        }
+    }
+
+    /// Enables or disables close-quarters sword-arm binds and high-shoulder Prime/Quinte infighting.
+    pub fn set_infighting_enabled(&mut self, enabled: bool) {
+        self.infighting_enabled = enabled;
+        for f in &mut self.fencers {
+            f.infighting_enabled = enabled;
         }
     }
 
@@ -372,6 +385,7 @@ impl MatchState {
         let fencer_firmness = self.fencer_firmness;
         let halt_resume_half_sep = self.halt_resume_half_sep;
         let momentum_enabled = self.momentum_enabled;
+        let infighting_enabled = self.infighting_enabled;
         *self = Self::with_params(
             weapon,
             seed,
@@ -384,6 +398,7 @@ impl MatchState {
         self.fencer_firmness = fencer_firmness;
         self.halt_resume_half_sep = halt_resume_half_sep;
         self.set_momentum_enabled(momentum_enabled);
+        self.set_infighting_enabled(infighting_enabled);
         for i in 0..2 {
             if handedness[i] < 0.0 {
                 self.set_handedness(i, true);
@@ -461,6 +476,7 @@ impl MatchState {
             }
             self.fencers[idx].stats = self.fencer_stats[idx];
             self.fencers[idx].momentum_enabled = self.momentum_enabled;
+            self.fencers[idx].infighting_enabled = self.infighting_enabled;
             if (self.fencer_heights[idx] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[idx].set_height_m(self.fencer_heights[idx]);
             }
@@ -502,6 +518,7 @@ impl MatchState {
             }
             self.fencers[i].stats = self.fencer_stats[i];
             self.fencers[i].momentum_enabled = self.momentum_enabled;
+            self.fencers[i].infighting_enabled = self.infighting_enabled;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }
@@ -543,6 +560,7 @@ impl MatchState {
             }
             self.fencers[i].stats = self.fencer_stats[i];
             self.fencers[i].momentum_enabled = self.momentum_enabled;
+            self.fencers[i].infighting_enabled = self.infighting_enabled;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }
@@ -578,6 +596,7 @@ impl MatchState {
             }
             self.fencers[i].stats = self.fencer_stats[i];
             self.fencers[i].momentum_enabled = self.momentum_enabled;
+            self.fencers[i].infighting_enabled = self.infighting_enabled;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }
@@ -1319,10 +1338,11 @@ impl MatchState {
             }
 
             // 4. Swept blade-side vs. opponent padded body capsules
+            let infighting_enabled = self.infighting_enabled;
             let (left, right) = self.fencers.split_at_mut(1);
             let f0 = &mut left[0];
             let f1 = &mut right[0];
-            if let Some(ev) = resolve_blade_body_collisions(
+            if let Some(ev) = resolve_blade_body_collisions_ex(
                 self.tick,
                 SUBSTEP_DT,
                 f0.facing,
@@ -1331,6 +1351,7 @@ impl MatchState {
                 &f1.prev_pose,
                 &f1.pose,
                 true,
+                infighting_enabled,
             ) {
                 f0.pose.blade_tip = f0.blade.tip();
                 if best_event
@@ -1340,7 +1361,7 @@ impl MatchState {
                     best_event = Some(ev);
                 }
             }
-            if let Some(ev) = resolve_blade_body_collisions(
+            if let Some(ev) = resolve_blade_body_collisions_ex(
                 self.tick,
                 SUBSTEP_DT,
                 f1.facing,
@@ -1349,6 +1370,7 @@ impl MatchState {
                 &f0.prev_pose,
                 &f0.pose,
                 false,
+                infighting_enabled,
             ) {
                 f1.pose.blade_tip = f1.blade.tip();
                 if best_event
@@ -1357,6 +1379,27 @@ impl MatchState {
                 {
                     best_event = Some(ev);
                 }
+            }
+
+            if infighting_enabled {
+                resolve_self_forearm_collision(
+                    SUBSTEP_DT,
+                    f0.facing,
+                    f0.pose.sword_wrist,
+                    &mut f0.blade,
+                    &f0.prev_pose,
+                    &f0.pose,
+                );
+                f0.pose.blade_tip = f0.blade.tip();
+                resolve_self_forearm_collision(
+                    SUBSTEP_DT,
+                    f1.facing,
+                    f1.pose.sword_wrist,
+                    &mut f1.blade,
+                    &f1.prev_pose,
+                    &f1.pose,
+                );
+                f1.pose.blade_tip = f1.blade.tip();
             }
         }
 

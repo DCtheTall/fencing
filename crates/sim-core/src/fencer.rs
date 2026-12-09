@@ -606,6 +606,9 @@ pub struct FencerState {
     /// v7 toggle for biomechanical footwork momentum, balestra hop-lunges, and reprise chains.
     /// Defaults to `true` for new v7+ matches; set `false` for bit-exact v1-v6 replay playback.
     pub momentum_enabled: bool,
+    /// Toggle for close-quarters sword-arm binds and high-shoulder Prime (1) / Quinte (5) infighting
+    /// retraction. Defaults to `true` for new matches; set `false` for bit-exact legacy replays.
+    pub infighting_enabled: bool,
     /// Continuous directional footwork momentum in `[-1.0, +1.0]` (`+1.0` forward march, `-1.0` retreat).
     pub footwork_momentum: f64,
     /// Previous tick's footwork command (used for rising-edge reprise detection).
@@ -959,6 +962,7 @@ impl FencerState {
             last_step_dir: 0.0,
             reversal_window: 0.0,
             momentum_enabled: true,
+            infighting_enabled: true,
             footwork_momentum: 0.0,
             prev_footwork_cmd: FootworkCmd::Idle,
             footwork: FootworkState::EnGarde,
@@ -1927,8 +1931,25 @@ impl FencerState {
             GuardLine::Quinte => (0.08, if is_sabre { -0.95 } else { -0.85 }),
             GuardLine::Septime | GuardLine::Octave => (-0.14, 0.0),
         };
+        let infight_retract = if self.infighting_enabled
+            && matches!(self.guard_line, GuardLine::Prime | GuardLine::Quinte)
+        {
+            clamp((0.35 - self.arm_extension) / 0.35, 0.0, 1.0)
+        } else {
+            0.0
+        };
         let max_pitch_up = clamp(blade_params.max_wrist_pitch_up, 0.25, 1.45);
-        let max_pitch_down = clamp(blade_params.max_wrist_pitch_down, 0.25, 1.05);
+        // Prime (1) infighting retraction adds ~+15° more downward pronation (+0.51 rad vs +0.25 rad in Quinte)
+        let infight_down_bonus = if self.guard_line == GuardLine::Prime {
+            0.51 * infight_retract
+        } else {
+            0.25 * infight_retract
+        };
+        let max_pitch_down = clamp(
+            clamp(blade_params.max_wrist_pitch_down, 0.25, 1.05) + infight_down_bonus,
+            0.25,
+            1.52,
+        );
         let max_yaw = clamp(blade_params.max_wrist_yaw, 0.25, 1.30);
         // Off-balance wild swinging introduces deterministic tip precision drift
         let jitter_p = if self.precision_jitter > 1e-5 {
@@ -1979,6 +2000,9 @@ impl FencerState {
             effective_blade_params.wrist_kp *= FRENCH_GRIP_KP_MULT;
             effective_blade_params.wrist_kd *= FRENCH_GRIP_KD_MULT;
             effective_blade_params.max_wrist_torque *= FRENCH_GRIP_TORQUE_MULT;
+        }
+        if infight_down_bonus > 0.0 {
+            effective_blade_params.max_wrist_pitch_down = max_pitch_down;
         }
 
         let blade_root = self.blade_root_pos();
@@ -2283,6 +2307,13 @@ impl FencerState {
         // blade parry/bind recoil subtly torques the upper spine visually while keeping the
         // tactical wrist anchor rock-solid on the active guard line.
         let retract_blend = clamp((0.35 - self.arm_extension) / 0.35, 0.0, 1.0);
+        let infight_retract = if self.infighting_enabled
+            && matches!(self.guard_line, GuardLine::Prime | GuardLine::Quinte)
+        {
+            retract_blend
+        } else {
+            0.0
+        };
         let recoil_yaw = clamp(self.recoil_yaw_spring.y, -0.09, 0.09);
         let recoil_shoulder_y = clamp(self.recoil_shoulder_y_spring.y, -0.022, 0.022) * hs;
         let base_yaw = self.torso_yaw - 0.16 * retract_blend;
@@ -2296,14 +2327,20 @@ impl FencerState {
         let rear_hip = pelvis - shoulder_axis.scale(PELVIS_HALF_WIDTH * hs);
         // Isolate sword hand from leg bounce ("quiet hand, bouncy legs"): keep the weapon point
         // steady on target while the hips and knees bounce organically underneath.
+        // In Prime (1) / Quinte (5) infighting retraction, lift and draw the shoulder back so the
+        // weapon hand clears the opponent's guard for downward waist/back hits.
+        let infight_shoulder_shift =
+            up.scale(0.075 * hs * infight_retract) + fwd.scale(-0.05 * hs * infight_retract);
         let base_sword_shoulder = base_chest
             + base_shoulder_axis.scale(SHOULDER_HALF_WIDTH * hs)
             + fwd.scale(-0.03 * hs * retract_blend)
-            - up.scale(self.bounce_offset_y * 0.85);
+            - up.scale(self.bounce_offset_y * 0.85)
+            + infight_shoulder_shift;
         let sword_shoulder = chest
             + shoulder_axis.scale(SHOULDER_HALF_WIDTH * hs)
             + fwd.scale(-0.03 * hs * retract_blend)
-            + up.scale(recoil_shoulder_y + breath_lift * 0.35);
+            + up.scale(recoil_shoulder_y + breath_lift * 0.35)
+            + infight_shoulder_shift;
         let off_shoulder =
             chest - shoulder_axis.scale(SHOULDER_HALF_WIDTH * hs) + up.scale(breath_lift * 0.35);
 
@@ -2405,7 +2442,42 @@ impl FencerState {
             + chest_front.scale(0.175 * hs)
             + up.scale(self.line_y * hs)
             + shoulder_axis.scale(-0.02 * hs);
-        let wrist_target = base_wrist_target.lerp(inside_retract_wrist, inside_retract);
+        let mut wrist_target = base_wrist_target.lerp(inside_retract_wrist, inside_retract);
+        let duck_septime_retract = if self.infighting_enabled
+            && self.guard_line == GuardLine::Septime
+            && self.stance == StanceDepth::Duck
+        {
+            retract_blend
+        } else {
+            0.0
+        };
+        if infight_retract > 0.0 {
+            // High-shoulder deep retraction in Prime (1) / Quinte (5):
+            // - Quinte (5): pull hand high overhead and behind the shoulder plane.
+            // - Prime (1): lift shoulder & elbow high while keeping forearm/wrist clearly toward the
+            //   fencer's front (`chest_front`) so the blade never intersects the mask.
+            let infight_wrist = if self.guard_line == GuardLine::Quinte {
+                base_sword_shoulder
+                    + fwd.scale(-0.14 * hs)
+                    + up.scale(0.40 * hs)
+                    + right.scale(0.08 * hs)
+            } else {
+                base_sword_shoulder
+                    + fwd.scale(0.02 * hs)
+                    + chest_front.scale(0.15 * hs)
+                    + up.scale(0.24 * hs)
+                    + right.scale(-0.10 * hs)
+            };
+            wrist_target = wrist_target.lerp(infight_wrist, infight_retract);
+        } else if duck_septime_retract > 0.0 {
+            // Ducking Septime (7) infighting retraction: tuck hand deep back near the hip/ribs
+            // to shorten the point for close-quarters upward ripostes from a full duck crouch.
+            let duck_septime_wrist = chest
+                + chest_front.scale(0.20 * hs)
+                + fwd.scale(-0.14 * hs)
+                + up.scale(-0.24 * hs);
+            wrist_target = wrist_target.lerp(duck_septime_wrist, duck_septime_retract);
+        }
 
         let normal_elbow_pole = up.scale(-0.85) + right.scale(0.45) + fwd.scale(-0.20);
         let quinte_elbow_pole = up.scale(-0.15) + right.scale(0.88) + fwd.scale(0.32);
@@ -2414,11 +2486,19 @@ impl FencerState {
         let inside_retract_pole = up.scale(-0.92) + shoulder_axis.scale(0.65);
         let retract_elbow_pole = outside_retract_pole.lerp(inside_retract_pole, inside_blend);
         let elbow_n = 0.045 * smooth_noise_1d(self.anim_time * 1.15, noise_seed ^ 0x9999);
-        let sword_elbow_pole = normal_elbow_pole
+        let mut sword_elbow_pole = normal_elbow_pole
             .lerp(retract_elbow_pole, retract_blend)
             .lerp(quinte_elbow_pole, quinte_blend)
             + right.scale(elbow_n + recoil_yaw * 0.6)
             + up.scale(recoil_shoulder_y * 2.5);
+        if infight_retract > 0.0 {
+            let high_infight_pole = up.scale(0.82) + right.scale(0.65) + fwd.scale(-0.45);
+            sword_elbow_pole = sword_elbow_pole.lerp(high_infight_pole, infight_retract);
+        } else if duck_septime_retract > 0.0 {
+            // Keep upper arm & forearm parallel with the FRONT of the torso (`chest_front`) while drawing back
+            let duck_septime_pole = up.scale(-0.85) + chest_front.scale(0.50) + fwd.scale(0.15);
+            sword_elbow_pole = sword_elbow_pole.lerp(duck_septime_pole, duck_septime_retract);
+        }
         let (sword_elbow, sword_wrist) = solve_two_bone_ik(
             sword_shoulder,
             wrist_target,

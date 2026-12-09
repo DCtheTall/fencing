@@ -140,6 +140,9 @@ struct ReplayFileJson {
     /// v7 biomechanical footwork momentum, balestra & reprise toggle (omitted in legacy replays -> `false`).
     #[serde(default, alias = "momentum_enabled", skip_serializing_if = "Option::is_none")]
     momentum_enabled: Option<bool>,
+    /// Close-quarters sword-arm binds & Prime/Quinte high-shoulder infighting (omitted in legacy replays -> `false`).
+    #[serde(default, alias = "infighting_enabled", skip_serializing_if = "Option::is_none")]
+    infighting_enabled: Option<bool>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -625,6 +628,7 @@ impl WasmMatch {
             p2_shoe_color: None,
             halt_resume_half_sep: Some(self.state.halt_resume_half_sep),
             momentum_enabled: Some(self.state.momentum_enabled),
+            infighting_enabled: Some(self.state.infighting_enabled),
             final_hash: format!("{:016x}", self.replay.final_hash),
             scores: self.state.scores,
             frames,
@@ -650,6 +654,8 @@ impl WasmMatch {
             .unwrap_or(sim_core::sim::LEGACY_HALT_RESUME_HALF_SEP);
         // Legacy pre-v7 replays lacking `momentumEnabled` replay bit-identically with v6 footwork
         sim_state.set_momentum_enabled(file.momentum_enabled.unwrap_or(false));
+        // Legacy replays lacking `infightingEnabled` replay bit-identically without sword-arm binds / Prime-Quinte lift
+        sim_state.set_infighting_enabled(file.infighting_enabled.unwrap_or(false));
         if file.p1_left_handed {
             sim_state.set_handedness(0, true);
         }
@@ -965,5 +971,13 @@ mod tests {
         let snake_json = new_json.replace("\"momentumEnabled\":true", "\"momentum_enabled\":true");
         let parsed_snake: ReplayFileJson = serde_json::from_str(&snake_json).unwrap();
         assert_eq!(parsed_snake.momentum_enabled, Some(true));
+
+        // 4. Infighting flag: new replays serialize `"infightingEnabled":true`, omitted defaults to `false`
+        assert!(m.state.infighting_enabled);
+        assert!(new_json.contains("\"infightingEnabled\":true"));
+        let legacy_inf_json = new_json.replace("\"infightingEnabled\":true,", "");
+        assert!(!legacy_inf_json.contains("infightingEnabled"));
+        let parsed_leg_inf: ReplayFileJson = serde_json::from_str(&legacy_inf_json).unwrap();
+        assert_eq!(parsed_leg_inf.infighting_enabled.unwrap_or(false), false);
     }
 }

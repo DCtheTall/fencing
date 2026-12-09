@@ -3443,4 +3443,158 @@ mod tests {
             "Legacy mode must not trigger balestra"
         );
     }
+
+    #[test]
+    fn infighting_sword_arm_bind_and_prime_quinte_retraction() {
+        // 1. Prime (1) & Quinte (5) deep high-shoulder retraction vs legacy mode
+        for line in [GuardLine::Prime, GuardLine::Quinte] {
+            let mut inf_m = MatchState::new(Weapon::Foil, 8001);
+            let mut leg_m = MatchState::new(Weapon::Foil, 8001);
+            leg_m.set_infighting_enabled(false);
+            let retract_cmd = InputState::new(FootworkCmd::Idle, ArmCmd::Retract, line, -1.0, 0.0);
+            let idle = InputState::default();
+            for _ in 0..35 {
+                inf_m.step(retract_cmd, idle);
+                leg_m.step(retract_cmd, idle);
+            }
+            let inf_p = &inf_m.fencers[0].pose;
+            let leg_p = &leg_m.fencers[0].pose;
+            assert!(
+                inf_p.sword_shoulder.y > leg_p.sword_shoulder.y + 0.04,
+                "Infighting {line:?} must lift sword shoulder (inf={:.3}, leg={:.3})",
+                inf_p.sword_shoulder.y,
+                leg_p.sword_shoulder.y
+            );
+            if line == GuardLine::Quinte {
+                assert!(
+                    inf_p.sword_wrist.x < leg_p.sword_wrist.x - 0.06,
+                    "Infighting Quinte must retract wrist deeper behind shoulder (inf={:.3}, leg={:.3})",
+                    inf_p.sword_wrist.x,
+                    leg_p.sword_wrist.x
+                );
+            } else {
+                // Prime keeps the forearm/wrist toward the fencer's front to clear the mask while lifting high
+                assert!(
+                    inf_p.sword_wrist.y > leg_p.sword_wrist.y + 0.06,
+                    "Infighting Prime must elevate wrist high in front of mask (inf={:.3}, leg={:.3})",
+                    inf_p.sword_wrist.y,
+                    leg_p.sword_wrist.y
+                );
+                let mask_mid = inf_p.neck.lerp(inf_p.head_top, 0.5);
+                let mask_clear = (inf_p.sword_wrist - mask_mid).length();
+                assert!(
+                    mask_clear > 0.22,
+                    "Infighting Prime wrist must clear the mask cleanly (dist={mask_clear:.3}m)"
+                );
+            }
+            assert!(
+                inf_m.fencers[0].wrist_pitch < leg_m.fencers[0].wrist_pitch - 0.10,
+                "Infighting {line:?} must allow steeper downward wrist pitch (inf={:.3}, leg={:.3})",
+                inf_m.fencers[0].wrist_pitch,
+                leg_m.fencers[0].wrist_pitch
+            );
+            // Constant anatomical bone lengths must be preserved
+            let upper_len = (inf_p.sword_elbow - inf_p.sword_shoulder).length();
+            let fore_len = (inf_p.sword_wrist - inf_p.sword_elbow).length();
+            let leg_upper = (leg_p.sword_elbow - leg_p.sword_shoulder).length();
+            let leg_fore = (leg_p.sword_wrist - leg_p.sword_elbow).length();
+            assert!((upper_len - leg_upper).abs() < 1e-3, "Upper arm length must stay constant ({upper_len:.4} vs {leg_upper:.4})");
+            assert!((fore_len - leg_fore).abs() < 1e-3, "Forearm length must stay constant ({fore_len:.4} vs {leg_fore:.4})");
+        }
+
+        // 2. Close-quarters sword-arm bind suppresses opponent's blade torque (`bind_loss`)
+        //    Place fencers at infighting distance (0.85 m) so P2's blade passes P1's guard and
+        //    contacts P1's sword forearm as P1 sweeps Quarte -> Sixte.
+        let mut inf_m = MatchState::new(Weapon::Foil, 8002);
+        let mut leg_m = MatchState::new(Weapon::Foil, 8002);
+        leg_m.set_infighting_enabled(false);
+        inf_m.place_fencer(0, -0.45);
+        inf_m.place_fencer(1, 0.45);
+        leg_m.place_fencer(0, -0.45);
+        leg_m.place_fencer(1, 0.45);
+
+        let p2_ext = InputState::new(FootworkCmd::Idle, ArmCmd::Extend, GuardLine::Sixte, 0.0, -0.25);
+        let p1_q = InputState::new(FootworkCmd::Idle, ArmCmd::Neutral, GuardLine::Quarte, 0.0, 0.35);
+        let p1_s = InputState::new(FootworkCmd::Idle, ArmCmd::Extend, GuardLine::Sixte, 0.0, 0.35);
+        let mut max_inf_bind_loss = 0.0_f64;
+        let mut max_leg_bind_loss = 0.0_f64;
+        for t in 0..30 {
+            let p1_cmd = if t < 6 { p1_q } else { p1_s };
+            inf_m.step(p1_cmd, p2_ext);
+            leg_m.step(p1_cmd, p2_ext);
+            max_inf_bind_loss = max_inf_bind_loss.max(inf_m.fencers[1].blade.bind_loss);
+            max_leg_bind_loss = max_leg_bind_loss.max(leg_m.fencers[1].blade.bind_loss);
+        }
+        // Also verify direct sword-arm capsule contact in resolve_blade_body_collisions_ex
+        let mut blade_inf = inf_m.fencers[1].blade.clone();
+        let mut blade_leg = inf_m.fencers[1].blade.clone();
+        blade_inf.bind_loss = 0.0;
+        blade_leg.bind_loss = 0.0;
+        let p1_pose = inf_m.fencers[0].pose;
+        let arm_mid = p1_pose.sword_elbow.lerp(p1_pose.sword_wrist, 0.5);
+        // Position attacker blade horizontally passing directly through defender's sword forearm
+        let wrist_pos = arm_mid + Vec3::new(0.42, 0.0, 0.0);
+        blade_inf.rebuild_nodes(-1.0, wrist_pos);
+        blade_inf.prev_nodes = blade_inf.nodes;
+        blade_leg.rebuild_nodes(-1.0, wrist_pos);
+        blade_leg.prev_nodes = blade_leg.nodes;
+        let mut prev_pose = p1_pose;
+        prev_pose.sword_elbow = prev_pose.sword_elbow + Vec3::new(0.0, 0.0, -0.02);
+        prev_pose.sword_wrist = prev_pose.sword_wrist + Vec3::new(0.0, 0.0, -0.02);
+        for _ in 0..16 {
+            collision::resolve_blade_body_collisions_ex(
+                1,
+                1.0 / 480.0,
+                -1.0,
+                wrist_pos,
+                &mut blade_inf,
+                &prev_pose,
+                &p1_pose,
+                false,
+                true,
+            );
+            collision::resolve_blade_body_collisions_ex(
+                1,
+                1.0 / 480.0,
+                -1.0,
+                wrist_pos,
+                &mut blade_leg,
+                &prev_pose,
+                &p1_pose,
+                false,
+                false,
+            );
+        }
+        assert!(
+            blade_inf.bind_loss > 0.15,
+            "Sword-arm bind must suppress opponent blade torque via bind_loss (got {:.3})",
+            blade_inf.bind_loss
+        );
+        assert_eq!(
+            blade_leg.bind_loss, 0.0,
+            "Legacy mode (infighting_enabled=false) must leave bind_loss unchanged"
+        );
+        assert!(
+            max_inf_bind_loss >= max_leg_bind_loss,
+            "Live infighting bind_loss ({max_inf_bind_loss:.3}) must be >= legacy ({max_leg_bind_loss:.3})"
+        );
+
+        // 3. Septime (7) retracts deeper ONLY when in Duck stance (and matches legacy when disabled)
+        let mut duck_inf = MatchState::new(Weapon::Foil, 8003);
+        let mut duck_leg = MatchState::new(Weapon::Foil, 8003);
+        duck_leg.set_infighting_enabled(false);
+        let duck_sep = InputState::new(FootworkCmd::Idle, ArmCmd::Retract, GuardLine::Septime, 0.0, 0.0)
+            .with_stance(StanceDepth::Duck);
+        let idle = InputState::default();
+        for _ in 0..35 {
+            duck_inf.step(duck_sep, idle);
+            duck_leg.step(duck_sep, idle);
+        }
+        assert!(
+            duck_inf.fencers[0].pose.sword_wrist.x < duck_leg.fencers[0].pose.sword_wrist.x - 0.08,
+            "Ducking Septime (7) must retract deeper when infighting_enabled=true (inf={:.3}, leg={:.3})",
+            duck_inf.fencers[0].pose.sword_wrist.x,
+            duck_leg.fencers[0].pose.sword_wrist.x
+        );
+    }
 }
