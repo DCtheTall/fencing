@@ -45,6 +45,18 @@ from rl_skills.meta_transformer import (
     build_mode_logit_bias_from_specs,
     export_meta_checkpoint,
 )
+
+# Authentic Olympic archetype signature meta-modes (2 preferred modes per archetype per weapon).
+# Strictly gated on scoring a touch (+0.12) in --pfsp-league so each Olympian favors its genuine
+# strategic identity when winning while remaining 100% free to counter-switch when trailing/punished.
+ARCH_META_STYLE_MODES: dict[str, tuple[tuple[int, int], ...]] = {
+    # 0=PATIENT_SNIPE, 1=BLADE_DRIVE, 2=COUNTER_DEFEND, 3=EXPLOSIVE_SURGE, 4=NEUTRAL
+    "epee": ((0, 2), (1, 3), (0, 3), (3, 1)),   # Kano, Borel, Limardo, Cannone
+    # 0=MARCH_PRESS, 1=BROKEN_EVADE, 2=COUNTER_PARRY, 3=BLADE_INFIGHT, 4=NEUTRAL
+    "foil": ((2, 0), (1, 0), (3, 0), (1, 2)),   # Foconi, Cheung, Kiefer, Choupenitch
+    # 0=BOX_SURGE, 1=PULL_COUNTER, 2=PARRY_BEAT, 3=WHIP_DISRUPT, 4=NEUTRAL
+    "sabre": ((0, 3), (1, 2), (2, 0), (3, 1)),  # Oh, Szilagyi, Bazadze, Dershwitz
+}
 from rl_skills.tactical_transformer import TacticalOptionTransformer
 from rl_skills.tactics_v5_common import (
     BatchedMicroExecutor,
@@ -239,20 +251,34 @@ def train_meta(args: argparse.Namespace) -> None:
             cursor = hi
 
     # Opponent mode assignment per env slot:
-    #   0 = Frozen v7 neutral (55%)
-    #   1 = Fixed-Mode Exploiter (25%, hidden mode 0..3 for entire bout)
-    #   2 = Self-Play Meta-Transformer snapshot (20%)
+    #   Phase 1 default:     55% Frozen v7 neutral, 25% Fixed-Mode Exploiters, 20% Self-Play Meta snapshots
+    #   Phase 2 PFSP league: 25% Frozen v7 neutral, 25% Fixed-Mode Exploiters, 50% Self-Play Meta snapshots
     slot_opp_kind = np.zeros(N, dtype=np.int64)
     slot_opp_fixed_mode = np.full(N, NUM_META_MODES - 1, dtype=np.int64)
     for i in range(N):
         r = i % 20
-        if r < 11:
-            slot_opp_kind[i] = 0
-        elif r < 16:
-            slot_opp_kind[i] = 1
-            slot_opp_fixed_mode[i] = int(rng.integers(0, NUM_META_MODES - 1))
+        if args.pfsp_league:
+            if r < 5:
+                slot_opp_kind[i] = 0
+            elif r < 10:
+                slot_opp_kind[i] = 1
+                slot_opp_fixed_mode[i] = int(rng.integers(0, NUM_META_MODES - 1))
+            else:
+                slot_opp_kind[i] = 2
         else:
-            slot_opp_kind[i] = 2
+            if r < 11:
+                slot_opp_kind[i] = 0
+            elif r < 16:
+                slot_opp_kind[i] = 1
+                slot_opp_fixed_mode[i] = int(rng.integers(0, NUM_META_MODES - 1))
+            else:
+                slot_opp_kind[i] = 2
+
+    # Precompute archetype style-mode lookup [4, NUM_META_MODES] for gated style bonus
+    arch_style_mask = np.zeros((4, NUM_META_MODES), dtype=bool)
+    for a_i, pair in enumerate(ARCH_META_STYLE_MODES[weapon.value]):
+        for m_i in pair:
+            arch_style_mask[a_i, m_i] = True
 
     # Meta-Transformer Policy + Optimizer
     meta_pol = BoutMetaTransformer(
@@ -285,6 +311,14 @@ def train_meta(args: argparse.Namespace) -> None:
         if "best_val_score" in ck:
             best_val_score = tuple(ck["best_val_score"])
         print(f"Resumed meta_v7_1_{weapon.value} from {lp} (upd={start_upd})")
+    elif args.resume_from:
+        lp = Path(args.resume_from)
+        if not lp.exists():
+            raise FileNotFoundError(f"--resume-from requested but missing {lp}")
+        ck = torch.load(lp, map_location="cpu", weights_only=False)
+        meta_pol.load_state_dict(ck["policy"])
+        start_upd = 0
+        print(f"Warm-started meta_v7_1_{weapon.value} from {lp} (prior upd={ck.get('update', '?')}) -> {out_dir}")
 
     snapshots: deque[BoutMetaTransformer] = deque(maxlen=6)
     snapshots.append(copy.deepcopy(meta_pol).cpu().eval())
@@ -452,6 +486,9 @@ def train_meta(args: argparse.Namespace) -> None:
                     l_only = conceded_touch & (~scored_touch)
                     seg_rew[w_only] += 1.0
                     seg_rew[l_only] -= 1.0
+                    if args.meta_style_bonus > 0.0:
+                        in_style = arch_style_mask[slot_p1_arch, cur_mode_p1]
+                        seg_rew[w_only & in_style] += args.meta_style_bonus
                     if adapt_bonus_scale > 0.0:
                         seg_rew[w_only & switched_after_loss_p1] += adapt_bonus_scale
                     prev_lost_touch_p1[l_only] = True
@@ -641,11 +678,16 @@ def main() -> None:
     p.add_argument("--micro-skills-dir", type=str, default=str(REPO_ROOT / "checkpoints" / "skills_v7_adversarial"))
     p.add_argument("--out-dir", type=str, default="")
     p.add_argument("--resume", action="store_true")
+    p.add_argument("--resume-from", type=str, default="", help="Warm-start from a prior Meta-Transformer latest.pt")
+    p.add_argument("--pfsp-league", action="store_true", help="50% PFSP self-play Meta snapshots + archetype meta-style rewards")
+    p.add_argument("--meta-style-bonus", type=float, default=0.0, help="Gated touch-score bonus for archetype-aligned meta mode (auto 0.12 if --pfsp-league)")
     p.add_argument("--save-interval", type=int, default=50)
     p.add_argument("--log-interval", type=int, default=10)
     p.add_argument("--seed", type=int, default=7101)
     p.add_argument("--device", type=str, default="auto")
     args = p.parse_args()
+    if args.pfsp_league and args.meta_style_bonus == 0.0:
+        args.meta_style_bonus = 0.12
     if not args.out_dir:
         args.out_dir = str(REPO_ROOT / "checkpoints" / f"meta_v7_1_{args.weapon}")
     train_meta(args)
