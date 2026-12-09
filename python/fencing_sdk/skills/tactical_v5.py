@@ -242,8 +242,9 @@ class TacticalSkillV5(Skill):
         self._meta = _load_meta(self._ckpt_path)
         self._decision_every = int(self._meta.get("decision_every", DECISION_EVERY))
         self._in_dim = int(self._meta.get("in_dim", 104))
-        # in_dim = (obs_dim + 9) + 8 (skill_oh) + 4 (tempo) + 10 (loadout) + 6 (opt_ctx) = obs_dim + 37
-        self._obs_dim = self._in_dim - 37
+        self._num_skills = int(self._meta.get("num_skills", 8))
+        # in_dim = (obs_dim + 9) + num_skills + 4 (tempo) + 10 (loadout) + 6 (opt_ctx) = obs_dim + 29 + num_skills
+        self._obs_dim = self._in_dim - (29 + self._num_skills)
         self._options = self._meta["skills"][self.local_skill_id]["options"]
         self._model = _load_ts_model(str(self._ckpt_path))
         self._is_tx = self._meta.get("arch") == "transformer"
@@ -265,13 +266,14 @@ class TacticalSkillV5(Skill):
             mroot = Path(micro_root)
             if not mroot.is_absolute():
                 mroot = Path(__file__).resolve().parents[3] / mroot
-            self._mod_a = _load_ts_model(str(mroot / "skills_v6_footwork_evasion" / "skills_v6_footwork_evasion_policy.ts.pt"))
-            self._mod_b = _load_ts_model(str(mroot / "skills_v6_blade_defense" / "skills_v6_blade_defense_policy.ts.pt"))
-            self._mod_c = _load_ts_model(str(mroot / "skills_v6_offense_execution" / "skills_v6_offense_execution_policy.ts.pt"))
-            self._num_a = int(self._meta.get("num_a", 8))
-            self._num_b = int(self._meta.get("num_b", 13))
-            self._num_c = int(self._meta.get("num_c", 16))
-            self._micro_obs_dim = int(self._meta.get("micro_obs_dim", 69))
+            pfx = "skills_v8" if (mroot / "skills_v8_footwork_evasion").exists() else "skills_v6"
+            self._mod_a = _load_ts_model(str(mroot / f"{pfx}_footwork_evasion" / f"{pfx}_footwork_evasion_policy.ts.pt"))
+            self._mod_b = _load_ts_model(str(mroot / f"{pfx}_blade_defense" / f"{pfx}_blade_defense_policy.ts.pt"))
+            self._mod_c = _load_ts_model(str(mroot / f"{pfx}_offense_execution" / f"{pfx}_offense_execution_policy.ts.pt"))
+            self._num_a = int(self._meta.get("num_a", 11 if pfx == "skills_v8" else 8))
+            self._num_b = int(self._meta.get("num_b", 16 if pfx == "skills_v8" else 13))
+            self._num_c = int(self._meta.get("num_c", 19 if pfx == "skills_v8" else 16))
+            self._micro_obs_dim = int(self._meta.get("micro_obs_dim", 71 if pfx == "skills_v8" else 69))
         else:
             self._mod_a = _load_ts_model(str(V45_A_CKPT))
             self._mod_b = _load_ts_model(str(V45_B_CKPT))
@@ -286,7 +288,7 @@ class TacticalSkillV5(Skill):
 
         self._w_oh = np.zeros(3, dtype=np.float32)
         self._w_oh[self.weapon_idx] = 1.0
-        self._s_oh = np.zeros(8, dtype=np.float32)
+        self._s_oh = np.zeros(self._num_skills, dtype=np.float32)
         self._s_oh[self.local_skill_id] = 1.0
 
         self._prev_raw: np.ndarray | None = None

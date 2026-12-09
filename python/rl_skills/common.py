@@ -46,6 +46,7 @@ class TrainConfig:
     save_interval: int = 200
     device: str = "auto"             # "auto", "cuda", "mps", or "cpu"
     ckpt_dir: str = "checkpoints"
+    warm_start_from: str = ""        # Optional prior latest.pt (auto-expands skill_oh & head_value)
 
 
 @dataclass(frozen=True)
@@ -128,6 +129,56 @@ def load_state_dict_expand_obs(model: nn.Module, state_dict: dict[str, torch.Ten
                 new_t = torch.full_like(target, fill_val, device=v.device, dtype=v.dtype)
                 new_t[:insert_at] = v[:insert_at]
                 new_t[insert_at + delta :] = v[insert_at:]
+                adapted[k] = new_t
+                expanded = True
+                continue
+        adapted[k] = v
+    model.load_state_dict(adapted)
+    return expanded
+
+
+def load_state_dict_expand_skills(
+    model: nn.Module,
+    state_dict: dict[str, torch.Tensor],
+    insert_at: int,
+) -> bool:
+    """Load `state_dict` into `model`, expanding `skill_oh` input columns at `insert_at` AND
+    per-skill output rows (`head_value`) when `num_skills` grows (e.g. v7 8/13/16 -> v8 11/16/19,
+    or Tier-2 Tactics 8 -> 12). Existing weights are preserved identically; new slices stay zero/init.
+    """
+    model_sd = model.state_dict()
+    expanded = False
+    adapted: dict[str, torch.Tensor] = {}
+    for k, v in state_dict.items():
+        if k in model_sd and v.shape != model_sd[k].shape:
+            target = model_sd[k]
+            # Input column expansion (2D Linear.weight: [out, old_in] -> [out, new_in])
+            if v.ndim == 2 and target.ndim == 2 and v.shape[0] == target.shape[0] and v.shape[1] < target.shape[1]:
+                delta = target.shape[1] - v.shape[1]
+                new_t = torch.zeros_like(target, device=v.device, dtype=v.dtype)
+                new_t[:, :insert_at] = v[:, :insert_at]
+                new_t[:, insert_at + delta :] = v[:, insert_at:]
+                adapted[k] = new_t
+                expanded = True
+                continue
+            # Output row expansion (2D head_value.weight: [old_sk, H] -> [new_sk, H])
+            if v.ndim == 2 and target.ndim == 2 and v.shape[1] == target.shape[1] and v.shape[0] < target.shape[0]:
+                new_t = target.clone().to(device=v.device, dtype=v.dtype)
+                new_t[: v.shape[0], :] = v
+                adapted[k] = new_t
+                expanded = True
+                continue
+            # 1D LayerNorm input expansion OR 1D head_value.bias expansion
+            if v.ndim == 1 and target.ndim == 1 and v.shape[0] < target.shape[0]:
+                if "head_" in k:
+                    new_t = target.clone().to(device=v.device, dtype=v.dtype)
+                    new_t[: v.shape[0]] = v
+                else:
+                    delta = target.shape[0] - v.shape[0]
+                    fill_val = 1.0 if k.endswith(".weight") else 0.0
+                    new_t = torch.full_like(target, fill_val, device=v.device, dtype=v.dtype)
+                    new_t[:insert_at] = v[:insert_at]
+                    new_t[insert_at + delta :] = v[insert_at:]
                 adapted[k] = new_t
                 expanded = True
                 continue
@@ -377,6 +428,17 @@ def run_training(env, skills: list[SkillSpec], cfg: TrainConfig) -> None:
         start_update = int(ckpt["update"])
         env.difficulty = np.array(ckpt["difficulty"], dtype=np.float32)
         print(f"Resumed {cfg.group_name} from update {start_update} | difficulties={env.difficulty.tolist()}")
+    elif cfg.warm_start_from:
+        ws_p = Path(cfg.warm_start_from)
+        if not ws_p.exists():
+            raise FileNotFoundError(f"warm_start_from missing: {ws_p}")
+        ckpt = torch.load(ws_p, map_location=train_dev, weights_only=False)
+        old_in = int(ckpt["policy"]["encoder.1.weight"].shape[1])
+        old_n_sk = old_in - (AUG_OBS_DIM + 3 + cfg.goal_dim)
+        insert_at = AUG_OBS_DIM + 3 + old_n_sk
+        exp = load_state_dict_expand_skills(policy, ckpt["policy"], insert_at=insert_at)
+        tag = f" [expanded skills {old_n_sk}->{num_skills}]" if exp else ""
+        print(f"Warm-started {cfg.group_name} from {ws_p} (prior upd={ckpt.get('update', '?')}){tag}")
 
     if hybrid:
         rollout_policy.load_state_dict(policy.state_dict())

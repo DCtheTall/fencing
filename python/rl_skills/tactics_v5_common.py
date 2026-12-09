@@ -36,7 +36,7 @@ if str(REPO_ROOT / "python") not in sys.path:
 
 from fencing_sdk.rl.vec_env import _make_sim_env
 from fencing_sdk.types import BladeFirmness, FencerStats, Loadout, Weapon
-from rl_skills.common import AUG_OBS_DIM, OBS_DIM, WEAPON_TO_IDX, compute_kinematic_features, load_state_dict_expand_obs, select_devices
+from rl_skills.common import AUG_OBS_DIM, OBS_DIM, WEAPON_TO_IDX, compute_kinematic_features, load_state_dict_expand_obs, load_state_dict_expand_skills, select_devices
 from rl_skills.tactical_transformer import TacticalOptionTransformer, TracedTacticalTxStep
 
 # Frozen v4.5 micro-skill TorchScript checkpoints
@@ -353,15 +353,24 @@ class BatchedMicroExecutor:
 
         if is_v6:
             mroot = micro_root or (REPO_ROOT / "checkpoints" / "skills_v6_adversarial")
-            self.mod_a = torch.jit.load(str(mroot / "skills_v6_footwork_evasion" / "skills_v6_footwork_evasion_policy.ts.pt"), map_location="cpu").eval()
-            self.mod_b = torch.jit.load(str(mroot / "skills_v6_blade_defense" / "skills_v6_blade_defense_policy.ts.pt"), map_location="cpu").eval()
-            self.mod_c = torch.jit.load(str(mroot / "skills_v6_offense_execution" / "skills_v6_offense_execution_policy.ts.pt"), map_location="cpu").eval()
-            self.num_a, self.num_b, self.num_c = 8, 13, 16
-            meta_a = mroot / "skills_v6_footwork_evasion" / "skills_v6_footwork_evasion_meta.json"
-            if meta_a.exists():
-                self.micro_obs_dim = int(json.loads(meta_a.read_text()).get("obs_dim", 69))
+            pfx = "skills_v8" if (mroot / "skills_v8_footwork_evasion").exists() else "skills_v6"
+            self.mod_a = torch.jit.load(str(mroot / f"{pfx}_footwork_evasion" / f"{pfx}_footwork_evasion_policy.ts.pt"), map_location="cpu").eval()
+            self.mod_b = torch.jit.load(str(mroot / f"{pfx}_blade_defense" / f"{pfx}_blade_defense_policy.ts.pt"), map_location="cpu").eval()
+            self.mod_c = torch.jit.load(str(mroot / f"{pfx}_offense_execution" / f"{pfx}_offense_execution_policy.ts.pt"), map_location="cpu").eval()
+            meta_a = mroot / f"{pfx}_footwork_evasion" / f"{pfx}_footwork_evasion_meta.json"
+            meta_b = mroot / f"{pfx}_blade_defense" / f"{pfx}_blade_defense_meta.json"
+            meta_c = mroot / f"{pfx}_offense_execution" / f"{pfx}_offense_execution_meta.json"
+            if meta_a.exists() and meta_b.exists() and meta_c.exists():
+                ma = json.loads(meta_a.read_text())
+                mb = json.loads(meta_b.read_text())
+                mc = json.loads(meta_c.read_text())
+                self.num_a = len(ma.get("skills", [])) or (11 if pfx == "skills_v8" else 8)
+                self.num_b = len(mb.get("skills", [])) or (16 if pfx == "skills_v8" else 13)
+                self.num_c = len(mc.get("skills", [])) or (19 if pfx == "skills_v8" else 16)
+                self.micro_obs_dim = int(ma.get("obs_dim", 71 if pfx == "skills_v8" else 69))
             else:
-                self.micro_obs_dim = 69
+                self.num_a, self.num_b, self.num_c = (11, 16, 19) if pfx == "skills_v8" else (8, 13, 16)
+                self.micro_obs_dim = 71 if pfx == "skills_v8" else 69
         else:
             self.mod_a = torch.jit.load(str(V45_A_CKPT), map_location="cpu").eval()
             self.mod_b = torch.jit.load(str(V45_B_CKPT), map_location="cpu").eval()
@@ -950,10 +959,12 @@ def train_weapon_tactics(
 
     adv_pool = AdversarialBotPool(adv_bots_by_slot, seed=args.seed + 777) if args.adversarial else None
 
+    num_skills = len(skills)
+    tac_obs_dim = AUG_OBS_DIM + num_skills + 4 + 10 + 6
     if is_tx:
         policy: TacticalOptionGRU | TacticalOptionTransformer = TacticalOptionTransformer(
-            TACTICAL_OBS_DIM,
-            num_skills=8,
+            tac_obs_dim,
+            num_skills=num_skills,
             num_options=NUM_OPTIONS,
             d_model=args.d_model,
             n_layers=args.n_layers,
@@ -961,7 +972,7 @@ def train_weapon_tactics(
             seq_len=args.seq_len,
         )
     else:
-        policy = TacticalOptionGRU(TACTICAL_OBS_DIM, num_skills=8, num_options=NUM_OPTIONS, hidden_dim=256)
+        policy = TacticalOptionGRU(tac_obs_dim, num_skills=num_skills, num_options=NUM_OPTIONS, hidden_dim=256)
     optimizer = torch.optim.Adam(policy.parameters(), lr=args.lr, eps=1e-5)
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -989,9 +1000,15 @@ def train_weapon_tactics(
         if not ckpt_p.exists():
             raise FileNotFoundError(f"--resume-from requested but missing {ckpt_p}")
         ck = torch.load(ckpt_p, map_location="cpu", weights_only=False)
-        exp = load_state_dict_expand_obs(policy, ck["policy"])
+        first_w = ck["policy"].get("in_proj.1.weight", ck["policy"].get("encoder.1.weight"))
+        old_in = int(first_w.shape[1]) if first_w is not None else tac_obs_dim
+        if old_in < tac_obs_dim and (tac_obs_dim - old_in) == (num_skills - 8) and num_skills > 8:
+            exp = load_state_dict_expand_skills(policy, ck["policy"], insert_at=AUG_OBS_DIM + 8)
+            tag = f" [expanded skills 8->{num_skills}]" if exp else ""
+        else:
+            exp = load_state_dict_expand_obs(policy, ck["policy"])
+            tag = " [expanded obs_dim]" if exp else ""
         start_upd = 0
-        tag = " [expanded obs_dim]" if exp else ""
         print(f"Warm-started tactics_v5_{weapon.value} from {ckpt_p} (prior upd={ck.get('update', '?')}) -> {out_dir}{tag}")
 
     snapshots: deque[TacticalOptionGRU] = deque(maxlen=6)
@@ -1024,20 +1041,20 @@ def train_weapon_tactics(
     cur_opt_p1 = np.zeros(N, dtype=np.int64)
     cur_opt_p2 = np.zeros(N, dtype=np.int64)
     dec_count = np.zeros(N, dtype=np.int64)
-    p2_sp_sid = np.array([(int(s) + 2) % 8 for s in slot_sid], dtype=np.int64)
+    p2_sp_sid = np.array([(int(s) + 2) % num_skills for s in slot_sid], dtype=np.int64)
 
     # Diagnostic rolling stats per tactical skill + adversarial opponent splits
-    sk_sr = [deque(maxlen=200) for _ in range(8)]
-    sk_to = [deque(maxlen=200) for _ in range(8)]
-    sk_hit = [deque(maxlen=200) for _ in range(8)]
-    sk_opt_counts = np.zeros((8, NUM_OPTIONS), dtype=np.int64)
+    sk_sr = [deque(maxlen=200) for _ in range(num_skills)]
+    sk_to = [deque(maxlen=200) for _ in range(num_skills)]
+    sk_hit = [deque(maxlen=200) for _ in range(num_skills)]
+    sk_opt_counts = np.zeros((num_skills, NUM_OPTIONS), dtype=np.int64)
     adv_sr_v45: deque[float] = deque(maxlen=400)
     adv_sr_v44: deque[float] = deque(maxlen=400)
     adv_sr_v33: deque[float] = deque(maxlen=400)
     adv_sr_sp: deque[float] = deque(maxlen=400)
     style_log: deque[float] = deque(maxlen=400)
     is_offensive_slot = np.array([not skills[int(s)].is_defensive for s in slot_sid], dtype=bool)
-    pfsp = PFSPTracker(num_skills=8) if args.league else None
+    pfsp = PFSPTracker(num_skills=num_skills) if args.league else None
     style_tracker = StyleBonusTracker(N, weapon_idx, slot_sid, skills) if args.league else None
     if args.league:
         for i in range(N):
@@ -1090,7 +1107,7 @@ def train_weapon_tactics(
         policy.to(rollout_dev).eval()
         cur_snap = snapshots[int(rng.integers(0, len(snapshots)))]
 
-        buf_x = np.zeros((T, N, TACTICAL_OBS_DIM), dtype=np.float32)
+        buf_x = np.zeros((T, N, tac_obs_dim), dtype=np.float32)
         buf_h0 = np.zeros((T, N, 1 if is_tx else policy.hidden_dim), dtype=np.float32)
         buf_bout_id = np.zeros((T, N), dtype=np.int64)
         buf_opt = np.zeros((T, N), dtype=np.int64)
@@ -1105,7 +1122,7 @@ def train_weapon_tactics(
             bout_id_p1[:] = 0
 
         for t in range(T):
-            x1 = build_tactical_input(obs_p1, prev_p1, slot_sid, slot_loadout_feats, cur_opt_p1, exec_p1.sub_ticks)
+            x1 = build_tactical_input(obs_p1, prev_p1, slot_sid, slot_loadout_feats, cur_opt_p1, exec_p1.sub_ticks, num_skills=num_skills)
             buf_x[t] = x1
             if is_tx:
                 buf_bout_id[t] = bout_id_p1
@@ -1131,7 +1148,7 @@ def train_weapon_tactics(
             m_sp_all = (slot_opp_mode == 1) | (slot_opp_mode == 5)
             if np.any(m_sp_all):
                 sp_idxs = np.flatnonzero(m_sp_all)
-                x2 = build_tactical_input(obs_p2[sp_idxs], prev_p2[sp_idxs], p2_sp_sid[sp_idxs], slot_loadout_feats[sp_idxs], cur_opt_p2[sp_idxs], exec_p2.sub_ticks[sp_idxs])
+                x2 = build_tactical_input(obs_p2[sp_idxs], prev_p2[sp_idxs], p2_sp_sid[sp_idxs], slot_loadout_feats[sp_idxs], cur_opt_p2[sp_idxs], exec_p2.sub_ticks[sp_idxs], num_skills=num_skills)
                 with torch.no_grad():
                     if is_tx:
                         kv2_sub = h_p2_sp[0][:, sp_idxs, :, :]

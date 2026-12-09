@@ -51,11 +51,11 @@ from rl_skills.meta_transformer import (
 # strategic identity when winning while remaining 100% free to counter-switch when trailing/punished.
 ARCH_META_STYLE_MODES: dict[str, tuple[tuple[int, int], ...]] = {
     # 0=PATIENT_SNIPE, 1=BLADE_DRIVE, 2=COUNTER_DEFEND, 3=EXPLOSIVE_SURGE, 4=NEUTRAL
-    "epee": ((0, 2), (1, 3), (0, 3), (3, 1)),   # Kano, Borel, Limardo, Cannone
+    "epee": ((0, 2), (1, 3), (0, 3), (3, 1), (0, 2), (3, 1)),   # Kano, Borel, Limardo, Cannone, Kong, Park
     # 0=MARCH_PRESS, 1=BROKEN_EVADE, 2=COUNTER_PARRY, 3=BLADE_INFIGHT, 4=NEUTRAL
-    "foil": ((2, 0), (1, 0), (3, 0), (1, 2)),   # Foconi, Cheung, Kiefer, Choupenitch
+    "foil": ((2, 0), (1, 0), (3, 0), (1, 2), (1, 3), (2, 0)),   # Foconi, Cheung, Kiefer, Choupenitch, Bianchi, Massialas
     # 0=BOX_SURGE, 1=PULL_COUNTER, 2=PARRY_BEAT, 3=WHIP_DISRUPT, 4=NEUTRAL
-    "sabre": ((0, 3), (1, 2), (2, 0), (3, 1)),  # Oh, Szilagyi, Bazadze, Dershwitz
+    "sabre": ((0, 3), (1, 2), (2, 0), (3, 1), (0, 3), (2, 1)),  # Oh, Szilagyi, Bazadze, Dershwitz, Heathcock, Samele
 }
 from rl_skills.tactical_transformer import TacticalOptionTransformer
 from rl_skills.tactics_v5_common import (
@@ -68,7 +68,17 @@ from rl_skills.tactics_v5_common import (
 )
 
 
-def _load_weapon_skills(weapon_name: str):
+def _load_weapon_skills(weapon_name: str, v8_mode: bool = False):
+    if v8_mode:
+        if weapon_name == "epee":
+            from rl_skills.tactics_v8_epee_rl import EPEE_V8_TACTICAL_SKILLS
+            return Weapon.EPEE, EPEE_V8_TACTICAL_SKILLS
+        if weapon_name == "foil":
+            from rl_skills.tactics_v8_foil_rl import FOIL_V8_TACTICAL_SKILLS
+            return Weapon.FOIL, FOIL_V8_TACTICAL_SKILLS
+        if weapon_name == "sabre":
+            from rl_skills.tactics_v8_sabre_rl import SABRE_V8_TACTICAL_SKILLS
+            return Weapon.SABRE, SABRE_V8_TACTICAL_SKILLS
     if weapon_name == "epee":
         from rl_skills.tactics_v6_epee_rl import EPEE_V6_TACTICAL_SKILLS
         return Weapon.EPEE, EPEE_V6_TACTICAL_SKILLS
@@ -81,11 +91,12 @@ def _load_weapon_skills(weapon_name: str):
     raise ValueError(f"Unknown weapon: {weapon_name}")
 
 
-def _load_frozen_v7_tactics(weapon_name: str, ckpt_path: Path) -> TacticalOptionTransformer:
+def _load_frozen_v7_tactics(weapon_name: str, ckpt_path: Path, num_skills: int = 8) -> TacticalOptionTransformer:
     ck = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    in_dim = TACTICAL_OBS_DIM + (num_skills - 8)
     pol = TacticalOptionTransformer(
-        in_dim=TACTICAL_OBS_DIM,
-        num_skills=8,
+        in_dim=in_dim,
+        num_skills=num_skills,
         num_options=NUM_OPTIONS,
         d_model=192,
         n_layers=2,
@@ -174,7 +185,9 @@ def run_meta_live_validation(
 
 
 def train_meta(args: argparse.Namespace) -> None:
-    weapon, skills = _load_weapon_skills(args.weapon)
+    weapon, skills = _load_weapon_skills(args.weapon, v8_mode=args.v8)
+    num_skills = len(skills)
+    num_archs = num_skills // 2
     weapon_idx = WEAPON_TO_IDX[weapon.value]
     dec_every = 2 if weapon == Weapon.SABRE else DECISION_EVERY
     step_dt = (4 * dec_every) / 60.0  # 0.20s (5Hz) or 0.133s (7.5Hz)
@@ -184,23 +197,25 @@ def train_meta(args: argparse.Namespace) -> None:
     torch.manual_seed(args.seed)
     rng = np.random.default_rng(args.seed)
 
-    # Load frozen v7 Tactics Transformer + v7 Micro-Skills
-    tactics_ckpt = Path(args.tactics_ckpt or (REPO_ROOT / "checkpoints" / f"tactics_v7_league_{weapon.value}" / "latest.pt"))
+    # Load frozen Tactics Transformer + Micro-Skills
+    default_tac_dir = f"tactics_v8_league_{weapon.value}" if args.v8 else f"tactics_v7_league_{weapon.value}"
+    tactics_ckpt = Path(args.tactics_ckpt or (REPO_ROOT / "checkpoints" / default_tac_dir / "latest.pt"))
     if not tactics_ckpt.exists():
-        raise FileNotFoundError(f"Missing frozen v7 tactics checkpoint: {tactics_ckpt}")
-    v7_tactics = _load_frozen_v7_tactics(weapon.value, tactics_ckpt)
+        raise FileNotFoundError(f"Missing frozen tactics checkpoint: {tactics_ckpt}")
+    v7_tactics = _load_frozen_v7_tactics(weapon.value, tactics_ckpt, num_skills=num_skills)
 
     micro_root = Path(args.micro_skills_dir)
     mode_names = WEAPON_MODE_NAMES.get(weapon.value, META_MODE_NAMES)
     mode_bias_np = build_mode_logit_bias_from_specs(
         skills, weapon_name=weapon.value, boost=args.mode_boost, dampen=args.mode_dampen
-    )  # [8, 5, 10]
+    )  # [num_skills, 5, 10]
     mode_bias_t = torch.from_numpy(mode_bias_np)
     mode_temps_t = torch.tensor(META_MODE_TEMPS, dtype=torch.float32)
 
-    # Build 16 vectorized multi-touch bout buckets (4 P1 arch x 4 P2 arch), 4 envs per bucket = 64 envs
-    envs_per_bucket = max(1, args.num_envs // 16)
-    N = 16 * envs_per_bucket
+    # Build vectorized multi-touch bout buckets (num_archs x num_archs = 16 or 36 buckets)
+    n_buckets = num_archs * num_archs
+    envs_per_bucket = max(2, args.num_envs // n_buckets)
+    N = n_buckets * envs_per_bucket
     buckets: list[tuple[int, int, sim_py.ParallelFencingEnv]] = []
     slot_p1_arch = np.zeros(N, dtype=np.int64)
     slot_p2_arch = np.zeros(N, dtype=np.int64)
@@ -208,12 +223,11 @@ def train_meta(args: argparse.Namespace) -> None:
     slot_p1_lo_feats = np.zeros((N, 10), dtype=np.float32)
     slot_p2_lo_feats = np.zeros((N, 10), dtype=np.float32)
 
-    # Base loadouts for the 4 archetypes (skills 0, 2, 4, 6)
-    arch_loadouts = [skills[a * 2].base_loadout for a in range(4)]
+    arch_loadouts = [skills[a * 2].base_loadout for a in range(num_archs)]
 
     cursor = 0
-    for a1 in range(4):
-        for a2 in range(4):
+    for a1 in range(num_archs):
+        for a2 in range(num_archs):
             lo1 = arch_loadouts[a1]
             lo2 = arch_loadouts[a2]
             p2_left = bool((a1 + a2) % 2 == 1)
@@ -277,10 +291,10 @@ def train_meta(args: argparse.Namespace) -> None:
             else:
                 slot_opp_kind[i] = 2
 
-    # Precompute archetype style-mode lookup [4, NUM_META_MODES] for gated style bonus
-    arch_style_mask = np.zeros((4, NUM_META_MODES), dtype=bool)
-    for a_i, pair in enumerate(ARCH_META_STYLE_MODES[weapon.value]):
-        for m_i in pair:
+    # Precompute archetype style-mode lookup [num_archs, NUM_META_MODES] for gated style bonus
+    arch_style_mask = np.zeros((num_archs, NUM_META_MODES), dtype=bool)
+    for a_i in range(num_archs):
+        for m_i in ARCH_META_STYLE_MODES[weapon.value][a_i]:
             arch_style_mask[a_i, m_i] = True
 
     # Meta-Transformer Policy + Optimizer
@@ -319,7 +333,7 @@ def train_meta(args: argparse.Namespace) -> None:
         if not lp.exists():
             raise FileNotFoundError(f"--resume-from requested but missing {lp}")
         ck = torch.load(lp, map_location="cpu", weights_only=False)
-        meta_pol.load_state_dict(ck["policy"])
+        meta_pol.load_state_dict(ck["policy"], strict=False)
         start_upd = 0
         print(f"Warm-started meta_v7_1_{weapon.value} from {lp} (prior upd={ck.get('update', '?')}) -> {out_dir}")
 
@@ -435,8 +449,8 @@ def train_meta(args: argparse.Namespace) -> None:
                 sid1 = _pick_skill_id_for_arch(obs_p1, slot_p1_arch, weapon.value)
                 sid2 = _pick_skill_id_for_arch(obs_p2, slot_p2_arch, weapon.value)
 
-                x1_tac = build_tactical_input(obs_p1, prev_p1, sid1, slot_p1_lo_feats, cur_opt_p1, exec_p1.sub_ticks)
-                x2_tac = build_tactical_input(obs_p2, prev_p2, sid2, slot_p2_lo_feats, cur_opt_p2, exec_p2.sub_ticks)
+                x1_tac = build_tactical_input(obs_p1, prev_p1, sid1, slot_p1_lo_feats, cur_opt_p1, exec_p1.sub_ticks, num_skills=num_skills)
+                x2_tac = build_tactical_input(obs_p2, prev_p2, sid2, slot_p2_lo_feats, cur_opt_p2, exec_p2.sub_ticks, num_skills=num_skills)
 
                 with torch.no_grad():
                     logits1, _, kv1, mk1 = v7_tactics.step_logits(torch.from_numpy(x1_tac), tac_cache_p1[0], tac_cache_p1[1])
@@ -685,6 +699,7 @@ def main() -> None:
     p.add_argument("--out-dir", type=str, default="")
     p.add_argument("--resume", action="store_true")
     p.add_argument("--resume-from", type=str, default="", help="Warm-start from a prior Meta-Transformer latest.pt")
+    p.add_argument("--v8", action="store_true", help="Use v8 18-Olympian 12-skill / 6-archetype setup")
     p.add_argument("--pfsp-league", action="store_true", help="50%% PFSP self-play Meta snapshots + archetype meta-style rewards")
     p.add_argument("--meta-style-bonus", type=float, default=0.0, help="Gated touch-score bonus for archetype-aligned meta mode (auto 0.12 if --pfsp-league)")
     p.add_argument("--save-interval", type=int, default=50)

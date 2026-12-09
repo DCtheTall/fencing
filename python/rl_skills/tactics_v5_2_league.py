@@ -77,8 +77,8 @@ class StyleBonusTracker:
         self.weapon_idx = weapon_idx
         self.slot_arch = (slot_sid // 2).astype(np.int64)  # 0..3 within weapon
 
-        # Precompute option label -> bitmask lookup [8, 10]
-        self.opt_cat = np.zeros((8, 10), dtype=np.int32)
+        # Precompute option label -> bitmask lookup [num_skills, 10]
+        self.opt_cat = np.zeros((len(skills), 10), dtype=np.int32)
         for s in skills:
             for j, opt in enumerate(s.options):
                 self.opt_cat[s.local_id, j] = _label_to_cat_mask(opt.label)
@@ -281,25 +281,40 @@ class StyleBonusTracker:
                     if (opp_lunging or opp_arm > 0.55) and dist >= 1.80:
                         hits += 1
 
-            # v7 Momentum & Forward-Leap / Balestra / Reprise Archetype Bonuses
+            # v7 Momentum & Forward-Leap / Balestra / Reprise + v8 Infighting Archetype Bonuses
+            g_line = int(round(float(o[8]) * 7.0))
+            is_duck_now = float(o[52]) > 0.75
+            opp_bl_now = float(o[50])
+            v8_pq_infight = dist < 1.50 and g_line in (0, 4) and arm_ext < 0.60
+            v8_septime_duck = dist < 1.55 and is_duck_now and g_line == 6 and arm_ext < 0.65
+            v8_arm_trap = dist < 1.45 and opp_bl_now > 0.14
+
             if self.weapon_idx == 0:  # EPEE
-                if arch in (0, 1) and v7_opp_mom_punish:  # HandSniperBot, PriseDeFerBot
+                if arch in (0, 1, 4) and v7_opp_mom_punish:  # Kano, Borel, Kong
                     hits += 1
-                if arch in (2, 3) and v7_leap_close:  # FootTouchBot, FlecheFlickerBot
+                if arch in (2, 3, 5) and v7_leap_close:  # Limardo, Cannone, Park
                     hits += 1
-                if arch == 3 and v7_surge:  # FlecheFlickerBot
+                if arch in (3, 5) and v7_surge:  # Cannone, Park
+                    hits += 1
+                if arch in (1, 5) and (v8_pq_infight or v8_arm_trap):  # Borel, Park
+                    hits += 1
+                if arch in (2, 4) and v8_septime_duck:  # Limardo, Kong
                     hits += 1
             elif self.weapon_idx == 1:  # FOIL
-                if arch == 1 and v7_surge:  # DynamicFlickerBot
+                if arch in (1, 4) and v7_surge:  # Cheung, Bianchi
                     hits += 1
-                if arch in (0, 2) and v7_leap_close:  # PointControlBot, InFighterBot
+                if arch in (0, 2, 4) and v7_leap_close:  # Foconi, Kiefer, Bianchi
                     hits += 1
-                if arch == 3 and v7_opp_mom_punish:  # AbsenceBaiterBot
+                if arch in (3, 5) and v7_opp_mom_punish:  # Choupenitch, Massialas
+                    hits += 1
+                if arch in (0, 2) and (v8_pq_infight or v8_arm_trap):  # Foconi, Kiefer
+                    hits += 1
+                if arch in (2, 4) and (v8_septime_duck or v8_arm_trap):  # Kiefer, Bianchi
                     hits += 1
             else:  # SABRE
-                if arch in (0, 2, 3) and v7_surge:  # OffTheLineBot, BoxParryBot, SkyHookBot
+                if arch in (0, 2, 3, 4) and v7_surge:  # Oh, Bazadze, Dershwitz, Heathcock
                     hits += 1
-                if arch == 1 and v7_opp_mom_punish:  # PullShortBot
+                if arch in (1, 5) and v7_opp_mom_punish:  # Szilagyi, Samele
                     hits += 1
 
             bonus[i] = min(0.25, 0.10 * hits)

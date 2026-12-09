@@ -246,8 +246,14 @@ class BoutSegmentTracker:
         out[:, 6] = self.consec_wins / 5.0
         out[:, 7] = np.clip((self.seg_steps * step_dt) / 5.0, 0.0, 1.0)
 
-        # 2. Matchup & Biomechanics [8:18] (10 dims)
-        out[np.arange(N), 8 + np.clip(arch_idx, 0, 3)] = 1.0
+        # 2. Matchup & Biomechanics [8:18] (10 dims; arch 0..3 at 8..11, v8 arch 4..5 in free slots 34..35!)
+        arch_c = np.clip(arch_idx, 0, 5)
+        m_low = arch_c < 4
+        if np.any(m_low):
+            out[np.flatnonzero(m_low), 8 + arch_c[m_low]] = 1.0
+        m_hi = arch_c >= 4
+        if np.any(m_hi):
+            out[np.flatnonzero(m_hi), 34 + (arch_c[m_hi] - 4)] = 1.0
         out[:, 12:15] = self.weapon_oh
         out[:, 15] = obs[:, 67] if obs.shape[1] >= 69 else 0.0  # my_height_norm
         out[:, 16] = obs[:, 68] if obs.shape[1] >= 69 else 0.0  # opp_height_norm
