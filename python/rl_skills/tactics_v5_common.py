@@ -835,7 +835,7 @@ def train_weapon_tactics(
     dec_every = max(1, int(args.decision_every))
     use_30hz_adv = bool(args.adversarial and weapon == Weapon.SABRE and dec_every <= 2)
 
-    assert len(skills) in (8, 12), f"Expected 8 or 12 tactical skills for {weapon.value}, got {len(skills)}"
+    assert len(skills) in (8, 12, 16), f"Expected 8, 12, or 16 tactical skills for {weapon.value}, got {len(skills)}"
     for s in skills:
         assert len(s.options) == NUM_OPTIONS, f"{s.name} must define {NUM_OPTIONS} options, got {len(s.options)}"
 
@@ -873,8 +873,8 @@ def train_weapon_tactics(
             v52_classes = load_v52_bot_classes(weapon)
     adv_bots_by_slot: dict[int, object] = {}
 
-    # Collect all 4 base archetype loadouts for opponent pool variety
-    arch_loadouts = [skills[k * 2].base_loadout for k in range(4)]
+    # Collect all archetype loadouts for opponent pool variety (4, 6, or 8 archetypes)
+    arch_loadouts = [skills[k * 2].base_loadout for k in range(len(skills) // 2)]
 
     offset = 0
     b_idx = 0
@@ -890,8 +890,11 @@ def train_weapon_tactics(
                     apply_arc_jitter=(v6_mode and not args.no_jitter),
                 )
                 opp_arch_idx = (b_idx + 1) % 4
-                opp_base = arch_loadouts[opp_arch_idx]
+                opp_base = arch_loadouts[(b_idx + 1) % len(arch_loadouts)]
                 p2_h = float(np.clip(opp_base.height_m + (rng.uniform(-0.03, 0.03) if (v6_mode and not args.no_jitter) else 0.0), 1.62, 1.98))
+                # v8.1 Height-asymmetric curriculum: oversample tall (1.89-1.96m) opponents for compact fencers (<1.79m)
+                if v6_mode and p1_lo.height_m < 1.79 and f_delta in (-1, 1):
+                    p2_h = max(p2_h, float(rng.uniform(1.89, 1.96)))
                 p2_arc = float(np.clip(opp_base.rest_arc_cm + (rng.uniform(-0.15, 0.15) if (v6_mode and not args.no_jitter and weapon != Weapon.SABRE) else 0.0), 0.0, 1.0))
                 p2_lo = Loadout(
                     weapon=weapon,
@@ -1003,9 +1006,10 @@ def train_weapon_tactics(
         ck = torch.load(ckpt_p, map_location="cpu", weights_only=False)
         first_w = ck["policy"].get("in_proj.1.weight", ck["policy"].get("encoder.1.weight"))
         old_in = int(first_w.shape[1]) if first_w is not None else tac_obs_dim
-        if old_in < tac_obs_dim and (tac_obs_dim - old_in) == (num_skills - 8) and num_skills > 8:
-            exp = load_state_dict_expand_skills(policy, ck["policy"], insert_at=AUG_OBS_DIM + 8)
-            tag = f" [expanded skills 8->{num_skills}]" if exp else ""
+        old_n_sk = num_skills - (tac_obs_dim - old_in)
+        if old_in < tac_obs_dim and old_n_sk >= 8:
+            exp = load_state_dict_expand_skills(policy, ck["policy"], insert_at=AUG_OBS_DIM + old_n_sk)
+            tag = f" [expanded skills {old_n_sk}->{num_skills}]" if exp else ""
         else:
             exp = load_state_dict_expand_obs(policy, ck["policy"])
             tag = " [expanded obs_dim]" if exp else ""

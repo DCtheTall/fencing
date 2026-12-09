@@ -61,6 +61,12 @@ V8_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v8_league_sabre" / "tactic
 V8_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v8_league_epee" / "meta_v7_1_epee_policy.ts.pt"
 V8_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v8_league_foil" / "meta_v7_1_foil_policy.ts.pt"
 V8_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v8_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
+V81_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v8_1_league_epee" / "tactics_v6_epee_policy.ts.pt"
+V81_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v8_1_league_foil" / "tactics_v6_foil_policy.ts.pt"
+V81_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v8_1_league_sabre" / "tactics_v6_sabre_policy.ts.pt"
+V81_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v8_1_league_epee" / "meta_v7_1_epee_policy.ts.pt"
+V81_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v8_1_league_foil" / "meta_v7_1_foil_policy.ts.pt"
+V81_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v8_1_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
 _FORCE_CKPT_OVERRIDE: Path | str | None = None
 _FORCE_META_CKPT_OVERRIDE: Path | str | None = None
 
@@ -79,8 +85,9 @@ class _BoutMetaRuntime:
         self.n_layers = int(self.meta.get("n_layers", 2))
         self.seq_len = int(self.meta.get("seq_len", 64))
         self.d_model = int(self.meta.get("d_model", 128))
-        self.bias_table = np.asarray(self.meta["mode_logit_bias"], dtype=np.float32)  # [8, 7, 10]
+        self.bias_table = np.asarray(self.meta["mode_logit_bias"], dtype=np.float32)  # [S, 5, 10]
         self.mode_temps = np.asarray(self.meta.get("mode_temps", [1.0] * NUM_META_MODES), dtype=np.float32)
+        self.gate_levels = np.asarray(self.meta.get("gate_levels", [0.35, 0.70, 1.00]), dtype=np.float32)
 
         self.tracker = BoutSegmentTracker(1, weapon_idx)
         self.k_cache = torch.zeros(self.n_layers, 1, self.seq_len, self.d_model, dtype=torch.float32)
@@ -135,7 +142,18 @@ class _BoutMetaRuntime:
             )
             if len(out) == 5:
                 logits, gate_t, self.k_cache, self.v_cache, self.kv_mask = out
-                self.active_gate = float(gate_t[0].item())
+                if gate_t.ndim == 2:
+                    g_arr = gate_t[0].numpy().astype(np.float64)
+                    if deterministic:
+                        g_idx = int(np.argmax(g_arr))
+                    else:
+                        g_arr -= g_arr.max()
+                        gp = np.exp(g_arr)
+                        gp /= gp.sum()
+                        g_idx = int(rng.choice(len(gp), p=gp))
+                    self.active_gate = float(self.gate_levels[g_idx])
+                else:
+                    self.active_gate = float(gate_t[0].item())
             else:
                 logits, self.k_cache, self.v_cache, self.kv_mask = out
                 self.active_gate = 1.0
@@ -500,6 +518,10 @@ KongSouthpawAbsorbTrap = _bind_tactical(Weapon.EPEE, 8, "KongSouthpawAbsorbTrap"
 KongClutchCounterSurge = _bind_tactical(Weapon.EPEE, 9, "KongClutchCounterSurge")
 ParkBalestraReprisePiston = _bind_tactical(Weapon.EPEE, 10, "ParkBalestraReprisePiston")
 ParkInfightPrimeArmTrap = _bind_tactical(Weapon.EPEE, 11, "ParkInfightPrimeArmTrap")
+MalloCenterlineMarchLock = _bind_tactical(Weapon.EPEE, 12, "MalloCenterlineMarchLock")
+MalloDeepLungeBindCounter = _bind_tactical(Weapon.EPEE, 13, "MalloDeepLungeBindCounter")
+SiklosiGeometricFortress = _bind_tactical(Weapon.EPEE, 14, "SiklosiGeometricFortress")
+SiklosiSecondIntentionRiposte = _bind_tactical(Weapon.EPEE, 15, "SiklosiSecondIntentionRiposte")
 
 # Foil (12: 4 original + 2 v8 Olympians)
 FoconiItalianRoWMarch = _bind_tactical(Weapon.FOIL, 0, "FoconiItalianRoWMarch")
@@ -514,6 +536,10 @@ BianchiFrogmanDuckVoid = _bind_tactical(Weapon.FOIL, 8, "BianchiFrogmanDuckVoid"
 BianchiAerialInfightBurst = _bind_tactical(Weapon.FOIL, 9, "BianchiAerialInfightBurst")
 MassialasSouthpawMisura = _bind_tactical(Weapon.FOIL, 10, "MassialasSouthpawMisura")
 MassialasPrecisionCounterTime = _bind_tactical(Weapon.FOIL, 11, "MassialasPrecisionCounterTime")
+ErrigoBladeTakeoverMarch = _bind_tactical(Weapon.FOIL, 12, "ErrigoBladeTakeoverMarch")
+ErrigoHeavyBeatCounter = _bind_tactical(Weapon.FOIL, 13, "ErrigoHeavyBeatCounter")
+ShikineSlowCrawlMarch = _bind_tactical(Weapon.FOIL, 14, "ShikineSlowCrawlMarch")
+ShikineExplosiveFlickCounter = _bind_tactical(Weapon.FOIL, 15, "ShikineExplosiveFlickCounter")
 
 # Sabre (12: 4 original + 2 v8 Olympians)
 OhDualGearBoxInit = _bind_tactical(Weapon.SABRE, 0, "OhDualGearBoxInit")
@@ -528,3 +554,7 @@ HeathcockStutterBoxPrep = _bind_tactical(Weapon.SABRE, 8, "HeathcockStutterBoxPr
 HeathcockExplosiveBalestraFinish = _bind_tactical(Weapon.SABRE, 9, "HeathcockExplosiveBalestraFinish")
 SameleSouthpawCounterTime = _bind_tactical(Weapon.SABRE, 10, "SameleSouthpawCounterTime")
 SameleParryRipostePoint = _bind_tactical(Weapon.SABRE, 11, "SameleParryRipostePoint")
+ApithyMicroPullDiscipline = _bind_tactical(Weapon.SABRE, 12, "ApithyMicroPullDiscipline")
+ApithyCleanLineRiposte = _bind_tactical(Weapon.SABRE, 13, "ApithyCleanLineRiposte")
+KharlanPrepCrashBlitz = _bind_tactical(Weapon.SABRE, 14, "KharlanPrepCrashBlitz")
+KharlanBrokenTimeSkyhook = _bind_tactical(Weapon.SABRE, 15, "KharlanBrokenTimeSkyhook")

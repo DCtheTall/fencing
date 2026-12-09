@@ -215,12 +215,32 @@ class StyleBonusTracker:
                         hits += 1
                     if closing > 0.40 or opp_rec:
                         hits += 1
-                else:  # FlecheFlickerBot (Cannone)
+                elif arch == 3:  # FlecheFlickerBot (Cannone)
                     if my_vx > 2.0 or (cat_any & CAT_FLECHE):
                         hits += 1
                     if (cat_any & CAT_FLICK) and (w_omega > 2.5 or tip_spd > 4.0):
                         hits += 1
                     if any_duck or (cat_any & CAT_FREEZE):
+                        hits += 1
+                elif arch == 4:  # KongBot (Vivian Kong — absorptive southpaw distance-trap)
+                    if dist >= 1.90 and (opp_arm > 0.45 or opp_lunging):
+                        hits += 1
+                    if (cat_any & CAT_PARRY) or (cat_any & CAT_PULL):
+                        hits += 1
+                elif arch == 5:  # ParkBot (Park Sang-young — balestra reprise & infight piston)
+                    if my_vx > 1.8 or (cat_any & CAT_FLECHE):
+                        hits += 1
+                    if dist < 1.65 or closing > 0.65:
+                        hits += 1
+                elif arch == 6:  # MalloBot (Auriane Mallo-Breton — centerline march & deep-lunge lockout)
+                    if (cat_any & CAT_BIND) or (cat_any & CAT_BEAT):
+                        hits += 1
+                    if closing > 0.45 and dist < 2.15:
+                        hits += 1
+                elif arch == 7:  # SiklosiBot (Gergely Siklosi — tall geometric defensive fortress)
+                    if (cat_any & CAT_PARRY) or min_bg < 0.24:
+                        hits += 1
+                    if abs(my_vx) < 1.1 and (opp_lunging or opp_arm > 0.50):
                         hits += 1
             elif self.weapon_idx == 1:  # FOIL
                 if arch == 0:  # PointControlBot (Foconi)
@@ -244,12 +264,32 @@ class StyleBonusTracker:
                         hits += 1
                     if closing > 0.90 and max_dist > 2.05 and dist < 1.70:
                         hits += 1
-                else:  # AbsenceBaiterBot (Choupenitch)
+                elif arch == 3:  # AbsenceBaiterBot (Choupenitch)
                     if max_bg > 0.45 or (cat_any & CAT_ABSENCE):
                         hits += 1
                     if opp_arm > 0.45 or opp_lunging:
                         hits += 1
                     if dist >= 1.90:
+                        hits += 1
+                elif arch == 4:  # BianchiBot ("The Frogman" — deep-crouch duck void & infight)
+                    if any_duck or dist < 1.60:
+                        hits += 1
+                    if (cat_any & CAT_FLICK) or (cat_any & CAT_RETRACT):
+                        hits += 1
+                elif arch == 5:  # MassialasBot (tall southpaw misura & counter-time)
+                    if dist >= 1.85 and (cat_any & CAT_PARRY or opp_lunging):
+                        hits += 1
+                    if w_omega < 2.4 and (cat_cur & CAT_DIRECT):
+                        hits += 1
+                elif arch == 6:  # ErrigoBot (commanding blade-takeover steamroller)
+                    if (cat_any & CAT_BEAT) or (cat_any & CAT_BIND):
+                        hits += 1
+                    if have_row and closing > 0.50:
+                        hits += 1
+                elif arch == 7:  # ShikineBot (slow crawl open-blade march -> explosive flick/coupe)
+                    if (cat_any & CAT_ABSENCE) or (cat_any & CAT_FLICK):
+                        hits += 1
+                    if have_row and (w_omega > 2.2 or tip_spd > 3.5):
                         hits += 1
             else:  # SABRE
                 if arch == 0:  # OffTheLineBot (Oh)
@@ -273,12 +313,32 @@ class StyleBonusTracker:
                         hits += 1
                     if have_row and opp_wall < 3.20:
                         hits += 1
-                else:  # SkyHookBot (Dershwitz)
+                elif arch == 3:  # SkyHookBot (Dershwitz)
                     if (cat_any & CAT_WHIP) and (w_omega_p > 2.0 or tip_spd > 4.0):
                         hits += 1
                     if max_wp > 0.28:
                         hits += 1
                     if (opp_lunging or opp_arm > 0.55) and dist >= 1.80:
+                        hits += 1
+                elif arch == 4:  # HeathcockBot (staccato 4m stutter-step & balestra)
+                    if dec_count[i] <= 8 and have_row:
+                        hits += 1
+                    if my_vx > 1.8:
+                        hits += 1
+                elif arch == 5:  # SameleBot (tall southpaw counter-time & parry-riposte)
+                    if (cat_any & CAT_PARRY) or min_bg < 0.24:
+                        hits += 1
+                    if (cat_cur & CAT_DIRECT) and have_row:
+                        hits += 1
+                elif arch == 6:  # ApithyBot (structured micro-distance pull & clean-line riposte)
+                    if (cat_any & CAT_PULL) or (cat_any & CAT_PARRY):
+                        hits += 1
+                    if (cat_cur & CAT_DIRECT) and have_row:
+                        hits += 1
+                elif arch == 7:  # KharlanBot (compact prep-crasher & broken-time counter-cutter)
+                    if (opp_arm > 0.45 or opp_lunging) and closing > 0.50:
+                        hits += 1
+                    if (cat_any & CAT_WHIP) or max_wp > 0.25:
                         hits += 1
 
             # v7 Momentum & Forward-Leap / Balestra / Reprise + v8 Infighting Archetype Bonuses
@@ -290,31 +350,38 @@ class StyleBonusTracker:
             v8_arm_trap = dist < 1.45 and opp_bl_now > 0.14
 
             if self.weapon_idx == 0:  # EPEE
-                if arch in (0, 1, 4) and v7_opp_mom_punish:  # Kano, Borel, Kong
+                if arch in (0, 1, 4, 7) and v7_opp_mom_punish:  # Kano, Borel, Kong, Siklosi
                     hits += 1
                 if arch in (2, 3, 5) and v7_leap_close:  # Limardo, Cannone, Park
                     hits += 1
-                if arch in (3, 5) and v7_surge:  # Cannone, Park
+                if arch in (3, 5, 6) and v7_surge:  # Cannone, Park, Mallo
                     hits += 1
                 if arch in (1, 5) and (v8_pq_infight or v8_arm_trap):  # Borel, Park
                     hits += 1
                 if arch in (2, 4) and v8_septime_duck:  # Limardo, Kong
                     hits += 1
             elif self.weapon_idx == 1:  # FOIL
-                if arch in (1, 4) and v7_surge:  # Cheung, Bianchi
+                if arch in (1, 4, 6, 7) and v7_surge:  # Cheung, Bianchi, Errigo, Shikine
                     hits += 1
-                if arch in (0, 2, 4) and v7_leap_close:  # Foconi, Kiefer, Bianchi
+                if arch in (0, 2, 4, 7) and v7_leap_close:  # Foconi, Kiefer, Bianchi, Shikine
                     hits += 1
                 if arch in (3, 5) and v7_opp_mom_punish:  # Choupenitch, Massialas
                     hits += 1
-                if arch in (0, 2) and (v8_pq_infight or v8_arm_trap):  # Foconi, Kiefer
+                if arch in (0, 2, 4) and (v8_pq_infight or v8_arm_trap):  # Foconi, Kiefer, Bianchi
                     hits += 1
                 if arch in (2, 4) and (v8_septime_duck or v8_arm_trap):  # Kiefer, Bianchi
                     hits += 1
-            else:  # SABRE
-                if arch in (0, 2, 3, 4) and v7_surge:  # Oh, Bazadze, Dershwitz, Heathcock
+                # v8.1 Compact-vs-Tall closing bonus: reward shorter foilists closing inside < 1.38m
+                my_h_norm = float(o[67]) if len(o) >= 69 else 0.0
+                opp_h_norm = float(o[68]) if len(o) >= 69 else 0.0
+                if (opp_h_norm - my_h_norm) >= 0.30 and (dist < 1.38 or v8_arm_trap or v8_pq_infight or v8_septime_duck):
                     hits += 1
-                if arch in (1, 5) and v7_opp_mom_punish:  # Szilagyi, Samele
+            else:  # SABRE
+                if arch in (0, 2, 3, 4, 7) and v7_surge:  # Oh, Bazadze, Dershwitz, Heathcock, Kharlan
+                    hits += 1
+                if arch in (1, 5, 6) and v7_opp_mom_punish:  # Szilagyi, Samele, Apithy
+                    hits += 1
+                if arch == 7 and v7_leap_close:  # Kharlan compact prep-crash
                     hits += 1
 
             bonus[i] = min(0.25, 0.10 * hits)

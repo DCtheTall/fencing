@@ -25,6 +25,8 @@ from rl_skills.tactical_transformer import CausalALiBiBlock
 
 META_OBS_DIM = 40
 NUM_META_MODES = 5
+GATE_LEVELS = (0.35, 0.70, 1.00)
+NUM_GATE_LEVELS = len(GATE_LEVELS)
 META_MODE_NAMES = (
     "MODE_0",
     "MODE_1",
@@ -246,14 +248,25 @@ class BoutSegmentTracker:
         out[:, 6] = self.consec_wins / 5.0
         out[:, 7] = np.clip((self.seg_steps * step_dt) / 5.0, 0.0, 1.0)
 
-        # 2. Matchup & Biomechanics [8:18] (10 dims; arch 0..3 at 8..11, v8 arch 4..5 in free slots 34..35!)
-        arch_c = np.clip(arch_idx, 0, 5)
+        # 2. Matchup & Biomechanics [8:18] (10 dims; arch 0..3 at 8..11, arch 4..7 encoded in 34..35)
+        arch_c = np.clip(arch_idx, 0, 7)
         m_low = arch_c < 4
         if np.any(m_low):
             out[np.flatnonzero(m_low), 8 + arch_c[m_low]] = 1.0
-        m_hi = arch_c >= 4
-        if np.any(m_hi):
-            out[np.flatnonzero(m_hi), 34 + (arch_c[m_hi] - 4)] = 1.0
+        m_4 = arch_c == 4
+        if np.any(m_4):
+            out[m_4, 34] = 1.0
+        m_5 = arch_c == 5
+        if np.any(m_5):
+            out[m_5, 35] = 1.0
+        m_6 = arch_c == 6
+        if np.any(m_6):
+            out[m_6, 34] = 1.0
+            out[m_6, 35] = 1.0
+        m_7 = arch_c == 7
+        if np.any(m_7):
+            out[m_7, 34] = -1.0
+            out[m_7, 35] = 1.0
         out[:, 12:15] = self.weapon_oh
         out[:, 15] = obs[:, 67] if obs.shape[1] >= 69 else 0.0  # my_height_norm
         out[:, 16] = obs[:, 68] if obs.shape[1] >= 69 else 0.0  # opp_height_norm
@@ -317,13 +330,18 @@ class BoutMetaTransformer(nn.Module):
 
         self.head_mode = nn.Linear(d_model, num_modes)
         self.head_gate = nn.Linear(d_model, 1)
+        self.head_gate_cat = nn.Linear(d_model, NUM_GATE_LEVELS)
         self.head_val = nn.Linear(d_model, 1)
         nn.init.orthogonal_(self.head_mode.weight, gain=0.01)
         nn.init.zeros_(self.head_mode.bias)
         nn.init.orthogonal_(self.head_gate.weight, gain=0.01)
-        nn.init.constant_(self.head_gate.bias, 0.85)  # sigmoid(0.85) ~= 0.70 initial strength
+        nn.init.constant_(self.head_gate.bias, 0.85)  # legacy scalar
+        nn.init.orthogonal_(self.head_gate_cat.weight, gain=0.01)
+        with torch.no_grad():
+            self.head_gate_cat.bias.copy_(torch.tensor([0.0, 0.55, 0.0]))  # starts centered on 0.70, explores 0.35 & 1.0
         nn.init.orthogonal_(self.head_val.weight, gain=1.0)
         nn.init.zeros_(self.head_val.bias)
+        self.register_buffer("gate_levels_t", torch.tensor(GATE_LEVELS, dtype=torch.float32))
 
     def init_cache(self, batch_size: int, device: torch.device | str = "cpu") -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         k_cache = torch.zeros(self.n_layers, batch_size, self.seq_len, self.d_model, device=device)
@@ -359,9 +377,9 @@ class BoutMetaTransformer(nn.Module):
 
         h = self.final_ln(h)
         logits = self.head_mode(h)
-        gate = torch.sigmoid(self.head_gate(h)).squeeze(-1)
+        gate_logits = self.head_gate_cat(h)
         val = self.head_val(h).squeeze(-1)
-        return logits, gate, val, (torch.stack(new_ks, dim=0), torch.stack(new_vs, dim=0), new_mask)
+        return logits, gate_logits, val, (torch.stack(new_ks, dim=0), torch.stack(new_vs, dim=0), new_mask)
 
     @torch.no_grad()
     def act_step(
@@ -371,11 +389,16 @@ class BoutMetaTransformer(nn.Module):
         deterministic: bool = False,
         temperature: float = 1.0,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
-        logits, gate, val, new_cache = self.forward_step(x, cache)
-        dist = Categorical(logits=logits / max(temperature, 1e-4))
-        act = logits.argmax(dim=-1) if deterministic else dist.sample()
-        lp = dist.log_prob(act)
-        return act, gate, lp, val, new_cache
+        logits, gate_logits, val, new_cache = self.forward_step(x, cache)
+        t_eff = max(temperature, 1e-4)
+        dist_m = Categorical(logits=logits / t_eff)
+        dist_g = Categorical(logits=gate_logits / t_eff)
+        act_m = logits.argmax(dim=-1) if deterministic else dist_m.sample()
+        act_g = gate_logits.argmax(dim=-1) if deterministic else dist_g.sample()
+        act_joint = act_m * NUM_GATE_LEVELS + act_g
+        gate_val = self.gate_levels_t[act_g]
+        lp = dist_m.log_prob(act_m) + dist_g.log_prob(act_g)
+        return act_joint, gate_val, lp, val, new_cache
 
     def evaluate_seq(
         self,
@@ -409,10 +432,14 @@ class BoutMetaTransformer(nn.Module):
         h = self.final_ln(h)  # [B, T, D]
 
         logits = self.head_mode(h).transpose(0, 1)  # [T, B, M]
+        gate_logits = self.head_gate_cat(h).transpose(0, 1)  # [T, B, G]
         vals = self.head_val(h).squeeze(-1).transpose(0, 1)  # [T, B]
-        dist_cat = Categorical(logits=logits)
-        lp = dist_cat.log_prob(act_seq)
-        ent = dist_cat.entropy()
+        act_m = torch.div(act_seq, NUM_GATE_LEVELS, rounding_mode="floor")
+        act_g = act_seq % NUM_GATE_LEVELS
+        dist_m = Categorical(logits=logits)
+        dist_g = Categorical(logits=gate_logits)
+        lp = dist_m.log_prob(act_m) + dist_g.log_prob(act_g)
+        ent = dist_m.entropy() + 0.5 * dist_g.entropy()
         return lp, ent, vals
 
 
@@ -464,6 +491,7 @@ def export_meta_checkpoint(
         "num_modes": int(pol_cpu.num_modes),
         "mode_names": list(WEAPON_MODE_NAMES.get(weapon_name, META_MODE_NAMES)),
         "mode_temps": list(META_MODE_TEMPS),
+        "gate_levels": list(GATE_LEVELS),
         "d_model": int(pol_cpu.d_model),
         "n_layers": int(pol_cpu.n_layers),
         "n_heads": int(pol_cpu.n_heads),
