@@ -1113,16 +1113,31 @@ async function bootstrap(): Promise<void> {
       const gp = input.pollGamepadLobby();
       boutLobby.updateGamepadPreview(gp);
     } else if (sandboxMode === "replay") {
+      const prevTick = theater.currentTick;
       let nextTick = refHolding ? null : theater.advance(dt);
       const clampTick = ui.getRefPauseAtTick();
       if (nextTick !== null && clampTick !== null && nextTick > clampTick) {
         nextTick = theater.seek(clampTick);
       }
       if (nextTick !== null) {
-        match.seek_replay(nextTick);
+        // Walk every intermediate tick when rAF advances >1 tick (e.g. frame drop or >1x speed)
+        // so Tip Hit hit-confirms, blade sparks, and RoW transitions between rendered frames are never skipped.
+        const startT = nextTick > prevTick && nextTick - prevTick <= 16 ? prevTick + 1 : nextTick;
+        for (let t = startT; t <= nextTick; t++) {
+          match.seek_replay(t);
+          const s = match.hud_snapshot() as HudSnapshot;
+          pushTickMarker(s);
+          if (t < nextTick) {
+            ui.updateHud(s);
+            const nextClamp = ui.getRefPauseAtTick();
+            if (nextClamp !== null && t >= nextClamp) {
+              nextTick = theater.seek(t);
+              break;
+            }
+          }
+        }
         ui.setReplayTick(nextTick, theater.totalTicks);
         ui.setReplayPlaying(theater.playing);
-        pushTickMarker(match.hud_snapshot() as HudSnapshot);
         if (
           activeRecorder &&
           activeRecorder.state === "recording" &&
