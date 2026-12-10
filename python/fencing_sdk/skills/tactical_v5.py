@@ -73,6 +73,12 @@ V82_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v8_2_league_sabre" / "tac
 V82_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v8_2_league_epee" / "meta_v7_1_epee_policy.ts.pt"
 V82_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v8_2_league_foil" / "meta_v7_1_foil_policy.ts.pt"
 V82_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v8_2_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
+V9_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v9_league_epee" / "tactics_v6_epee_policy.ts.pt"
+V9_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v9_league_foil" / "tactics_v6_foil_policy.ts.pt"
+V9_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v9_league_sabre" / "tactics_v6_sabre_policy.ts.pt"
+V9_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v9_league_epee" / "meta_v7_1_epee_policy.ts.pt"
+V9_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v9_league_foil" / "meta_v7_1_foil_policy.ts.pt"
+V9_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v9_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
 _FORCE_CKPT_OVERRIDE: Path | str | None = None
 _FORCE_META_CKPT_OVERRIDE: Path | str | None = None
 
@@ -94,12 +100,14 @@ class _BoutMetaRuntime:
         self.bias_table = np.asarray(self.meta["mode_logit_bias"], dtype=np.float32)  # [S, 5, 10]
         self.mode_temps = np.asarray(self.meta.get("mode_temps", [1.0] * NUM_META_MODES), dtype=np.float32)
         self.gate_levels = np.asarray(self.meta.get("gate_levels", [0.35, 0.70, 1.00]), dtype=np.float32)
+        self.v9_mode = bool(self.meta.get("v9_mode", int(self.meta.get("in_dim", 40)) >= 45))
 
-        self.tracker = BoutSegmentTracker(1, weapon_idx)
+        self.tracker = BoutSegmentTracker(1, weapon_idx, v9_mode=self.v9_mode)
         self.k_cache = torch.zeros(self.n_layers, 1, self.seq_len, self.d_model, dtype=torch.float32)
         self.v_cache = torch.zeros(self.n_layers, 1, self.seq_len, self.d_model, dtype=torch.float32)
         self.kv_mask = torch.zeros(1, self.seq_len, dtype=torch.float32)
-        self.active_mode: int = self.bias_table.shape[1] - 1  # NEUTRAL_BASE
+        self.neutral_mode: int = min(4, self.bias_table.shape[1] - 1)
+        self.active_mode: int = self.neutral_mode
         self.active_gate: float = 1.0
         self.decs_since_meta: int = 999
         self.prev_s1: int = 0
@@ -111,7 +119,7 @@ class _BoutMetaRuntime:
         self.v_cache.zero_()
         self.kv_mask.zero_()
         self.tracker.reset_bout(np.array([True]))
-        self.active_mode = self.bias_table.shape[1] - 1
+        self.active_mode = self.neutral_mode
         self.decs_since_meta = 999
         self.prev_s1 = 0
         self.prev_s2 = 0

@@ -828,6 +828,7 @@ def train_weapon_tactics(
     parser.add_argument("--n-heads", type=int, default=4, help="Transformer attention heads (v6.1)")
     parser.add_argument("--seq-len", type=int, default=64, help="Transformer KV-cache context window length (v6.1)")
     parser.add_argument("--cross-touch-prob", type=float, default=0.85, help="Prob of keeping Transformer KV-cache across touch resets (multi-touch memory)")
+    parser.add_argument("--v9", action="store_true", help="Enable v9 persistent stamina (5t/15t mix, v8.2 anchors, tired-opponent & fatigued-efficiency rewards)")
     args = parser.parse_args()
     is_tx = args.arch == "transformer"
     if args.league:
@@ -868,11 +869,11 @@ def train_weapon_tactics(
     v52_classes = []
     v8_anchor_classes = []
     if args.league:
-        from rl_skills.tactics_v5_2_league import PFSPTracker, StyleBonusTracker, load_v44_bot_classes, load_v52_bot_classes, load_v8_anchor_bot_classes, run_fast_live_validation
+        from rl_skills.tactics_v5_2_league import PFSPTracker, StyleBonusTracker, load_v44_bot_classes, load_v52_bot_classes, load_v8_anchor_bot_classes, load_v82_anchor_bot_classes, run_fast_live_validation
         v44_classes = load_v44_bot_classes(weapon)
         if v6_mode:
             v52_classes = load_v52_bot_classes(weapon)
-            v8_anchor_classes = load_v8_anchor_bot_classes(weapon)
+            v8_anchor_classes = load_v82_anchor_bot_classes(weapon) if getattr(args, "v9", False) else load_v8_anchor_bot_classes(weapon)
     adv_bots_by_slot: dict[int, object] = {}
 
     # Collect all archetype loadouts for opponent pool variety (4, 6, or 8 archetypes)
@@ -907,16 +908,18 @@ def train_weapon_tactics(
                     stats=opp_base.stats,
                     height_m=p2_h,
                 )
+                b_score_limit = 5 if (getattr(args, "v9", False) and (b_idx % 3 == 0)) else 15
                 env = _make_sim_env(
                     num_envs=envs_per_bucket,
                     p1_loadout=p1_lo,
                     p2_loadout=p2_lo,
                     seed=args.seed + b_idx * 97,
-                    score_limit=15,
+                    score_limit=b_score_limit,
                     bout_duration_secs=180.0,
                     auto_reset=True,
                     record_replays=False,
                     blade_segments=args.blade_segments,
+                    persistent_stamina=bool(getattr(args, "v9", False)),
                 )
                 hi = offset + envs_per_bucket
                 buckets.append((offset, hi, env))
@@ -1268,6 +1271,13 @@ def train_weapon_tactics(
             step_rew += np.where(ep_scored, 1.0 + 0.20 * spd_frac, 0.0)
             if style_tracker is not None and np.any(ep_scored):
                 sb = style_tracker.compute_bonus(ep_scored, obs_p1, prev_p1, slot_sid, cur_opt_p1, dec_count) * float(args.style_coef)
+                if getattr(args, "v9", False):
+                    # v9 touch-gated stamina bonuses: punish gassed opponent (+0.05) & fatigued efficiency (+0.05)
+                    my_st = obs_p1[:, 53]
+                    opp_st = obs_p2[:, 53]
+                    punish_tired = ep_scored & (opp_st < 0.35) & ((my_st - opp_st) >= 0.15)
+                    fatigued_eff = ep_scored & (my_st < 0.35)
+                    sb = sb + np.where(punish_tired, 0.05, 0.0) + np.where(fatigued_eff, 0.05, 0.0)
                 step_rew += sb
                 for si in np.flatnonzero(ep_scored):
                     style_log.append(float(sb[si]))

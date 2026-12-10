@@ -439,6 +439,18 @@ def load_v8_anchor_bot_classes(weapon: Weapon) -> list[type]:
     return [OhBot, SzilagyiBot, BazadzeBot, DershwitzBot]
 
 
+def load_v82_anchor_bot_classes(weapon: Weapon) -> list[type]:
+    """v8.2 champion anchors for v9 Stage-2.2 anti-regression under persistent stamina."""
+    if weapon == Weapon.EPEE:
+        from bots.epee_v8_2 import BorelBot, KanoBot, LimardoBot, MalloBot
+        return [KanoBot, BorelBot, LimardoBot, MalloBot]
+    if weapon == Weapon.FOIL:
+        from bots.foil_v8_2 import ChoupenitchBot, FoconiBot, KieferBot, MassialasBot
+        return [FoconiBot, MassialasBot, ChoupenitchBot, KieferBot]
+    from bots.sabre_v8_2 import ApithyBot, BazadzeBot, OhBot, SzilagyiBot
+    return [BazadzeBot, ApithyBot, OhBot, SzilagyiBot]
+
+
 def load_v52_bot_classes(weapon: Weapon) -> list[type]:
     if weapon == Weapon.EPEE:
         from bots.epee_v5_2 import FlecheFlickerBot, FootTouchBot, HandSniperBot, PriseDeFerBot

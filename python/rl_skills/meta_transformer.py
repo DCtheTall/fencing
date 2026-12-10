@@ -24,7 +24,9 @@ from torch.distributions import Categorical
 from rl_skills.tactical_transformer import CausalALiBiBlock
 
 META_OBS_DIM = 40
+V9_META_OBS_DIM = 45
 NUM_META_MODES = 5
+V9_NUM_META_MODES = 6
 GATE_LEVELS = (0.35, 0.70, 1.00)
 WEAPON_GATE_LEVELS: dict[str, tuple[float, float, float]] = {
     "epee": (0.35, 0.70, 1.00),
@@ -45,9 +47,17 @@ WEAPON_MODE_NAMES: dict[str, tuple[str, ...]] = {
     "foil": ("MARCH_PRESS", "BROKEN_EVADE", "COUNTER_PARRY", "BLADE_INFIGHT", "NEUTRAL_BASE"),
     "sabre": ("BOX_SURGE", "PULL_COUNTER", "PARRY_BEAT", "WHIP_DISRUPT", "NEUTRAL_BASE"),
 }
+V9_WEAPON_MODE_NAMES: dict[str, tuple[str, ...]] = {
+    k: v + ("PACE_CONSERVE",) for k, v in WEAPON_MODE_NAMES.items()
+}
 
 # Gentle per-mode temperature multipliers applied to Tier-2 option sampling
 META_MODE_TEMPS = (0.95, 1.02, 0.92, 0.98, 1.00)
+V9_META_MODE_TEMPS = (0.95, 1.02, 0.92, 0.98, 1.00, 0.90)
+_PACE_CONSERVE_KEYWORDS: tuple[str, ...] = (
+    "Retreat", "CheckBack", "Spacing", "Parry", "Pull", "Absence", "Line",
+    "HandPick", "SmallStep", "Yield", "MicroRetreat",
+)
 
 # Weapon-tailored option label keyword matching (ensuring rich, balanced coverage across all 4 active modes)
 _WEAPON_MODE_KEYWORDS: dict[str, tuple[tuple[str, ...], ...]] = {
@@ -80,20 +90,23 @@ def build_mode_logit_bias_from_labels(
     weapon_name: str = "foil",
     boost: float = 0.55,
     dampen: float = -0.15,
+    num_modes: int = NUM_META_MODES,
 ) -> np.ndarray:
-    """Builds a `[num_skills, NUM_META_MODES, num_options]` weapon-tailored residual logit bias tensor.
+    """Builds a `[num_skills, num_modes, num_options]` weapon-tailored residual logit bias tensor.
 
     Mode 4 (`NEUTRAL_BASE`) is identically 0.0 so the Meta-Transformer can always fall back to
-    pure unmodified `v7` tactics.
+    pure unmodified tactics. When `num_modes >= 6` (v9), Mode 5 is `PACE_CONSERVE`.
     """
     num_skills = len(skill_option_labels)
     num_opts = max((len(x) for x in skill_option_labels), default=10)
-    bias = np.zeros((num_skills, NUM_META_MODES, num_opts), dtype=np.float32)
+    bias = np.zeros((num_skills, num_modes, num_opts), dtype=np.float32)
     kw_table = _WEAPON_MODE_KEYWORDS.get(weapon_name, _WEAPON_MODE_KEYWORDS["foil"])
 
     for sid, labels in enumerate(skill_option_labels):
-        for m in range(NUM_META_MODES - 1):  # 0..3; mode 4 stays 0.0
-            kws = kw_table[m]
+        for m in range(num_modes):
+            if m == 4:
+                continue  # NEUTRAL_BASE stays identically 0.0
+            kws = kw_table[m] if m < 4 else _PACE_CONSERVE_KEYWORDS
             matched = []
             for j, lbl in enumerate(labels):
                 if any(kw.lower() in lbl.lower() for kw in kws):
@@ -111,10 +124,11 @@ def build_mode_logit_bias_from_specs(
     weapon_name: str = "foil",
     boost: float = 0.55,
     dampen: float = -0.15,
+    num_modes: int = NUM_META_MODES,
 ) -> np.ndarray:
     """Convenience wrapper accepting `Sequence[TacticalSkillSpec]`."""
     labels = [[opt.label for opt in s.options] for s in skills]
-    return build_mode_logit_bias_from_labels(labels, weapon_name=weapon_name, boost=boost, dampen=dampen)
+    return build_mode_logit_bias_from_labels(labels, weapon_name=weapon_name, boost=boost, dampen=dampen, num_modes=num_modes)
 
 
 class BoutSegmentTracker:
@@ -124,8 +138,9 @@ class BoutSegmentTracker:
     to guarantee zero train/serve feature skew.
     """
 
-    def __init__(self, num_envs: int, weapon_idx: int) -> None:
+    def __init__(self, num_envs: int, weapon_idx: int, v9_mode: bool = False) -> None:
         self.N = num_envs
+        self.v9_mode = v9_mode
         self.weapon_oh = np.zeros((num_envs, 3), dtype=np.float32)
         self.weapon_oh[:, weapon_idx] = 1.0
 
@@ -133,9 +148,10 @@ class BoutSegmentTracker:
         self.consec_losses = np.zeros(num_envs, dtype=np.float32)
         self.consec_wins = np.zeros(num_envs, dtype=np.float32)
         self.last_touch_outcome = np.zeros(num_envs, dtype=np.float32)  # -1, 0, +1
-        self.prev_mode = np.full(num_envs, NUM_META_MODES - 1, dtype=np.int64)  # start NEUTRAL_BASE
+        self.prev_mode = np.full(num_envs, 4, dtype=np.int64)  # start NEUTRAL_BASE
         self.prev_my_score = np.zeros(num_envs, dtype=np.int32)
         self.prev_opp_score = np.zeros(num_envs, dtype=np.int32)
+        self.opp_fatigue_est = np.zeros(num_envs, dtype=np.float32)
 
         # Segment accumulators (reset after each meta token is emitted)
         self.seg_steps = np.zeros(num_envs, dtype=np.float32)
@@ -161,9 +177,10 @@ class BoutSegmentTracker:
         self.consec_losses[mask] = 0.0
         self.consec_wins[mask] = 0.0
         self.last_touch_outcome[mask] = 0.0
-        self.prev_mode[mask] = NUM_META_MODES - 1
+        self.prev_mode[mask] = 4
         self.prev_my_score[mask] = 0
         self.prev_opp_score[mask] = 0
+        self.opp_fatigue_est[mask] = 0.0
         self.reset_segment(mask)
 
     def reset_segment(self, mask: np.ndarray) -> None:
@@ -212,6 +229,15 @@ class BoutSegmentTracker:
         self.my_mom_max = np.maximum(self.my_mom_max, my_mom)
         self.my_hi_gear_sum += (my_mom >= 0.50).astype(np.float32)
         self.my_dist_sum += dist
+        if self.v9_mode:
+            opp_st_val = obs[:, 54] if obs.shape[1] > 54 else np.zeros(self.N, dtype=np.float32)
+            opp_effort = (
+                ((opp_fw == 4) | (opp_fw == 5)).astype(np.float32) * 0.035
+                + (opp_st_val > 0.25).astype(np.float32) * 0.008
+                - (opp_st_val < -0.50).astype(np.float32) * 0.015
+                - (opp_fw == 0).astype(np.float32) * 0.004
+            )
+            self.opp_fatigue_est = np.clip(self.opp_fatigue_est + opp_effort, 0.0, 1.0)
 
     def record_touch_outcome(self, scored_mask: np.ndarray, conceded_mask: np.ndarray) -> None:
         win_only = scored_mask & (~conceded_mask)
@@ -235,9 +261,9 @@ class BoutSegmentTracker:
         same_handed: np.ndarray,
         step_dt: float = 1.0 / 5.0,
     ) -> np.ndarray:
-        """Builds the `(N, 40)` normalized meta-observation token."""
+        """Builds the `(N, 40)` (or `(N, 45)` in v9_mode) normalized meta-observation token."""
         N = self.N
-        out = np.zeros((N, META_OBS_DIM), dtype=np.float32)
+        out = np.zeros((N, V9_META_OBS_DIM if self.v9_mode else META_OBS_DIM), dtype=np.float32)
         denom = np.maximum(self.seg_steps, 1.0)
         has_data = (self.seg_steps > 0.5).astype(np.float32)
 
@@ -290,12 +316,21 @@ class BoutSegmentTracker:
         out[:, 27] = self.opp_low_sum / denom
         out[:, 28] = self.opp_hi_gear_sum / denom
 
-        # 4. Self Plan & Execution Summary [29:40] (11 dims)
-        out[np.arange(N), 29 + np.clip(self.prev_mode, 0, NUM_META_MODES - 1)] = 1.0  # 29..35 (7 dims)
+        # 4. Self Plan & Execution Summary [29:40] (11 dims; slots 34..35 shared with arch 4..7)
+        m_std = (self.prev_mode >= 0) & (self.prev_mode < 5)
+        if np.any(m_std):
+            out[np.flatnonzero(m_std), 29 + self.prev_mode[m_std]] = 1.0
         out[:, 36] = self.my_mom_max
         out[:, 37] = self.my_hi_gear_sum / denom
         out[:, 38] = np.where(has_data > 0.5, (self.my_dist_sum / denom) / 4.0, obs[:, 0] * 7.0 / 4.0)
         out[:, 39] = obs[:, 53]  # my leg stamina
+        if self.v9_mode:
+            score_lim = obs[:, 66] if obs.shape[1] >= 67 else np.ones(N, dtype=np.float32)
+            out[:, 40] = (score_lim <= 0.40).astype(np.float32)  # is_5_touch
+            out[:, 41] = np.clip(score_lim - np.maximum(my_sc, opp_sc), 0.0, 1.0)  # touches_remaining_norm
+            out[:, 42] = self.opp_fatigue_est
+            out[:, 43] = obs[:, 53] - (1.0 - self.opp_fatigue_est)  # observable stamina advantage est
+            out[:, 44] = (self.prev_mode == 5).astype(np.float32)  # prev_mode == PACE_CONSERVE
         return out
 
 
@@ -489,14 +524,17 @@ def export_meta_checkpoint(
     meta_path = out_dir / f"{prefix}_meta.json"
     traced.save(str(ts_path))
 
+    m_names = list((V9_WEAPON_MODE_NAMES if pol_cpu.num_modes >= 6 else WEAPON_MODE_NAMES).get(weapon_name, META_MODE_NAMES))
+    m_temps = list(V9_META_MODE_TEMPS if pol_cpu.num_modes >= 6 else META_MODE_TEMPS)
     info = {
-        "version": "v7.1",
+        "version": "v9" if pol_cpu.in_dim >= V9_META_OBS_DIM else "v7.1",
         "arch": "meta_transformer",
         "weapon": weapon_name,
         "in_dim": int(pol_cpu.in_dim),
         "num_modes": int(pol_cpu.num_modes),
-        "mode_names": list(WEAPON_MODE_NAMES.get(weapon_name, META_MODE_NAMES)),
-        "mode_temps": list(META_MODE_TEMPS),
+        "v9_mode": bool(pol_cpu.in_dim >= V9_META_OBS_DIM),
+        "mode_names": m_names,
+        "mode_temps": m_temps,
         "gate_levels": [float(x) for x in pol_cpu.gate_levels_t.tolist()],
         "d_model": int(pol_cpu.d_model),
         "n_layers": int(pol_cpu.n_layers),
