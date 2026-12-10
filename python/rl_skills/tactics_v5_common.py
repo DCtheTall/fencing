@@ -477,17 +477,19 @@ def _step_atomic_batch(
         act[m, 0] = np.where(dist[m] > 1.85, 1.0, 0.0)
         act[m, 3] = 0.25 if is_sabre else 0.0
 
-    # 1: RETREAT_GUARD
+    # 1: RETREAT_GUARD (switches to HIGH stance when fatigued at safe distance for active recovery)
     m = atom_id == ATOM_RETREAT_GUARD
     if np.any(m):
         act[m, 0] = np.where(rear_wall[m] > 1.15, 2.0, 0.0)
         act[m, 3] = 0.25 if is_sabre else 0.0
+        act[m, 5] = np.where((my_stam[m] < 0.45) & (dist[m] > 2.35), 2.0, act[m, 5])
 
-    # 2: IDLE_FREEZE (broken-time pause)
+    # 2: IDLE_FREEZE (broken-time pause; uses HIGH stance when fatigued at safe distance)
     m = atom_id == ATOM_IDLE_FREEZE
     if np.any(m):
         act[m, 0] = 0.0
         act[m, 1] = 0.0
+        act[m, 5] = np.where((my_stam[m] < 0.45) & (dist[m] > 2.35), 2.0, act[m, 5])
 
     # 3: CHECK_FWD (advance 2 ticks -> retreat 2 ticks)
     m = atom_id == ATOM_CHECK_FWD
@@ -829,7 +831,10 @@ def train_weapon_tactics(
     parser.add_argument("--seq-len", type=int, default=64, help="Transformer KV-cache context window length (v6.1)")
     parser.add_argument("--cross-touch-prob", type=float, default=0.85, help="Prob of keeping Transformer KV-cache across touch resets (multi-touch memory)")
     parser.add_argument("--v9", action="store_true", help="Enable v9 persistent stamina (5t/15t mix, v8.2 anchors, tired-opponent & fatigued-efficiency rewards)")
+    parser.add_argument("--v9_1", action="store_true", help="Enable v9.1 (v9 + Foil/Sabre no-RoW 2-light counterattack penalty, clean-RoW bonus & repeated simultaneous penalty)")
     args = parser.parse_args()
+    if getattr(args, "v9_1", False):
+        args.v9 = True
     is_tx = args.arch == "transformer"
     if args.league:
         args.adversarial = True
@@ -1051,6 +1056,8 @@ def train_weapon_tactics(
     cur_opt_p1 = np.zeros(N, dtype=np.int64)
     cur_opt_p2 = np.zeros(N, dtype=np.int64)
     dec_count = np.zeros(N, dtype=np.int64)
+    consec_simul = np.zeros(N, dtype=np.int32)
+    prev_dist_tac = (obs_p1[:, 0] * 7.0).copy()
     p2_sp_sid = np.array([(int(s) + 2) % num_skills for s in slot_sid], dtype=np.int64)
 
     # Diagnostic rolling stats per tactical skill + adversarial opponent splits
@@ -1286,6 +1293,33 @@ def train_weapon_tactics(
                 oh_stall = (~ep_done) & (slot_sid == 0) & (cur_opt_p1 == oh_pause_opt) & ((obs_p1[:, 0] * 7.0) > 3.20)
                 step_rew -= np.where(oh_stall, 0.015, 0.0)
             step_rew -= np.where(ep_hit, 0.85, 0.0)
+            if getattr(args, "v9_1", False) and weapon_idx in (1, 2):
+                # v9.1 Foil/Sabre RoW discipline & repeated-simultaneous breaker:
+                # 1. Extra -0.25 penalty when losing a touch by throwing an arm extension without RoW (2-light counterattack)
+                if np.any(ep_hit):
+                    opp_had_row = prev_p1[:, 43] < -0.5
+                    threw_ext = prev_p1[:, 7] > 0.55
+                    if style_tracker is not None:
+                        from rl_skills.tactics_v5_2_league import CAT_PARRY
+                        was_parry = (style_tracker.opt_cat[slot_sid, cur_opt_p1] & CAT_PARRY) != 0
+                    else:
+                        was_parry = np.zeros(N, dtype=bool)
+                    bad_counter = ep_hit & opp_had_row & threw_ext & (~was_parry)
+                    step_rew -= np.where(bad_counter, 0.25, 0.0)
+                # 2. Touch-gated +0.12 bonus for winning RoW cleanly via Parry-Riposte (0.8) or Beat-Attack (0.6)
+                if np.any(ep_scored):
+                    rr = prev_p1[:, 48]
+                    clean_row = ep_scored & ((rr >= 0.75) | ((rr >= 0.55) & (rr <= 0.65)))
+                    step_rew += np.where(clean_row, 0.12, 0.0)
+                # 3. Escalating penalty for repeated non-scoring simultaneous/off-target halts (-0.02 / -0.12 / -0.20)
+                cur_dist_tac = obs_p1[:, 0] * 7.0
+                non_score_halt = (~ep_done) & (prev_dist_tac < 2.80) & (cur_dist_tac >= 3.85)
+                if np.any(non_score_halt):
+                    consec_simul[non_score_halt] += 1
+                    sim_pen = np.where(consec_simul >= 3, 0.20, np.where(consec_simul == 2, 0.12, 0.02))
+                    step_rew -= np.where(non_score_halt, sim_pen, 0.0)
+                consec_simul[ep_scored | ep_hit] = 0
+                prev_dist_tac[:] = cur_dist_tac
             step_rew -= np.where(ep_offtarget, 0.35, 0.0)
             if is_epee:
                 # Score-aware double-touch reward: penalize when trailing/even, mild positive when ahead

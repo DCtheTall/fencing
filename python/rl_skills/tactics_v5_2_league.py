@@ -361,7 +361,7 @@ class StyleBonusTracker:
                 if arch in (2, 4) and v8_septime_duck:  # Limardo, Kong
                     hits += 1
             elif self.weapon_idx == 1:  # FOIL
-                opp_has_row_now = float(o[42]) > 0.5
+                opp_has_row_now = float(o[43]) < -0.5
                 if arch in (1, 4, 6, 7) and v7_surge:  # Cheung, Bianchi, Errigo, Shikine
                     hits += 1
                 if arch in (0, 2, 4, 7) and v7_leap_close and not opp_has_row_now:  # Foconi, Kiefer, Bianchi, Shikine
