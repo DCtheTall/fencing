@@ -625,6 +625,7 @@ export class WireframeRenderer {
     const clampedPrisms = Math.min(torsoCount, MAX_PRISMS);
     let activeBones = boneFloatView;
     if (clampedBones > 0) {
+      this.model3d.setBodyScaleFromRawBones(boneFloatView, clampedBones);
       const floatCount = clampedBones * 8;
       if (!this.betweenTouches) {
         // Active fencing: zero latency, keep smoothed buffer synced for seamless transition into halt/touch pause

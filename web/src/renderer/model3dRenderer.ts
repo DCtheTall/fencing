@@ -1016,6 +1016,7 @@ export class Model3DRenderer {
   private activeWeapon: "epee" | "foil" | "sabre" = "epee";
   private frenchGrip: [boolean, boolean] = [false, false];
   private shoeColors: [Vec3 | null, Vec3 | null] = [null, null];
+  private bodyScaleOverrides: [number | null, number | null] = [null, null];
   private skinnedBladeSegCounts: Record<"epee" | "epee_french" | "foil" | "sabre", number> = {
     epee: -1,
     epee_french: -1,
@@ -1401,6 +1402,34 @@ export class Model3DRenderer {
     this.frenchGrip[idx] = enabled;
   }
 
+  /**
+   * Computes exact rigid per-fencer linear height scales (`THIGH_LEN = 0.44 m` at 1.80 m) from
+   * unsmoothed `sim-core` bone data so between-touches pose lerping never shrinks the 3D model.
+   */
+  public setBodyScaleFromRawBones(bones: Float32Array, boneCount: number): void {
+    const readScale = (baseIdx: number): number | null => {
+      const idx = baseIdx + 3; // Bone 3 is frontHip -> frontKnee (rigid thigh)
+      if (idx >= boneCount) return null;
+      const o = idx * 8;
+      const len = Math.hypot(
+        bones[o + 4] - bones[o + 0],
+        bones[o + 5] - bones[o + 1],
+        bones[o + 6] - bones[o + 2],
+      );
+      if (!Number.isFinite(len) || len < 0.1) return null;
+      return Math.max(0.85, Math.min(1.20, len / 0.44));
+    };
+    let p2Start = -1;
+    for (let i = 0; i < boneCount; i++) {
+      if (bones[i * 8 + 7] >= 9.5) {
+        p2Start = i;
+        break;
+      }
+    }
+    this.bodyScaleOverrides[0] = readScale(0);
+    this.bodyScaleOverrides[1] = p2Start > 0 ? readScale(p2Start) : null;
+  }
+
   public setShoeColor(idx: 0 | 1, rgb: Vec3 | null): void {
     this.shoeColors[idx] = rgb ? [rgb[0], rgb[1], rgb[2]] : null;
   }
@@ -1693,9 +1722,11 @@ export class Model3DRenderer {
     const lFootRestPos = getRest("mixamorig:LeftFoot");
     const lToeRestPos = getRest("mixamorig:LeftToeBase");
 
-    // Uniform linear height scale derived from rigid thigh bone length (`THIGH_LEN = 0.44 m` at 1.80 m;
-    // immune to chest breathing lift so the 3D model never pulses in idle).
-    const bodyScale = Math.max(0.85, Math.min(1.20, dist(pose.frontHip, pose.frontKnee) / 0.44));
+    // Uniform linear height scale derived from rigid unsmoothed thigh bone length (`THIGH_LEN = 0.44 m` at 1.80 m;
+    // immune to both chest breathing lift and between-touches chord shortening).
+    const bodyScale =
+      this.bodyScaleOverrides[team] ??
+      Math.max(0.85, Math.min(1.20, dist(pose.frontHip, pose.frontKnee) / 0.44));
 
     // Rigidly place child sockets on the seamless torso frame (zero hip/armpit tearing)
     const xformTorso = (p: Vec3): Vec3 =>
