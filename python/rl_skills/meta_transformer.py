@@ -26,6 +26,11 @@ from rl_skills.tactical_transformer import CausalALiBiBlock
 META_OBS_DIM = 40
 NUM_META_MODES = 5
 GATE_LEVELS = (0.35, 0.70, 1.00)
+WEAPON_GATE_LEVELS: dict[str, tuple[float, float, float]] = {
+    "epee": (0.35, 0.70, 1.00),
+    "foil": (0.25, 0.55, 0.80),   # v8.2: cap RoW gate at 0.80 so Foil parries are never over-suppressed
+    "sabre": (0.25, 0.55, 0.80),  # v8.2: cap RoW gate at 0.80 so Sabre keeps box/pull flexibility
+}
 NUM_GATE_LEVELS = len(GATE_LEVELS)
 META_MODE_NAMES = (
     "MODE_0",
@@ -305,6 +310,7 @@ class BoutMetaTransformer(nn.Module):
         n_layers: int = 2,
         n_heads: int = 4,
         seq_len: int = 64,
+        gate_levels: tuple[float, ...] = GATE_LEVELS,
     ) -> None:
         super().__init__()
         self.in_dim = in_dim
@@ -341,7 +347,7 @@ class BoutMetaTransformer(nn.Module):
             self.head_gate_cat.bias.copy_(torch.tensor([0.0, 0.55, 0.0]))  # starts centered on 0.70, explores 0.35 & 1.0
         nn.init.orthogonal_(self.head_val.weight, gain=1.0)
         nn.init.zeros_(self.head_val.bias)
-        self.register_buffer("gate_levels_t", torch.tensor(GATE_LEVELS, dtype=torch.float32))
+        self.register_buffer("gate_levels_t", torch.tensor(gate_levels, dtype=torch.float32))
 
     def init_cache(self, batch_size: int, device: torch.device | str = "cpu") -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         k_cache = torch.zeros(self.n_layers, batch_size, self.seq_len, self.d_model, device=device)
@@ -491,7 +497,7 @@ def export_meta_checkpoint(
         "num_modes": int(pol_cpu.num_modes),
         "mode_names": list(WEAPON_MODE_NAMES.get(weapon_name, META_MODE_NAMES)),
         "mode_temps": list(META_MODE_TEMPS),
-        "gate_levels": list(GATE_LEVELS),
+        "gate_levels": [float(x) for x in pol_cpu.gate_levels_t.tolist()],
         "d_model": int(pol_cpu.d_model),
         "n_layers": int(pol_cpu.n_layers),
         "n_heads": int(pol_cpu.n_heads),

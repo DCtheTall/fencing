@@ -361,20 +361,22 @@ class StyleBonusTracker:
                 if arch in (2, 4) and v8_septime_duck:  # Limardo, Kong
                     hits += 1
             elif self.weapon_idx == 1:  # FOIL
+                opp_has_row_now = float(o[42]) > 0.5
                 if arch in (1, 4, 6, 7) and v7_surge:  # Cheung, Bianchi, Errigo, Shikine
                     hits += 1
-                if arch in (0, 2, 4, 7) and v7_leap_close:  # Foconi, Kiefer, Bianchi, Shikine
+                if arch in (0, 2, 4, 7) and v7_leap_close and not opp_has_row_now:  # Foconi, Kiefer, Bianchi, Shikine
                     hits += 1
                 if arch in (3, 5) and v7_opp_mom_punish:  # Choupenitch, Massialas
                     hits += 1
-                if arch in (0, 2, 4) and (v8_pq_infight or v8_arm_trap):  # Foconi, Kiefer, Bianchi
-                    hits += 1
-                if arch in (2, 4) and (v8_septime_duck or v8_arm_trap):  # Kiefer, Bianchi
-                    hits += 1
-                # v8.1 Compact-vs-Tall closing bonus: reward shorter foilists closing inside < 1.38m
+                # v8.2: Strictly gate Foil infighting & compact-closing bonuses on `not opp_has_row_now`
+                # and combine into a single non-stacking bonus so Foilists never abandon RoW parries on defense.
                 my_h_norm = float(o[67]) if len(o) >= 69 else 0.0
                 opp_h_norm = float(o[68]) if len(o) >= 69 else 0.0
-                if (opp_h_norm - my_h_norm) >= 0.30 and (dist < 1.38 or v8_arm_trap or v8_pq_infight or v8_septime_duck):
+                compact_vs_tall = (opp_h_norm - my_h_norm) >= 0.30 and dist < 1.38
+                if not opp_has_row_now and (
+                    (arch in (0, 2, 4) and (v8_pq_infight or v8_septime_duck or v8_arm_trap))
+                    or compact_vs_tall
+                ):
                     hits += 1
             else:  # SABRE
                 if arch in (0, 2, 3, 4, 7) and v7_surge:  # Oh, Bazadze, Dershwitz, Heathcock, Kharlan
@@ -423,6 +425,18 @@ def load_v44_bot_classes(weapon: Weapon) -> list[type]:
         return [PointControlBot, DynamicFlickerBot, InFighterBot, AbsenceBaiterBot]
     from bots.sabre_v4_4 import BoxParryBot, OffTheLineBot, PullShortBot, SkyHookBot
     return [OffTheLineBot, PullShortBot, BoxParryBot, SkyHookBot]
+
+
+def load_v8_anchor_bot_classes(weapon: Weapon) -> list[type]:
+    """Prior-gen champion anchors for v8.2 Stage-2.2 anti-regression (v7.1 Epee, v8 Foil/Sabre)."""
+    if weapon == Weapon.EPEE:
+        from bots.epee_v7_1 import FlecheFlickerBot, FootTouchBot, HandSniperBot, PriseDeFerBot
+        return [HandSniperBot, PriseDeFerBot, FootTouchBot, FlecheFlickerBot]
+    if weapon == Weapon.FOIL:
+        from bots.foil_v8 import CheungBot, ChoupenitchBot, FoconiBot, KieferBot
+        return [FoconiBot, CheungBot, KieferBot, ChoupenitchBot]
+    from bots.sabre_v8 import BazadzeBot, DershwitzBot, OhBot, SzilagyiBot
+    return [OhBot, SzilagyiBot, BazadzeBot, DershwitzBot]
 
 
 def load_v52_bot_classes(weapon: Weapon) -> list[type]:

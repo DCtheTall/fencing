@@ -866,11 +866,13 @@ def train_weapon_tactics(
     v45_classes, v33_classes = _load_adversarial_bot_classes(weapon) if args.adversarial else ([], [])
     v44_classes = []
     v52_classes = []
+    v8_anchor_classes = []
     if args.league:
-        from rl_skills.tactics_v5_2_league import PFSPTracker, StyleBonusTracker, load_v44_bot_classes, load_v52_bot_classes, run_fast_live_validation
+        from rl_skills.tactics_v5_2_league import PFSPTracker, StyleBonusTracker, load_v44_bot_classes, load_v52_bot_classes, load_v8_anchor_bot_classes, run_fast_live_validation
         v44_classes = load_v44_bot_classes(weapon)
         if v6_mode:
             v52_classes = load_v52_bot_classes(weapon)
+            v8_anchor_classes = load_v8_anchor_bot_classes(weapon)
     adv_bots_by_slot: dict[int, object] = {}
 
     # Collect all archetype loadouts for opponent pool variety (4, 6, or 8 archetypes)
@@ -935,12 +937,12 @@ def train_weapon_tactics(
                         elif r < 14:  # 10% LIVE v5.2 (v6) or v4.5 (v5)
                             slot_opp_mode[slot_i] = 3
                             adv_bots_by_slot[slot_i] = (v52_classes if v6_mode else v45_classes)[opp_arch_idx](left_handed=opp_lh)
-                        elif r < 16:  # 10% LIVE v4.5 (v6) or v4.4 (v5)
+                        elif r < 15:  # 5% LIVE v4.5 (v6) or v4.4 (v5)
                             slot_opp_mode[slot_i] = 6
                             adv_bots_by_slot[slot_i] = (v45_classes if v6_mode else v44_classes)[opp_arch_idx](left_handed=opp_lh)
-                        elif r < 17:  # 5% LIVE v4.4 (v6) or v3.3 (v5)
+                        elif r < 17:  # 10% LIVE v8/v7.1 prior-gen champion anchor (v6) or v3.3 (v5)
                             slot_opp_mode[slot_i] = 4
-                            adv_bots_by_slot[slot_i] = (v44_classes if v6_mode else v33_classes)[opp_arch_idx](left_handed=opp_lh)
+                            adv_bots_by_slot[slot_i] = (v8_anchor_classes if v6_mode else v33_classes)[opp_arch_idx](left_handed=opp_lh)
                         else:  # 15% targeted stress drills
                             slot_opp_mode[slot_i] = 0
                     elif args.adversarial:

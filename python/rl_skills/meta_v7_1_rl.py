@@ -40,6 +40,7 @@ from rl_skills.meta_transformer import (
     META_OBS_DIM,
     NUM_GATE_LEVELS,
     NUM_META_MODES,
+    WEAPON_GATE_LEVELS,
     WEAPON_MODE_NAMES,
     BoutMetaTransformer,
     BoutSegmentTracker,
@@ -105,7 +106,17 @@ from rl_skills.tactics_v5_common import (
 )
 
 
-def _load_weapon_skills(weapon_name: str, v8_mode: bool = False, v8_1_mode: bool = False):
+def _load_weapon_skills(weapon_name: str, v8_mode: bool = False, v8_1_mode: bool = False, v8_2_mode: bool = False):
+    if v8_2_mode:
+        if weapon_name == "epee":
+            from rl_skills.tactics_v8_1_epee_rl import EPEE_V81_TACTICAL_SKILLS
+            return Weapon.EPEE, EPEE_V81_TACTICAL_SKILLS
+        if weapon_name == "foil":
+            from rl_skills.tactics_v8_2_foil_rl import FOIL_V82_TACTICAL_SKILLS
+            return Weapon.FOIL, FOIL_V82_TACTICAL_SKILLS
+        if weapon_name == "sabre":
+            from rl_skills.tactics_v8_1_sabre_rl import SABRE_V81_TACTICAL_SKILLS
+            return Weapon.SABRE, SABRE_V81_TACTICAL_SKILLS
     if v8_1_mode:
         if weapon_name == "epee":
             from rl_skills.tactics_v8_1_epee_rl import EPEE_V81_TACTICAL_SKILLS
@@ -232,7 +243,7 @@ def run_meta_live_validation(
 
 
 def train_meta(args: argparse.Namespace) -> None:
-    weapon, skills = _load_weapon_skills(args.weapon, v8_mode=args.v8, v8_1_mode=args.v8_1)
+    weapon, skills = _load_weapon_skills(args.weapon, v8_mode=args.v8, v8_1_mode=args.v8_1, v8_2_mode=args.v8_2)
     num_skills = len(skills)
     num_archs = num_skills // 2
     weapon_idx = WEAPON_TO_IDX[weapon.value]
@@ -246,8 +257,11 @@ def train_meta(args: argparse.Namespace) -> None:
 
     # Load frozen Tactics Transformer + Micro-Skills
     default_tac_dir = (
-        f"tactics_v8_1_league_{weapon.value}" if args.v8_1
-        else (f"tactics_v8_league_{weapon.value}" if args.v8 else f"tactics_v7_league_{weapon.value}")
+        f"tactics_v8_2_league_{weapon.value}" if args.v8_2
+        else (
+            f"tactics_v8_1_league_{weapon.value}" if args.v8_1
+            else (f"tactics_v8_league_{weapon.value}" if args.v8 else f"tactics_v7_league_{weapon.value}")
+        )
     )
     tactics_ckpt = Path(args.tactics_ckpt or (REPO_ROOT / "checkpoints" / default_tac_dir / "latest.pt"))
     if not tactics_ckpt.exists():
@@ -349,6 +363,7 @@ def train_meta(args: argparse.Namespace) -> None:
     arch_ctx_modes = np.asarray(ARCH_CONTEXT_META_MODES[weapon.value][:num_archs], dtype=np.int64)  # [A, 4]
 
     # Meta-Transformer Policy + Optimizer
+    gate_levels = WEAPON_GATE_LEVELS[weapon.value] if args.v8_2 else (0.35, 0.70, 1.00)
     meta_pol = BoutMetaTransformer(
         in_dim=META_OBS_DIM,
         num_modes=NUM_META_MODES,
@@ -356,6 +371,7 @@ def train_meta(args: argparse.Namespace) -> None:
         n_layers=args.n_layers,
         n_heads=args.n_heads,
         seq_len=args.seq_len,
+        gate_levels=gate_levels,
     )
     optimizer = torch.optim.Adam(meta_pol.parameters(), lr=args.lr, eps=1e-5)
 
@@ -384,9 +400,13 @@ def train_meta(args: argparse.Namespace) -> None:
         if not lp.exists():
             raise FileNotFoundError(f"--resume-from requested but missing {lp}")
         ck = torch.load(lp, map_location="cpu", weights_only=False)
-        meta_pol.load_state_dict(ck["policy"], strict=False)
+        sd = dict(ck["policy"])
+        if args.v8_2:
+            # Preserve weapon-tailored v8.2 gate_levels_t buffer instead of overwriting with v8.1's (0.35, 0.70, 1.00)
+            sd.pop("gate_levels_t", None)
+        meta_pol.load_state_dict(sd, strict=False)
         start_upd = 0
-        print(f"Warm-started meta_v7_1_{weapon.value} from {lp} (prior upd={ck.get('update', '?')}) -> {out_dir}")
+        print(f"Warm-started meta_v7_1_{weapon.value} from {lp} (prior upd={ck.get('update', '?')}, gates={gate_levels}) -> {out_dir}")
 
     snapshots: deque[BoutMetaTransformer] = deque(maxlen=6)
     snapshots.append(copy.deepcopy(meta_pol).cpu().eval())
@@ -420,6 +440,9 @@ def train_meta(args: argparse.Namespace) -> None:
     cur_mode_p2 = np.where(slot_opp_kind == 1, slot_opp_fixed_mode, NUM_META_MODES - 1).astype(np.int64)
     prev_lost_touch_p1 = np.zeros(N, dtype=bool)
     switched_after_loss_p1 = np.zeros(N, dtype=bool)
+    consec_stalemates = np.zeros(N, dtype=np.int32)
+    switched_after_stalemate_p1 = np.zeros(N, dtype=bool)
+    prev_dist_p1 = (obs_p1[:, 0] * 7.0).copy()
     last_bout_done = np.ones(N, dtype=np.float32)
 
     T = args.rollout_steps
@@ -456,6 +479,8 @@ def train_meta(args: argparse.Namespace) -> None:
         gate_sum = 0.0
         switches = 0
         total_decs = 0
+        stalemate_cnt = 0
+        stalemate_breaks = 0
 
         for step_k in range(T):
             # 1. Build meta tokens & select strategic modes + strength gate for P1 (and self-play P2)
@@ -476,6 +501,7 @@ def train_meta(args: argparse.Namespace) -> None:
             switches += int(np.sum(switched))
             total_decs += N
             switched_after_loss_p1 = switched & prev_lost_touch_p1
+            switched_after_stalemate_p1 = switched & (consec_stalemates >= 2)
             cur_mode_p1[:] = act1_mode
             tracker_p1.prev_mode[:] = act1_mode
             for m_i in range(NUM_META_MODES):
@@ -553,6 +579,24 @@ def train_meta(args: argparse.Namespace) -> None:
                 scored_touch = (~bout_end_now) & (cur_s1 > prev_scores_p1)
                 conceded_touch = (~bout_end_now) & (cur_s2 > prev_scores_p2)
 
+                # v8.2 Stalemate Loop-Breaker: detect double-touches (epee) or non-scoring simultaneous/off-target halts
+                cur_dist_p1 = obs_p1[:, 0] * 7.0
+                double_touch = scored_touch & conceded_touch
+                non_score_halt = (
+                    (~bout_end_now)
+                    & (~scored_touch)
+                    & (~conceded_touch)
+                    & (prev_dist_p1 < 2.80)
+                    & (cur_dist_p1 >= 3.85)
+                )
+                stalemate_now = double_touch | non_score_halt
+                if np.any(stalemate_now):
+                    consec_stalemates[stalemate_now] += 1
+                    stalemate_cnt += int(np.sum(stalemate_now))
+                    if args.v8_2:
+                        loop_stuck = stalemate_now & (consec_stalemates >= 2) & (~switched_after_stalemate_p1)
+                        seg_rew[loop_stuck] -= 0.05
+
                 if np.any(scored_touch | conceded_touch):
                     # Capture pre-touch bout context for v8.1 situational meta-style rewards
                     pre_diff = prev_scores_p1 - prev_scores_p2
@@ -579,11 +623,18 @@ def train_meta(args: argparse.Namespace) -> None:
                             | (is_lead & (cur_mode_p1 == arch_ctx_modes[slot_p1_arch, 0]))
                         )
                         seg_rew[w_only & ctx_match] += args.meta_style_bonus
+                    if args.v8_2:
+                        broke_loop = w_only & switched_after_stalemate_p1
+                        if np.any(broke_loop):
+                            seg_rew[broke_loop] += 0.15
+                            stalemate_breaks += int(np.sum(broke_loop))
                     if adapt_bonus_scale > 0.0:
                         seg_rew[w_only & switched_after_loss_p1] += adapt_bonus_scale
                     prev_lost_touch_p1[l_only] = True
                     prev_lost_touch_p1[w_only] = False
                     switched_after_loss_p1[w_only | l_only] = False
+                    consec_stalemates[w_only | l_only] = 0
+                    switched_after_stalemate_p1[w_only | l_only] = False
 
                     tot_t_w += int(np.sum(w_only))
                     tot_t_l += int(np.sum(l_only))
@@ -620,6 +671,8 @@ def train_meta(args: argparse.Namespace) -> None:
                     tracker_p2.reset_bout(bout_end_now)
                     prev_lost_touch_p1[bout_end_now] = False
                     switched_after_loss_p1[bout_end_now] = False
+                    consec_stalemates[bout_end_now] = 0
+                    switched_after_stalemate_p1[bout_end_now] = False
                     prev_p1[bout_end_now] = obs_p1[bout_end_now]
                     prev_p2[bout_end_now] = obs_p2[bout_end_now]
 
@@ -632,6 +685,7 @@ def train_meta(args: argparse.Namespace) -> None:
 
                 prev_scores_p1[:] = np.where(bout_end_now, 0, cur_s1)
                 prev_scores_p2[:] = np.where(bout_end_now, 0, cur_s2)
+                prev_dist_p1[:] = cur_dist_p1
 
             buf_rew[step_k] = seg_rew
             last_bout_done = seg_bout_done.astype(np.float32)
@@ -709,10 +763,11 @@ def train_meta(args: argparse.Namespace) -> None:
             sw_pct = 100.0 * switches / max(total_decs, 1)
             top_m_idx = int(np.argmax(mode_counts))
             top_m_pct = 100.0 * mode_counts[top_m_idx] / max(mode_counts.sum(), 1)
+            stl_str = f" stl={stalemate_cnt}(brk={stalemate_breaks})" if args.v8_2 else ""
             print(
                 f"[META-{weapon.value.upper()} Upd {upd:4d}/{args.updates}] {upd_s:4.2f} upd/s | "
                 f"tWR={t_wr:5.1f}% (early={e_wr:4.1f}% late={l_wr:4.1f}%) bWR={b_wr:5.1f}% ({bout_w}-{bout_l}) | "
-                f"ent={ent_val:.2f} sw={sw_pct:4.1f}% g={gate_sum/max(total_decs,1):.2f} top={mode_names[top_m_idx][:7]}({top_m_pct:4.1f}%) kl={approx_kl:.4f}"
+                f"ent={ent_val:.2f} sw={sw_pct:4.1f}% g={gate_sum/max(total_decs,1):.2f} top={mode_names[top_m_idx][:7]}({top_m_pct:4.1f}%) kl={approx_kl:.4f}{stl_str}"
             )
 
         if args.eval_interval > 0 and (upd % args.eval_interval == 0 or upd == args.updates):
@@ -771,6 +826,7 @@ def main() -> None:
     p.add_argument("--resume-from", type=str, default="", help="Warm-start from a prior Meta-Transformer latest.pt")
     p.add_argument("--v8", action="store_true", help="Use v8 18-Olympian 12-skill / 6-archetype setup")
     p.add_argument("--v8_1", action="store_true", help="Use v8.1 24-Olympian 16-skill / 8-archetype setup with sampled gate g")
+    p.add_argument("--v8_2", action="store_true", help="Use v8.2 24-Olympian setup with weapon-tailored gate levels and stalemate loop-breaker")
     p.add_argument("--pfsp-league", action="store_true", help="50%% PFSP self-play Meta snapshots + archetype meta-style rewards")
     p.add_argument("--meta-style-bonus", type=float, default=0.0, help="Gated touch-score bonus for archetype-aligned meta mode (auto 0.12 if --pfsp-league)")
     p.add_argument("--save-interval", type=int, default=50)
