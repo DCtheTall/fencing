@@ -209,6 +209,9 @@ pub struct MatchState {
     /// Slewed infighting pose blends (~62.5 ms) preventing 1-frame arm flicker.
     /// Defaults to `true` for new matches; pre-smooth `v8.1` replays omitting this field load with `false`.
     pub infighting_smooth_enabled: bool,
+    /// v9 persistent bout-scale leg stamina (tiny +1.5% halt breath, tuned burn/regen, steep <35%/<20% penalty).
+    /// Defaults to `true` for new matches; pre-v9 replays omitting this field load with `false`.
+    pub persistent_stamina: bool,
 }
 
 /// FIE Article t.22.5 compliant halt-resume half-separation (`1.75 m` -> `3.50 m` center-to-center),
@@ -279,6 +282,7 @@ impl MatchState {
             momentum_enabled: true,
             infighting_enabled: true,
             infighting_smooth_enabled: true,
+            persistent_stamina: true,
         }
     }
 
@@ -300,6 +304,14 @@ impl MatchState {
                 f.quinte_infight_blend = 0.0;
                 f.duck_septime_blend = 0.0;
             }
+        }
+    }
+
+    /// Enables or disables v9 persistent bout-scale leg stamina (`false` preserves bit-exact pre-v9 replays).
+    pub fn set_persistent_stamina(&mut self, enabled: bool) {
+        self.persistent_stamina = enabled;
+        for f in &mut self.fencers {
+            f.persistent_stamina = enabled;
         }
     }
 
@@ -404,6 +416,7 @@ impl MatchState {
         let momentum_enabled = self.momentum_enabled;
         let infighting_enabled = self.infighting_enabled;
         let infighting_smooth_enabled = self.infighting_smooth_enabled;
+        let persistent_stamina = self.persistent_stamina;
         *self = Self::with_params(
             weapon,
             seed,
@@ -418,6 +431,7 @@ impl MatchState {
         self.set_momentum_enabled(momentum_enabled);
         self.set_infighting_enabled(infighting_enabled);
         self.set_infighting_smooth_enabled(infighting_smooth_enabled);
+        self.set_persistent_stamina(persistent_stamina);
         for i in 0..2 {
             if handedness[i] < 0.0 {
                 self.set_handedness(i, true);
@@ -497,6 +511,7 @@ impl MatchState {
             self.fencers[idx].momentum_enabled = self.momentum_enabled;
             self.fencers[idx].infighting_enabled = self.infighting_enabled;
             self.fencers[idx].infighting_smooth_enabled = self.infighting_smooth_enabled;
+            self.fencers[idx].persistent_stamina = self.persistent_stamina;
             if (self.fencer_heights[idx] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[idx].set_height_m(self.fencer_heights[idx]);
             }
@@ -540,11 +555,19 @@ impl MatchState {
             self.fencers[i].momentum_enabled = self.momentum_enabled;
             self.fencers[i].infighting_enabled = self.infighting_enabled;
             self.fencers[i].infighting_smooth_enabled = self.infighting_smooth_enabled;
+            self.fencers[i].persistent_stamina = self.persistent_stamina;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }
             self.fencers[i].set_pre_action_stance(prev_stances[i]);
-            self.fencers[i].leg_stamina = (prev_stamina[i] + stamina_recovery).min(1.0);
+            let eff_recovery = if self.persistent_stamina {
+                let regen_mult = self.fencers[i].stats.stamina_regen_mult()
+                    * crate::math::pow_det(self.fencers[i].height_scale(), -0.45);
+                0.015 * regen_mult
+            } else {
+                stamina_recovery
+            };
+            self.fencers[i].leg_stamina = (prev_stamina[i] + eff_recovery).min(1.0);
             self.fencers[i].stance_cooldown = 0.0;
         }
         self.corps_a_corps_timer = 0.0;
@@ -583,11 +606,19 @@ impl MatchState {
             self.fencers[i].momentum_enabled = self.momentum_enabled;
             self.fencers[i].infighting_enabled = self.infighting_enabled;
             self.fencers[i].infighting_smooth_enabled = self.infighting_smooth_enabled;
+            self.fencers[i].persistent_stamina = self.persistent_stamina;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }
             self.fencers[i].set_pre_action_stance(prev_stances[i]);
-            self.fencers[i].leg_stamina = (prev_stamina[i] + 0.10).min(1.0);
+            let eff_recovery = if self.persistent_stamina {
+                let regen_mult = self.fencers[i].stats.stamina_regen_mult()
+                    * crate::math::pow_det(self.fencers[i].height_scale(), -0.45);
+                0.015 * regen_mult
+            } else {
+                0.10
+            };
+            self.fencers[i].leg_stamina = (prev_stamina[i] + eff_recovery).min(1.0);
             self.fencers[i].stance_cooldown = 0.0;
         }
         self.corps_a_corps_timer = 0.0;
@@ -620,6 +651,7 @@ impl MatchState {
             self.fencers[i].momentum_enabled = self.momentum_enabled;
             self.fencers[i].infighting_enabled = self.infighting_enabled;
             self.fencers[i].infighting_smooth_enabled = self.infighting_smooth_enabled;
+            self.fencers[i].persistent_stamina = self.persistent_stamina;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }

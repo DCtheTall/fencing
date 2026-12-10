@@ -150,6 +150,9 @@ struct ReplayFileJson {
     /// Slewed infighting pose blends (omitted in pre-smooth `v8.1` replays -> `false`).
     #[serde(default, alias = "infighting_smooth_enabled", skip_serializing_if = "Option::is_none")]
     infighting_smooth_enabled: Option<bool>,
+    /// v9 persistent bout-scale leg stamina (omitted in pre-v9 replays -> `false`).
+    #[serde(default, alias = "persistent_stamina", skip_serializing_if = "Option::is_none")]
+    persistent_stamina: Option<bool>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -252,6 +255,11 @@ impl WasmMatch {
                 }
             });
         }
+    }
+
+    /// Enables or disables v9 persistent bout-scale leg stamina.
+    pub fn set_persistent_stamina(&mut self, enabled: bool) {
+        self.state.set_persistent_stamina(enabled);
     }
 
     /// Sets the desired stance depth for fencer `idx` (`0 = Standard`, `1 = Deep`, `2 = High`, `3 = Duck`).
@@ -658,6 +666,7 @@ impl WasmMatch {
             momentum_enabled: Some(self.state.momentum_enabled),
             infighting_enabled: Some(self.state.infighting_enabled),
             infighting_smooth_enabled: Some(self.state.infighting_smooth_enabled),
+            persistent_stamina: Some(self.state.persistent_stamina),
             final_hash: format!("{:016x}", self.replay.final_hash),
             scores: self.state.scores,
             frames,
@@ -687,6 +696,8 @@ impl WasmMatch {
         sim_state.set_infighting_enabled(file.infighting_enabled.unwrap_or(false));
         // Pre-smooth v8.1 replays lacking `infightingSmoothEnabled` replay bit-identically with instant infighting poses
         sim_state.set_infighting_smooth_enabled(file.infighting_smooth_enabled.unwrap_or(false));
+        // Pre-v9 replays lacking `persistentStamina` replay bit-identically with legacy stamina rates & +10% halt recovery
+        sim_state.set_persistent_stamina(file.persistent_stamina.unwrap_or(false));
         if file.p1_left_handed {
             sim_state.set_handedness(0, true);
         }

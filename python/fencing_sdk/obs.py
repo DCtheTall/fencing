@@ -424,6 +424,13 @@ class BatchObservationView:
         return self.raw[:, 61:64]
 
     @property
+    def score_limit(self) -> np.ndarray:
+        """Bout target score per environment (e.g. 5 for Poules, 15 for Direct Elimination)."""
+        if self.raw.shape[1] >= 67:
+            return np.maximum(1, np.rint(self.raw[:, 66] * 15.0)).astype(np.int32)
+        return np.full(self.raw.shape[0], 15, dtype=np.int32)
+
+    @property
     def my_momentum(self) -> np.ndarray:
         return self.raw[:, 69]
 

@@ -612,6 +612,10 @@ pub struct FencerState {
     /// Toggle for slewed infighting pose blends (~62.5 ms) that prevent 1-frame arm flicker.
     /// Defaults to `true` for new matches; set `false` for bit-exact pre-smooth `v8.1` replays.
     pub infighting_smooth_enabled: bool,
+    /// v9 toggle for persistent bout-scale leg stamina (tiny +1.5% halt breath, slower burn/regen
+    /// tuned for 5-touch vs. 15-touch arcs, and steep low-stamina footwork penalty below 35%/20%).
+    /// Defaults to `true` for new matches; set `false` for bit-exact pre-v9 replays.
+    pub persistent_stamina: bool,
     /// Continuous directional footwork momentum in `[-1.0, +1.0]` (`+1.0` forward march, `-1.0` retreat).
     pub footwork_momentum: f64,
     /// Previous tick's footwork command (used for rising-edge reprise detection).
@@ -780,6 +784,15 @@ impl FencerState {
         )
     }
 
+    /// v9 nonlinear low-stamina fatigue penalty in `[0.0, 1.0]`:
+    /// `0.0` at `>= 35%`, `0.30` at `20%`, `0.65` at `10%`, `1.00` at `0%` (scales steeply below `20%`).
+    #[inline]
+    pub fn v9_fatigue_penalty(&self) -> f64 {
+        let mild = clamp((STAMINA_PENALTY_THRESHOLD - self.leg_stamina) / 0.15, 0.0, 1.0);
+        let severe = clamp((0.20 - self.leg_stamina) / 0.20, 0.0, 1.0);
+        0.30 * mild + 0.70 * severe
+    }
+
     /// Footwork speed multiplier from stance depth, fencer speed stat, and low-stamina penalty.
     /// Note: `Duck` is less for movement and more for a quick parry-riposte duck, so it is slower than `Deep`.
     #[inline]
@@ -790,7 +803,12 @@ impl FencerState {
             StanceDepth::Duck => 0.88,
             StanceDepth::High => 0.86,
         };
-        base * self.stats.movement_speed_mult() * (1.0 - 0.42 * self.fatigue_ratio())
+        let stamina_mult = if self.persistent_stamina {
+            1.0 - 0.62 * self.v9_fatigue_penalty()
+        } else {
+            1.0 - 0.42 * self.fatigue_ratio()
+        };
+        base * self.stats.movement_speed_mult() * stamina_mult
     }
 
     /// Direction-change plant delay multiplier (lower = quicker reversals).
@@ -803,9 +821,14 @@ impl FencerState {
             StanceDepth::Duck => 1.15,
             StanceDepth::High => 1.28,
         };
+        let stamina_delay = if self.persistent_stamina {
+            1.0 + 1.15 * self.v9_fatigue_penalty()
+        } else {
+            1.0 + 0.55 * self.fatigue_ratio()
+        };
         (base / self.stats.direction_change_speed_mult())
             * pow_det(self.height_scale(), 1.10)
-            * (1.0 + 0.55 * self.fatigue_ratio())
+            * stamina_delay
     }
 
     /// Balance & blade-control multiplier from stance depth.
@@ -854,8 +877,13 @@ impl FencerState {
     /// Smoothly moves `footwork_momentum` toward `target` at `rate` (units/sec).
     #[inline]
     fn approach_momentum(&mut self, target: f64, rate: f64, dt: f64) {
+        let eff_rate = if self.persistent_stamina && target.abs() > self.footwork_momentum.abs() {
+            rate * (1.0 - 0.50 * self.v9_fatigue_penalty())
+        } else {
+            rate
+        };
         let diff = target - self.footwork_momentum;
-        let max_delta = (rate * dt).max(0.0);
+        let max_delta = (eff_rate * dt).max(0.0);
         if diff.abs() <= max_delta {
             self.footwork_momentum = clamp(target, -1.0, 1.0);
         } else {
@@ -972,6 +1000,7 @@ impl FencerState {
             momentum_enabled: true,
             infighting_enabled: true,
             infighting_smooth_enabled: true,
+            persistent_stamina: true,
             footwork_momentum: 0.0,
             prev_footwork_cmd: FootworkCmd::Idle,
             footwork: FootworkState::EnGarde,
@@ -1097,37 +1126,78 @@ impl FencerState {
         let hs = self.height_scale();
         let burn_mult = self.stats.stamina_burn_mult() * pow_det(hs, 0.75);
         let regen_mult = self.stats.stamina_regen_mult() * pow_det(hs, -0.45);
-        match self.footwork {
-            FootworkState::EnGarde => {
-                let net_rate = match self.stance {
-                    StanceDepth::High => 0.065 * regen_mult,
-                    StanceDepth::Standard => 0.035 * regen_mult,
-                    StanceDepth::Deep => 0.012 * regen_mult,
-                    StanceDepth::Duck => -0.055 * burn_mult,
-                };
-                self.leg_stamina = clamp(self.leg_stamina + net_rate * dt, 0.0, 1.0);
-            }
-            FootworkState::LungeDrive { .. } | FootworkState::Fleche { .. } => {
-                let drain_rate = match self.stance {
-                    StanceDepth::Duck => 0.26,
-                    StanceDepth::Deep => 0.18,
-                    StanceDepth::Standard => 0.10,
-                    StanceDepth::High => 0.06,
-                } * burn_mult;
-                self.leg_stamina = (self.leg_stamina - drain_rate * dt).max(0.0);
-            }
-            _ => {
-                let mut drain_rate = match self.stance {
-                    StanceDepth::Duck => 0.22,
-                    StanceDepth::Deep => 0.14,
-                    StanceDepth::Standard => 0.065,
-                    StanceDepth::High => 0.032,
-                } * burn_mult;
-                if self.momentum_enabled && self.footwork_momentum.abs() > 0.50 {
-                    let excess = clamp((self.footwork_momentum.abs() - 0.50) / 0.50, 0.0, 1.0);
-                    drain_rate *= 1.0 + 0.30 * excess;
+        if self.persistent_stamina {
+            // v9 Persistent Stamina: tuned for a real 5-touch vs. 15-touch bout arc.
+            // - Stationary recovery: +2.0%/s Standard (~1.5-2.5%/s), +5.0%/s High (~4-6%/s),
+            //   +0.6%/s Deep, -3.2%/s Duck (all scaled by stamina stat & height allometry).
+            // - Active burn: ~6-10% net loss per hard exchange (~1.5-2.5s footwork + lunge),
+            //   pushing aggressive fencers below 25-30% by touch 10-12 of a 15-touch bout.
+            match self.footwork {
+                FootworkState::EnGarde => {
+                    let net_rate = match self.stance {
+                        StanceDepth::High => 0.050 * regen_mult,
+                        StanceDepth::Standard => 0.020 * regen_mult,
+                        StanceDepth::Deep => 0.006 * regen_mult,
+                        StanceDepth::Duck => -0.032 * burn_mult,
+                    };
+                    self.leg_stamina = clamp(self.leg_stamina + net_rate * dt, 0.0, 1.0);
                 }
-                self.leg_stamina = (self.leg_stamina - drain_rate * dt).max(0.0);
+                FootworkState::LungeDrive { .. } | FootworkState::Fleche { .. } => {
+                    let drain_rate = match self.stance {
+                        StanceDepth::Duck => 0.120,
+                        StanceDepth::Deep => 0.085,
+                        StanceDepth::Standard => 0.052,
+                        StanceDepth::High => 0.030,
+                    } * burn_mult;
+                    self.leg_stamina = (self.leg_stamina - drain_rate * dt).max(0.0);
+                }
+                _ => {
+                    let mut drain_rate = match self.stance {
+                        StanceDepth::Duck => 0.088,
+                        StanceDepth::Deep => 0.055,
+                        StanceDepth::Standard => 0.032,
+                        StanceDepth::High => 0.016,
+                    } * burn_mult;
+                    if self.momentum_enabled && self.footwork_momentum.abs() > 0.50 {
+                        let excess = clamp((self.footwork_momentum.abs() - 0.50) / 0.50, 0.0, 1.0);
+                        drain_rate *= 1.0 + 0.30 * excess;
+                    }
+                    self.leg_stamina = (self.leg_stamina - drain_rate * dt).max(0.0);
+                }
+            }
+        } else {
+            match self.footwork {
+                FootworkState::EnGarde => {
+                    let net_rate = match self.stance {
+                        StanceDepth::High => 0.065 * regen_mult,
+                        StanceDepth::Standard => 0.035 * regen_mult,
+                        StanceDepth::Deep => 0.012 * regen_mult,
+                        StanceDepth::Duck => -0.055 * burn_mult,
+                    };
+                    self.leg_stamina = clamp(self.leg_stamina + net_rate * dt, 0.0, 1.0);
+                }
+                FootworkState::LungeDrive { .. } | FootworkState::Fleche { .. } => {
+                    let drain_rate = match self.stance {
+                        StanceDepth::Duck => 0.26,
+                        StanceDepth::Deep => 0.18,
+                        StanceDepth::Standard => 0.10,
+                        StanceDepth::High => 0.06,
+                    } * burn_mult;
+                    self.leg_stamina = (self.leg_stamina - drain_rate * dt).max(0.0);
+                }
+                _ => {
+                    let mut drain_rate = match self.stance {
+                        StanceDepth::Duck => 0.22,
+                        StanceDepth::Deep => 0.14,
+                        StanceDepth::Standard => 0.065,
+                        StanceDepth::High => 0.032,
+                    } * burn_mult;
+                    if self.momentum_enabled && self.footwork_momentum.abs() > 0.50 {
+                        let excess = clamp((self.footwork_momentum.abs() - 0.50) / 0.50, 0.0, 1.0);
+                        drain_rate *= 1.0 + 0.30 * excess;
+                    }
+                    self.leg_stamina = (self.leg_stamina - drain_rate * dt).max(0.0);
+                }
             }
         }
 
@@ -1136,7 +1206,8 @@ impl FencerState {
         // - Step cadence scales as s^-0.65 (max_step_hold * s^0.65) -> linear speed = stride/time = s^+0.35
         // - First-step / lunge accel & recovery durations scale as s^+0.85 (compact +7.1% quicker)
         // - Flèche top linear speed scales as s^+0.35
-        let speed_mult = self.footwork_speed_mult().max(0.35);
+        let min_speed_floor = if self.persistent_stamina { 0.28 } else { 0.35 };
+        let speed_mult = self.footwork_speed_mult().max(min_speed_floor);
         let accel_dur_scale = pow_det(hs, 0.85);
         let mut eff_params = *params;
         eff_params.min_step_size = params.min_step_size * hs;
@@ -1686,7 +1757,8 @@ impl FencerState {
                         self.rear_foot_lift = 0.0;
                         if reprise_forward && self.momentum_enabled {
                             // Immediately chain into the second lunge (reprise)
-                            self.leg_stamina = (self.leg_stamina - 0.055 * burn_mult).max(0.0);
+                            let reprise_cost = if self.persistent_stamina { 0.024 } else { 0.055 };
+                            self.leg_stamina = (self.leg_stamina - reprise_cost * burn_mult).max(0.0);
                             self.action_cooldown = 0.0;
                             self.footwork = FootworkState::LungeDrive {
                                 elapsed: 0.0,
@@ -2239,7 +2311,13 @@ impl FencerState {
             let is_balestra = self.momentum_enabled
                 && (self.footwork_momentum >= 0.35
                     || matches!(self.footwork, FootworkState::StepReach { dir, .. } if dir > 0.0));
-            let base_cost = if is_balestra { 0.068 } else { 0.055 };
+            let base_cost = if self.persistent_stamina {
+                if is_balestra { 0.032 } else { 0.024 }
+            } else if is_balestra {
+                0.068
+            } else {
+                0.055
+            };
             self.leg_stamina = (self.leg_stamina - base_cost * burn_mult).max(0.0);
             self.footwork = FootworkState::LungeDrive {
                 elapsed: 0.0,
@@ -2252,7 +2330,8 @@ impl FencerState {
             return true;
         }
         if cmd == FootworkCmd::Fleche {
-            self.leg_stamina = (self.leg_stamina - 0.095 * burn_mult).max(0.0);
+            let fleche_cost = if self.persistent_stamina { 0.048 } else { 0.095 };
+            self.leg_stamina = (self.leg_stamina - fleche_cost * burn_mult).max(0.0);
             self.footwork = FootworkState::Fleche {
                 timer: 0.0,
                 stride_phase: 0.0,

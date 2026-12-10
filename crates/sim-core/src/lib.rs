@@ -2844,8 +2844,9 @@ mod tests {
             "High stance must recover stamina faster while still"
         );
 
-        // 3. Pre-action stance selection + stamina resets (+10% on both off-target and valid-touch halts)
+        // 3. Pre-action stance selection + legacy stamina resets (+10% when persistent_stamina=false)
         let mut foil = MatchState::new(Weapon::Foil, 903);
+        foil.set_persistent_stamina(false);
         foil.fencers[0].leg_stamina = 0.20;
         foil.off_target_lights = [true, false];
         foil.phase = MatchPhase::TouchScored {
@@ -3065,7 +3066,7 @@ mod tests {
             tank_m.step(adv, idle);
         }
         assert!(
-            fast_m.fencers[0].leg_stamina < tank_m.fencers[0].leg_stamina - 0.015,
+            fast_m.fencers[0].leg_stamina < tank_m.fencers[0].leg_stamina - 0.010,
             "Lower stamina efficiency must burn more stamina during footwork"
         );
         // Reset to en-garde center at 0.40 stamina so neither hits the 1.0 ceiling or grazes P2 during the regen check
@@ -3073,7 +3074,7 @@ mod tests {
         tank_m.reset_en_garde_center();
         fast_m.fencers[0].leg_stamina = 0.40;
         tank_m.fencers[0].leg_stamina = 0.40;
-        for _ in 0..120 {
+        for _ in 0..180 {
             fast_m.step(idle, idle);
             tank_m.step(idle, idle);
         }
@@ -3645,5 +3646,95 @@ mod tests {
         assert_eq!(m.fencers[0].prime_infight_blend, 0.0);
         assert_eq!(m.fencers[0].quinte_infight_blend, 0.0);
         assert_eq!(m.fencers[0].duck_septime_blend, 0.0);
+    }
+
+    #[test]
+    fn v9_persistent_stamina_arc_and_fatigue_penalty() {
+        let idle = InputState::default();
+        let adv_std = InputState::new(FootworkCmd::Advance, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0);
+        let lunge_std = InputState::new(FootworkCmd::Lunge, ArmCmd::Extend, GuardLine::Sixte, 0.0, 0.0);
+
+        // 1. Touch/halt reset gives tiny +1.5% breath (NOT +10%) when persistent_stamina=true
+        let mut m = MatchState::new(Weapon::Foil, 9001);
+        assert!(m.persistent_stamina);
+        m.fencers[0].leg_stamina = 0.40;
+        m.reset_en_garde_center();
+        assert!(
+            (m.fencers[0].leg_stamina - 0.415).abs() < 1e-6,
+            "v9 touch reset must give tiny +1.5% natural breath (got {:.4})",
+            m.fencers[0].leg_stamina
+        );
+
+        // 2. Hard exchange arc: 10 hard exchanges (~1.5s back-and-forth footwork + lunge + touch reset)
+        //    drain aggressive fencer below 30% stamina (6-10% net loss per hard exchange).
+        let ret_std = InputState::new(FootworkCmd::Retreat, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0);
+        let mut bout = MatchState::new(Weapon::Epee, 9002);
+        let mut prev_stam = bout.fencers[0].leg_stamina;
+        for _exchange in 0..10 {
+            for _ in 0..45 {
+                bout.step(ret_std, idle);
+            }
+            for _ in 0..45 {
+                bout.step(adv_std, idle);
+            }
+            for _ in 0..22 {
+                bout.step(lunge_std, idle);
+            }
+            bout.reset_en_garde_center();
+            let loss = prev_stam - bout.fencers[0].leg_stamina;
+            assert!(
+                loss > 0.05 && loss < 0.12,
+                "Net stamina loss per hard exchange should be ~6-10% (got {:.3})",
+                loss
+            );
+            prev_stam = bout.fencers[0].leg_stamina;
+        }
+        assert!(
+            bout.fencers[0].leg_stamina < 0.30,
+            "Aggressive fencer must hit <30% stamina by touch 10 (got {:.3})",
+            bout.fencers[0].leg_stamina
+        );
+
+        // 3. Stationary recovery rates: ~2.0%/s Standard, ~5.0%/s High
+        let mut rec_std = MatchState::new(Weapon::Epee, 9003);
+        let mut rec_high = MatchState::new(Weapon::Epee, 9003);
+        rec_std.fencers[0].leg_stamina = 0.25;
+        rec_high.fencers[0].set_pre_action_stance(StanceDepth::High);
+        rec_high.fencers[0].leg_stamina = 0.25;
+        for _ in 0..60 {
+            rec_std.step(idle, idle);
+            rec_high.step(idle.with_stance(StanceDepth::High), idle);
+        }
+        let gain_std = rec_std.fencers[0].leg_stamina - 0.25;
+        let gain_high = rec_high.fencers[0].leg_stamina - 0.25;
+        assert!(
+            (0.015..=0.025).contains(&gain_std),
+            "Stationary Standard recovery must be 1.5-2.5%/s (got {:.4})",
+            gain_std
+        );
+        assert!(
+            (0.040..=0.060).contains(&gain_high),
+            "Stationary High recovery must be 4.0-6.0%/s (got {:.4})",
+            gain_high
+        );
+
+        // 4. Steep low-stamina footwork penalty (<35%, much steeper <20%) vs legacy
+        let mut v9_f = MatchState::new(Weapon::Epee, 9004);
+        let mut leg_f = MatchState::new(Weapon::Epee, 9004);
+        leg_f.set_persistent_stamina(false);
+        v9_f.fencers[0].leg_stamina = 0.10;
+        leg_f.fencers[0].leg_stamina = 0.10;
+        assert!(
+            v9_f.fencers[0].footwork_speed_mult() < leg_f.fencers[0].footwork_speed_mult() - 0.08,
+            "v9 gassed (<20%) footwork speed ({:.3}) must be significantly slower than legacy ({:.3})",
+            v9_f.fencers[0].footwork_speed_mult(),
+            leg_f.fencers[0].footwork_speed_mult()
+        );
+        assert!(
+            v9_f.fencers[0].direction_delay_mult() > leg_f.fencers[0].direction_delay_mult() + 0.25,
+            "v9 gassed (<20%) reversal delay ({:.3}) must be significantly heavier than legacy ({:.3})",
+            v9_f.fencers[0].direction_delay_mult(),
+            leg_f.fencers[0].direction_delay_mult()
+        );
     }
 }

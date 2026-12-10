@@ -124,6 +124,7 @@ def run_match(
     max_actions_per_sec: int | None = None,
     momentum_enabled: bool = True,
     infighting_enabled: bool = True,
+    persistent_stamina: bool = True,
 ) -> BoutTelemetry:
     """Runs a deterministic 1v1 bout between two `FencerAgent`s and optionally saves `.replay.json`."""
     if agent1.loadout.weapon != agent2.loadout.weapon:
@@ -143,6 +144,7 @@ def run_match(
         blade_segments=blade_segments,
         momentum_enabled=momentum_enabled,
         infighting_enabled=infighting_enabled,
+        persistent_stamina=persistent_stamina,
     )
     obs = env.reset()
     agent1.reset(seed=seed, side=0)
@@ -196,6 +198,7 @@ def run_round_robin(
     base_seed: int = 1000,
     score_limit: int = 5,
     replay_dir: str | None = None,
+    persistent_stamina: bool = True,
 ) -> list[BoutTelemetry]:
     """Runs a full round-robin pool among `agents` (useful for benchmarking the 12 archetypal bots)."""
     results: list[BoutTelemetry] = []
@@ -207,6 +210,15 @@ def run_round_robin(
             rpath = None
             if replay_dir is not None:
                 rpath = os.path.join(replay_dir, f"POOL_{a1.name}_vs_{a2.name}_s{seed}.replay.json")
-            results.append(run_match(a1, a2, seed=seed, score_limit=score_limit, replay_path=rpath))
+            results.append(
+                run_match(
+                    a1,
+                    a2,
+                    seed=seed,
+                    score_limit=score_limit,
+                    replay_path=rpath,
+                    persistent_stamina=persistent_stamina,
+                )
+            )
             match_idx += 1
     return results
