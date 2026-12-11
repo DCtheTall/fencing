@@ -159,6 +159,7 @@ export class RefCalloutOverlay {
 
     const halted = this.isHaltPhase(snap.matchPhase);
     const hasRow = snap.weapon === "foil" || snap.weapon === "sabre";
+    const isNewTick = this.lastTick < 0 || snap.tick > this.lastTick;
 
     // Bout start callout ("READY?!" -> "FENCE!") at En Garde
     if (!this.boutStartCalled && !halted && snap.winner == null) {
@@ -168,14 +169,17 @@ export class RefCalloutOverlay {
       }
     }
 
-    // Track RoW transitions while fencing is live (including lockout buildup)
-    if (!halted && hasRow) {
-      const currOwner: 0 | 1 | null = snap.rowOwner === 0 || snap.rowOwner === 1 ? snap.rowOwner : null;
-      if (currOwner !== this.lastRowOwner || snap.rowReason !== this.lastRowReason) {
+    // Track ALL 480 Hz RoW transitions while fencing is live AND on the exact tick a touch/halt triggers
+    if (hasRow && isNewTick && (!halted || !this.wasHalted)) {
+      const recordRow = (rawOwner: number | null | undefined, reason: string) => {
+        const currOwner: 0 | 1 | null = rawOwner === 0 || rawOwner === 1 ? rawOwner : null;
+        if (currOwner === this.lastRowOwner && reason === this.lastRowReason) {
+          return;
+        }
         let effectiveOwner: 0 | 1 | null = currOwner;
-        if (snap.rowReason === "Attack-No" && effectiveOwner === null) {
-          // `clear_owner(AttackNo)` sets rowOwner = None (JS `undefined`/`null`); attribute the
-          // missed attack to the fencer who held Right-of-Way immediately prior.
+        if (reason === "Attack-No" && effectiveOwner === null) {
+          // `clear_owner(AttackNo)` sets rowOwner = None; attribute the missed attack
+          // to the fencer who held Right-of-Way immediately prior.
           const lastAttackerEv = [...this.history]
             .reverse()
             .find((e) => e.owner === 0 || e.owner === 1);
@@ -186,17 +190,26 @@ export class RefCalloutOverlay {
                 ? lastAttackerEv.owner
                 : null;
         }
-        const text = formatRowPhrase(effectiveOwner, snap.rowReason);
+        const text = formatRowPhrase(effectiveOwner, reason);
         if (text) {
           const prev = this.history[this.history.length - 1];
           if (!prev || prev.text !== text || prev.owner !== effectiveOwner) {
-            this.history.push({ owner: effectiveOwner, reason: snap.rowReason, text });
-            if (this.history.length > 6) {
+            this.history.push({ owner: effectiveOwner, reason, text });
+            if (this.history.length > 8) {
               this.history.shift();
             }
           }
         }
+        this.lastRowOwner = currOwner;
+        this.lastRowReason = reason;
+      };
+
+      if (snap.rowEvents && snap.rowEvents.length > 0) {
+        for (const ev of snap.rowEvents) {
+          recordRow(ev.owner, ev.reason);
+        }
       }
+      recordRow(snap.rowOwner, snap.rowReason);
     }
 
     // Trigger sequential referee callout on the exact transition into a touch / halt
@@ -292,21 +305,34 @@ export class RefCalloutOverlay {
       return [];
     }
 
-    // Analyze phrase history to classify Riposte, Counter-Riposte, Remise, and Counterattack
-    const parryEvents = this.history.filter((e) => e.reason === "Parry-Riposte");
-    const lastParry = parryEvents.length > 0 ? parryEvents[parryEvents.length - 1] : null;
-    const hadAttackNo = this.history.some((e) => e.reason === "Attack-No");
-    const lastAttacker = [...this.history]
-      .reverse()
-      .find((e) => e.reason === "Attack" || e.reason === "Beat-Attack" || e.reason === "Point-in-Line");
+    // Analyze active phrase state without letting stale earlier parries / attack-nos override a fresh action
+    const lastEv = this.history.length > 0 ? this.history[this.history.length - 1] : null;
+    const activeReason = snap.rowReason !== "Neutral" ? snap.rowReason : (lastEv?.reason ?? "Neutral");
     const activeOwner: 0 | 1 | null =
       snap.rowOwner === 0 || snap.rowOwner === 1
         ? snap.rowOwner
-        : lastParry && (lastParry.owner === 0 || lastParry.owner === 1)
-          ? (lastParry.owner as 0 | 1)
-          : lastAttacker && (lastAttacker.owner === 0 || lastAttacker.owner === 1)
-            ? (lastAttacker.owner as 0 | 1)
-            : null;
+        : lastEv && (lastEv.owner === 0 || lastEv.owner === 1) && activeReason !== "Attack-No"
+          ? (lastEv.owner as 0 | 1)
+          : null;
+
+    // Count contiguous trailing Parry-Riposte exchanges only when Parry-Riposte is STILL the active RoW
+    let parryChainCount = 0;
+    if (activeReason === "Parry-Riposte") {
+      for (let i = this.history.length - 1; i >= 0; i--) {
+        if (this.history[i].reason === "Parry-Riposte") {
+          parryChainCount += 1;
+        } else {
+          break;
+        }
+      }
+      if (parryChainCount === 0) parryChainCount = 1;
+    }
+    const activeParryOwner: 0 | 1 | null = activeReason === "Parry-Riposte" ? activeOwner : null;
+    const endedOnAttackNo = activeReason === "Attack-No" || lastEv?.reason === "Attack-No";
+    const attackNoOwner: 0 | 1 | null =
+      endedOnAttackNo && lastEv && (lastEv.owner === 0 || lastEv.owner === 1)
+        ? (lastEv.owner as 0 | 1)
+        : null;
 
     const tail: CallLine[] = [];
 
@@ -320,17 +346,17 @@ export class RefCalloutOverlay {
             ? 1
             : null;
       if (offOwner !== null && activeOwner !== null && offOwner !== activeOwner) {
-        // Non-priority fencer hit off-target: Remise if they were parried/attack-no, else Counterattack
+        // Non-priority fencer hit off-target: Remise if they were parried or missed Attack-No, else Counterattack
         const wasLostPriority =
-          (lastParry !== null && lastParry.owner !== offOwner) ||
-          (hadAttackNo && lastAttacker?.owner === offOwner);
+          (activeParryOwner !== null && activeParryOwner !== offOwner) ||
+          (endedOnAttackNo && attackNoOwner === offOwner);
         tail.push({
           text: wasLostPriority ? "REMISE!" : "COUNTERATTACK!",
           owner: offOwner,
         });
-      } else if (offOwner !== null && lastParry !== null && lastParry.owner === offOwner) {
+      } else if (offOwner !== null && activeParryOwner === offOwner) {
         tail.push({
-          text: parryEvents.length >= 2 ? "COUNTER-RIPOSTE!" : "RIPOSTE!",
+          text: parryChainCount >= 2 ? "COUNTER-RIPOSTE!" : "RIPOSTE!",
           owner: offOwner,
         });
       }
@@ -339,27 +365,27 @@ export class RefCalloutOverlay {
       const loser: 0 | 1 = winner === 0 ? 1 : 0;
       const loserLit = loser === 0 ? snap.p1Light || snap.p1OffTarget : snap.p2Light || snap.p2OffTarget;
 
-      // Did the winner score via a Riposte / Counter-Riposte after parrying?
-      if (lastParry !== null && lastParry.owner === winner) {
+      // Did the winner score via an active Riposte / Counter-Riposte?
+      if (activeParryOwner === winner) {
         if (loserLit) {
           // Original attacker tried to remise into the riposte
           tail.push({ text: "REMISE!", owner: loser });
         }
         tail.push({
-          text: parryEvents.length >= 2 ? "COUNTER-RIPOSTE!" : "RIPOSTE!",
+          text: parryChainCount >= 2 ? "COUNTER-RIPOSTE!" : "RIPOSTE!",
           owner: winner,
         });
       } else if (activeOwner !== null && winner !== activeOwner) {
         // Winner scored WITHOUT Right-of-Way:
-        // Remise if they previously lost priority (parried or Attack-No), else Counterattack!
+        // Remise if they were actively parried or just had Attack-No, else Counterattack!
         const wasLostPriority =
-          (lastParry !== null && lastParry.owner !== winner) ||
-          (hadAttackNo && lastAttacker?.owner === winner);
+          (activeParryOwner !== null && activeParryOwner !== winner) ||
+          (endedOnAttackNo && attackNoOwner === winner);
         tail.push({
           text: wasLostPriority ? "REMISE!" : "COUNTERATTACK!",
           owner: winner,
         });
-      } else if (hadAttackNo && lastAttacker?.owner === winner) {
+      } else if (endedOnAttackNo && attackNoOwner === winner) {
         // Same fencer retried after Attack-No and scored
         tail.push({ text: "REMISE!", owner: winner });
       } else if (loserLit) {

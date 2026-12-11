@@ -161,45 +161,52 @@ export class HeadlessReplayRenderer {
       };
 
       const pushMarker = (snap: HudSnapshot) => {
-        if (!snap.tickEvent) return;
-        const ev = snap.tickEvent;
-        const isClash =
-          ev.kind === "Blade Contact" || ev.kind === "Blade Beat" || ev.kind === "Guard Block";
-        if (isClash) {
-          const prolonged =
-            lastBladePos !== null &&
-            snap.tick >= lastBladeTick &&
-            snap.tick - lastBladeTick <= PROLONGED_GAP;
-          lastBladeTick = snap.tick;
-          if (prolonged && lastBladePos !== null) {
-            const moved = Math.hypot(
-              ev.x - lastBladePos[0],
-              ev.y - lastBladePos[1],
-              ev.z - lastBladePos[2],
-            );
-            if (moved < MIN_SPARK_MOVE) return;
+        const events =
+          snap.tickEvents && snap.tickEvents.length > 0
+            ? snap.tickEvents
+            : snap.tickEvent
+              ? [snap.tickEvent]
+              : [];
+        for (const ev of events) {
+          const isClash =
+            ev.kind === "Blade Contact" || ev.kind === "Blade Beat" || ev.kind === "Guard Block";
+          if (isClash) {
+            const prolonged =
+              ev.kind === "Blade Contact" &&
+              lastBladePos !== null &&
+              snap.tick >= lastBladeTick &&
+              snap.tick - lastBladeTick <= PROLONGED_GAP;
+            lastBladeTick = snap.tick;
+            if (prolonged && lastBladePos !== null) {
+              const moved = Math.hypot(
+                ev.x - lastBladePos[0],
+                ev.y - lastBladePos[1],
+                ev.z - lastBladePos[2],
+              );
+              if (moved < MIN_SPARK_MOVE) continue;
+            }
+            lastBladePos = [ev.x, ev.y, ev.z];
+          } else if (ev.kind === "Corps-a-Corps Halt") {
+            const repeat = snap.tick >= lastCorpsTick && snap.tick - lastCorpsTick <= 6;
+            lastCorpsTick = snap.tick;
+            if (repeat) continue;
           }
-          lastBladePos = [ev.x, ev.y, ev.z];
-        } else if (ev.kind === "Corps-a-Corps Halt") {
-          const repeat = snap.tick >= lastCorpsTick && snap.tick - lastCorpsTick <= 6;
-          lastCorpsTick = snap.tick;
-          if (repeat) return;
+          const team: 0 | 1 = ev.p2U > ev.p1U ? 1 : 0;
+          const offTarget =
+            ev.kind === "Tip Hit" &&
+            (team === 0 ? !snap.p1Light && snap.p1OffTarget : !snap.p2Light && snap.p2OffTarget);
+          activeMarkers.push({
+            x: ev.x,
+            y: ev.y,
+            z: ev.z,
+            alpha: 1.0,
+            seed: nextSeed(),
+            team,
+            offTarget,
+            kind: ev.kind,
+          });
+          if (activeMarkers.length > 24) activeMarkers.shift();
         }
-        const team: 0 | 1 = ev.p2U > ev.p1U ? 1 : 0;
-        const offTarget =
-          ev.kind === "Tip Hit" &&
-          (team === 0 ? !snap.p1Light && snap.p1OffTarget : !snap.p2Light && snap.p2OffTarget);
-        activeMarkers.push({
-          x: ev.x,
-          y: ev.y,
-          z: ev.z,
-          alpha: 1.0,
-          seed: nextSeed(),
-          team,
-          offTarget,
-          kind: ev.kind,
-        });
-        if (activeMarkers.length > 24) activeMarkers.shift();
       };
 
       const drawTick = (tick: number, dt: number, nowMs: number, updateCallout: boolean) => {

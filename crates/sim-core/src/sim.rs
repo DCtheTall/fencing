@@ -153,6 +153,13 @@ impl MatchPhase {
     }
 }
 
+/// Single 480 Hz Right-of-Way transition recorded during a `60 Hz` tick (UI/telemetry only; not hashed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RowTransitionEvent {
+    pub owner: crate::rules::foil::RowOwner,
+    pub reason: crate::rules::foil::RowReason,
+}
+
 /// Self-contained, zero-DOM deterministic simulation state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MatchState {
@@ -182,6 +189,12 @@ pub struct MatchState {
     pub off_target_lights: [bool; 2],
     /// Strongest collision/hit event emitted during the most recent `60 Hz` tick.
     pub tick_event: Option<SimEvent>,
+    /// All distinct collision/hit/halt events from the `8` substeps of the most recent tick
+    /// (UI/VFX telemetry only — excluded from `state_hash()` so prior replays stay bit-exact).
+    pub tick_events: Vec<SimEvent>,
+    /// Every 480 Hz Right-of-Way transition across the `8` substeps of the most recent tick
+    /// (UI/referee callout telemetry only — excluded from `state_hash()`).
+    pub row_events: Vec<RowTransitionEvent>,
     /// Most recent collision/hit/halt event across the match (for HUD inspection).
     pub last_contact_event: Option<SimEvent>,
     /// Per-fencer dominant hand Z-reflection sign (`[+1.0, +1.0]` = right/right; `-1.0` = left-handed).
@@ -274,6 +287,8 @@ impl MatchState {
             scoring_lights: [false, false],
             off_target_lights: [false, false],
             tick_event: None,
+            tick_events: Vec::new(),
+            row_events: Vec::new(),
             last_contact_event: None,
             handedness: [1.0, 1.0],
             french_grip: [false, false],
@@ -852,6 +867,8 @@ impl MatchState {
     /// Advances the match by exactly one `60 Hz` tick (`8` deterministic `480 Hz` sub-steps).
     pub fn step(&mut self, mut p1_input: InputState, mut p2_input: InputState) {
         self.tick_event = None;
+        self.tick_events.clear();
+        self.row_events.clear();
 
         // FIE Sabre t.101: Flèche (crossing feet forward) is banned for offense.
         if self.weapon == Weapon::Sabre {
@@ -956,6 +973,12 @@ impl MatchState {
         }
 
         let mut best_event: Option<SimEvent> = None;
+        let mut best_blade_ev: Option<SimEvent> = None;
+        let mut p1_hit_ev: Option<SimEvent> = None;
+        let mut p2_hit_ev: Option<SimEvent> = None;
+        let mut body_deflect_ev: Option<SimEvent> = None;
+        let mut corps_ev: Option<SimEvent> = None;
+        let mut last_logged_row = (self.foil_row.owner, self.foil_row.reason);
         let mut body_contact_this_tick = false;
 
         let is_sabre = self.weapon == Weapon::Sabre;
@@ -989,6 +1012,14 @@ impl MatchState {
                     Weapon::Foil => self.foil_row.update(SUBSTEP_DT, &self.fencers),
                     Weapon::Sabre => self.foil_row.update_sabre(SUBSTEP_DT, &self.fencers),
                     Weapon::Epee => {}
+                }
+                let cur_row = (self.foil_row.owner, self.foil_row.reason);
+                if cur_row != last_logged_row {
+                    self.row_events.push(RowTransitionEvent {
+                        owner: cur_row.0,
+                        reason: cur_row.1,
+                    });
+                    last_logged_row = cur_row;
                 }
             }
 
@@ -1065,11 +1096,37 @@ impl MatchState {
 
             // 2b. Blade-contact FIE Foil / Sabre Right-of-Way transition (parry-riposte / beat-attack / PIL break)
             if let Some(ev) = blade_ev_this_substep {
+                let replace_blade = match best_blade_ev {
+                    None => true,
+                    Some(prev) => {
+                        let rank = |k: EventKind| -> u8 {
+                            match k {
+                                EventKind::GuardBlock => 3,
+                                EventKind::BladeBeat => 2,
+                                _ => 1,
+                            }
+                        };
+                        let r_new = rank(ev.kind);
+                        let r_old = rank(prev.kind);
+                        r_new > r_old || (r_new == r_old && ev.intensity > prev.intensity)
+                    }
+                };
+                if replace_blade {
+                    best_blade_ev = Some(ev);
+                }
                 if matches!(self.weapon, Weapon::Foil | Weapon::Sabre)
                     && matches!(self.phase, MatchPhase::Fence)
                 {
                     self.foil_row
                         .on_blade_contact(ev, &self.fencers, opp_blade_moved);
+                    let cur_row = (self.foil_row.owner, self.foil_row.reason);
+                    if cur_row != last_logged_row {
+                        self.row_events.push(RowTransitionEvent {
+                            owner: cur_row.0,
+                            reason: cur_row.1,
+                        });
+                        last_logged_row = cur_row;
+                    }
                 }
             }
 
@@ -1235,14 +1292,18 @@ impl MatchState {
                     .rebuild_nodes(f0_facing, f0_wrist + arm_def);
                 self.fencers[0].pose.blade_tip = self.fencers[0].blade.tip();
 
-                best_event = Some(SimEvent {
+                let ev = SimEvent {
                     tick: self.tick,
                     kind: EventKind::TipHit,
                     pos: hit.pos,
                     intensity: hit.intensity + 10.0,
                     p1_u: 1.0,
                     p2_u: 0.0,
-                });
+                };
+                best_event = Some(ev);
+                if p1_hit_ev.map(|prev| ev.intensity > prev.intensity).unwrap_or(true) {
+                    p1_hit_ev = Some(ev);
+                }
             }
             if let Some(hit) = p2_tip_hit {
                 let tip_seg = self.fencers[1].blade.segments.saturating_sub(1);
@@ -1258,14 +1319,18 @@ impl MatchState {
                     .rebuild_nodes(f1_facing, f1_wrist + arm_def);
                 self.fencers[1].pose.blade_tip = self.fencers[1].blade.tip();
 
-                best_event = Some(SimEvent {
+                let ev = SimEvent {
                     tick: self.tick,
                     kind: EventKind::TipHit,
                     pos: hit.pos,
                     intensity: hit.intensity + 10.0,
                     p1_u: 0.0,
                     p2_u: 1.0,
-                });
+                };
+                best_event = Some(ev);
+                if p2_hit_ev.map(|prev| ev.intensity > prev.intensity).unwrap_or(true) {
+                    p2_hit_ev = Some(ev);
+                }
             }
 
             // Update lockout state machine at 480 Hz precision (40 ms Épée / 300 ms Foil)
@@ -1427,6 +1492,9 @@ impl MatchState {
                 infighting_enabled,
             ) {
                 f0.pose.blade_tip = f0.blade.tip();
+                if body_deflect_ev.map(|prev| ev.intensity > prev.intensity).unwrap_or(true) {
+                    body_deflect_ev = Some(ev);
+                }
                 if best_event
                     .map(|prev| ev.intensity > prev.intensity)
                     .unwrap_or(true)
@@ -1446,6 +1514,9 @@ impl MatchState {
                 infighting_enabled,
             ) {
                 f1.pose.blade_tip = f1.blade.tip();
+                if body_deflect_ev.map(|prev| ev.intensity > prev.intensity).unwrap_or(true) {
+                    body_deflect_ev = Some(ev);
+                }
                 if best_event
                     .map(|prev| ev.intensity > prev.intensity)
                     .unwrap_or(true)
@@ -1505,17 +1576,37 @@ impl MatchState {
                         remaining_ticks: CORPS_A_CORPS_PAUSE_TICKS,
                         halt_mid_x: mid_x,
                     };
-                    best_event = Some(SimEvent {
+                    let ev = SimEvent {
                         tick: self.tick,
                         kind: EventKind::CorpsACorpsHalt,
                         pos: Vec3::new(mid_x, 1.05, 0.0),
                         intensity: 5.0,
                         p1_u: 0.0,
                         p2_u: 0.0,
-                    });
+                    };
+                    best_event = Some(ev);
+                    corps_ev = Some(ev);
                 }
             } else {
                 self.corps_a_corps_timer = 0.0;
+            }
+        }
+
+        if let Some(ev) = best_blade_ev {
+            self.tick_events.push(ev);
+        }
+        if let Some(ev) = p1_hit_ev {
+            self.tick_events.push(ev);
+        }
+        if let Some(ev) = p2_hit_ev {
+            self.tick_events.push(ev);
+        }
+        if let Some(ev) = corps_ev {
+            self.tick_events.push(ev);
+        }
+        if self.tick_events.is_empty() {
+            if let Some(ev) = body_deflect_ev {
+                self.tick_events.push(ev);
             }
         }
 

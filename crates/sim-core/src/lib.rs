@@ -35,8 +35,8 @@ pub use rules::foil::{
 pub use rules::sabre::{evaluate_sabre_lockout, is_valid_sabre_target, SabreLockoutOutcome};
 pub use rules::BoutConfig;
 pub use sim::{
-    MatchPhase, MatchState, Weapon, CORPS_A_CORPS_PAUSE_TICKS, PHYSICS_SUBSTEPS, SUBSTEP_DT,
-    TICK_DT, TICK_RATE_HZ, TOUCH_SCORED_PAUSE_TICKS,
+    MatchPhase, MatchState, RowTransitionEvent, Weapon, CORPS_A_CORPS_PAUSE_TICKS,
+    PHYSICS_SUBSTEPS, SUBSTEP_DT, TICK_DT, TICK_RATE_HZ, TOUCH_SCORED_PAUSE_TICKS,
 };
 pub use sparring::{compute_sparring_input, SparringMode};
 

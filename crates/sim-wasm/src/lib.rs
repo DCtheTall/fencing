@@ -35,6 +35,14 @@ fn event_kind_label(k: EventKind) -> &'static str {
     }
 }
 
+/// Compact 480 Hz Right-of-Way transition event serialized for sequential referee calls.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RowTransitionJs {
+    pub owner: Option<u8>,
+    pub reason: &'static str,
+}
+
 /// Compact HUD readout serialized to JS once per frame.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,6 +89,8 @@ pub struct HudSnapshot {
     pub distance: f32,
     pub bone_count: usize,
     pub tick_event: Option<ContactEventJs>,
+    pub tick_events: Vec<ContactEventJs>,
+    pub row_events: Vec<RowTransitionJs>,
     pub last_contact: Option<ContactEventJs>,
 }
 
@@ -938,6 +948,19 @@ impl WasmMatch {
             distance: (p2.root_x - p1.root_x).abs() as f32,
             bone_count: self.bones.len(),
             tick_event: self.state.tick_event.map(map_ev),
+            tick_events: self.state.tick_events.iter().copied().map(map_ev).collect(),
+            row_events: if has_row {
+                self.state
+                    .row_events
+                    .iter()
+                    .map(|e| RowTransitionJs {
+                        owner: e.owner.as_idx().map(|i| i as u8),
+                        reason: e.reason.label(),
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
             last_contact: self.state.last_contact_event.map(map_ev),
         };
         serde_wasm_bindgen::to_value(&snap).unwrap_or(JsValue::NULL)

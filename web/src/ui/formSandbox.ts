@@ -27,6 +27,11 @@ export interface ContactEventJs {
   p2U: number;
 }
 
+export interface RowTransitionJs {
+  owner: number | null;
+  reason: string;
+}
+
 export interface HudSnapshot {
   tick: number;
   stateHash: string;
@@ -71,6 +76,8 @@ export interface HudSnapshot {
   distance: number;
   boneCount: number;
   tickEvent: ContactEventJs | null;
+  tickEvents?: ContactEventJs[];
+  rowEvents?: RowTransitionJs[];
   lastContact: ContactEventJs | null;
 }
 

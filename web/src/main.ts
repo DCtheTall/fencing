@@ -241,12 +241,18 @@ async function bootstrap(): Promise<void> {
   };
 
   const pushTickMarker = (snap: HudSnapshot) => {
-    if (snap.tickEvent) {
-      const ev = snap.tickEvent;
+    const events =
+      snap.tickEvents && snap.tickEvents.length > 0
+        ? snap.tickEvents
+        : snap.tickEvent
+          ? [snap.tickEvent]
+          : [];
+    for (const ev of events) {
       const isBladeClash =
         ev.kind === "Blade Contact" || ev.kind === "Blade Beat" || ev.kind === "Guard Block";
       if (isBladeClash) {
         const isProlonged =
+          ev.kind === "Blade Contact" &&
           lastBladeSparkPos !== null &&
           snap.tick >= lastBladeContactTick &&
           snap.tick - lastBladeContactTick <= PROLONGED_CONTACT_TICK_GAP;
@@ -258,7 +264,7 @@ async function bootstrap(): Promise<void> {
             ev.z - lastBladeSparkPos[2],
           );
           if (moved < MIN_BLADE_SPARK_MOVE_DIST) {
-            return;
+            continue;
           }
         }
         lastBladeSparkPos = [ev.x, ev.y, ev.z];
@@ -273,7 +279,7 @@ async function bootstrap(): Promise<void> {
         const isRepeat = snap.tick >= lastCorpsTick && snap.tick - lastCorpsTick <= 6;
         lastCorpsTick = snap.tick;
         if (isRepeat) {
-          return;
+          continue;
         }
       }
       const team: 0 | 1 = ev.p2U > ev.p1U ? 1 : 0;
@@ -423,6 +429,8 @@ async function bootstrap(): Promise<void> {
 
     const snap = match.hud_snapshot() as HudSnapshot;
     pushTickMarker(snap);
+    // Feed every simulated tick to the HUD/RefCalloutOverlay so sub-frame RoW transitions are never skipped
+    ui.updateHud(snap);
   };
 
   const exportReplay = () => {
@@ -1122,7 +1130,7 @@ async function bootstrap(): Promise<void> {
       if (nextTick !== null) {
         // Walk every intermediate tick when rAF advances >1 tick (e.g. frame drop or >1x speed)
         // so Tip Hit hit-confirms, blade sparks, and RoW transitions between rendered frames are never skipped.
-        const startT = nextTick > prevTick && nextTick - prevTick <= 16 ? prevTick + 1 : nextTick;
+        const startT = nextTick > prevTick && nextTick - prevTick <= 32 ? prevTick + 1 : nextTick;
         for (let t = startT; t <= nextTick; t++) {
           match.seek_replay(t);
           const s = match.hud_snapshot() as HudSnapshot;
