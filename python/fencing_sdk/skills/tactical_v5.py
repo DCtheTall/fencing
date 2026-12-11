@@ -519,7 +519,7 @@ class TacticalSkillV5(Skill):
             self._sub_ticks += 1
             self._step_15hz += 1
             self._cached = RawAction(
-                footwork=Footwork(int(np.clip(round(float(a_np[0])), 0, 5))),
+                footwork=Footwork(int(np.clip(round(float(a_np[0])), 0, 6))),
                 arm=Arm(int(np.clip(round(float(a_np[1])), 0, 2))),
                 line=GuardLine(int(np.clip(round(float(a_np[2])), 0, 7))),
                 wrist_pitch=float(np.clip(a_np[3], -1.0, 1.0)),
