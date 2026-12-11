@@ -345,6 +345,8 @@ class StyleBonusTracker:
             g_line = int(round(float(o[8]) * 3.0))
             is_duck_now = float(o[52]) > 0.75
             opp_bl_now = float(o[50])
+            my_fw_now = int(round(float(o[5]) * 7.0))
+            v10_leap_now = (my_fw_now == 8) or (abs(float(o[3]) * 5.0) > 2.65)
             v8_pq_infight = dist < 1.50 and g_line in (4, 5) and arm_ext < 0.60
             v8_septime_duck = dist < 1.55 and is_duck_now and g_line == 2 and arm_ext < 0.65
             v8_arm_trap = dist < 1.45 and opp_bl_now > 0.14
@@ -352,7 +354,7 @@ class StyleBonusTracker:
             if self.weapon_idx == 0:  # EPEE
                 if arch in (0, 1, 4, 7) and v7_opp_mom_punish:  # Kano, Borel, Kong, Siklosi
                     hits += 1
-                if arch in (2, 3, 5) and v7_leap_close:  # Limardo, Cannone, Park
+                if arch in (0, 2, 3, 5) and (v7_leap_close or v10_leap_now):  # Kano, Limardo, Cannone, Park
                     hits += 1
                 if arch in (3, 5, 6) and v7_surge:  # Cannone, Park, Mallo
                     hits += 1
@@ -381,7 +383,7 @@ class StyleBonusTracker:
             else:  # SABRE
                 if arch in (0, 2, 3, 4, 7) and v7_surge:  # Oh, Bazadze, Dershwitz, Heathcock, Kharlan
                     hits += 1
-                if arch in (1, 5, 6) and v7_opp_mom_punish:  # Szilagyi, Samele, Apithy
+                if arch in (1, 3, 5, 6) and (v7_opp_mom_punish or v10_leap_now):  # Szilagyi, Dershwitz, Samele, Apithy counter-time/leap-pull
                     hits += 1
                 if arch == 7 and v7_leap_close:  # Kharlan compact prep-crash
                     hits += 1

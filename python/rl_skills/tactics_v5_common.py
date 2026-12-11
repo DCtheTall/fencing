@@ -34,7 +34,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT / "python") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "python"))
 
-from fencing_sdk.perception import BatchPerceptionDelayBuffer
+from fencing_sdk.perception import BatchPerceptionDelayBuffer, PerceptionDelayBuffer
 
 from fencing_sdk.rl.vec_env import _make_sim_env
 from fencing_sdk.types import BladeFirmness, FencerStats, Loadout, Weapon
@@ -737,11 +737,20 @@ def _load_adversarial_bot_classes(weapon: Weapon) -> tuple[list[type], list[type
 class AdversarialBotPool:
     """Runs real frozen v4.5 and v3.3 FencerAgent bots at exact 60-Hz / 15-aps cadence inside the 15-Hz training loop."""
 
-    def __init__(self, bots_by_slot: dict[int, object], seed: int) -> None:
+    def __init__(
+        self,
+        bots_by_slot: dict[int, object],
+        seed: int,
+        visual_delay_ticks: int = 0,
+        tactile_delay_ticks: int = 0,
+    ) -> None:
         self.bots = bots_by_slot
         self.slots = np.array(sorted(bots_by_slot.keys()), dtype=np.int64)
         for idx, slot in enumerate(self.slots):
-            self.bots[int(slot)].reset(seed=seed + idx * 31, side=1)
+            bot = self.bots[int(slot)]
+            if visual_delay_ticks > 0 or tactile_delay_ticks > 0:
+                bot.perception_buffer = PerceptionDelayBuffer(visual_delay_ticks, tactile_delay_ticks)
+            bot.reset(seed=seed + idx * 31, side=1)
 
     def reset_slots(self, done_idxs: np.ndarray, rng: np.random.Generator) -> None:
         for slot in done_idxs:
@@ -845,6 +854,7 @@ def train_weapon_tactics(
     parser.add_argument("--v9_1", action="store_true", help="Enable v9.1 (v9 + Foil/Sabre no-RoW 2-light counterattack penalty, clean-RoW bonus & repeated simultaneous penalty)")
     parser.add_argument("--visual-delay", type=int, default=0, help="v10+: opponent visual perception delay in 15 Hz steps (2 = 133 ms)")
     parser.add_argument("--tactile-delay", type=int, default=0, help="v10+: blade-feel tactile delay in 15 Hz steps (1 = 67 ms)")
+    parser.add_argument("--pred-coef", type=float, default=0.0, help="v10.1+: auxiliary predictive world-model MSE loss weight (e.g. 0.15)")
     args = parser.parse_args()
     if getattr(args, "v9_1", False):
         args.v9 = True
@@ -984,7 +994,16 @@ def train_weapon_tactics(
                 offset = hi
                 b_idx += 1
 
-    adv_pool = AdversarialBotPool(adv_bots_by_slot, seed=args.seed + 777) if args.adversarial else None
+    adv_pool = (
+        AdversarialBotPool(
+            adv_bots_by_slot,
+            seed=args.seed + 777,
+            visual_delay_ticks=getattr(args, "visual_delay", 0) * 4,
+            tactile_delay_ticks=getattr(args, "tactile_delay", 0) * 4,
+        )
+        if args.adversarial
+        else None
+    )
 
     num_skills = len(skills)
     tac_obs_dim = AUG_OBS_DIM + num_skills + 4 + 10 + 6
@@ -1027,6 +1046,9 @@ def train_weapon_tactics(
         if not ckpt_p.exists():
             raise FileNotFoundError(f"--resume-from requested but missing {ckpt_p}")
         ck = torch.load(ckpt_p, map_location="cpu", weights_only=False)
+        for pk in ("head_pred.weight", "head_pred.bias"):
+            if pk in policy.state_dict() and pk not in ck["policy"]:
+                ck["policy"][pk] = policy.state_dict()[pk]
         first_w = ck["policy"].get("in_proj.1.weight", ck["policy"].get("encoder.1.weight"))
         old_in = int(first_w.shape[1]) if first_w is not None else tac_obs_dim
         old_n_sk = num_skills - (tac_obs_dim - old_in)
@@ -1144,6 +1166,7 @@ def train_weapon_tactics(
         cur_snap = snapshots[int(rng.integers(0, len(snapshots)))]
 
         buf_x = np.zeros((T, N, tac_obs_dim), dtype=np.float32)
+        buf_pred_tgt = np.zeros((T, N, 5), dtype=np.float32)
         buf_h0 = np.zeros((T, N, 1 if is_tx else policy.hidden_dim), dtype=np.float32)
         buf_bout_id = np.zeros((T, N), dtype=np.int64)
         buf_opt = np.zeros((T, N), dtype=np.int64)
@@ -1160,6 +1183,7 @@ def train_weapon_tactics(
         for t in range(T):
             x1 = build_tactical_input(p1_perc, p1_prev_perc, slot_sid, slot_loadout_feats, cur_opt_p1, exec_p1.sub_ticks, num_skills=num_skills)
             buf_x[t] = x1
+            buf_pred_tgt[t] = obs_p1[:, [0, 1, 39, 40, 41]]
             if is_tx:
                 buf_bout_id[t] = bout_id_p1
             else:
@@ -1432,6 +1456,8 @@ def train_weapon_tactics(
         adv_t = torch.from_numpy(adv).to(train_dev)
         ret_t = torch.from_numpy(ret).to(train_dev)
         sid_t = torch.from_numpy(buf_sid).to(train_dev)
+        pred_tgt_t = torch.from_numpy(buf_pred_tgt).to(train_dev)
+        pred_coef = float(getattr(args, "pred_coef", 0.0))
 
         chunk_len = T if is_tx else 16
         mb_size = max(16, N // 4)
@@ -1443,10 +1469,17 @@ def train_weapon_tactics(
                 mb = perm[s0 : s0 + mb_size]
                 for c0 in range(0, T, chunk_len):
                     c1 = min(T, c0 + chunk_len)
+                    pred_loss = 0.0
                     if is_tx:
-                        lp, ent, val = policy.evaluate_seq(
-                            x_t[c0:c1, mb], opt_t[c0:c1, mb], sid_t[c0:c1, mb], bid_t[c0:c1, mb]
-                        )
+                        if pred_coef > 0.0:
+                            lp, ent, val, pred_out = policy.evaluate_seq(
+                                x_t[c0:c1, mb], opt_t[c0:c1, mb], sid_t[c0:c1, mb], bid_t[c0:c1, mb], return_pred=True
+                            )
+                            pred_loss = torch.nn.functional.mse_loss(pred_out, pred_tgt_t[c0:c1, mb])
+                        else:
+                            lp, ent, val = policy.evaluate_seq(
+                                x_t[c0:c1, mb], opt_t[c0:c1, mb], sid_t[c0:c1, mb], bid_t[c0:c1, mb]
+                            )
                     else:
                         lp, ent, val = policy.evaluate_seq(
                             x_t[c0:c1, mb], h0_t[c0, mb].unsqueeze(0).contiguous(), opt_t[c0:c1, mb], sid_t[c0:c1, mb]
@@ -1455,7 +1488,7 @@ def train_weapon_tactics(
                     mb_adv = adv_t[c0:c1, mb]
                     pg = -torch.min(ratio * mb_adv, torch.clamp(ratio, 1.0 - args.clip_eps, 1.0 + args.clip_eps) * mb_adv).mean()
                     vf = 0.5 * (val - ret_t[c0:c1, mb]).pow(2).mean()
-                    loss = pg + 0.5 * vf - args.ent_coef * ent.mean()
+                    loss = pg + 0.5 * vf - args.ent_coef * ent.mean() + pred_coef * pred_loss
                     optimizer.zero_grad(set_to_none=True)
                     loss.backward()
                     nn.utils.clip_grad_norm_(policy.parameters(), 0.5)

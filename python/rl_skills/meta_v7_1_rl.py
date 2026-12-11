@@ -104,7 +104,7 @@ ARCH_CONTEXT_META_MODES: dict[str, tuple[tuple[int, int, int, int], ...]] = {
 # v9 Tired-State Olympian Modes (when my_stamina < 0.35; 5 = PACE_CONSERVE)
 ARCH_TIRED_META_MODES: dict[str, tuple[int, ...]] = {
     "epee": (5, 1, 5, 3, 5, 3, 2, 5),   # Kano=PACE, Borel=BLADE_DRIVE, Limardo=PACE, Cannone=SURGE, Kong=PACE, Park=SURGE, Mallo=COUNTER, Siklosi=PACE
-    "foil": (2, 5, 3, 5, 5, 2, 3, 5),   # Foconi=COUNTER, Cheung=PACE, Kiefer=INFIGHT, Choupenitch=PACE, Bianchi=PACE, Massialas=COUNTER, Errigo=INFIGHT, Shikine=PACE
+    "foil": (2, 5, 5, 5, 5, 2, 3, 5),   # Foconi=COUNTER, Cheung=PACE, Kiefer=PACE (v10.1 15t pacing), Choupenitch=PACE, Bianchi=PACE, Massialas=COUNTER, Errigo=INFIGHT, Shikine=PACE
     "sabre": (5, 1, 2, 3, 5, 2, 1, 3),  # Oh=PACE, Szilagyi=PULL, Bazadze=PARRY, Dershwitz=WHIP, Heathcock=PACE, Samele=PARRY, Apithy=PULL, Kharlan=WHIP
 }
 # v9 Aggressive pressure modes rewarded (+0.12, touch-gated) when opponent is gassed (<0.35) & we have stamina edge
@@ -191,7 +191,7 @@ def _load_frozen_v7_tactics(weapon_name: str, ckpt_path: Path, num_skills: int =
         n_heads=4,
         seq_len=64,
     )
-    pol.load_state_dict(ck["policy"])
+    pol.load_state_dict(ck["policy"], strict=False)
     pol.eval()
     for p in pol.parameters():
         p.requires_grad_(False)

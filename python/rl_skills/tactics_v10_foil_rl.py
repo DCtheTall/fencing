@@ -37,8 +37,10 @@ for idx, slot, opt in [
     (11, 8, _TEMPO_LEAP),  # Massialas OFF: AdvanceGuard -> LeapTempoBreak
     (12, 8, _FWD_LEAP),    # Errigo OFF: AdvanceGuard -> ForwardMomentumLeap
     (13, 9, _BOND),        # Errigo DEF: RetreatGuard -> BondEnArriere
+    (14, 5, _TEMPO_LEAP),  # Shikine OFF: BalestraBurst -> LeapTempoBreak (anti-blitz tempo reset)
     (14, 8, _FWD_LEAP),    # Shikine OFF: CheckFwd -> ForwardMomentumLeap
     (15, 8, _BOND),        # Shikine DEF: CheckBack -> BondEnArriere
+    (15, 9, OptionSpec("B", 7, (0.75, 0.90), "V6LowInvitationParry")),  # Shikine DEF: RetreatGuard -> LowInvitationParry
 ]:
     opts = list(_sk[idx].options)
     opts[slot] = opt

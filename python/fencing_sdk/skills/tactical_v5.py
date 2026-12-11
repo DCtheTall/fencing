@@ -95,6 +95,12 @@ V10_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v10_league_sabre" / "tact
 V10_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v10_league_epee" / "meta_v7_1_epee_policy.ts.pt"
 V10_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v10_league_foil" / "meta_v7_1_foil_policy.ts.pt"
 V10_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v10_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
+V101_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v10_1_league_epee" / "tactics_v6_epee_policy.ts.pt"
+V101_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v10_1_league_foil" / "tactics_v6_foil_policy.ts.pt"
+V101_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v10_1_league_sabre" / "tactics_v6_sabre_policy.ts.pt"
+V101_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v10_1_league_epee" / "meta_v7_1_epee_policy.ts.pt"
+V101_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v10_1_league_foil" / "meta_v7_1_foil_policy.ts.pt"
+V101_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v10_1_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
 _FORCE_CKPT_OVERRIDE: Path | str | None = None
 _FORCE_META_CKPT_OVERRIDE: Path | str | None = None
 

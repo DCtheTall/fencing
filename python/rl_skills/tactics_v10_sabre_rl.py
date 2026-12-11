@@ -18,6 +18,7 @@ from rl_skills.tactics_v8_1_sabre_rl import SABRE_V81_TACTICAL_SKILLS
 _BOND = OptionSpec("A", 11, (2.30, 0.70), "V10BondEnArriere")
 _FWD_LEAP = OptionSpec("A", 12, (0.05, 0.92), "V10ForwardMomentumLeap")
 _TEMPO_LEAP = OptionSpec("A", 13, (-1.0, 0.80), "V10LeapTempoBreak")
+_PIL = OptionSpec("B", 3, (0.90, 0.05), "V6PointInLine")
 
 _sk = list(SABRE_V81_TACTICAL_SKILLS)
 
@@ -27,8 +28,10 @@ for idx, slot, opt in [
     (3, 7, _TEMPO_LEAP),   # Szilagyi AntiBox: CheckFwd -> LeapTempoBreak
     (5, 7, _FWD_LEAP),     # Bazadze March: AdvanceGuard -> ForwardMomentumLeap
     (6, 7, _FWD_LEAP),     # Dershwitz Whip: CheckFwd -> ForwardMomentumLeap
+    (7, 8, _PIL),          # Dershwitz Counter: RetreatGuard -> PointInLine (stops Sabre leap blitzes)
     (7, 9, _BOND),         # Dershwitz Counter: CheckBack -> BondEnArriere
     (8, 9, _FWD_LEAP),     # Heathcock Box: CheckFwd -> ForwardMomentumLeap
+    (10, 3, _PIL),         # Samele CounterTime: LowInvParry -> PointInLine (stops Sabre leap blitzes)
     (10, 9, _BOND),        # Samele CounterTime: CheckBack -> BondEnArriere
     (11, 9, _TEMPO_LEAP),  # Samele Point: CheckBack -> LeapTempoBreak
     (12, 8, _BOND),        # Apithy Pull: CheckBack -> BondEnArriere

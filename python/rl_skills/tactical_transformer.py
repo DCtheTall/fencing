@@ -181,6 +181,9 @@ class TacticalOptionTransformer(nn.Module):
         self.ln_out = nn.LayerNorm(d_model)
         self.head_opt = nn.Linear(d_model, num_options)
         self.head_val = nn.Linear(d_model, num_skills)
+        # v10.1 auxiliary predictive world-model head: predicts true current [dist, closing, opp_tip_xyz]
+        # from delayed perception history (training-only; omitted from TracedTacticalTxStep export).
+        self.head_pred = nn.Linear(d_model, 5)
 
         for layer in (self.encoder[1], self.encoder[3]):
             nn.init.orthogonal_(layer.weight, gain=math.sqrt(2.0))
@@ -189,6 +192,8 @@ class TacticalOptionTransformer(nn.Module):
         nn.init.zeros_(self.head_opt.bias)
         nn.init.orthogonal_(self.head_val.weight, gain=1.0)
         nn.init.zeros_(self.head_val.bias)
+        nn.init.orthogonal_(self.head_pred.weight, gain=0.5)
+        nn.init.zeros_(self.head_pred.bias)
 
     def init_cache(self, batch_size: int, device: torch.device | str = "cpu") -> tuple[torch.Tensor, torch.Tensor]:
         """Allocates empty rolling KV-cache `[2*n_layers, B, L, D]` and valid mask `[B, L]`."""
@@ -242,7 +247,8 @@ class TacticalOptionTransformer(nn.Module):
         opt_seq: torch.Tensor,
         sid_seq: torch.Tensor,
         bout_id_seq: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        return_pred: bool = False,
+    ):
         """Parallel causal PPO sequence evaluation.
 
         Args:
@@ -275,6 +281,9 @@ class TacticalOptionTransformer(nn.Module):
         lp = dist.log_prob(opt_seq)
         ent = dist.entropy()
         val = val_all.gather(2, sid_seq.unsqueeze(-1)).squeeze(-1)
+        if return_pred:
+            pred = self.head_pred(h).transpose(0, 1)  # [T, B, 5]
+            return lp, ent, val, pred
         return lp, ent, val
 
 
