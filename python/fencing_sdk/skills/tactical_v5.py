@@ -89,6 +89,12 @@ V92_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v9_2_league_epee" / "met
 V92_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v9_2_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
 V92_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v9_2_league_foil" / "tactics_v6_foil_policy.ts.pt"
 V92_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v9_2_league_foil" / "meta_v7_1_foil_policy.ts.pt"
+V10_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v10_league_epee" / "tactics_v6_epee_policy.ts.pt"
+V10_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v10_league_foil" / "tactics_v6_foil_policy.ts.pt"
+V10_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v10_league_sabre" / "tactics_v6_sabre_policy.ts.pt"
+V10_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v10_league_epee" / "meta_v7_1_epee_policy.ts.pt"
+V10_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v10_league_foil" / "meta_v7_1_foil_policy.ts.pt"
+V10_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v10_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
 _FORCE_CKPT_OVERRIDE: Path | str | None = None
 _FORCE_META_CKPT_OVERRIDE: Path | str | None = None
 
@@ -336,14 +342,23 @@ class TacticalSkillV5(Skill):
             mroot = Path(micro_root)
             if not mroot.is_absolute():
                 mroot = Path(__file__).resolve().parents[3] / mroot
-            pfx = "skills_v8" if (mroot / "skills_v8_footwork_evasion").exists() else "skills_v6"
+            if (mroot / "skills_v10_footwork_evasion").exists():
+                pfx = "skills_v10"
+            elif (mroot / "skills_v8_footwork_evasion").exists():
+                pfx = "skills_v8"
+            else:
+                pfx = "skills_v6"
             self._mod_a = _load_ts_model(str(mroot / f"{pfx}_footwork_evasion" / f"{pfx}_footwork_evasion_policy.ts.pt"))
             self._mod_b = _load_ts_model(str(mroot / f"{pfx}_blade_defense" / f"{pfx}_blade_defense_policy.ts.pt"))
             self._mod_c = _load_ts_model(str(mroot / f"{pfx}_offense_execution" / f"{pfx}_offense_execution_policy.ts.pt"))
-            self._num_a = int(self._meta.get("num_a", 11 if pfx == "skills_v8" else 8))
-            self._num_b = int(self._meta.get("num_b", 16 if pfx == "skills_v8" else 13))
-            self._num_c = int(self._meta.get("num_c", 19 if pfx == "skills_v8" else 16))
-            self._micro_obs_dim = int(self._meta.get("micro_obs_dim", 71 if pfx == "skills_v8" else 69))
+            def_a = 14 if pfx == "skills_v10" else (11 if pfx == "skills_v8" else 8)
+            def_b = 16 if pfx in ("skills_v10", "skills_v8") else 13
+            def_c = 19 if pfx in ("skills_v10", "skills_v8") else 16
+            def_obs = 71 if pfx in ("skills_v10", "skills_v8") else 69
+            self._num_a = int(self._meta.get("num_a", def_a))
+            self._num_b = int(self._meta.get("num_b", def_b))
+            self._num_c = int(self._meta.get("num_c", def_c))
+            self._micro_obs_dim = int(self._meta.get("micro_obs_dim", def_obs))
         else:
             self._mod_a = _load_ts_model(str(V45_A_CKPT))
             self._mod_b = _load_ts_model(str(V45_B_CKPT))

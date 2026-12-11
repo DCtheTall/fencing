@@ -34,6 +34,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT / "python") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "python"))
 
+from fencing_sdk.perception import BatchPerceptionDelayBuffer
+
 from fencing_sdk.rl.vec_env import _make_sim_env
 from fencing_sdk.types import BladeFirmness, FencerStats, Loadout, Weapon
 from rl_skills.common import AUG_OBS_DIM, OBS_DIM, WEAPON_TO_IDX, compute_kinematic_features, load_state_dict_expand_obs, load_state_dict_expand_skills, select_devices
@@ -353,24 +355,33 @@ class BatchedMicroExecutor:
 
         if is_v6:
             mroot = micro_root or (REPO_ROOT / "checkpoints" / "skills_v6_adversarial")
-            pfx = "skills_v8" if (mroot / "skills_v8_footwork_evasion").exists() else "skills_v6"
+            if (mroot / "skills_v10_footwork_evasion").exists():
+                pfx = "skills_v10"
+            elif (mroot / "skills_v8_footwork_evasion").exists():
+                pfx = "skills_v8"
+            else:
+                pfx = "skills_v6"
             self.mod_a = torch.jit.load(str(mroot / f"{pfx}_footwork_evasion" / f"{pfx}_footwork_evasion_policy.ts.pt"), map_location="cpu").eval()
             self.mod_b = torch.jit.load(str(mroot / f"{pfx}_blade_defense" / f"{pfx}_blade_defense_policy.ts.pt"), map_location="cpu").eval()
             self.mod_c = torch.jit.load(str(mroot / f"{pfx}_offense_execution" / f"{pfx}_offense_execution_policy.ts.pt"), map_location="cpu").eval()
             meta_a = mroot / f"{pfx}_footwork_evasion" / f"{pfx}_footwork_evasion_meta.json"
             meta_b = mroot / f"{pfx}_blade_defense" / f"{pfx}_blade_defense_meta.json"
             meta_c = mroot / f"{pfx}_offense_execution" / f"{pfx}_offense_execution_meta.json"
+            def_a = 14 if pfx == "skills_v10" else (11 if pfx == "skills_v8" else 8)
+            def_b = 16 if pfx in ("skills_v10", "skills_v8") else 13
+            def_c = 19 if pfx in ("skills_v10", "skills_v8") else 16
+            def_obs = 71 if pfx in ("skills_v10", "skills_v8") else 69
             if meta_a.exists() and meta_b.exists() and meta_c.exists():
                 ma = json.loads(meta_a.read_text())
                 mb = json.loads(meta_b.read_text())
                 mc = json.loads(meta_c.read_text())
-                self.num_a = len(ma.get("skills", [])) or (11 if pfx == "skills_v8" else 8)
-                self.num_b = len(mb.get("skills", [])) or (16 if pfx == "skills_v8" else 13)
-                self.num_c = len(mc.get("skills", [])) or (19 if pfx == "skills_v8" else 16)
-                self.micro_obs_dim = int(ma.get("obs_dim", 71 if pfx == "skills_v8" else 69))
+                self.num_a = len(ma.get("skills", [])) or def_a
+                self.num_b = len(mb.get("skills", [])) or def_b
+                self.num_c = len(mc.get("skills", [])) or def_c
+                self.micro_obs_dim = int(ma.get("obs_dim", def_obs))
             else:
-                self.num_a, self.num_b, self.num_c = (11, 16, 19) if pfx == "skills_v8" else (8, 13, 16)
-                self.micro_obs_dim = 71 if pfx == "skills_v8" else 69
+                self.num_a, self.num_b, self.num_c = def_a, def_b, def_c
+                self.micro_obs_dim = def_obs
         else:
             self.mod_a = torch.jit.load(str(V45_A_CKPT), map_location="cpu").eval()
             self.mod_b = torch.jit.load(str(V45_B_CKPT), map_location="cpu").eval()
@@ -832,6 +843,8 @@ def train_weapon_tactics(
     parser.add_argument("--cross-touch-prob", type=float, default=0.85, help="Prob of keeping Transformer KV-cache across touch resets (multi-touch memory)")
     parser.add_argument("--v9", action="store_true", help="Enable v9 persistent stamina (5t/15t mix, v8.2 anchors, tired-opponent & fatigued-efficiency rewards)")
     parser.add_argument("--v9_1", action="store_true", help="Enable v9.1 (v9 + Foil/Sabre no-RoW 2-light counterattack penalty, clean-RoW bonus & repeated simultaneous penalty)")
+    parser.add_argument("--visual-delay", type=int, default=0, help="v10+: opponent visual perception delay in 15 Hz steps (2 = 133 ms)")
+    parser.add_argument("--tactile-delay", type=int, default=0, help="v10+: blade-feel tactile delay in 15 Hz steps (1 = 67 ms)")
     args = parser.parse_args()
     if getattr(args, "v9_1", False):
         args.v9 = True
@@ -1039,6 +1052,8 @@ def train_weapon_tactics(
     obs_p2 = np.zeros((N, OBS_DIM), dtype=np.float32)
     prev_p1 = np.zeros((N, OBS_DIM), dtype=np.float32)
     prev_p2 = np.zeros((N, OBS_DIM), dtype=np.float32)
+    perc_p1 = BatchPerceptionDelayBuffer(N, OBS_DIM, getattr(args, "visual_delay", 0), getattr(args, "tactile_delay", 0))
+    perc_p2 = BatchPerceptionDelayBuffer(N, OBS_DIM, getattr(args, "visual_delay", 0), getattr(args, "tactile_delay", 0))
 
     for lo, hi, env in buckets:
         o = env.reset()
@@ -1049,6 +1064,10 @@ def train_weapon_tactics(
         obs_p1[lo:hi], obs_p2[lo:hi] = o[:, 0, :], o[:, 1, :]
     prev_p1[:] = obs_p1
     prev_p2[:] = obs_p2
+    p1_perc = perc_p1.reset_all(obs_p1)
+    p2_perc = perc_p2.reset_all(obs_p2)
+    p1_prev_perc = p1_perc.copy()
+    p2_prev_perc = p2_perc.copy()
 
     h_p1 = policy.init_cache(N, device="cpu") if is_tx else torch.zeros(1, N, policy.hidden_dim)
     h_p2_sp = policy.init_cache(N, device="cpu") if is_tx else torch.zeros(1, N, policy.hidden_dim)
@@ -1139,7 +1158,7 @@ def train_weapon_tactics(
             bout_id_p1[:] = 0
 
         for t in range(T):
-            x1 = build_tactical_input(obs_p1, prev_p1, slot_sid, slot_loadout_feats, cur_opt_p1, exec_p1.sub_ticks, num_skills=num_skills)
+            x1 = build_tactical_input(p1_perc, p1_prev_perc, slot_sid, slot_loadout_feats, cur_opt_p1, exec_p1.sub_ticks, num_skills=num_skills)
             buf_x[t] = x1
             if is_tx:
                 buf_bout_id[t] = bout_id_p1
@@ -1165,7 +1184,7 @@ def train_weapon_tactics(
             m_sp_all = (slot_opp_mode == 1) | (slot_opp_mode == 5)
             if np.any(m_sp_all):
                 sp_idxs = np.flatnonzero(m_sp_all)
-                x2 = build_tactical_input(obs_p2[sp_idxs], prev_p2[sp_idxs], p2_sp_sid[sp_idxs], slot_loadout_feats[sp_idxs], cur_opt_p2[sp_idxs], exec_p2.sub_ticks[sp_idxs], num_skills=num_skills)
+                x2 = build_tactical_input(p2_perc[sp_idxs], p2_prev_perc[sp_idxs], p2_sp_sid[sp_idxs], slot_loadout_feats[sp_idxs], cur_opt_p2[sp_idxs], exec_p2.sub_ticks[sp_idxs], num_skills=num_skills)
                 with torch.no_grad():
                     if is_tx:
                         kv2_sub = h_p2_sp[0][:, sp_idxs, :, :]
@@ -1224,10 +1243,12 @@ def train_weapon_tactics(
             ep_offtarget = np.zeros(N, dtype=bool)
 
             for _sub in range(dec_every):
-                a1 = exec_p1.step_15hz(obs_p1, prev_p1, slot_same_handed)
-                a2 = exec_p2.step_15hz(obs_p2, prev_p2, slot_same_handed)
+                a1 = exec_p1.step_15hz(p1_perc, p1_prev_perc, slot_same_handed)
+                a2 = exec_p2.step_15hz(p2_perc, p2_prev_perc, slot_same_handed)
                 prev_p1[:] = obs_p1
                 prev_p2[:] = obs_p2
+                p1_prev_perc[:] = p1_perc
+                p2_prev_perc[:] = p2_perc
                 r1_raw = np.zeros(N, dtype=np.float32)
                 r2_raw = np.zeros(N, dtype=np.float32)
                 sd_raw = np.zeros(N, dtype=bool)
@@ -1253,6 +1274,8 @@ def train_weapon_tactics(
                         sd_raw[lo:hi] = d
 
                 alive = ~ep_done
+                p1_perc = perc_p1.push_and_get(obs_p1)
+                p2_perc = perc_p2.push_and_get(obs_p2)
                 sc = alive & (r1_raw > 0.5) & (r2_raw <= 0.5)
                 ht = alive & (r2_raw > 0.5) & (r1_raw <= 0.5)
                 dbl = alive & (r1_raw > 0.5) & (r2_raw > 0.5)
@@ -1381,6 +1404,12 @@ def train_weapon_tactics(
                         obs_p1[lo + loc], obs_p2[lo + loc] = o[:, 0, :], o[:, 1, :]
                 prev_p1[dones] = obs_p1[dones]
                 prev_p2[dones] = obs_p2[dones]
+                perc_p1.reset_slots(dones, obs_p1)
+                perc_p2.reset_slots(dones, obs_p2)
+                p1_perc[dones] = obs_p1[dones]
+                p2_perc[dones] = obs_p2[dones]
+                p1_prev_perc[dones] = obs_p1[dones]
+                p2_prev_perc[dones] = obs_p2[dones]
 
         # GAE + BPTT PPO update
         adv = np.zeros((T, N), dtype=np.float32)

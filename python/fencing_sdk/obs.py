@@ -92,6 +92,10 @@ class ObservationView:
         return int(round(float(self.raw[5]) * 7.0))
 
     @property
+    def my_is_leaping(self) -> bool:
+        return self.my_footwork_code == 8
+
+    @property
     def my_action_cooldown(self) -> float:
         return float(self.raw[6])
 
@@ -151,6 +155,10 @@ class ObservationView:
     @property
     def opp_is_fleching(self) -> bool:
         return self.opp_footwork_code == 7
+
+    @property
+    def opp_is_leaping(self) -> bool:
+        return self.opp_footwork_code == 8
 
     @property
     def opp_lunging(self) -> bool:

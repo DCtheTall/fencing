@@ -47,6 +47,9 @@ class TrainConfig:
     device: str = "auto"             # "auto", "cuda", "mps", or "cpu"
     ckpt_dir: str = "checkpoints"
     warm_start_from: str = ""        # Optional prior latest.pt (auto-expands skill_oh & head_value)
+    num_fw: int = 6                  # 6 (v0..v9.2) or 7 (v10+ with Footwork.LEAP = 6)
+    visual_delay_steps: int = 0      # v10+: opponent visual perception delay in 15 Hz steps (2 = 133 ms)
+    tactile_delay_steps: int = 0     # v10+: blade-feel tactile delay in 15 Hz steps (1 = 67 ms)
 
 
 @dataclass(frozen=True)
@@ -190,11 +193,12 @@ def load_state_dict_expand_skills(
 class MultiSkillGRU(nn.Module):
     """Goal-conditioned multi-skill recurrent policy with exact 6D `sim-core` hybrid heads."""
 
-    def __init__(self, in_dim: int, num_skills: int, hidden_dim: int = 192) -> None:
+    def __init__(self, in_dim: int, num_skills: int, hidden_dim: int = 192, num_fw: int = 6) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.num_skills = num_skills
         self.hidden_dim = hidden_dim
+        self.num_fw = num_fw
 
         self.encoder = nn.Sequential(
             nn.LayerNorm(in_dim),
@@ -210,7 +214,7 @@ class MultiSkillGRU(nn.Module):
             elif "bias" in name:
                 nn.init.constant_(p, 0.0)
 
-        self.head_fw = ortho_init(nn.Linear(hidden_dim, 6), gain=0.01)
+        self.head_fw = ortho_init(nn.Linear(hidden_dim, num_fw), gain=0.01)
         self.head_arm = ortho_init(nn.Linear(hidden_dim, 3), gain=0.01)
         self.head_line = ortho_init(nn.Linear(hidden_dim, 8), gain=0.01)
         self.head_stance = ortho_init(nn.Linear(hidden_dim, 4), gain=0.01)
@@ -317,7 +321,7 @@ class DeterministicInferenceWrapper(nn.Module):
         gru_out, h_out = self.gru(emb, h_in)
         h = gru_out.squeeze(0)
         fw_logits = self.head_fw(h)
-        mask = is_sabre.unsqueeze(-1) & (torch.arange(6, device=x.device) == 5)
+        mask = is_sabre.unsqueeze(-1) & (torch.arange(fw_logits.shape[-1], device=x.device) == 5)
         fw_logits = fw_logits.masked_fill(mask, -1e9)
         fw = fw_logits.argmax(-1).float()
         arm = self.head_arm(h).argmax(-1).float()
@@ -369,6 +373,9 @@ def export_checkpoint(
         "aug_obs_dim": AUG_OBS_DIM,
         "policy_in_dim": policy_in_dim,
         "hidden_dim": cfg.hidden_dim,
+        "num_fw": cfg.num_fw,
+        "visual_delay_steps": cfg.visual_delay_steps,
+        "tactile_delay_steps": cfg.tactile_delay_steps,
         "frame_skip": cfg.frame_skip,
         "blade_segments": cfg.blade_segments,
         "skills": [
@@ -411,9 +418,9 @@ def run_training(env, skills: list[SkillSpec], cfg: TrainConfig) -> None:
     ckpt_dir = Path(cfg.ckpt_dir) / cfg.group_name
     ckpt_dir.mkdir(parents=True, exist_ok=True)
 
-    policy = MultiSkillGRU(policy_in_dim, num_skills, hidden_dim=cfg.hidden_dim).to(train_dev)
+    policy = MultiSkillGRU(policy_in_dim, num_skills, hidden_dim=cfg.hidden_dim, num_fw=cfg.num_fw).to(train_dev)
     rollout_policy = (
-        MultiSkillGRU(policy_in_dim, num_skills, hidden_dim=cfg.hidden_dim).to(rollout_dev)
+        MultiSkillGRU(policy_in_dim, num_skills, hidden_dim=cfg.hidden_dim, num_fw=cfg.num_fw).to(rollout_dev)
         if hybrid
         else policy
     )

@@ -32,6 +32,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT / "python") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "python"))
 
+from fencing_sdk.perception import BatchPerceptionDelayBuffer
 from fencing_sdk.types import Weapon
 from rl_skills.common import OBS_DIM, WEAPON_TO_IDX, select_devices
 from rl_skills.meta_transformer import (
@@ -123,7 +124,16 @@ from rl_skills.tactics_v5_common import (
 )
 
 
-def _load_weapon_skills(weapon_name: str, v8_mode: bool = False, v8_1_mode: bool = False, v8_2_mode: bool = False, v9_2_mode: bool = False):
+def _load_weapon_skills(weapon_name: str, v8_mode: bool = False, v8_1_mode: bool = False, v8_2_mode: bool = False, v9_2_mode: bool = False, v10_mode: bool = False):
+    if v10_mode:
+        if weapon_name == "epee":
+            from rl_skills.tactics_v10_epee_rl import EPEE_V10_TACTICAL_SKILLS
+            return Weapon.EPEE, EPEE_V10_TACTICAL_SKILLS
+        if weapon_name == "foil":
+            from rl_skills.tactics_v10_foil_rl import FOIL_V10_TACTICAL_SKILLS
+            return Weapon.FOIL, FOIL_V10_TACTICAL_SKILLS
+        from rl_skills.tactics_v10_sabre_rl import SABRE_V10_TACTICAL_SKILLS
+        return Weapon.SABRE, SABRE_V10_TACTICAL_SKILLS
     if v9_2_mode and weapon_name == "foil":
         from rl_skills.tactics_v9_2_foil_rl import FOIL_V92_TACTICAL_SKILLS
         return Weapon.FOIL, FOIL_V92_TACTICAL_SKILLS
@@ -271,10 +281,11 @@ def run_meta_live_validation(
 
 
 def train_meta(args: argparse.Namespace) -> None:
-    is_v9_2 = bool(getattr(args, "v9_2", False))
+    is_v10 = bool(getattr(args, "v10", False))
+    is_v9_2 = bool(getattr(args, "v9_2", False)) or is_v10
     is_v9_1 = bool(getattr(args, "v9_1", False)) or is_v9_2
     is_v9 = bool(getattr(args, "v9", False)) or is_v9_1
-    weapon, skills = _load_weapon_skills(args.weapon, v8_mode=args.v8, v8_1_mode=args.v8_1, v8_2_mode=(args.v8_2 or is_v9), v9_2_mode=is_v9_2)
+    weapon, skills = _load_weapon_skills(args.weapon, v8_mode=args.v8, v8_1_mode=args.v8_1, v8_2_mode=(args.v8_2 or is_v9), v9_2_mode=is_v9_2, v10_mode=is_v10)
     num_skills = len(skills)
     num_archs = num_skills // 2
     weapon_idx = WEAPON_TO_IDX[weapon.value]
@@ -499,11 +510,17 @@ def train_meta(args: argparse.Namespace) -> None:
     obs_p2 = np.zeros((N, OBS_DIM), dtype=np.float32)
     prev_p1 = np.zeros((N, OBS_DIM), dtype=np.float32)
     prev_p2 = np.zeros((N, OBS_DIM), dtype=np.float32)
+    perc_p1 = BatchPerceptionDelayBuffer(N, OBS_DIM, getattr(args, "visual_delay", 0), getattr(args, "tactile_delay", 0))
+    perc_p2 = BatchPerceptionDelayBuffer(N, OBS_DIM, getattr(args, "visual_delay", 0), getattr(args, "tactile_delay", 0))
     for lo, hi, env in buckets:
         o = env.reset()
         obs_p1[lo:hi], obs_p2[lo:hi] = o[:, 0, :], o[:, 1, :]
     prev_p1[:] = obs_p1
     prev_p2[:] = obs_p2
+    p1_perc = perc_p1.reset_all(obs_p1)
+    p2_perc = perc_p2.reset_all(obs_p2)
+    p1_prev_perc = p1_perc.copy()
+    p2_prev_perc = p2_perc.copy()
 
     cur_opt_p1 = np.zeros(N, dtype=np.int64)
     cur_opt_p2 = np.zeros(N, dtype=np.int64)
@@ -562,7 +579,7 @@ def train_meta(args: argparse.Namespace) -> None:
 
         for step_k in range(T):
             # 1. Build meta tokens & select strategic modes + strength gate for P1 (and self-play P2)
-            x_meta_p1 = tracker_p1.build_token(obs_p1, slot_p1_arch, slot_same_handed, step_dt=step_dt)
+            x_meta_p1 = tracker_p1.build_token(p1_perc, slot_p1_arch, slot_same_handed, step_dt=step_dt)
             buf_x[step_k] = x_meta_p1
             buf_done[step_k] = last_bout_done
 
@@ -589,7 +606,7 @@ def train_meta(args: argparse.Namespace) -> None:
             m_sp = slot_opp_kind == 2
             cur_gate_p2 = torch.ones(N, 1, dtype=torch.float32)
             if np.any(m_sp):
-                x_meta_p2 = tracker_p2.build_token(obs_p2, slot_p2_arch, slot_same_handed, step_dt=step_dt)
+                x_meta_p2 = tracker_p2.build_token(p2_perc, slot_p2_arch, slot_same_handed, step_dt=step_dt)
                 act2_t, gate2_t, _, _, meta_cache_p2 = cur_snap.act_step(torch.from_numpy(x_meta_p2), meta_cache_p2)
                 act2_mode = act2_t.numpy() // NUM_GATE_LEVELS
                 cur_mode_p2[m_sp] = act2_mode[m_sp]
@@ -604,11 +621,11 @@ def train_meta(args: argparse.Namespace) -> None:
 
             # 2. Roll forward `seg_decs` Tier-2 tactical decisions (~2.0s of live fencing)
             for _d in range(seg_decs):
-                sid1 = _pick_skill_id_for_arch(obs_p1, slot_p1_arch, weapon.value)
-                sid2 = _pick_skill_id_for_arch(obs_p2, slot_p2_arch, weapon.value)
+                sid1 = _pick_skill_id_for_arch(p1_perc, slot_p1_arch, weapon.value)
+                sid2 = _pick_skill_id_for_arch(p2_perc, slot_p2_arch, weapon.value)
 
-                x1_tac = build_tactical_input(obs_p1, prev_p1, sid1, slot_p1_lo_feats, cur_opt_p1, exec_p1.sub_ticks, num_skills=num_skills)
-                x2_tac = build_tactical_input(obs_p2, prev_p2, sid2, slot_p2_lo_feats, cur_opt_p2, exec_p2.sub_ticks, num_skills=num_skills)
+                x1_tac = build_tactical_input(p1_perc, p1_prev_perc, sid1, slot_p1_lo_feats, cur_opt_p1, exec_p1.sub_ticks, num_skills=num_skills)
+                x2_tac = build_tactical_input(p2_perc, p2_prev_perc, sid2, slot_p2_lo_feats, cur_opt_p2, exec_p2.sub_ticks, num_skills=num_skills)
 
                 with torch.no_grad():
                     logits1, _, kv1, mk1 = v7_tactics.step_logits(torch.from_numpy(x1_tac), tac_cache_p1[0], tac_cache_p1[1])
@@ -633,10 +650,12 @@ def train_meta(args: argparse.Namespace) -> None:
                 pre_step_stam_p2 = obs_p2[:, 53].copy()
                 step_bout_done = np.zeros(N, dtype=bool)
                 for _sub in range(dec_every):
-                    act1_6d = exec_p1.step_15hz(obs_p1, prev_p1, slot_same_handed)
-                    act2_6d = exec_p2.step_15hz(obs_p2, prev_p2, slot_same_handed)
+                    act1_6d = exec_p1.step_15hz(p1_perc, p1_prev_perc, slot_same_handed)
+                    act2_6d = exec_p2.step_15hz(p2_perc, p2_prev_perc, slot_same_handed)
                     prev_p1[:] = obs_p1
                     prev_p2[:] = obs_p2
+                    p1_prev_perc[:] = p1_perc
+                    p2_prev_perc[:] = p2_perc
                     actions = np.stack([act1_6d, act2_6d], axis=1)
 
                     for _f in range(4):
@@ -646,9 +665,11 @@ def train_meta(args: argparse.Namespace) -> None:
                             if np.any(done_b):
                                 step_bout_done[lo:hi] |= done_b
                                 seg_bout_done[lo:hi] |= done_b
+                    p1_perc = perc_p1.push_and_get(obs_p1)
+                    p2_perc = perc_p2.push_and_get(obs_p2)
 
-                tracker_p1.update(obs_p1)
-                tracker_p2.update(obs_p2)
+                tracker_p1.update(p1_perc)
+                tracker_p2.update(p2_perc)
                 phrase_elapsed_s += step_dt
 
                 # Detect touch score changes & full bout completions (obs[64]=my_score/15, obs[65]=opp_score/15)
@@ -797,6 +818,15 @@ def train_meta(args: argparse.Namespace) -> None:
                     prev_p1[bout_end_now] = obs_p1[bout_end_now]
                     prev_p2[bout_end_now] = obs_p2[bout_end_now]
 
+                touch_or_bout_reset = scored_touch | conceded_touch | non_score_halt | bout_end_now
+                if np.any(touch_or_bout_reset):
+                    perc_p1.reset_slots(touch_or_bout_reset, obs_p1)
+                    perc_p2.reset_slots(touch_or_bout_reset, obs_p2)
+                    p1_perc[touch_or_bout_reset] = obs_p1[touch_or_bout_reset]
+                    p2_perc[touch_or_bout_reset] = obs_p2[touch_or_bout_reset]
+                    p1_prev_perc[touch_or_bout_reset] = obs_p1[touch_or_bout_reset]
+                    p2_prev_perc[touch_or_bout_reset] = obs_p2[touch_or_bout_reset]
+
                     # Resample hidden opponent mode on Fixed-Mode Exploiter slots
                     exp_reset = bout_end_now & (slot_opp_kind == 1)
                     if np.any(exp_reset):
@@ -814,7 +844,7 @@ def train_meta(args: argparse.Namespace) -> None:
 
         # Bootstrap final value
         with torch.no_grad():
-            x_last = tracker_p1.build_token(obs_p1, slot_p1_arch, slot_same_handed, step_dt=step_dt)
+            x_last = tracker_p1.build_token(p1_perc, slot_p1_arch, slot_same_handed, step_dt=step_dt)
             _, _, _, last_val_t, _ = meta_pol.act_step(torch.from_numpy(x_last), meta_cache_p1)
             next_val = last_val_t.numpy()
 
@@ -959,6 +989,9 @@ def main() -> None:
     p.add_argument("--v9", action="store_true", help="Use v9 persistent stamina setup (45-d token, 6 modes w/ PACE_CONSERVE, 5t/15t mix, stamina rewards)")
     p.add_argument("--v9_1", action="store_true", help="Use v9.1 setup (v9 + stronger stalemate loop-breaker + obs[43] opp_row fix)")
     p.add_argument("--v9_2", action="store_true", help="Use v9.2 setup (v9.1 + Foil anti-loop defensive skills & true OFF/DEF skill routing)")
+    p.add_argument("--v10", action="store_true", help="Use v10 setup (v9.2 + Leap micro-skills + Opponent-Only Perception Delay)")
+    p.add_argument("--visual-delay", type=int, default=0, help="v10+: opponent visual perception delay in 15 Hz steps (2 = 133 ms)")
+    p.add_argument("--tactile-delay", type=int, default=0, help="v10+: blade-feel tactile delay in 15 Hz steps (1 = 67 ms)")
     p.add_argument("--pfsp-league", action="store_true", help="50%% PFSP self-play Meta snapshots + archetype meta-style rewards")
     p.add_argument("--meta-style-bonus", type=float, default=0.0, help="Gated touch-score bonus for archetype-aligned meta mode (auto 0.12 if --pfsp-league)")
     p.add_argument("--save-interval", type=int, default=50)

@@ -8,6 +8,7 @@ import sys
 import numpy as np
 
 from fencing_sdk.obs import ObservationView
+from fencing_sdk.perception import PerceptionDelayBuffer
 from fencing_sdk.skills.base import Skill, SkillRunner
 from fencing_sdk.tempo import TempoObserver
 from fencing_sdk.types import Footwork, GuardLine, Loadout, MatchPhase, RawAction, Stance, Weapon
@@ -22,9 +23,26 @@ class FencerAgent(ABC):
 
     name: str = "FencerAgent"
 
-    def __init__(self, loadout: Loadout | None = None, prevent_planting: bool = True) -> None:
+    def __init__(
+        self,
+        loadout: Loadout | None = None,
+        prevent_planting: bool = True,
+        perception_delay_ticks: int = 0,
+        tactile_delay_ticks: int | None = None,
+    ) -> None:
         self.loadout: Loadout = loadout if loadout is not None else Loadout()
         self.prevent_planting: bool = prevent_planting
+        self.perception_delay_ticks: int = max(0, int(perception_delay_ticks))
+        tac = (
+            max(0, int(tactile_delay_ticks))
+            if tactile_delay_ticks is not None
+            else (self.perception_delay_ticks // 2)
+        )
+        self.perception_buffer: PerceptionDelayBuffer | None = (
+            PerceptionDelayBuffer(visual_delay_ticks=self.perception_delay_ticks, tactile_delay_ticks=tac)
+            if (self.perception_delay_ticks > 0 or tac > 0)
+            else None
+        )
         default_line = GuardLine.TIERCE if self.loadout.weapon == Weapon.SABRE else GuardLine.SIXTE
         self.runner = SkillRunner(default_stance=self.loadout.initial_stance, default_line=default_line)
         self.tempo = TempoObserver()
@@ -52,6 +70,8 @@ class FencerAgent(ABC):
         self._last_back_tick = -100
         self.runner.clear()
         self.tempo.reset()
+        if self.perception_buffer is not None:
+            self.perception_buffer.reset()
         self.on_reset(seed, side)
 
     def safe_footwork(self, desired: Footwork, obs: ObservationView, wall_margin_m: float = 1.15) -> Footwork:
@@ -81,13 +101,19 @@ class FencerAgent(ABC):
         if self.prevent_planting:
             if fw == Footwork.RETREAT and obs.rear_wall_margin_m < 1.15:
                 fw = Footwork.IDLE
+            elif fw == Footwork.LEAP and obs.my_momentum <= 0.10 and obs.rear_wall_margin_m < 1.25:
+                fw = Footwork.IDLE
             elif fw == Footwork.RETREAT and (self.tick - self._last_fwd_tick) < 15:
                 fw = Footwork.IDLE
             elif fw == Footwork.ADVANCE and (self.tick - self._last_back_tick) < 15:
                 fw = Footwork.IDLE
-        if fw in (Footwork.ADVANCE, Footwork.LUNGE, Footwork.FLECHE):
+        if fw in (Footwork.ADVANCE, Footwork.LUNGE, Footwork.FLECHE) or (
+            fw == Footwork.LEAP and obs.my_momentum > 0.10
+        ):
             self._last_fwd_tick = self.tick
-        elif fw in (Footwork.RETREAT, Footwork.RECOVER):
+        elif fw in (Footwork.RETREAT, Footwork.RECOVER) or (
+            fw == Footwork.LEAP and obs.my_momentum <= 0.10
+        ):
             self._last_back_tick = self.tick
         if fw == action.footwork:
             return action
@@ -102,25 +128,29 @@ class FencerAgent(ABC):
 
     def act_raw(self, raw_obs: np.ndarray) -> np.ndarray:
         """Executes one 60 Hz tick and returns a 6-float action vector for `sim_py`."""
-        obs = ObservationView(raw_obs)
+        obs_instant = ObservationView(raw_obs)
 
         # Clear any in-flight skill when transitioning out of active fencing
-        if obs.is_pre_action:
+        if obs_instant.is_pre_action:
             self.runner.clear()
-            self._last_phase = obs.phase
+            if self.perception_buffer is not None:
+                self.perception_buffer.flush(raw_obs)
+            self._last_phase = obs_instant.phase
             self._last_fwd_tick = -100
             self._last_back_tick = -100
-            stance = self.choose_pre_action_stance(obs)
+            stance = self.choose_pre_action_stance(obs_instant)
             return RawAction(line=self.runner.default_line, stance=stance).to_vec()
 
-        if self._last_phase != MatchPhase.FENCE and obs.phase == MatchPhase.FENCE:
+        if self._last_phase != MatchPhase.FENCE and obs_instant.phase == MatchPhase.FENCE:
             self.runner.clear()
             self.tempo.reset_phrase()
+            if self.perception_buffer is not None:
+                self.perception_buffer.flush(raw_obs)
             self._last_fwd_tick = -100
             self._last_back_tick = -100
             if self._last_phase == MatchPhase.TOUCH_SCORED:
                 self.touch_idx += 1
-                delta = obs.score_diff - self._last_score_diff
+                delta = obs_instant.score_diff - self._last_score_diff
                 if abs(delta) < 1e-4:
                     self.consec_doubles += 1
                     self.consec_losses = 0
@@ -130,8 +160,14 @@ class FencerAgent(ABC):
                 else:
                     self.consec_losses += 1
                     self.consec_doubles = 0
-                self._last_score_diff = obs.score_diff
-        self._last_phase = obs.phase
+                self._last_score_diff = obs_instant.score_diff
+        self._last_phase = obs_instant.phase
+
+        if self.perception_buffer is not None:
+            obs = ObservationView(self.perception_buffer.push_and_get(raw_obs))
+        else:
+            obs = obs_instant
+
         self.tempo.update(obs)
 
         decision = self.decide(obs)
