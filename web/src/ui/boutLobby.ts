@@ -456,6 +456,7 @@ export class BoutLobbyUI {
                 <span class="gp-pill" data-pill="lunge">Lunge</span>
                 <span class="gp-pill" data-pill="parry">Parry/Shift</span>
                 <span class="gp-pill" data-pill="micro">Micro-Step</span>
+                <span class="gp-pill" data-pill="leap">Leap</span>
                 <span class="gp-pill" data-pill="fleche">Flèche</span>
               </div>
             </div>
@@ -791,6 +792,7 @@ export class BoutLobbyUI {
     const ret = mirrored ? "RT" : "LT";
     const lunge = mirrored ? "LB" : "RB";
     const parry = mirrored ? "RB" : "LB";
+    const moveClick = mirrored ? "R3" : "L3";
     const guards = mirrored ? "D-Pad" : "Y / X / B / A";
     const stance = mirrored ? "Y / A" : "D-Pad Up/Dn";
     const micro = mirrored ? "X / B" : "D-Pad L/R";
@@ -808,6 +810,7 @@ export class BoutLobbyUI {
       <div class="ref-row"><span>${parry}</span><b>Tap: Quick Parry · Hold+${guards}: Alt Lines</b></div>
       <div class="ref-row"><span>${guards}</span><b>${primaryLineHint}</b></div>
       <div class="ref-row"><span>${stance} / ${micro}</span><b>Stance Depth / Micro-Step Gather-Brake</b></div>
+      <div class="ref-row"><span>${lunge}+Back / ${moveClick}</span><b>Lateral Leap (keeps momentum · back from neutral)</b></div>
       <div class="ref-row"><span>${lunge}+${ext}+Fwd</span><b>Flèche · Start: Reset · Select: Curve</b></div>
     `;
   }
@@ -910,6 +913,7 @@ export class BoutLobbyUI {
     this.gpPills.lunge?.classList.toggle("lit", gp.lungeActive);
     this.gpPills.parry?.classList.toggle("lit", gp.parryShiftActive);
     this.gpPills.micro?.classList.toggle("lit", gp.microStepDir !== 0);
+    this.gpPills.leap?.classList.toggle("lit", gp.leapActive);
     this.gpPills.fleche?.classList.toggle("lit", gp.flecheActive);
 
     this.syncSeg("#lobby-curve-seg", "curve", gp.curveMode);

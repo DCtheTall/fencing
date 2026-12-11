@@ -383,6 +383,14 @@ pub enum FootworkState {
         timer: f64,
         stride_phase: f64,
     },
+    /// Low-profile lateral leap (max 2 cm vertical lift, locked airborne trajectory, carries landing momentum).
+    LeapAir {
+        dir: f64,
+        vx: f64,
+        elapsed: f64,
+        duration: f64,
+        landing_mom: f64,
+    },
 }
 
 impl FootworkState {
@@ -422,6 +430,13 @@ impl FootworkState {
                 }
             }
             Self::Fleche { .. } => "Fleche",
+            Self::LeapAir { dir, .. } => {
+                if dir > 0.0 {
+                    "Leap Forward"
+                } else {
+                    "Leap Back"
+                }
+            }
         }
     }
 
@@ -435,6 +450,7 @@ impl FootworkState {
             Self::LungeHold { .. } => 5,
             Self::Recovering { .. } => 6,
             Self::Fleche { .. } => 7,
+            Self::LeapAir { .. } => 8,
         }
     }
 
@@ -543,6 +559,19 @@ impl FootworkState {
                 h.write_f64(timer);
                 h.write_f64(stride_phase);
             }
+            Self::LeapAir {
+                dir,
+                vx,
+                elapsed,
+                duration,
+                landing_mom,
+            } => {
+                h.write_f64(dir);
+                h.write_f64(vx);
+                h.write_f64(elapsed);
+                h.write_f64(duration);
+                h.write_f64(landing_mom);
+            }
         }
     }
 }
@@ -616,6 +645,9 @@ pub struct FencerState {
     /// tuned for 5-touch vs. 15-touch arcs, and steep low-stamina footwork penalty below 35%/20%).
     /// Defaults to `true` for new matches; set `false` for bit-exact pre-v9 replays.
     pub persistent_stamina: bool,
+    /// Toggle for lateral defensive/momentum leaps (`FootworkCmd::Leap`, 2 cm max lift, landing momentum + CoM penalty).
+    /// Defaults to `true` for new matches; set `false` for bit-exact prior replays.
+    pub leaps_enabled: bool,
     /// Continuous directional footwork momentum in `[-1.0, +1.0]` (`+1.0` forward march, `-1.0` retreat).
     pub footwork_momentum: f64,
     /// Previous tick's footwork command (used for rising-edge reprise detection).
@@ -1001,6 +1033,7 @@ impl FencerState {
             infighting_enabled: true,
             infighting_smooth_enabled: true,
             persistent_stamina: true,
+            leaps_enabled: true,
             footwork_momentum: 0.0,
             prev_footwork_cmd: FootworkCmd::Idle,
             footwork: FootworkState::EnGarde,
@@ -1836,6 +1869,88 @@ impl FencerState {
                     };
                 }
             }
+            FootworkState::LeapAir {
+                dir,
+                vx,
+                mut elapsed,
+                duration,
+                landing_mom,
+            } => {
+                // Airborne lateral leap: trajectory & velocity locked mid-air (no direction changes),
+                // max 2 cm vertical hip lift, extended advance/retreat leg stride, live arm/blade/parry.
+                elapsed += dt;
+                let u = clamp(elapsed / duration.max(1e-4), 0.0, 1.0);
+                // Quick knee-bend spring dip on takeoff (u in 0..0.30), then subtle 2 cm mid-air lift
+                // returning cleanly to the fencer's active stance height.
+                let spring_dip = if u < 0.28 {
+                    let (dip_sin, _) = sin_cos_det((u / 0.28) * core::f64::consts::PI);
+                    0.140 * hs * dip_sin.max(0.0)
+                } else {
+                    0.0
+                };
+                let air_u = clamp((u - 0.18) / 0.82, 0.0, 1.0);
+                let lift = 4.0 * air_u * (1.0 - air_u) * 0.02;
+
+                // Extended advance (dir > 0) or retreat (dir < 0) stride envelope:
+                // lead leg reaches out quickly on push-off, trailing leg extends behind,
+                // then both gather cleanly back into en-garde at touchdown (u = 1.0).
+                let (lead_sin, _) = sin_cos_det(pow_det(u, 0.72) * core::f64::consts::PI);
+                let (trail_sin, _) = sin_cos_det(pow_det(u, 0.85) * core::f64::consts::PI);
+                let lead_ext = lead_sin.max(0.0);
+                let trail_ext = trail_sin.max(0.0);
+                let gather_p = clamp((u - 0.12) / 0.88, 0.0, 1.0);
+                let (gather_sin, _) = sin_cos_det(gather_p * core::f64::consts::PI);
+                let gather_lift = gather_sin.max(0.0);
+
+                let (front_off, rear_off, front_lift, rear_lift) = if dir > 0.0 {
+                    (
+                        stance_front_off + 0.34 * hs * lead_ext,
+                        stance_rear_off - 0.24 * hs * trail_ext,
+                        lift + 0.055 * hs * lead_ext,
+                        lift + 0.042 * hs * gather_lift,
+                    )
+                } else {
+                    (
+                        stance_front_off + 0.24 * hs * trail_ext,
+                        stance_rear_off - 0.34 * hs * lead_ext,
+                        lift + 0.042 * hs * gather_lift,
+                        lift + 0.055 * hs * lead_ext,
+                    )
+                };
+
+                self.root_vx = vx;
+                self.root_x = clamp_piste_x(self.root_x + vx * dt);
+                self.front_foot_x = clamp_piste_x(self.root_x + self.facing * front_off);
+                self.rear_foot_x = clamp_piste_x(self.root_x + self.facing * rear_off);
+                self.front_foot_lift = front_lift;
+                self.rear_foot_lift = rear_lift;
+
+                target_hip_y = (base_hip_y - spring_dip + lift).max(0.50 * hs);
+                target_lean = base_lean + if dir > 0.0 { 0.09 } else { -0.05 };
+                target_yaw = 1.02;
+
+                if elapsed >= duration {
+                    self.footwork = FootworkState::EnGarde;
+                    self.front_foot_x = clamp_piste_x(self.root_x + self.facing * stance_front_off);
+                    self.rear_foot_x = clamp_piste_x(self.root_x + self.facing * stance_rear_off);
+                    self.front_foot_lift = 0.0;
+                    self.rear_foot_lift = 0.0;
+                    self.action_cooldown = 0.18;
+                    self.last_step_dir = dir;
+                    self.reversal_window = REVERSAL_MEMORY_SECS;
+                    if self.momentum_enabled {
+                        self.footwork_momentum = dir * landing_mom;
+                    }
+                } else {
+                    self.footwork = FootworkState::LeapAir {
+                        dir,
+                        vx,
+                        elapsed,
+                        duration,
+                        landing_mom,
+                    };
+                }
+            }
         }
         self.prev_footwork_cmd = input.footwork;
 
@@ -1855,7 +1970,9 @@ impl FencerState {
         let cur_width = (self.front_foot_x - self.rear_foot_x).abs();
         let ref_width = (stance_front_off - stance_rear_off).abs();
         let width_drop = match self.footwork {
-            FootworkState::LungeDrive { .. } | FootworkState::LungeHold { .. } => 0.0,
+            FootworkState::LungeDrive { .. }
+            | FootworkState::LungeHold { .. }
+            | FootworkState::LeapAir { .. } => 0.0,
             _ => clamp((cur_width - ref_width) * 0.055, -0.015, 0.028),
         };
 
@@ -2287,7 +2404,8 @@ impl FencerState {
             }
             FootworkState::EnGarde
             | FootworkState::Planting { .. }
-            | FootworkState::Fleche { .. } => {}
+            | FootworkState::Fleche { .. }
+            | FootworkState::LeapAir { .. } => {}
         }
         // Damp any velocity pushing further into the opponent
         if self.root_vx * actual_dx < 0.0 {
@@ -2338,6 +2456,76 @@ impl FencerState {
             };
             return true;
         }
+        if cmd == FootworkCmd::Leap && self.leaps_enabled {
+            // Leap keeps direction of active momentum, and leaps BACK (-1.0) from neutral/zero momentum
+            // as a defensive reaction to flèches/lunges.
+            let dir = if self.momentum_enabled && self.footwork_momentum > 0.15 {
+                1.0
+            } else {
+                -1.0
+            };
+
+            // Biomechanical foot-stage coupling: launch impulse & landing momentum depend on where
+            // the fencer's feet are in the stride cycle (gathered/closing = coiled spring boost;
+            // mid-reach with lead foot airborne = reduced push-off, especially if reversing).
+            let (stage_mult, landing_mom) = match self.footwork {
+                FootworkState::StepClose {
+                    dir: step_dir,
+                    progress,
+                    ..
+                } => {
+                    let p = clamp(progress, 0.0, 1.0);
+                    if step_dir * dir > 0.0 {
+                        (lerp(1.06, 1.18, p), lerp(0.92, 1.00, p))
+                    } else {
+                        (lerp(0.76, 0.88, p), lerp(0.68, 0.80, p))
+                    }
+                }
+                FootworkState::StepReach {
+                    dir: step_dir,
+                    elapsed,
+                    ..
+                } => {
+                    let reach_u = clamp(elapsed / 0.24, 0.0, 1.0);
+                    if step_dir * dir > 0.0 {
+                        (lerp(1.05, 0.88, reach_u), lerp(0.94, 0.84, reach_u))
+                    } else {
+                        (lerp(0.84, 0.65, reach_u), lerp(0.75, 0.58, reach_u))
+                    }
+                }
+                FootworkState::Planting { next_dir, .. } => {
+                    if next_dir * dir > 0.0 {
+                        (1.08, 0.95)
+                    } else {
+                        (0.82, 0.72)
+                    }
+                }
+                _ => (1.0, 0.90),
+            };
+
+            let mom_align = if self.momentum_enabled {
+                clamp(self.footwork_momentum * dir, -1.0, 1.0)
+            } else {
+                0.0
+            };
+            let mom_factor = 1.0 + 0.12 * mom_align;
+
+            let hs = self.height_scale();
+            let min_floor = if self.persistent_stamina { 0.28 } else { 0.35 };
+            let speed_mult = self.footwork_speed_mult().max(min_floor);
+            let duration = clamp((0.19 / speed_mult) * pow_det(hs, 0.65), 0.12, 0.30);
+            let leap_speed = 4.15 * speed_mult * pow_det(hs, 0.35) * stage_mult * mom_factor;
+            let leap_cost = if self.persistent_stamina { 0.030 } else { 0.060 };
+            self.leg_stamina = (self.leg_stamina - leap_cost * burn_mult).max(0.0);
+            self.footwork = FootworkState::LeapAir {
+                dir,
+                vx: self.facing * dir * leap_speed,
+                elapsed: 0.0,
+                duration,
+                landing_mom,
+            };
+            return true;
+        }
         false
     }
 
@@ -2356,6 +2544,14 @@ impl FencerState {
                 && (cmd_dir * self.footwork_momentum) < 0.0;
             let plant_dur = self.effective_plant_delay(params.direction_change_delay);
             if (is_step_reversal || is_momentum_reversal) && plant_dur > 1e-4 {
+                // Reversing against high lateral landing momentum causes a visible CoM balance shock
+                if self.leaps_enabled && is_momentum_reversal && self.footwork_momentum.abs() > 0.65 {
+                    let hs = self.height_scale();
+                    let carry_sign = self.facing * self.footwork_momentum.signum();
+                    self.swing_com_shift =
+                        self.swing_com_shift + Vec3::new(carry_sign * 0.22 * hs, 0.0, 0.0);
+                    self.swing_instability = (self.swing_instability + 0.55).min(1.5);
+                }
                 self.footwork = FootworkState::Planting {
                     remaining: plant_dur,
                     next_dir: cmd_dir,

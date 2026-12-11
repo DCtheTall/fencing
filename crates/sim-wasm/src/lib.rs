@@ -153,6 +153,9 @@ struct ReplayFileJson {
     /// v9 persistent bout-scale leg stamina (omitted in pre-v9 replays -> `false`).
     #[serde(default, alias = "persistent_stamina", skip_serializing_if = "Option::is_none")]
     persistent_stamina: Option<bool>,
+    /// Lateral leaps with 2 cm max lift, locked airborne velocity, and landing momentum carry (omitted in pre-leap replays -> `false`).
+    #[serde(default, alias = "leaps_enabled", skip_serializing_if = "Option::is_none")]
+    leaps_enabled: Option<bool>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -195,7 +198,7 @@ fn is_zero_f64(v: &f64) -> bool {
 
 fn unpack_input(a: &[i32]) -> InputState {
     InputState {
-        footwork: FootworkCmd::from_u8(a.first().copied().unwrap_or(0).clamp(0, 5) as u8),
+        footwork: FootworkCmd::from_u8(a.first().copied().unwrap_or(0).clamp(0, 6) as u8),
         arm: ArmCmd::from_u8(a.get(1).copied().unwrap_or(0).clamp(0, 2) as u8),
         line: GuardLine::from_u8(a.get(2).copied().unwrap_or(0).clamp(0, 7) as u8),
         wrist_pitch: a.get(3).copied().unwrap_or(0).clamp(-32767, 32767) as i16,
@@ -260,6 +263,11 @@ impl WasmMatch {
     /// Enables or disables v9 persistent bout-scale leg stamina.
     pub fn set_persistent_stamina(&mut self, enabled: bool) {
         self.state.set_persistent_stamina(enabled);
+    }
+
+    /// Enables or disables lateral leaps (`FootworkCmd::Leap`).
+    pub fn set_leaps_enabled(&mut self, enabled: bool) {
+        self.state.set_leaps_enabled(enabled);
     }
 
     /// Sets the desired stance depth for fencer `idx` (`0 = Standard`, `1 = Deep`, `2 = High`, `3 = Duck`).
@@ -667,6 +675,7 @@ impl WasmMatch {
             infighting_enabled: Some(self.state.infighting_enabled),
             infighting_smooth_enabled: Some(self.state.infighting_smooth_enabled),
             persistent_stamina: Some(self.state.persistent_stamina),
+            leaps_enabled: Some(self.state.leaps_enabled),
             final_hash: format!("{:016x}", self.replay.final_hash),
             scores: self.state.scores,
             frames,
@@ -698,6 +707,8 @@ impl WasmMatch {
         sim_state.set_infighting_smooth_enabled(file.infighting_smooth_enabled.unwrap_or(false));
         // Pre-v9 replays lacking `persistentStamina` replay bit-identically with legacy stamina rates & +10% halt recovery
         sim_state.set_persistent_stamina(file.persistent_stamina.unwrap_or(false));
+        // Pre-leap replays lacking `leapsEnabled` replay bit-identically without lateral leaps
+        sim_state.set_leaps_enabled(file.leaps_enabled.unwrap_or(false));
         if file.p1_left_handed {
             sim_state.set_handedness(0, true);
         }

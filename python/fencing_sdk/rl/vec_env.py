@@ -26,6 +26,7 @@ def _make_sim_env(
     momentum_enabled: bool = True,
     infighting_enabled: bool = True,
     persistent_stamina: bool = True,
+    leaps_enabled: bool = True,
 ) -> sim_py.ParallelFencingEnv:
     kwargs: dict[str, Any] = dict(
         num_envs=num_envs,
@@ -60,6 +61,7 @@ def _make_sim_env(
             momentum_enabled=momentum_enabled,
             infighting_enabled=infighting_enabled,
             persistent_stamina=persistent_stamina,
+            leaps_enabled=leaps_enabled,
         )
     except TypeError:
         return sim_py.ParallelFencingEnv(**kwargs)
@@ -89,6 +91,7 @@ class FencingRLVecEnv:
         momentum_enabled: bool = True,
         infighting_enabled: bool = True,
         persistent_stamina: bool = True,
+        leaps_enabled: bool = True,
     ) -> None:
         self.num_envs = num_envs
         self.loadout = loadout if loadout is not None else Loadout()
@@ -114,6 +117,7 @@ class FencingRLVecEnv:
             momentum_enabled=momentum_enabled,
             infighting_enabled=infighting_enabled,
             persistent_stamina=persistent_stamina,
+            leaps_enabled=leaps_enabled,
         )
         self._last_obs = np.zeros((num_envs, 2, OBS_DIM), dtype=np.float32)
 

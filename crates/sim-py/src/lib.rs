@@ -44,7 +44,7 @@ fn weapon_name(w: Weapon) -> &'static str {
 }
 
 fn decode_action(row: &[f32]) -> InputState {
-    let fw = row[0].round().clamp(0.0, 5.0) as u8;
+    let fw = row[0].round().clamp(0.0, 6.0) as u8;
     let arm = row[1].round().clamp(0.0, 2.0) as u8;
     let line = row[2].round().clamp(0.0, 7.0) as u8;
     let pitch = if row[3].is_finite() {
@@ -145,6 +145,8 @@ struct ReplayFileJson {
     infighting_smooth_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     persistent_stamina: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    leaps_enabled: Option<bool>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -179,6 +181,7 @@ pub struct ParallelFencingEnv {
     momentum_enabled: bool,
     infighting_enabled: bool,
     persistent_stamina: bool,
+    leaps_enabled: bool,
 }
 
 #[pymethods]
@@ -214,7 +217,8 @@ impl ParallelFencingEnv {
         p2_gender = None,
         momentum_enabled = true,
         infighting_enabled = true,
-        persistent_stamina = true
+        persistent_stamina = true,
+        leaps_enabled = true
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -248,6 +252,7 @@ impl ParallelFencingEnv {
         momentum_enabled: bool,
         infighting_enabled: bool,
         persistent_stamina: bool,
+        leaps_enabled: bool,
     ) -> PyResult<Self> {
         if num_envs == 0 {
             return Err(PyValueError::new_err("num_envs must be >= 1"));
@@ -304,6 +309,7 @@ impl ParallelFencingEnv {
             st.set_momentum_enabled(momentum_enabled);
             st.set_infighting_enabled(infighting_enabled);
             st.set_persistent_stamina(persistent_stamina);
+            st.set_leaps_enabled(leaps_enabled);
             if p1_left_handed {
                 st.set_handedness(0, true);
             }
@@ -380,6 +386,7 @@ impl ParallelFencingEnv {
             momentum_enabled,
             infighting_enabled,
             persistent_stamina,
+            leaps_enabled,
         })
     }
 
@@ -416,6 +423,7 @@ impl ParallelFencingEnv {
         let momentum_enabled = self.momentum_enabled;
         let infighting_enabled = self.infighting_enabled;
         let persistent_stamina = self.persistent_stamina;
+        let leaps_enabled = self.leaps_enabled;
 
         py.detach(|| {
             self.slots
@@ -432,6 +440,7 @@ impl ParallelFencingEnv {
                     st.set_momentum_enabled(momentum_enabled);
             st.set_infighting_enabled(infighting_enabled);
             st.set_persistent_stamina(persistent_stamina);
+            st.set_leaps_enabled(leaps_enabled);
                     if handedness[0] {
                         st.set_handedness(0, true);
                     }
@@ -536,6 +545,7 @@ impl ParallelFencingEnv {
         let momentum_enabled = self.momentum_enabled;
         let infighting_enabled = self.infighting_enabled;
         let persistent_stamina = self.persistent_stamina;
+        let leaps_enabled = self.leaps_enabled;
 
         py.detach(|| {
             self.slots
@@ -615,6 +625,7 @@ impl ParallelFencingEnv {
                             st.set_momentum_enabled(momentum_enabled);
             st.set_infighting_enabled(infighting_enabled);
             st.set_persistent_stamina(persistent_stamina);
+            st.set_leaps_enabled(leaps_enabled);
                             if handedness[0] {
                                 st.set_handedness(0, true);
                             }
@@ -872,6 +883,7 @@ impl ParallelFencingEnv {
             infighting_enabled: Some(slot.state.infighting_enabled),
             infighting_smooth_enabled: Some(slot.state.infighting_smooth_enabled),
             persistent_stamina: Some(slot.state.persistent_stamina),
+            leaps_enabled: Some(slot.state.leaps_enabled),
             final_hash: format!("{:016x}", slot.replay.final_hash),
             scores: slot.state.scores,
             frames: slot

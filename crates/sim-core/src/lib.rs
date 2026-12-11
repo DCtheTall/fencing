@@ -3737,4 +3737,163 @@ mod tests {
             leg_f.fencers[0].direction_delay_mult()
         );
     }
+
+    #[test]
+    fn lateral_leap_kinematics_momentum_and_com_penalty() {
+        let idle = InputState::default();
+        let leap = InputState::new(FootworkCmd::Leap, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0);
+        let adv = InputState::new(FootworkCmd::Advance, ArmCmd::Neutral, GuardLine::Sixte, 0.0, 0.0);
+
+        // 1. Neutral leap goes backward (-1.0), max lift <= 2 cm, mid-air direction locked, lands with -0.90 momentum
+        let mut m = MatchState::new(Weapon::Epee, 9501);
+        let start_x = m.fencers[0].root_x;
+        let base_hip_y = m.fencers[0].hip_y;
+        m.step(leap, idle);
+        assert!(
+            matches!(m.fencers[0].footwork, FootworkState::LeapAir { dir, .. } if dir < 0.0),
+            "Neutral leap must launch backward (got {:?})",
+            m.fencers[0].footwork
+        );
+
+        let mut max_lift = 0.0f64;
+        let mut landed = false;
+        let mut pre_instab = m.fencers[0].swing_instability;
+        for _ in 0..40 {
+            // Attempt to reverse mid-air with Advance — must be ignored until touchdown
+            m.step(adv, idle);
+            max_lift = max_lift.max(m.fencers[0].hip_y - base_hip_y);
+            if matches!(m.fencers[0].footwork, FootworkState::LeapAir { .. }) {
+                pre_instab = m.fencers[0].swing_instability;
+                assert!(
+                    m.fencers[0].root_vx < -1.0,
+                    "Mid-air velocity must stay locked backward despite Advance input (got vx={:.3})",
+                    m.fencers[0].root_vx
+                );
+            } else {
+                landed = true;
+                break;
+            }
+        }
+        assert!(landed, "Leap must land within 40 ticks");
+        assert!(
+            m.fencers[0].root_x < start_x - 0.55,
+            "Neutral backward leap must travel noticeably backward (dx={:.3})",
+            m.fencers[0].root_x - start_x
+        );
+        assert!(
+            max_lift > 0.005 && max_lift <= 0.0205,
+            "Leap vertical lift must be subtle and capped at 2 cm (got {:.4} m)",
+            max_lift
+        );
+        assert!(
+            m.fencers[0].footwork_momentum <= -0.80,
+            "Landing from backward leap must preserve heavy backward momentum (got {:.3})",
+            m.fencers[0].footwork_momentum
+        );
+
+        // 2. Immediately moving against landing momentum triggers Planting + heavy CoM shock
+        let mut saw_plant = matches!(m.fencers[0].footwork, FootworkState::Planting { .. });
+        let mut max_instab = m.fencers[0].swing_instability;
+        for _ in 0..20 {
+            m.step(adv, idle);
+            if matches!(m.fencers[0].footwork, FootworkState::Planting { .. }) {
+                saw_plant = true;
+            }
+            max_instab = max_instab.max(m.fencers[0].swing_instability);
+        }
+        assert!(saw_plant, "Advancing against backward leap landing momentum must trigger Planting");
+        assert!(
+            max_instab > pre_instab + 0.35,
+            "Reversing against leap landing momentum must apply CoM instability shock (pre={pre_instab:.3}, max={max_instab:.3})"
+        );
+
+        // 3. Forward-momentum leap keeps forward direction (+1.0)
+        let mut mf = MatchState::new(Weapon::Epee, 9502);
+        mf.place_fencer(0, -3.0);
+        mf.place_fencer(1, 3.0);
+        for _ in 0..18 {
+            mf.step(adv, idle);
+        }
+        assert!(
+            mf.fencers[0].footwork_momentum > 0.15,
+            "Advancing must build positive momentum before leap (got {:.3})",
+            mf.fencers[0].footwork_momentum
+        );
+        let pre_fwd_x = mf.fencers[0].root_x;
+        mf.step(leap, idle);
+        assert!(
+            matches!(mf.fencers[0].footwork, FootworkState::LeapAir { dir, .. } if dir > 0.0),
+            "Leap with forward momentum must launch forward (got {:?})",
+            mf.fencers[0].footwork
+        );
+        for _ in 0..40 {
+            mf.step(idle, idle);
+            if !matches!(mf.fencers[0].footwork, FootworkState::LeapAir { .. }) {
+                break;
+            }
+        }
+        assert!(
+            mf.fencers[0].root_x > pre_fwd_x + 0.55,
+            "Forward leap must travel forward (dx={:.3})",
+            mf.fencers[0].root_x - pre_fwd_x
+        );
+        assert!(
+            mf.fencers[0].footwork_momentum >= 0.80,
+            "Landing from forward leap must preserve forward momentum (got {:.3})",
+            mf.fencers[0].footwork_momentum
+        );
+
+        // 3b. Footwork-stage impact: leaping during StepClose (coiled gather) has higher impulse
+        //     and landing momentum than leaping late in StepReach (over-extended lead foot).
+        let mut m_close = MatchState::new(Weapon::Epee, 9504);
+        m_close.place_fencer(0, -3.0);
+        m_close.place_fencer(1, 3.0);
+        m_close.fencers[0].footwork_momentum = 0.50;
+        m_close.fencers[0].footwork = FootworkState::StepClose {
+            dir: 1.0,
+            progress: 0.80,
+            duration: 0.12,
+            start_root_x: -3.0,
+            target_root_x: -2.8,
+            start_front_x: -2.7,
+            start_rear_x: -3.3,
+            momentum_target: 0.50,
+        };
+        m_close.step(leap, idle);
+        let vx_close = m_close.fencers[0].root_vx;
+
+        let mut m_reach = MatchState::new(Weapon::Epee, 9504);
+        m_reach.place_fencer(0, -3.0);
+        m_reach.place_fencer(1, 3.0);
+        m_reach.fencers[0].footwork_momentum = 0.50;
+        m_reach.fencers[0].footwork = FootworkState::StepReach {
+            dir: 1.0,
+            elapsed: 0.22,
+            start_root_x: -3.0,
+            start_front_x: -2.7,
+            start_rear_x: -3.3,
+        };
+        m_reach.step(leap, idle);
+        let vx_reach = m_reach.fencers[0].root_vx;
+        assert!(
+            vx_close > vx_reach + 0.6,
+            "Leaping from coiled StepClose ({vx_close:.2} m/s) must be faster than late StepReach ({vx_reach:.2} m/s)"
+        );
+
+        // 4. Backward-compatibility gate: leaps_enabled = false ignores FootworkCmd::Leap
+        let mut leg = MatchState::new(Weapon::Epee, 9503);
+        leg.set_leaps_enabled(false);
+        let leg_x = leg.fencers[0].root_x;
+        for _ in 0..10 {
+            leg.step(leap, idle);
+        }
+        assert!(
+            !matches!(leg.fencers[0].footwork, FootworkState::LeapAir { .. }),
+            "leaps_enabled=false must not enter LeapAir"
+        );
+        assert!(
+            (leg.fencers[0].root_x - leg_x).abs() < 1e-6,
+            "leaps_enabled=false must ignore Leap displacement"
+        );
+    }
 }

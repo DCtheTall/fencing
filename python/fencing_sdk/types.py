@@ -21,6 +21,7 @@ class Footwork(IntEnum):
     LUNGE = 3
     RECOVER = 4
     FLECHE = 5
+    LEAP = 6
 
 
 class Arm(IntEnum):

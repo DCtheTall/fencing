@@ -34,6 +34,7 @@ export interface GamepadLiveState {
   lungeActive: boolean;
   parryShiftActive: boolean;
   flecheActive: boolean;
+  leapActive: boolean;
   microStepDir: -1 | 0 | 1;
   activeLine: number;
   activeStance: number;
@@ -43,6 +44,7 @@ const MOVE_DEADZONE = 0.18;
 const AIM_DEADZONE = 0.10;
 const TRIGGER_THRESHOLD = 0.25;
 const FLECHE_FORWARD_THRESHOLD = 0.65;
+const LEAP_BACK_THRESHOLD = 0.55;
 const QUICK_PARRY_MAX_MS = 180;
 const DUCK_HOLD_MS = 250;
 const MICRO_STEP_PULSE_TICKS = 3; // ~50 ms at 60 Hz -> hold_t < 0.35 (v7 agile/gather gear)
@@ -207,6 +209,7 @@ export class GamepadInputDriver {
       lungeActive: false,
       parryShiftActive: false,
       flecheActive: false,
+      leapActive: false,
       microStepDir: 0,
       activeLine: this.activeLine,
       activeStance: this.activeStance,
@@ -447,10 +450,16 @@ export class GamepadInputDriver {
     const flecheActive =
       moveX > FLECHE_FORWARD_THRESHOLD &&
       ((lungeBtn && extendActive) || moveClickBtn);
+    const leapActive =
+      !flecheActive &&
+      ((moveX < -LEAP_BACK_THRESHOLD && lungeBtn) ||
+        (moveClickBtn && moveX <= FLECHE_FORWARD_THRESHOLD));
 
     let footwork: number = FOOTWORK.IDLE;
     if (flecheActive) {
       footwork = FOOTWORK.FLECHE;
+    } else if (leapActive) {
+      footwork = FOOTWORK.LEAP;
     } else if (lungeBtn) {
       footwork = FOOTWORK.LUNGE;
     } else if (activeMicroDir !== 0) {
@@ -498,9 +507,10 @@ export class GamepadInputDriver {
       wristPitch,
       extendActive,
       retractActive,
-      lungeActive: lungeBtn,
+      lungeActive: lungeBtn && !leapActive && !flecheActive,
       parryShiftActive: shiftBtn,
       flecheActive,
+      leapActive,
       microStepDir: activeMicroDir,
       activeLine: this.activeLine,
       activeStance: this.activeStance,

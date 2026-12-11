@@ -13,6 +13,7 @@ pub enum FootworkCmd {
     Lunge = 3,
     Recover = 4,
     Fleche = 5,
+    Leap = 6,
 }
 
 impl FootworkCmd {
@@ -24,6 +25,7 @@ impl FootworkCmd {
             3 => Self::Lunge,
             4 => Self::Recover,
             5 => Self::Fleche,
+            6 => Self::Leap,
             _ => Self::Idle,
         }
     }

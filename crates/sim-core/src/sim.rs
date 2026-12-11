@@ -212,6 +212,9 @@ pub struct MatchState {
     /// v9 persistent bout-scale leg stamina (tiny +1.5% halt breath, tuned burn/regen, steep <35%/<20% penalty).
     /// Defaults to `true` for new matches; pre-v9 replays omitting this field load with `false`.
     pub persistent_stamina: bool,
+    /// Lateral leap toggle (`FootworkCmd::Leap`, 2 cm max lift, landing momentum + reversal CoM penalty).
+    /// Defaults to `true` for new matches; prior replays omitting this field load with `false`.
+    pub leaps_enabled: bool,
 }
 
 /// FIE Article t.22.5 compliant halt-resume half-separation (`1.75 m` -> `3.50 m` center-to-center),
@@ -283,6 +286,7 @@ impl MatchState {
             infighting_enabled: true,
             infighting_smooth_enabled: true,
             persistent_stamina: true,
+            leaps_enabled: true,
         }
     }
 
@@ -312,6 +316,14 @@ impl MatchState {
         self.persistent_stamina = enabled;
         for f in &mut self.fencers {
             f.persistent_stamina = enabled;
+        }
+    }
+
+    /// Enables or disables lateral leaps (`false` preserves bit-exact prior replays).
+    pub fn set_leaps_enabled(&mut self, enabled: bool) {
+        self.leaps_enabled = enabled;
+        for f in &mut self.fencers {
+            f.leaps_enabled = enabled;
         }
     }
 
@@ -417,6 +429,7 @@ impl MatchState {
         let infighting_enabled = self.infighting_enabled;
         let infighting_smooth_enabled = self.infighting_smooth_enabled;
         let persistent_stamina = self.persistent_stamina;
+        let leaps_enabled = self.leaps_enabled;
         *self = Self::with_params(
             weapon,
             seed,
@@ -432,6 +445,7 @@ impl MatchState {
         self.set_infighting_enabled(infighting_enabled);
         self.set_infighting_smooth_enabled(infighting_smooth_enabled);
         self.set_persistent_stamina(persistent_stamina);
+        self.set_leaps_enabled(leaps_enabled);
         for i in 0..2 {
             if handedness[i] < 0.0 {
                 self.set_handedness(i, true);
@@ -512,6 +526,7 @@ impl MatchState {
             self.fencers[idx].infighting_enabled = self.infighting_enabled;
             self.fencers[idx].infighting_smooth_enabled = self.infighting_smooth_enabled;
             self.fencers[idx].persistent_stamina = self.persistent_stamina;
+            self.fencers[idx].leaps_enabled = self.leaps_enabled;
             if (self.fencer_heights[idx] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[idx].set_height_m(self.fencer_heights[idx]);
             }
@@ -556,6 +571,7 @@ impl MatchState {
             self.fencers[i].infighting_enabled = self.infighting_enabled;
             self.fencers[i].infighting_smooth_enabled = self.infighting_smooth_enabled;
             self.fencers[i].persistent_stamina = self.persistent_stamina;
+            self.fencers[i].leaps_enabled = self.leaps_enabled;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }
@@ -607,6 +623,7 @@ impl MatchState {
             self.fencers[i].infighting_enabled = self.infighting_enabled;
             self.fencers[i].infighting_smooth_enabled = self.infighting_smooth_enabled;
             self.fencers[i].persistent_stamina = self.persistent_stamina;
+            self.fencers[i].leaps_enabled = self.leaps_enabled;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }
@@ -652,6 +669,7 @@ impl MatchState {
             self.fencers[i].infighting_enabled = self.infighting_enabled;
             self.fencers[i].infighting_smooth_enabled = self.infighting_smooth_enabled;
             self.fencers[i].persistent_stamina = self.persistent_stamina;
+            self.fencers[i].leaps_enabled = self.leaps_enabled;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }
