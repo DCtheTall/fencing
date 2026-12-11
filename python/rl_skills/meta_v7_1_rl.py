@@ -80,13 +80,13 @@ ARCH_CONTEXT_META_MODES: dict[str, tuple[tuple[int, int, int, int], ...]] = {
     ),
     "foil": (
         (2, 0, 0, 2),  # Foconi: counter-parry lead/cold, march-press trailing/hot
-        (1, 0, 1, 3),  # Cheung: broken-evade lead/hot, march-press trailing, blade-infight cold
+        (1, 0, 1, 2),  # Cheung: broken-evade lead/hot, march-press trailing, counter-parry cold (v9.2 anti-infight-spam)
         (3, 0, 3, 1),  # Kiefer: blade-infight lead/hot, march-press trailing, broken-evade cold
         (2, 1, 1, 2),  # Choupenitch: counter-parry lead/cold, broken-evade trailing/hot
-        (1, 3, 1, 3),  # Bianchi: broken-evade lead/hot, blade-infight trailing/cold
-        (2, 0, 2, 4),  # Massialas: counter-parry lead/hot, march-press trailing, neutral cold
+        (1, 2, 1, 1),  # Bianchi: broken-evade lead/hot/cold, counter-parry trailing (v9.2 anti-loop)
+        (2, 2, 2, 4),  # Massialas: counter-parry lead/trailing/hot, neutral cold (v9.2 anti-counterattack-loop)
         (2, 3, 0, 3),  # Errigo: counter-parry lead, blade-infight trailing/cold, march-press hot
-        (2, 1, 0, 1),  # Shikine: counter-parry lead, broken-evade trailing/cold, march-press hot
+        (2, 1, 0, 2),  # Shikine: counter-parry lead/cold, broken-evade trailing, march-press hot (v9.2 anti-loop)
     ),
     "sabre": (
         (0, 3, 0, 1),  # Oh: box-surge lead/hot, whip-disrupt trailing, pull-counter cold
@@ -123,7 +123,10 @@ from rl_skills.tactics_v5_common import (
 )
 
 
-def _load_weapon_skills(weapon_name: str, v8_mode: bool = False, v8_1_mode: bool = False, v8_2_mode: bool = False):
+def _load_weapon_skills(weapon_name: str, v8_mode: bool = False, v8_1_mode: bool = False, v8_2_mode: bool = False, v9_2_mode: bool = False):
+    if v9_2_mode and weapon_name == "foil":
+        from rl_skills.tactics_v9_2_foil_rl import FOIL_V92_TACTICAL_SKILLS
+        return Weapon.FOIL, FOIL_V92_TACTICAL_SKILLS
     if v8_2_mode:
         if weapon_name == "epee":
             from rl_skills.tactics_v8_1_epee_rl import EPEE_V81_TACTICAL_SKILLS
@@ -185,8 +188,12 @@ def _load_frozen_v7_tactics(weapon_name: str, ckpt_path: Path, num_skills: int =
     return pol
 
 
+_FOIL_DEF_SID = np.array([1, 3, 5, 6, 8, 10, 13, 15], dtype=np.int64)
+_FOIL_OFF_SID = np.array([0, 2, 4, 7, 9, 11, 12, 14], dtype=np.int64)
+
+
 def _pick_skill_id_for_arch(obs: np.ndarray, arch_idx: np.ndarray, weapon_name: str) -> np.ndarray:
-    """Maps each env's archetype (0..3) + current distance/RoW context to one of its 2 tactical skills (0..7)."""
+    """Maps each env's archetype + current distance/RoW context to its true offensive/defensive skill."""
     dist = obs[:, 0] * 7.0
     have_row = obs[:, 43] > 0.5
     opp_row = obs[:, 43] < -0.5
@@ -194,13 +201,17 @@ def _pick_skill_id_for_arch(obs: np.ndarray, arch_idx: np.ndarray, weapon_name: 
     if weapon_name == "epee":
         # Close/pressing -> skill 1, mid/sniping -> skill 0
         use_1 = dist < 2.15
+        return np.where(use_1, s0 + 1, s0).astype(np.int64)
     elif weapon_name == "foil":
-        # Pressing with RoW or close -> skill 1, defensive/setup -> skill 0
+        # v9.2: Route opp_row to each Foilist's TRUE defensive skill ID (handles mixed even/odd layouts!)
+        if len(arch_idx) > 0 and int(arch_idx.max()) < len(_FOIL_DEF_SID):
+            return np.where(opp_row & (dist < 2.45), _FOIL_DEF_SID[arch_idx], _FOIL_OFF_SID[arch_idx]).astype(np.int64)
         use_1 = have_row | (dist < 1.95)
+        return np.where(use_1, s0 + 1, s0).astype(np.int64)
     else:  # sabre
         # Off-the-line / box -> skill 0 when far, finish/counter -> skill 1 when close or opp_row
         use_1 = (dist < 2.55) | opp_row
-    return np.where(use_1, s0 + 1, s0).astype(np.int64)
+        return np.where(use_1, s0 + 1, s0).astype(np.int64)
 
 
 def run_meta_live_validation(
@@ -260,9 +271,10 @@ def run_meta_live_validation(
 
 
 def train_meta(args: argparse.Namespace) -> None:
-    is_v9_1 = bool(getattr(args, "v9_1", False))
+    is_v9_2 = bool(getattr(args, "v9_2", False))
+    is_v9_1 = bool(getattr(args, "v9_1", False)) or is_v9_2
     is_v9 = bool(getattr(args, "v9", False)) or is_v9_1
-    weapon, skills = _load_weapon_skills(args.weapon, v8_mode=args.v8, v8_1_mode=args.v8_1, v8_2_mode=(args.v8_2 or is_v9))
+    weapon, skills = _load_weapon_skills(args.weapon, v8_mode=args.v8, v8_1_mode=args.v8_1, v8_2_mode=(args.v8_2 or is_v9), v9_2_mode=is_v9_2)
     num_skills = len(skills)
     num_archs = num_skills // 2
     weapon_idx = WEAPON_TO_IDX[weapon.value]
@@ -664,9 +676,13 @@ def train_meta(args: argparse.Namespace) -> None:
                     stalemate_cnt += int(np.sum(stalemate_now))
                     if args.v8_2 or is_v9:
                         loop_stuck = stalemate_now & (consec_stalemates >= 2) & (~switched_after_stalemate_p1)
-                        if is_v9_1:
-                            # Compounding stalemate penalty: -0.10 (2nd), -0.18 (3rd), -0.25 (4th+)
+                        if is_v9_1 and weapon == Weapon.FOIL:
+                            # Foil compounding stalemate penalty: -0.10 (2nd), -0.18 (3rd), -0.25 (4th+)
                             c_pen = np.where(consec_stalemates >= 4, 0.25, np.where(consec_stalemates == 3, 0.18, 0.10))
+                            seg_rew[loop_stuck] -= c_pen[loop_stuck]
+                        elif is_v9_1 and weapon == Weapon.SABRE:
+                            # Sabre gentler compounding penalty so it breaks loops without abandoning PULL_CO/BOX_SURGE
+                            c_pen = np.where(consec_stalemates >= 4, 0.12, np.where(consec_stalemates == 3, 0.08, 0.05))
                             seg_rew[loop_stuck] -= c_pen[loop_stuck]
                         else:
                             seg_rew[loop_stuck] -= 0.05
@@ -710,8 +726,8 @@ def train_meta(args: argparse.Namespace) -> None:
                         if np.any(broke_loop):
                             seg_rew[broke_loop] += 0.18 if is_v9_1 else 0.15
                             stalemate_breaks += int(np.sum(broke_loop))
-                    if is_v9_1:
-                        # v9.1 Quick-loss reckless-rush penalty: penalize conceding a touch in <2.5s (Foil/Epee) or <1.2s (Sabre)
+                    if is_v9_1 and weapon == Weapon.FOIL:
+                        # v9.1/v9.2 Quick-loss reckless-rush penalty: Foil-only (<2.5s); Epee snipes & Sabre box touches legitimately finish faster
                         quick_loss = l_only & (phrase_elapsed_s < fast_loss_thresh)
                         if np.any(quick_loss):
                             seg_rew[quick_loss] -= 0.15
@@ -942,6 +958,7 @@ def main() -> None:
     p.add_argument("--v8_2", action="store_true", help="Use v8.2 24-Olympian setup with weapon-tailored gate levels and stalemate loop-breaker")
     p.add_argument("--v9", action="store_true", help="Use v9 persistent stamina setup (45-d token, 6 modes w/ PACE_CONSERVE, 5t/15t mix, stamina rewards)")
     p.add_argument("--v9_1", action="store_true", help="Use v9.1 setup (v9 + stronger stalemate loop-breaker + obs[43] opp_row fix)")
+    p.add_argument("--v9_2", action="store_true", help="Use v9.2 setup (v9.1 + Foil anti-loop defensive skills & true OFF/DEF skill routing)")
     p.add_argument("--pfsp-league", action="store_true", help="50%% PFSP self-play Meta snapshots + archetype meta-style rewards")
     p.add_argument("--meta-style-bonus", type=float, default=0.0, help="Gated touch-score bonus for archetype-aligned meta mode (auto 0.12 if --pfsp-league)")
     p.add_argument("--save-interval", type=int, default=50)
