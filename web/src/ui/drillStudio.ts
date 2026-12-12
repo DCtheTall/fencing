@@ -7,17 +7,22 @@
  *    rep counter, expandable criteria reminder, contextual live gauge, and instant rep toast.
  */
 
-import { DRILL_CATALOG } from "../drills/catalog";
+import { DRILL_CATALOG, getNextDrill } from "../drills/catalog";
 import { loadDrillProgress } from "../drills/evaluator";
-import type {
-  DrillCategory,
-  DrillDefinition,
-  DrillSessionSnapshot,
+import {
+  drillSupportsWeapon,
+  getSupportedWeapons,
+  resolveDrillWeapon,
+  type DrillCategory,
+  type DrillDefinition,
+  type DrillSessionSnapshot,
+  type DrillStage,
+  type DrillWeaponScope,
 } from "../drills/types";
 import type { WeaponMode } from "./formSandbox";
 
 export interface DrillStudioCallbacks {
-  onStartDrill: (drill: DrillDefinition) => Promise<void>;
+  onStartDrill: (drill: DrillDefinition, weapon: WeaponMode) => Promise<void>;
   onResetRep: () => void;
   onRestartDrill: () => void;
   onExitToLobby: () => void;
@@ -36,14 +41,45 @@ const WEAPON_LABELS: Record<WeaponMode, string> = {
   sabre: "Sabre",
 };
 
+const WEAPON_STORAGE_KEY = "fencing_drill_weapon_v1";
+
+function loadSavedWeapon(): WeaponMode | null {
+  try {
+    const raw = window.localStorage.getItem(WEAPON_STORAGE_KEY);
+    if (raw === "epee" || raw === "foil" || raw === "sabre") return raw;
+  } catch {
+    // Ignore storage access errors
+  }
+  return null;
+}
+
+function savePreferredWeapon(weapon: WeaponMode): void {
+  try {
+    window.localStorage.setItem(WEAPON_STORAGE_KEY, weapon);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function weaponScopeLabel(scope: DrillWeaponScope): string {
+  if (scope === "any") return "Any Weapon";
+  if (scope === "point") return "Épée / Foil";
+  return WEAPON_LABELS[scope];
+}
+
 export class DrillStudioUI {
   private readonly cb: DrillStudioCallbacks;
   private readonly selectorRoot: HTMLElement;
   private readonly hudRoot: HTMLElement;
+  private readonly controlsHudRoot: HTMLElement;
+  private lastControlsKey = "";
 
+  private filterStage: "all" | DrillStage = "all";
   private filterCategory: "all" | DrillCategory = "all";
   private filterWeapon: "all" | WeaponMode = "all";
+  private chosenWeapon: WeaponMode = loadSavedWeapon() ?? "epee";
   private selectedId: string = DRILL_CATALOG[0]?.id ?? "";
+  private activeDrillId: string | null = null;
   private selectorVisible = false;
   private hudVisible = false;
   private starting = false;
@@ -63,6 +99,7 @@ export class DrillStudioUI {
   private hudProgressFillEl!: HTMLElement;
   private hudCriteriaListEl!: HTMLElement;
   private hudCriteriaBoxEl!: HTMLElement;
+  private controlsHudBodyEl!: HTMLElement;
   private hudGaugeWrapEl!: HTMLElement;
   private hudGaugeLabelEl!: HTMLElement;
   private hudGaugeValEl!: HTMLElement;
@@ -70,6 +107,7 @@ export class DrillStudioUI {
   private hudGaugeMarkerEl!: HTMLElement;
   private hudToastEl!: HTMLElement;
   private hudCompleteEl!: HTMLElement;
+  private hudNextBtnEl!: HTMLButtonElement;
 
   constructor(container: HTMLElement, cb: DrillStudioCallbacks) {
     this.cb = cb;
@@ -85,6 +123,15 @@ export class DrillStudioUI {
     this.hudRoot.className = "drill-live-hud hidden";
     this.hudRoot.innerHTML = this.buildHudMarkup();
     container.appendChild(this.hudRoot);
+
+    this.controlsHudRoot = document.createElement("div");
+    this.controlsHudRoot.id = "drill-controls-hud";
+    this.controlsHudRoot.className = "drill-controls-hud hidden";
+    this.controlsHudRoot.innerHTML = `
+      <div class="drill-controls-hud-kicker">CURRENT CONTROLS</div>
+      <div class="drill-controls-hud-body" id="drill-controls-hud-body"></div>
+    `;
+    container.appendChild(this.controlsHudRoot);
 
     this.bindDom();
     this.renderList();
@@ -105,6 +152,11 @@ export class DrillStudioUI {
         </div>
 
         <div class="drill-filters">
+          <div class="lobby-mini-seg" id="drill-stage-seg">
+            <button type="button" data-stage="all" class="active">All Stages</button>
+            <button type="button" data-stage="0">S0 · Fundamentals</button>
+            <button type="button" data-stage="1">S1 · Bladework</button>
+          </div>
           <div class="lobby-mini-seg" id="drill-cat-seg">
             <button type="button" data-cat="all" class="active">All Skills</button>
             <button type="button" data-cat="footwork">Footwork</button>
@@ -187,7 +239,8 @@ export class DrillStudioUI {
       <div class="drill-complete-banner hidden" id="dhud-complete">
         <div class="drill-complete-title">DRILL COMPLETE!</div>
         <div class="drill-complete-actions">
-          <button type="button" class="lobby-start-btn" id="dhud-run-again">Run Again</button>
+          <button type="button" class="lobby-start-btn" id="dhud-next-drill">Next Drill →</button>
+          <button type="button" class="lobby-ghost-btn" id="dhud-run-again">Run Again</button>
           <button type="button" class="lobby-ghost-btn" id="dhud-all-drills">All Drills</button>
         </div>
       </div>
@@ -208,6 +261,7 @@ export class DrillStudioUI {
     this.hudProgressFillEl = this.hudRoot.querySelector("#dhud-progress") as HTMLElement;
     this.hudCriteriaBoxEl = this.hudRoot.querySelector("#dhud-criteria-box") as HTMLElement;
     this.hudCriteriaListEl = this.hudRoot.querySelector("#dhud-criteria-list") as HTMLElement;
+    this.controlsHudBodyEl = this.controlsHudRoot.querySelector("#drill-controls-hud-body") as HTMLElement;
     this.hudGaugeWrapEl = this.hudRoot.querySelector("#dhud-gauge-wrap") as HTMLElement;
     this.hudGaugeLabelEl = this.hudRoot.querySelector("#dhud-gauge-label") as HTMLElement;
     this.hudGaugeValEl = this.hudRoot.querySelector("#dhud-gauge-val") as HTMLElement;
@@ -215,11 +269,24 @@ export class DrillStudioUI {
     this.hudGaugeMarkerEl = this.hudRoot.querySelector("#dhud-gauge-marker") as HTMLElement;
     this.hudToastEl = this.hudRoot.querySelector("#dhud-toast") as HTMLElement;
     this.hudCompleteEl = this.hudRoot.querySelector("#dhud-complete") as HTMLElement;
+    this.hudNextBtnEl = this.hudRoot.querySelector("#dhud-next-drill") as HTMLButtonElement;
 
     this.selectorRoot.querySelector("#drill-back-lobby")?.addEventListener("click", () => {
       this.hideSelector();
       this.hideHud();
       this.cb.onExitToLobby();
+    });
+
+    this.selectorRoot.querySelectorAll<HTMLButtonElement>("#drill-stage-seg button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const raw = btn.dataset.stage ?? "all";
+        this.filterStage = raw === "all" ? "all" : (Number(raw) as DrillStage);
+        this.selectorRoot
+          .querySelectorAll<HTMLButtonElement>("#drill-stage-seg button")
+          .forEach((b) => b.classList.toggle("active", b === btn));
+        this.renderList();
+        this.renderDetail();
+      });
     });
 
     this.selectorRoot.querySelectorAll<HTMLButtonElement>("#drill-cat-seg button").forEach((btn) => {
@@ -236,6 +303,10 @@ export class DrillStudioUI {
     this.selectorRoot.querySelectorAll<HTMLButtonElement>("#drill-weapon-seg button").forEach((btn) => {
       btn.addEventListener("click", () => {
         this.filterWeapon = (btn.dataset.weapon ?? "all") as "all" | WeaponMode;
+        if (this.filterWeapon !== "all") {
+          this.chosenWeapon = this.filterWeapon;
+          savePreferredWeapon(this.chosenWeapon);
+        }
         this.selectorRoot
           .querySelectorAll<HTMLButtonElement>("#drill-weapon-seg button")
           .forEach((b) => b.classList.toggle("active", b === btn));
@@ -257,6 +328,21 @@ export class DrillStudioUI {
     this.hudRoot.querySelector("#dhud-change-drill")?.addEventListener("click", () => {
       this.cb.onOpenSelector();
     });
+    this.hudNextBtnEl.addEventListener("click", () => {
+      if (this.starting || !this.activeDrillId) return;
+      const next = getNextDrill(this.activeDrillId);
+      if (!next) return;
+      this.selectedId = next.id;
+      const nextWeapon = resolveDrillWeapon(next.weapon, this.chosenWeapon);
+      this.starting = true;
+      this.hudNextBtnEl.disabled = true;
+      void this.cb
+        .onStartDrill(next, nextWeapon)
+        .finally(() => {
+          this.starting = false;
+          this.hudNextBtnEl.disabled = false;
+        });
+    });
     this.hudRoot.querySelector("#dhud-run-again")?.addEventListener("click", () => {
       this.cb.onRestartDrill();
     });
@@ -267,10 +353,21 @@ export class DrillStudioUI {
 
   private filteredDrills(): DrillDefinition[] {
     return DRILL_CATALOG.filter((d) => {
+      if (this.filterStage !== "all" && d.stage !== this.filterStage) return false;
       if (this.filterCategory !== "all" && d.category !== this.filterCategory) return false;
-      if (this.filterWeapon !== "all" && d.weapon !== this.filterWeapon) return false;
+      if (this.filterWeapon !== "all" && !drillSupportsWeapon(d.weapon, this.filterWeapon)) {
+        return false;
+      }
       return true;
     });
+  }
+
+  public setDefaultWeapon(weapon: WeaponMode, force = false): void {
+    if (force || loadSavedWeapon() === null) {
+      this.chosenWeapon = weapon;
+      if (force) savePreferredWeapon(weapon);
+    }
+    this.renderDetail();
   }
 
   public getSelectedDrill(): DrillDefinition | null {
@@ -308,7 +405,7 @@ export class DrillStudioUI {
               <strong>${d.title}</strong>
               <span class="choice-badge drill-cat-${d.category}">${CATEGORY_LABELS[d.category]}</span>
             </div>
-            <div class="choice-sub">Stage ${d.stage} · ${WEAPON_LABELS[d.weapon]} · ${d.targetReps} reps ${done}</div>
+            <div class="choice-sub">Stage ${d.stage} · ${weaponScopeLabel(d.weapon)} · ${d.targetReps} reps ${done}</div>
             <div class="drill-card-summary">${d.summary}</div>
           </button>
         `;
@@ -340,16 +437,55 @@ export class DrillStudioUI {
           ? "Scripted Coach"
           : "Built-in Sparring Partner";
 
+    const supportedWeapons = getSupportedWeapons(drill.weapon);
+    const activeWeapon = resolveDrillWeapon(drill.weapon, this.chosenWeapon);
+    const weaponPickerHtml =
+      supportedWeapons.length > 1
+        ? `
+      <div class="drill-brief-section">
+        <div class="drill-brief-label">Practice Weapon</div>
+        <div class="lobby-mini-seg" id="drill-brief-weapon-seg">
+          ${supportedWeapons
+            .map(
+              (w) =>
+                `<button type="button" data-w="${w}" class="${w === activeWeapon ? "active" : ""}">${WEAPON_LABELS[w]}</button>`,
+            )
+            .join("")}
+        </div>
+      </div>`
+        : "";
+
+    const controlsHtml =
+      drill.controls && drill.controls.length > 0
+        ? `
+      <div class="drill-brief-section">
+        <div class="drill-brief-label">Controls (Gamepad · Keyboard / Mouse)</div>
+        <div class="drill-controls-list">
+          ${drill.controls
+            .map(
+              (c) => `
+            <div class="drill-control-row">
+              <span class="drill-ctrl-action">${c.action}</span>
+              <span class="drill-ctrl-gp">🎮 ${c.gamepad}</span>
+              <span class="drill-ctrl-kbm">⌨ ${c.kbm}</span>
+            </div>`,
+            )
+            .join("")}
+        </div>
+      </div>`
+        : "";
+
     this.detailEl.innerHTML = `
       <div class="drill-brief-head">
         <span class="choice-badge drill-cat-${drill.category}">${CATEGORY_LABELS[drill.category]}</span>
         <span class="drill-meta-chip">Stage ${drill.stage}</span>
-        <span class="drill-meta-chip">${WEAPON_LABELS[drill.weapon]}</span>
+        <span class="drill-meta-chip">${weaponScopeLabel(drill.weapon)}</span>
         <span class="drill-meta-chip">${drill.targetReps} Reps</span>
       </div>
       <h4 class="drill-brief-title">${drill.title}</h4>
       <p class="drill-brief-instructions">${drill.instructions}</p>
-
+      ${weaponPickerHtml}
+      ${controlsHtml}
       <div class="drill-brief-section">
         <div class="drill-brief-label">Success &amp; Failure Criteria</div>
         <ul class="drill-brief-criteria">${criteriaHtml}</ul>
@@ -361,20 +497,35 @@ export class DrillStudioUI {
         <div class="drill-coach-desc">${drill.coach.description}</div>
       </div>
     `;
+
+    this.detailEl
+      .querySelectorAll<HTMLButtonElement>("#drill-brief-weapon-seg button")
+      .forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const w = btn.dataset.w as WeaponMode | undefined;
+          if (!w) return;
+          this.chosenWeapon = w;
+          savePreferredWeapon(w);
+          this.detailEl
+            .querySelectorAll<HTMLButtonElement>("#drill-brief-weapon-seg button")
+            .forEach((b) => b.classList.toggle("active", b === btn));
+        });
+      });
   }
 
   public async triggerStartSelected(): Promise<void> {
     if (this.starting) return;
     const drill = this.getSelectedDrill();
     if (!drill) return;
+    const activeWeapon = resolveDrillWeapon(drill.weapon, this.chosenWeapon);
     this.starting = true;
     this.startBtn.disabled = true;
-    this.statusEl.textContent = `Starting ${drill.title} (${drill.coach.label})…`;
+    this.statusEl.textContent = `Starting ${drill.title} (${WEAPON_LABELS[activeWeapon]} · ${drill.coach.label})…`;
     try {
-      await this.cb.onStartDrill(drill);
+      await this.cb.onStartDrill(drill, activeWeapon);
       this.hideSelector();
       if (!this.hudVisible) {
-        this.showHud(drill);
+        this.showHud(drill, activeWeapon);
       }
     } catch (err) {
       this.statusEl.textContent = `Failed to start drill: ${err instanceof Error ? err.message : String(err)}`;
@@ -401,24 +552,68 @@ export class DrillStudioUI {
     return this.selectorVisible;
   }
 
-  public showHud(drill: DrillDefinition, coachFallbackNotice?: string): void {
+  public showHud(
+    drill: DrillDefinition,
+    activeWeapon: WeaponMode,
+    coachFallbackNotice?: string,
+  ): void {
     this.hudVisible = true;
+    this.activeDrillId = drill.id;
     this.hudRoot.classList.remove("hidden");
     this.hudTitleEl.textContent = drill.title;
-    this.hudCatEl.textContent = CATEGORY_LABELS[drill.category];
+    this.hudCatEl.textContent = `${WEAPON_LABELS[activeWeapon]} · ${CATEGORY_LABELS[drill.category]}`;
     this.hudCatEl.className = `drill-cat-pill drill-cat-${drill.category}`;
     this.hudCoachEl.textContent = coachFallbackNotice
       ? `${drill.coach.label} (${coachFallbackNotice})`
       : drill.coach.label;
     this.hudCriteriaListEl.innerHTML = drill.criteria.map((c) => `<li>${c}</li>`).join("");
     this.hudCriteriaBoxEl.classList.remove("hidden");
+    this.lastControlsKey = "";
+    this.renderActiveControls(drill.controls ? [drill.controls[0]] : []);
     this.hudCompleteEl.classList.add("hidden");
     this.hudToastEl.classList.add("hidden");
+
+    const next = getNextDrill(drill.id);
+    if (next) {
+      const nextWeapon = resolveDrillWeapon(next.weapon, this.chosenWeapon);
+      this.hudNextBtnEl.classList.remove("hidden");
+      this.hudNextBtnEl.textContent = `Next: ${next.title} (${WEAPON_LABELS[nextWeapon]}) →`;
+    } else {
+      this.hudNextBtnEl.classList.add("hidden");
+    }
   }
 
   public hideHud(): void {
     this.hudVisible = false;
     this.hudRoot.classList.add("hidden");
+    this.controlsHudRoot.classList.add("hidden");
+    this.lastControlsKey = "";
+  }
+
+  private renderActiveControls(
+    controls: readonly { action: string; gamepad: string; kbm: string }[],
+  ): void {
+    if (!this.hudVisible || controls.length === 0) {
+      this.controlsHudRoot.classList.add("hidden");
+      this.lastControlsKey = "";
+      return;
+    }
+    const key = controls.map((c) => `${c.action}|${c.gamepad}|${c.kbm}`).join(";;");
+    this.controlsHudRoot.classList.remove("hidden");
+    if (key === this.lastControlsKey) return;
+    this.lastControlsKey = key;
+    this.controlsHudBodyEl.innerHTML = controls
+      .map(
+        (c) => `
+        <div class="drill-chud-item">
+          <div class="drill-chud-action">${c.action}</div>
+          <div class="drill-chud-bindings">
+            <span class="drill-chud-gp">🎮 ${c.gamepad}</span>
+            <span class="drill-chud-kbm">⌨ ${c.kbm}</span>
+          </div>
+        </div>`,
+      )
+      .join("");
   }
 
   public isHudVisible(): boolean {
@@ -427,11 +622,12 @@ export class DrillStudioUI {
 
   public updateHud(session: DrillSessionSnapshot): void {
     if (!this.hudVisible) return;
-    const { drill, passedReps, currentRep, completed, outcome, toast } = session;
+    const { drill, passedReps, currentRep, streak, completed, outcome, toast } = session;
 
+    const streakTag = streak >= 2 ? ` · 🔥${streak}` : "";
     this.hudRepsEl.textContent = completed
       ? `Done ${passedReps} / ${drill.targetReps}`
-      : `Rep ${currentRep} / ${drill.targetReps} (${passedReps}✓)`;
+      : `Rep ${currentRep} / ${drill.targetReps} (${passedReps}✓${streakTag})`;
     this.hudStatusEl.textContent = outcome.statusText;
     this.hudProgressFillEl.style.width = `${Math.round(Math.max(0, Math.min(1, outcome.progress)) * 100)}%`;
 
@@ -469,5 +665,14 @@ export class DrillStudioUI {
     }
 
     this.hudCompleteEl.classList.toggle("hidden", !completed);
+    if (completed) {
+      this.renderActiveControls([]);
+    } else if (outcome.activeControls && outcome.activeControls.length > 0) {
+      this.renderActiveControls(outcome.activeControls);
+    } else if (drill.controls && drill.controls.length > 0) {
+      this.renderActiveControls([drill.controls[0]]);
+    } else {
+      this.renderActiveControls([]);
+    }
   }
 }

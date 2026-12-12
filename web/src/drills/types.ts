@@ -3,6 +3,27 @@ import type { HudSnapshot, SparringOpponent, WeaponMode } from "../ui/formSandbo
 
 export type DrillCategory = "footwork" | "defensive" | "offensive";
 export type DrillStage = 0 | 1 | 2 | 3 | 4;
+/**
+ * `"any"` = player's choice of Épée, Foil, or Sabre.
+ * `"point"` = player's choice of Épée or Foil.
+ * Specific `WeaponMode` = locked to that weapon.
+ */
+export type DrillWeaponScope = WeaponMode | "point" | "any";
+
+export function getSupportedWeapons(scope: DrillWeaponScope): readonly WeaponMode[] {
+  if (scope === "any") return ["epee", "foil", "sabre"];
+  if (scope === "point") return ["epee", "foil"];
+  return [scope];
+}
+
+export function drillSupportsWeapon(scope: DrillWeaponScope, weapon: WeaponMode): boolean {
+  return getSupportedWeapons(scope).includes(weapon);
+}
+
+export function resolveDrillWeapon(scope: DrillWeaponScope, preferred: WeaponMode): WeaponMode {
+  const supported = getSupportedWeapons(scope);
+  return supported.includes(preferred) ? preferred : supported[0];
+}
 
 export interface DrillGaugeState {
   label: string;
@@ -26,6 +47,8 @@ export interface DrillRepOutcome {
   feedback?: string;
   /** Optional contextual live meter (distance bar, CoM needle, bend meter, etc.). */
   gauge?: DrillGaugeState;
+  /** Optional contextual controls for the current moment/phase in the drill (shown in upper-left HUD). */
+  activeControls?: readonly DrillControlHint[];
 }
 
 export interface DrillCriteriaState {
@@ -65,17 +88,25 @@ export type DrillCoachSpec =
       sparringMode: SparringOpponent;
     };
 
+export interface DrillControlHint {
+  action: string;
+  gamepad: string;
+  kbm: string;
+}
+
 export interface DrillDefinition {
   id: string;
   title: string;
   stage: DrillStage;
   category: DrillCategory;
-  weapon: WeaponMode;
+  weapon: DrillWeaponScope;
   targetReps: number;
   /** Short 1-line description shown on the drill selection card. */
   summary: string;
   /** Coaching explanation shown in the drill briefing panel. */
   instructions: string;
+  /** Exact Gamepad & KB+M controls relevant to this drill. */
+  controls?: readonly DrillControlHint[];
   /** Explicit pass/fail criteria bullet points shown in the briefing & HUD. */
   criteria: readonly string[];
   /** Coach bot driving P2 during the drill. */

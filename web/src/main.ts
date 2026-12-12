@@ -10,6 +10,7 @@ import {
 import { ARM, FOOTWORK, GUARD_LINE, SandboxInputController, type FencerInput } from "./input/controller";
 import { DrillSessionRunner } from "./drills/evaluator";
 import type { DrillCoachTickContext, DrillDefinition } from "./drills/types";
+import { BladeAimHud } from "./ui/bladeAimHud";
 import { DrillStudioUI } from "./ui/drillStudio";
 import {
   attachReplayDropZone,
@@ -200,6 +201,7 @@ async function bootstrap(): Promise<void> {
   const drillRunner = new DrillSessionRunner();
   let drillStudio: DrillStudioUI | null = null;
   let activeDrill: DrillDefinition | null = null;
+  let activeDrillWeapon: WeaponMode = weaponMode;
   let activeDrillCoachMode: "python" | "scripted" | "builtin" = "builtin";
   let activeDrillScriptStep: ((ctx: DrillCoachTickContext) => FencerInput) | null = null;
   let prevP1Form = "";
@@ -949,6 +951,7 @@ async function bootstrap(): Promise<void> {
     </div>
   `;
   hudRoot.appendChild(inBoutBar);
+  const bladeAimHud = new BladeAimHud(hudRoot);
   const inBoutCamBtns = Array.from(inBoutBar.querySelectorAll<HTMLButtonElement>("#in-bout-cam-seg button"));
   const setActiveCameraView = (mode: "side" | "front34" | "shoulder" | "firstPerson" | "orbit") => {
     camera.setMode(mode);
@@ -1011,14 +1014,14 @@ async function bootstrap(): Promise<void> {
     sandboxMode = "playground";
     paused = true;
 
-    const resetDrillRep = async (drill: DrillDefinition) => {
-      weaponMode = drill.weapon;
+    const resetDrillRep = async (drill: DrillDefinition, activeWeapon: WeaponMode) => {
+      weaponMode = activeWeapon;
       boutScoreLimit = 99;
       boutDurationSecs = 0;
-      input.setWeaponMode(drill.weapon);
-      match.set_weapon(drill.weapon);
-      ui.syncWeaponRom(drill.weapon);
-      renderer.setWeapon(drill.weapon);
+      input.setWeaponMode(activeWeapon);
+      match.set_weapon(activeWeapon);
+      ui.syncWeaponRom(activeWeapon);
+      renderer.setWeapon(activeWeapon);
       setupArenaPositions();
       if (drill.startPositions) {
         match.place_fencer(0, drill.startPositions.p1X);
@@ -1028,7 +1031,7 @@ async function bootstrap(): Promise<void> {
       latestNeuralAct = {
         footwork: FOOTWORK.IDLE,
         arm: ARM.NEUTRAL,
-        line: drill.weapon === "sabre" ? GUARD_LINE.TIERCE : GUARD_LINE.SIXTE,
+        line: activeWeapon === "sabre" ? GUARD_LINE.TIERCE : GUARD_LINE.SIXTE,
         wristPitch: 0,
         wristYaw: 0,
         stance: 0,
@@ -1047,8 +1050,9 @@ async function bootstrap(): Promise<void> {
       neuralTickCounter = 0;
     };
 
-    const startDrill = async (drill: DrillDefinition) => {
+    const startDrill = async (drill: DrillDefinition, activeWeapon: WeaponMode) => {
       activeDrill = drill;
+      activeDrillWeapon = activeWeapon;
       activeDrillScriptStep = null;
       let fallbackNotice: string | undefined;
 
@@ -1061,7 +1065,7 @@ async function bootstrap(): Promise<void> {
             body: JSON.stringify({
               botId: drill.coach.botId,
               seed: 42,
-              options: drill.coach.options ?? {},
+              options: { ...(drill.coach.options ?? {}), weapon: activeWeapon },
             }),
           });
           const data = (await resp.json()) as {
@@ -1082,7 +1086,7 @@ async function bootstrap(): Promise<void> {
             activeNeuralBotId = drill.coach.botId;
             p2HeightM = data.loadout.heightM;
             p2LeftHanded = data.loadout.leftHanded;
-            p2FrenchGrip = drill.weapon === "epee" && data.loadout.frenchGrip;
+            p2FrenchGrip = activeWeapon === "epee" && data.loadout.frenchGrip;
             const bs = data.loadout.stats;
             p2Stats = [bs[0] ?? 0, bs[1] ?? 0, bs[2] ?? 0, bs[3] ?? 0, bs[4] ?? 0, bs[5] ?? 0];
             p2ShoeColor = data.loadout.shoeColor;
@@ -1094,7 +1098,7 @@ async function bootstrap(): Promise<void> {
             latestNeuralAct = {
               footwork: FOOTWORK.IDLE,
               arm: ARM.NEUTRAL,
-              line: drill.weapon === "sabre" ? GUARD_LINE.TIERCE : GUARD_LINE.SIXTE,
+              line: activeWeapon === "sabre" ? GUARD_LINE.TIERCE : GUARD_LINE.SIXTE,
               wristPitch: 0,
               wristYaw: 0,
               stance: 0,
@@ -1135,19 +1139,19 @@ async function bootstrap(): Promise<void> {
 
       sandboxMode = "playground";
       drillRunner.start(drill);
-      await resetDrillRep(drill);
+      await resetDrillRep(drill, activeWeapon);
       paused = false;
       inBoutBar.classList.remove("hidden");
       const openBtn = inBoutBar.querySelector("#btn-open-lobby");
       if (openBtn) openBtn.textContent = "Drills (Esc)";
-      drillStudio?.showHud(drill, fallbackNotice);
+      drillStudio?.showHud(drill, activeWeapon, fallbackNotice);
       const initDs = drillRunner.snapshot();
       if (initDs) drillStudio?.updateHud(initDs);
     };
 
     drillRunner.onRequestRepReset = () => {
       if (activeDrill) {
-        void resetDrillRep(activeDrill);
+        void resetDrillRep(activeDrill, activeDrillWeapon);
       }
     };
 
@@ -1156,13 +1160,13 @@ async function bootstrap(): Promise<void> {
       onResetRep: () => {
         if (activeDrill) {
           drillRunner.resetRep();
-          void resetDrillRep(activeDrill);
+          void resetDrillRep(activeDrill, activeDrillWeapon);
         }
       },
       onRestartDrill: () => {
         if (activeDrill) {
           drillRunner.restartDrill();
-          void resetDrillRep(activeDrill);
+          void resetDrillRep(activeDrill, activeDrillWeapon);
         }
       },
       onOpenSelector: () => {
@@ -1189,7 +1193,7 @@ async function bootstrap(): Promise<void> {
     input.onReset = () => {
       if (activeDrill) {
         drillRunner.resetRep();
-        void resetDrillRep(activeDrill);
+        void resetDrillRep(activeDrill, activeDrillWeapon);
       }
     };
 
@@ -1206,6 +1210,7 @@ async function bootstrap(): Promise<void> {
       }
     });
 
+    drillStudio.setDefaultWeapon(weaponMode, launchParams.has("weapon"));
     const requestedDrill = launchParams.get("drill") || launchParams.get("drills") || "";
     if (requestedDrill) {
       drillStudio.selectDrillById(requestedDrill);
@@ -1499,6 +1504,16 @@ async function bootstrap(): Promise<void> {
     const torsoFloatLen = match.torso_verts_f32_len();
     const torsoCount = match.torso_count();
     const torsoView = new Float32Array(wasmExports.memory.buffer, torsoPtr, torsoFloatLen);
+
+    const showBladeAimHud =
+      sandboxMode !== "replay" &&
+      sandboxMode !== "form" &&
+      !(boutLobby?.isVisible() ?? false) &&
+      !(drillStudio?.isSelectorVisible() ?? false);
+    bladeAimHud.setVisible(showBladeAimHud);
+    if (showBladeAimHud) {
+      bladeAimHud.update(snap, boneView, boneCount, torsoView, torsoCount);
+    }
 
     const aspect = canvas.width / Math.max(1, canvas.height);
     const viewProj = camera.computeViewProj(aspect);
