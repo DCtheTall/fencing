@@ -820,6 +820,9 @@ function injectVirtualArmTwistBones(
   const rHandIdx = jointIndexByName.get("mixamorig:RightHand");
   const lArmIdx = jointIndexByName.get("mixamorig:LeftArm");
   const lForeIdx = jointIndexByName.get("mixamorig:LeftForeArm");
+  const hipsIdx = jointIndexByName.get("mixamorig:Hips");
+  const rUpLegIdx = jointIndexByName.get("mixamorig:RightUpLeg");
+  const lUpLegIdx = jointIndexByName.get("mixamorig:LeftUpLeg");
 
   if (
     rArmIdx === undefined ||
@@ -950,6 +953,60 @@ function injectVirtualArmTwistBones(
         }
       } else if (u > 0.5) {
         joints[o + srcSlot] = sp.dstIdx;
+      }
+    }
+
+    // Clean up Mixamo's broad thigh weight bleed into the waist (vy > hipY) and centerline
+    // pelvis/crotch (|vx| < 0.085, vy > hipY - 0.17): during deep 160-deg lunge abductions,
+    // thigh weight above the hip crushes the waist inward and thigh weight on the centerline
+    // crotch swings the bottom of the pelvis ~10 cm downward into a hanging bulge.
+    if (hipsIdx !== undefined && rUpLegIdx !== undefined && lUpLegIdx !== undefined) {
+      const hipY = 0.5 * (restPos[rUpLegIdx][1] + restPos[lUpLegIdx][1]);
+      const waistTransfer = smoothstep(hipY - 0.015, hipY + 0.055, vy);
+      const crotchTransfer =
+        (1.0 - smoothstep(0.015, 0.085, Math.abs(vx))) *
+        (1.0 - smoothstep(0.03, 0.17, Math.max(0, hipY - vy))) *
+        0.88;
+      const transfer = Math.max(waistTransfer, crotchTransfer);
+      if (transfer > 0.01) {
+        let moved = 0;
+        let hipsSlot = -1;
+        let emptySlot = -1;
+        let minSlot = 0;
+        let minW = Infinity;
+        for (let k = 0; k < 4; k++) {
+          const j = joints[o + k];
+          const w = weights[o + k];
+          if (j === hipsIdx && w > 0) hipsSlot = k;
+          if (w <= 1e-4 && emptySlot < 0) emptySlot = k;
+          if (w < minW) {
+            minW = w;
+            minSlot = k;
+          }
+          if ((j === rUpLegIdx || j === lUpLegIdx) && w > 1e-4) {
+            const delta = w * transfer;
+            weights[o + k] = w - delta;
+            moved += delta;
+          }
+        }
+        if (moved > 1e-4) {
+          if (hipsSlot >= 0) {
+            weights[o + hipsSlot] += moved;
+          } else if (emptySlot >= 0) {
+            joints[o + emptySlot] = hipsIdx;
+            weights[o + emptySlot] = moved;
+          } else {
+            joints[o + minSlot] = hipsIdx;
+            weights[o + minSlot] = moved;
+          }
+          const sum = weights[o] + weights[o + 1] + weights[o + 2] + weights[o + 3];
+          if (sum > 1e-5) {
+            weights[o] /= sum;
+            weights[o + 1] /= sum;
+            weights[o + 2] /= sum;
+            weights[o + 3] /= sum;
+          }
+        }
       }
     }
   }
@@ -1700,8 +1757,20 @@ export class Model3DRenderer {
     const torsoBasisRest = makeBasis(restUp, restFwd);
     const torsoBasisLive = makeBasis(torsoUp, torsoFwd);
 
+    // Split forward torso lean anatomically across Hips (upright pelvis, 35% lean) -> Spine -> Spine1 -> Spine2
+    // so deep ducking lunges bend naturally at the waist instead of kinking the pelvis/thigh boundary.
+    const pelvisUp = norm(add(scale([0, 1, 0], 0.65), scale(torsoUp, 0.35)), torsoUp);
+    const spineUp = norm(add(scale([0, 1, 0], 0.35), scale(torsoUp, 0.65)), torsoUp);
+    const spine1Up = norm(add(scale([0, 1, 0], 0.12), scale(torsoUp, 0.88)), torsoUp);
+    const hipsBasisLive = makeBasis(pelvisUp, torsoFwd);
+    const spineBasisLive = makeBasis(spineUp, torsoFwd);
+    const spine1BasisLive = makeBasis(spine1Up, torsoFwd);
+
     // Key rest joint positions
     const hipsRestPos = getRest("mixamorig:Hips");
+    const spineRestPos = getRest("mixamorig:Spine");
+    const spine1RestPos = getRest("mixamorig:Spine1");
+    const spine2RestPos = getRest("mixamorig:Spine2");
     const neckRestPos = getRest("mixamorig:Neck");
     const headRestPos = getRest("mixamorig:Head");
     const rShRestPos = getRest("mixamorig:RightShoulder");
@@ -1728,17 +1797,36 @@ export class Model3DRenderer {
       this.bodyScaleOverrides[team] ??
       Math.max(0.85, Math.min(1.20, dist(pose.frontHip, pose.frontKnee) / 0.44));
 
-    // Rigidly place child sockets on the seamless torso frame (zero hip/armpit tearing)
-    const xformTorso = (p: Vec3): Vec3 =>
-      transformPointByFrameDelta(p, hipsRestPos, torsoBasisRest, pose.pelvis, torsoBasisLive, bodyScale);
+    // Connected articulated spine chain (Hips -> Spine -> Spine1 -> Spine2) with zero stretching
+    const xformHips = (p: Vec3): Vec3 =>
+      transformPointByFrameDelta(p, hipsRestPos, torsoBasisRest, pose.pelvis, hipsBasisLive, bodyScale);
+    const spineLivePos = xformHips(spineRestPos);
+    const spine1LivePos = transformPointByFrameDelta(
+      spine1RestPos,
+      spineRestPos,
+      torsoBasisRest,
+      spineLivePos,
+      spineBasisLive,
+      bodyScale,
+    );
+    const spine2LivePos = transformPointByFrameDelta(
+      spine2RestPos,
+      spine1RestPos,
+      torsoBasisRest,
+      spine1LivePos,
+      spine1BasisLive,
+      bodyScale,
+    );
+    const xformUpperTorso = (p: Vec3): Vec3 =>
+      transformPointByFrameDelta(p, spine2RestPos, torsoBasisRest, spine2LivePos, torsoBasisLive, bodyScale);
 
-    const neckLivePos = xformTorso(neckRestPos);
-    const rShLivePos = xformTorso(rShRestPos);
-    const lShLivePos = xformTorso(lShRestPos);
-    const rArmBasePos = xformTorso(rArmRestPos);
-    const lArmBasePos = xformTorso(lArmRestPos);
-    const rUpLegLivePos = xformTorso(rUpLegRestPos);
-    const lUpLegLivePos = xformTorso(lUpLegRestPos);
+    const neckLivePos = xformUpperTorso(neckRestPos);
+    const rShLivePos = xformUpperTorso(rShRestPos);
+    const lShLivePos = xformUpperTorso(lShRestPos);
+    const rArmBasePos = xformUpperTorso(rArmRestPos);
+    const lArmBasePos = xformUpperTorso(lArmRestPos);
+    const rUpLegLivePos = xformHips(rUpLegRestPos);
+    const lUpLegLivePos = xformHips(lUpLegRestPos);
 
     // Scapulohumeral clavicle follow: RightShoulder / LeftShoulder naturally elevate and protract
     // ~30% toward the upper arm, splitting extreme shoulder bends across two joints so the deltoid
@@ -1927,18 +2015,26 @@ export class Model3DRenderer {
     const lForeLivePos = add(lArmLivePos, scale(lUpperLiveDir, dist(lArmRestPos, lForeRestPos) * bodyScale));
     const lHandLivePos = add(lForeLivePos, scale(lForeLiveDir, dist(lForeRestPos, lHandRestPos) * bodyScale));
 
-    // --- Front Leg (RIGHT leg in Mixamo) aligned with front foot forward direction (zero knee/ankle twist) ---
+    // --- Front Leg (RIGHT leg in Mixamo) ---
+    // Derive the front-of-thigh / front-of-shin normal from the anatomical knee hinge axis
+    // `rKneeAxis = cross(frontFootFwd, +Y)` instead of passing `frontFootFwd` directly into `makeBasis`.
+    // In deep ducking lunges the front thigh becomes horizontal or slightly upward (nearly collinear with
+    // `frontFootFwd`), which previously caused `makeBasis(rThighLiveDir, frontFootFwd)` to flip 180 deg,
+    // pinching the front knee & waist and inverting the pelvis mesh underneath!
     const frontFootFwd = norm(
       [pose.frontToe[0] - pose.frontAnkle[0], 0, pose.frontToe[2] - pose.frontAnkle[2]],
       opponentDir,
     );
     const rThighLiveDir = norm(sub(pose.frontKnee, pose.frontHip), [0, -1, 0]);
     const rShinLiveDir = norm(sub(pose.frontAnkle, pose.frontKnee), [0, -1, 0]);
+    const rKneeAxis = norm(cross(frontFootFwd, [0, 1, 0]), [0, 0, -1]);
+    const rThighFwd = norm(cross(rKneeAxis, rThighLiveDir), [0, 1, 0]);
+    const rShinFwd = norm(cross(rKneeAxis, rShinLiveDir), frontFootFwd);
 
     const rUpLegRest = makeBasis(sub(rLegRestPos, rUpLegRestPos), restFwd);
-    const rUpLegLive = makeBasis(rThighLiveDir, frontFootFwd);
+    const rUpLegLive = makeBasis(rThighLiveDir, rThighFwd);
     const rLegRest = makeBasis(sub(rFootRestPos, rLegRestPos), restFwd);
-    const rLegLive = makeBasis(rShinLiveDir, frontFootFwd);
+    const rLegLive = makeBasis(rShinLiveDir, rShinFwd);
     // Keep front shoe sole strictly parallel to the piste floor
     const rFootRest = makeBasis(restFwd, restUp);
     const rFootLive = makeBasis(frontFootFwd, [0, 1, 0]);
@@ -1969,14 +2065,14 @@ export class Model3DRenderer {
       const name = names[j];
       const off = j * 16;
 
-      if (
-        name === "mixamorig:Hips" ||
-        name === "mixamorig:Spine" ||
-        name === "mixamorig:Spine1" ||
-        name === "mixamorig:Spine2"
-      ) {
-        // Unified rigid torso core (zero waist/chest stretching)
-        writeFrameDeltaDQ(out, off, hipsRestPos, torsoBasisRest, pose.pelvis, torsoBasisLive, 1.0, bodyScale);
+      if (name === "mixamorig:Hips") {
+        writeFrameDeltaDQ(out, off, hipsRestPos, torsoBasisRest, pose.pelvis, hipsBasisLive, 1.0, bodyScale);
+      } else if (name === "mixamorig:Spine") {
+        writeFrameDeltaDQ(out, off, spineRestPos, torsoBasisRest, spineLivePos, spineBasisLive, 1.0, bodyScale);
+      } else if (name === "mixamorig:Spine1") {
+        writeFrameDeltaDQ(out, off, spine1RestPos, torsoBasisRest, spine1LivePos, spine1BasisLive, 1.0, bodyScale);
+      } else if (name === "mixamorig:Spine2") {
+        writeFrameDeltaDQ(out, off, spine2RestPos, torsoBasisRest, spine2LivePos, torsoBasisLive, 1.0, bodyScale);
       } else if (name === "mixamorig:RightShoulder") {
         writeFrameDeltaDQ(out, off, rShRestPos, torsoBasisRest, rShLivePos, rShBasisLive, 1.0, bodyScale);
       } else if (name === "mixamorig:LeftShoulder") {
