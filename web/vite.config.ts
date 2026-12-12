@@ -285,7 +285,12 @@ function botBridgePlugin(): Plugin {
       }
       if (url.pathname === "/api/bot/select" && req.method === "POST") {
         const body = await readJsonBody(req);
-        const result = await bridge.call({ cmd: "select", botId: body.botId, seed: body.seed ?? 42 });
+        const result = await bridge.call({
+          cmd: "select",
+          botId: body.botId,
+          seed: body.seed ?? 42,
+          options: body.options,
+        });
         res.statusCode = 200;
         res.end(JSON.stringify(result));
         return;

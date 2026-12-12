@@ -7,7 +7,10 @@ import {
   type ContactMarker,
   type FencerGender,
 } from "./renderer/wireframePipeline";
-import { ARM, FOOTWORK, GUARD_LINE, SandboxInputController } from "./input/controller";
+import { ARM, FOOTWORK, GUARD_LINE, SandboxInputController, type FencerInput } from "./input/controller";
+import { DrillSessionRunner } from "./drills/evaluator";
+import type { DrillCoachTickContext, DrillDefinition } from "./drills/types";
+import { DrillStudioUI } from "./ui/drillStudio";
 import {
   attachReplayDropZone,
   ReplayTheaterController,
@@ -168,7 +171,16 @@ async function bootstrap(): Promise<void> {
   const input = new SandboxInputController();
   input.attach(canvas, () => {
     const lobbyOpen = boutLobby?.isVisible() ?? false;
-    return !lobbyOpen && sandboxMode !== "form" && sandboxMode !== "replay" && camera.mode !== "orbit";
+    const drillMenuOpen = drillStudio?.isSelectorVisible() ?? false;
+    const drillCompleted = drillRunner.snapshot()?.completed ?? false;
+    return (
+      !lobbyOpen &&
+      !drillMenuOpen &&
+      !drillCompleted &&
+      sandboxMode !== "form" &&
+      sandboxMode !== "replay" &&
+      camera.mode !== "orbit"
+    );
   });
   const theater = new ReplayTheaterController();
   let boutLobby: BoutLobbyUI | null = null;
@@ -183,6 +195,13 @@ async function bootstrap(): Promise<void> {
     wristYaw: 0,
     stance: 0,
   };
+
+  // Interactive Training Drills (`?drill` mode)
+  const drillRunner = new DrillSessionRunner();
+  let drillStudio: DrillStudioUI | null = null;
+  let activeDrill: DrillDefinition | null = null;
+  let activeDrillCoachMode: "python" | "scripted" | "builtin" = "builtin";
+  let activeDrillScriptStep: ((ctx: DrillCoachTickContext) => FencerInput) | null = null;
   let prevP1Form = "";
 
   const resetNeuralBot = async () => {
@@ -345,7 +364,27 @@ async function bootstrap(): Promise<void> {
     const p1 = input.sample();
 
     if (sandboxMode === "playground") {
-      if (activeNeuralBotId !== null) {
+      if (activeDrill !== null && activeDrillCoachMode === "scripted" && activeDrillScriptStep !== null) {
+        const preSnap = match.hud_snapshot() as HudSnapshot;
+        const p2 = activeDrillScriptStep({
+          snap: preSnap,
+          repElapsedSecs: drillRunner.getRepElapsedSecs(),
+          repTick: drillRunner.getRepTick(),
+        });
+        match.set_desired_stance(1, p2.stance);
+        match.step(
+          p1.footwork,
+          p1.arm,
+          p1.line,
+          p1.wristPitch,
+          p1.wristYaw,
+          p2.footwork,
+          p2.arm,
+          p2.line,
+          p2.wristPitch,
+          p2.wristYaw,
+        );
+      } else if (activeNeuralBotId !== null) {
         // Live Python neural bot (v7 / v6.1 / v5.2 / v4.5): non-blocking 30 Hz inference poll
         neuralTickCounter += 1;
         if (!neuralActInFlight && neuralTickCounter % 2 === 0) {
@@ -431,6 +470,15 @@ async function bootstrap(): Promise<void> {
     pushTickMarker(snap);
     // Feed every simulated tick to the HUD/RefCalloutOverlay so sub-frame RoW transitions are never skipped
     ui.updateHud(snap);
+    if (activeDrill !== null) {
+      const ds = drillRunner.onTick(snap, FIXED_DT);
+      if (ds) {
+        if (ds.completed && document.pointerLockElement === canvas) {
+          document.exitPointerLock?.();
+        }
+        drillStudio?.updateHud(ds);
+      }
+    }
   };
 
   const exportReplay = () => {
@@ -879,6 +927,7 @@ async function bootstrap(): Promise<void> {
 
   const launchParams = new URLSearchParams(window.location.search);
   const isTheatreLaunch = launchParams.has("theatre") || launchParams.has("theater");
+  const isDrillLaunch = launchParams.has("drill") || launchParams.has("drills");
 
   // Compact in-bout floating controls (Setup button + Camera switcher + Gamepad Mini-Reticle HUD Pill)
   const inBoutBar = document.createElement("div");
@@ -957,6 +1006,204 @@ async function bootstrap(): Promise<void> {
   if (isTheatreLaunch) {
     ui.activateModeTab("replay");
     theatreBrowser.open(launchParams.get("replay") ?? undefined);
+  } else if (isDrillLaunch) {
+    document.body.classList.add("lobby-mode");
+    sandboxMode = "playground";
+    paused = true;
+
+    const resetDrillRep = async (drill: DrillDefinition) => {
+      weaponMode = drill.weapon;
+      boutScoreLimit = 99;
+      boutDurationSecs = 0;
+      input.setWeaponMode(drill.weapon);
+      match.set_weapon(drill.weapon);
+      ui.syncWeaponRom(drill.weapon);
+      renderer.setWeapon(drill.weapon);
+      setupArenaPositions();
+      if (drill.startPositions) {
+        match.place_fencer(0, drill.startPositions.p1X);
+        match.place_fencer(1, drill.startPositions.p2X);
+      }
+      input.centerWrist();
+      if (activeDrillCoachMode === "python" && activeNeuralBotId !== null) {
+        try {
+          await fetch("/api/bot/reset", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ seed: 42 }),
+          });
+        } catch {
+          // Ignore transient reset error
+        }
+      }
+      neuralTickCounter = 0;
+    };
+
+    const startDrill = async (drill: DrillDefinition) => {
+      activeDrill = drill;
+      activeDrillScriptStep = null;
+      let fallbackNotice: string | undefined;
+
+      if (drill.coach.kind === "python-coach") {
+        let bridgeOk = false;
+        try {
+          const resp = await fetch("/api/bot/select", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              botId: drill.coach.botId,
+              seed: 42,
+              options: drill.coach.options ?? {},
+            }),
+          });
+          const data = (await resp.json()) as {
+            ok?: boolean;
+            error?: string;
+            loadout?: {
+              heightM: number;
+              leftHanded: boolean;
+              frenchGrip: boolean;
+              stats: number[];
+              shoeColor: [number, number, number] | null;
+              gender?: string | null;
+            };
+          };
+          if (resp.ok && data.ok && data.loadout) {
+            bridgeOk = true;
+            activeDrillCoachMode = "python";
+            activeNeuralBotId = drill.coach.botId;
+            p2HeightM = data.loadout.heightM;
+            p2LeftHanded = data.loadout.leftHanded;
+            p2FrenchGrip = drill.weapon === "epee" && data.loadout.frenchGrip;
+            const bs = data.loadout.stats;
+            p2Stats = [bs[0] ?? 0, bs[1] ?? 0, bs[2] ?? 0, bs[3] ?? 0, bs[4] ?? 0, bs[5] ?? 0];
+            p2ShoeColor = data.loadout.shoeColor;
+            if (data.loadout.gender === "male" || data.loadout.gender === "female") {
+              renderer.setFencerGenderFor(1, data.loadout.gender);
+              match.set_fencer_gender(1, data.loadout.gender);
+              syncAllVisualUis();
+            }
+            latestNeuralAct = {
+              footwork: FOOTWORK.IDLE,
+              arm: ARM.NEUTRAL,
+              line: drill.weapon === "sabre" ? GUARD_LINE.TIERCE : GUARD_LINE.SIXTE,
+              wristPitch: 0,
+              wristYaw: 0,
+              stance: 0,
+            };
+          }
+        } catch {
+          bridgeOk = false;
+        }
+        if (!bridgeOk) {
+          if (drill.coach.fallbackStep) {
+            activeDrillCoachMode = "scripted";
+            activeNeuralBotId = null;
+            activeDrillScriptStep = drill.coach.fallbackStep;
+            fallbackNotice = "local coach";
+          } else {
+            throw new Error(`Python coach ${drill.coach.botId} unavailable (start Vite dev server)`);
+          }
+        }
+      } else if (drill.coach.kind === "scripted") {
+        activeDrillCoachMode = "scripted";
+        activeNeuralBotId = null;
+        activeDrillScriptStep = drill.coach.step;
+        p2HeightM = 1.80;
+        p2LeftHanded = false;
+        p2FrenchGrip = false;
+        p2Stats = [0, 0, 0, 0, 0, 0];
+        p2ShoeColor = null;
+      } else {
+        activeDrillCoachMode = "builtin";
+        activeNeuralBotId = null;
+        sparringMode = drill.coach.sparringMode;
+        p2HeightM = 1.80;
+        p2LeftHanded = false;
+        p2FrenchGrip = false;
+        p2Stats = [0, 0, 0, 0, 0, 0];
+        p2ShoeColor = null;
+      }
+
+      sandboxMode = "playground";
+      drillRunner.start(drill);
+      await resetDrillRep(drill);
+      paused = false;
+      inBoutBar.classList.remove("hidden");
+      const openBtn = inBoutBar.querySelector("#btn-open-lobby");
+      if (openBtn) openBtn.textContent = "Drills (Esc)";
+      drillStudio?.showHud(drill, fallbackNotice);
+      const initDs = drillRunner.snapshot();
+      if (initDs) drillStudio?.updateHud(initDs);
+    };
+
+    drillRunner.onRequestRepReset = () => {
+      if (activeDrill) {
+        void resetDrillRep(activeDrill);
+      }
+    };
+
+    drillStudio = new DrillStudioUI(hudRoot, {
+      onStartDrill: startDrill,
+      onResetRep: () => {
+        if (activeDrill) {
+          drillRunner.resetRep();
+          void resetDrillRep(activeDrill);
+        }
+      },
+      onRestartDrill: () => {
+        if (activeDrill) {
+          drillRunner.restartDrill();
+          void resetDrillRep(activeDrill);
+        }
+      },
+      onOpenSelector: () => {
+        paused = true;
+        if (document.pointerLockElement === canvas) {
+          document.exitPointerLock?.();
+        }
+        inBoutBar.classList.add("hidden");
+        drillStudio?.hideHud();
+        drillStudio?.showSelector();
+      },
+      onExitToLobby: () => {
+        window.location.search = "";
+      },
+    });
+
+    inBoutBar.querySelector("#btn-open-lobby")?.addEventListener("click", () => {
+      paused = true;
+      inBoutBar.classList.add("hidden");
+      drillStudio?.hideHud();
+      drillStudio?.showSelector();
+    });
+
+    input.onReset = () => {
+      if (activeDrill) {
+        drillRunner.resetRep();
+        void resetDrillRep(activeDrill);
+      }
+    };
+
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Escape" && !input.pointerLocked && drillStudio) {
+        if (!drillStudio.isSelectorVisible()) {
+          paused = true;
+          inBoutBar.classList.add("hidden");
+          drillStudio.hideHud();
+          drillStudio.showSelector();
+        }
+      } else if (e.code === "Enter" && drillStudio?.isSelectorVisible()) {
+        void drillStudio.triggerStartSelected();
+      }
+    });
+
+    const requestedDrill = launchParams.get("drill") || launchParams.get("drills") || "";
+    if (requestedDrill) {
+      drillStudio.selectDrillById(requestedDrill);
+    }
+    setupArenaPositions();
+    drillStudio.showSelector();
   } else {
     document.body.classList.add("lobby-mode");
     sandboxMode = "playground";

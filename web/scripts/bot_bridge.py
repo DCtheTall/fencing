@@ -92,14 +92,19 @@ def main() -> None:
             elif cmd == "select":
                 bot_id = str(req.get("botId", ""))
                 seed = int(req.get("seed", 42))
-                spec = SPEC_BY_ID.get(bot_id)
-                if spec is None:
-                    raise ValueError(f"Unknown botId: {bot_id}")
-                if bot_id not in loaded_bots:
-                    mod = importlib.import_module(spec["module"])
-                    cls = getattr(mod, spec["cls"])
-                    loaded_bots[bot_id] = cls()
-                active_bot = loaded_bots[bot_id]
+                options = req.get("options") if isinstance(req.get("options"), dict) else None
+                if bot_id.startswith("coach:"):
+                    coach_mod = importlib.import_module("drills.coach_bot")
+                    active_bot = coach_mod.create_coach_bot(bot_id, options=options)
+                else:
+                    spec = SPEC_BY_ID.get(bot_id)
+                    if spec is None:
+                        raise ValueError(f"Unknown botId: {bot_id}")
+                    if bot_id not in loaded_bots:
+                        mod = importlib.import_module(spec["module"])
+                        cls = getattr(mod, spec["cls"])
+                        loaded_bots[bot_id] = cls()
+                    active_bot = loaded_bots[bot_id]
                 active_id = bot_id
                 active_bot.reset(seed=seed, side=1)
                 resp = {

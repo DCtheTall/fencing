@@ -349,6 +349,7 @@ export class BoutLobbyUI {
               <button type="button" data-cam="shoulder">Shoulder</button>
               <button type="button" data-cam="firstPerson">1st Person</button>
             </div>
+            <button type="button" class="lobby-ghost-btn" id="lobby-open-drills">Drills</button>
             <button type="button" class="lobby-ghost-btn" id="lobby-open-theatre">Replay Theatre</button>
             <button type="button" class="lobby-ghost-btn" id="lobby-open-sandbox">Tuning</button>
           </div>
@@ -624,6 +625,9 @@ export class BoutLobbyUI {
     });
 
     // Header shortcuts
+    this.root.querySelector("#lobby-open-drills")?.addEventListener("click", () => {
+      window.location.search = "?drill";
+    });
     this.root.querySelector("#lobby-open-theatre")?.addEventListener("click", () => {
       window.location.search = "?theatre";
     });
