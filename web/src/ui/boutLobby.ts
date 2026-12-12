@@ -44,7 +44,7 @@ export interface OpponentOption {
   id: string;
   kind: "builtin" | "neural";
   weapon: WeaponMode | "all";
-  gen: "WASM" | "v10.1" | "v10.3" | "v7" | "v6.1" | "v5.2" | "v4.5";
+  gen: "WASM" | "v10.1" | "v10.2" | "v10.3" | "v7" | "v6.1" | "v5.2" | "v4.5";
   label: string;
   tag: string;
   sparringMode?: number; // 0 = Idle, 1 = Reactive/Guard, 2 = Aggressive
@@ -537,7 +537,7 @@ export class BoutLobbyUI {
       const opp = this.getSelectedOpponent();
       if (opp.weapon !== "all" && opp.weapon !== w) {
         const firstCurrent = this.neuralOpponents.find(
-          (o) => o.weapon === w && (o.gen === "v10.1" || o.gen === "v10.3"),
+          (o) => o.weapon === w && (o.gen === "v10.2" || o.gen === "v10.3" || o.gen === "v10.1"),
         );
         this.selectedOpponentId = firstCurrent ? firstCurrent.id : "builtin:reactive";
       }
@@ -752,8 +752,9 @@ export class BoutLobbyUI {
 
   private renderOpponents(): void {
     const neuralForWeapon = this.neuralOpponents.filter((o) => o.weapon === this.weapon);
-    const currentBots = neuralForWeapon.filter((o) => o.gen === "v10.1" || o.gen === "v10.3");
-    const priorBots = neuralForWeapon.filter((o) => o.gen !== "v10.1" && o.gen !== "v10.3");
+    const isCurrentGen = (g: OpponentOption["gen"]) => g === "v10.2" || g === "v10.3" || g === "v10.1";
+    const currentBots = neuralForWeapon.filter((o) => isCurrentGen(o.gen));
+    const priorBots = neuralForWeapon.filter((o) => !isCurrentGen(o.gen));
 
     const renderGroup = (title: string, list: readonly OpponentOption[]) => {
       if (list.length === 0) return "";
@@ -761,7 +762,7 @@ export class BoutLobbyUI {
         .map((o) => {
           const active = o.id === this.selectedOpponentId ? "active" : "";
           const genCls =
-            o.gen === "v10.1" || o.gen === "v10.3" || o.gen === "v7"
+            isCurrentGen(o.gen) || o.gen === "v7"
               ? "gen-v7"
               : o.gen === "WASM"
                 ? "gen-wasm"
@@ -780,7 +781,7 @@ export class BoutLobbyUI {
       return `<div class="opp-group-title">${title}</div>${cards}`;
     };
 
-    const currentGenLabel = currentBots[0]?.gen ?? "v10.1";
+    const currentGenLabel = currentBots[0]?.gen ?? "v10.2";
     this.oppListEl.innerHTML = [
       renderGroup("Built-In Practice & Sparring (Instant)", BUILTIN_OPPONENTS),
       renderGroup(`Olympic ${currentGenLabel} Bots (${this.weapon.toUpperCase()})`, currentBots),
