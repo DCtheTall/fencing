@@ -154,16 +154,38 @@ function replayLibraryPlugin(): Plugin {
 
 class PythonBotBridge {
   private proc: ChildProcessWithoutNullStreams | null = null;
+  private scriptMtimeMs = 0;
   private buf = "";
   private nextId = 1;
   private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
 
   constructor(private readonly repoRoot: string) {}
 
-  private ensureRunning(): ChildProcessWithoutNullStreams {
-    if (this.proc && !this.proc.killed && this.proc.exitCode === null) {
-      return this.proc;
+  private latestBridgeMtime(): number {
+    const paths = [
+      path.join(this.repoRoot, "web", "scripts", "bot_bridge.py"),
+      path.join(this.repoRoot, "python", "drills", "coach_bot.py"),
+    ];
+    let latest = 0;
+    for (const p of paths) {
+      try {
+        latest = Math.max(latest, fs.statSync(p).mtimeMs);
+      } catch {
+        // Ignore missing optional file
+      }
     }
+    return latest;
+  }
+
+  private ensureRunning(): ChildProcessWithoutNullStreams {
+    const curMtime = this.latestBridgeMtime();
+    if (this.proc && !this.proc.killed && this.proc.exitCode === null) {
+      if (curMtime <= this.scriptMtimeMs) {
+        return this.proc;
+      }
+      this.dispose();
+    }
+    this.scriptMtimeMs = curMtime;
     const venvPy = path.join(this.repoRoot, ".venv", "bin", "python");
     const pythonBin = fs.existsSync(venvPy) ? venvPy : "python3";
     const scriptPath = path.join(this.repoRoot, "web", "scripts", "bot_bridge.py");
@@ -186,6 +208,7 @@ class PythonBotBridge {
     });
     proc.stdout.setEncoding("utf8");
     proc.stdout.on("data", (chunk: string) => {
+      if (this.proc !== proc) return;
       this.buf += chunk;
       let nl = this.buf.indexOf("\n");
       while (nl !== -1) {
@@ -212,6 +235,7 @@ class PythonBotBridge {
     });
 
     proc.on("exit", () => {
+      if (this.proc !== proc) return;
       for (const p of this.pending.values()) {
         p.reject(new Error("Python bot bridge exited"));
       }
@@ -233,10 +257,15 @@ class PythonBotBridge {
   }
 
   public dispose(): void {
-    if (this.proc && !this.proc.killed) {
-      this.proc.kill();
-    }
+    const old = this.proc;
     this.proc = null;
+    if (old && !old.killed) {
+      old.kill();
+    }
+    for (const p of this.pending.values()) {
+      p.reject(new Error("Python bot bridge restarted"));
+    }
+    this.pending.clear();
   }
 }
 

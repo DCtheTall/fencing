@@ -16,32 +16,35 @@ from typing import Any
 import numpy as np
 
 
-# Curated neural bot roster per weapon: all 4 current v7 bots + choice prior-gen benchmarks.
+# Active Olympic RL bot roster per weapon (24 v10.1 Olympians: 8 Épée, 8 Foil, 8 Sabre).
 BOT_SPECS: list[dict[str, Any]] = [
-    # --- ÉPÉE ---
-    {"id": "v7:epee:HandSniperBot", "weapon": "epee", "gen": "v7", "module": "bots.epee_v7", "cls": "HandSniperBot", "label": "Hand Sniper", "tag": "Kano · French Grip · 1.73m"},
-    {"id": "v7:epee:PriseDeFerBot", "weapon": "epee", "gen": "v7", "module": "bots.epee_v7", "cls": "PriseDeFerBot", "label": "Prise de Fer", "tag": "Power Bind · 1.96m"},
-    {"id": "v7:epee:FootTouchBot", "weapon": "epee", "gen": "v7", "module": "bots.epee_v7", "cls": "FootTouchBot", "label": "Foot Touch", "tag": "Agile Tempo · 1.79m"},
-    {"id": "v7:epee:FlecheFlickerBot", "weapon": "epee", "gen": "v7", "module": "bots.epee_v7", "cls": "FlecheFlickerBot", "label": "Flèche Flicker", "tag": "Whip & Flèche · 1.80m"},
-    {"id": "v6.1:epee:HandSniperBot", "weapon": "epee", "gen": "v6.1", "module": "bots.epee_v6_1", "cls": "HandSniperBot", "label": "Hand Sniper (v6.1)", "tag": "Prior Gen · Transformer"},
-    {"id": "v5.2:epee:PriseDeFerBot", "weapon": "epee", "gen": "v5.2", "module": "bots.epee_v5_2", "cls": "PriseDeFerBot", "label": "Prise de Fer (v5.2)", "tag": "Prior Gen · GRU League"},
-    {"id": "v4.5:epee:FootTouchBot", "weapon": "epee", "gen": "v4.5", "module": "bots.epee_v4_5", "cls": "FootTouchBot", "label": "Foot Touch (v4.5)", "tag": "Classic · Skill Hybrid"},
-    # --- FOIL ---
-    {"id": "v7:foil:PointControlBot", "weapon": "foil", "gen": "v7", "module": "bots.foil_v7", "cls": "PointControlBot", "label": "Point Control", "tag": "Precision · 1.74m"},
-    {"id": "v7:foil:DynamicFlickerBot", "weapon": "foil", "gen": "v7", "module": "bots.foil_v7", "cls": "DynamicFlickerBot", "label": "Dynamic Flicker", "tag": "Tall Flick · 1.93m"},
-    {"id": "v7:foil:InFighterBot", "weapon": "foil", "gen": "v7", "module": "bots.foil_v7", "cls": "InFighterBot", "label": "In-Fighter", "tag": "Compact Infight · 1.66m"},
-    {"id": "v7:foil:AbsenceBaiterBot", "weapon": "foil", "gen": "v7", "module": "bots.foil_v7", "cls": "AbsenceBaiterBot", "label": "Absence Baiter", "tag": "Long Distance · 1.94m"},
-    {"id": "v6.1:foil:PointControlBot", "weapon": "foil", "gen": "v6.1", "module": "bots.foil_v6_1", "cls": "PointControlBot", "label": "Point Control (v6.1)", "tag": "Prior Gen · Transformer"},
-    {"id": "v5.2:foil:InFighterBot", "weapon": "foil", "gen": "v5.2", "module": "bots.foil_v5_2", "cls": "InFighterBot", "label": "In-Fighter (v5.2)", "tag": "Prior Gen · GRU League"},
-    {"id": "v4.5:foil:DynamicFlickerBot", "weapon": "foil", "gen": "v4.5", "module": "bots.foil_v4_5", "cls": "DynamicFlickerBot", "label": "Dynamic Flicker (v4.5)", "tag": "Classic · Skill Hybrid"},
-    # --- SABRE ---
-    {"id": "v7:sabre:OffTheLineBot", "weapon": "sabre", "gen": "v7", "module": "bots.sabre_v7", "cls": "OffTheLineBot", "label": "Off The Line", "tag": "Explosive Box · 1.92m"},
-    {"id": "v7:sabre:PullShortBot", "weapon": "sabre", "gen": "v7", "module": "bots.sabre_v7", "cls": "PullShortBot", "label": "Pull Short", "tag": "Distance Trap · 1.80m"},
-    {"id": "v7:sabre:BoxParryBot", "weapon": "sabre", "gen": "v7", "module": "bots.sabre_v7", "cls": "BoxParryBot", "label": "Box Parry", "tag": "Parry-Riposte · 1.86m"},
-    {"id": "v7:sabre:SkyHookBot", "weapon": "sabre", "gen": "v7", "module": "bots.sabre_v7", "cls": "SkyHookBot", "label": "Sky Hook", "tag": "Whip Cut · 1.83m"},
-    {"id": "v6.1:sabre:OffTheLineBot", "weapon": "sabre", "gen": "v6.1", "module": "bots.sabre_v6_1", "cls": "OffTheLineBot", "label": "Off The Line (v6.1)", "tag": "Prior Gen · Transformer"},
-    {"id": "v5.2:sabre:PullShortBot", "weapon": "sabre", "gen": "v5.2", "module": "bots.sabre_v5_2", "cls": "PullShortBot", "label": "Pull Short (v5.2)", "tag": "Prior Gen · GRU League"},
-    {"id": "v4.5:sabre:SkyHookBot", "weapon": "sabre", "gen": "v4.5", "module": "bots.sabre_v4_5", "cls": "SkyHookBot", "label": "Sky Hook (v4.5)", "tag": "Classic · Skill Hybrid"},
+    # --- ÉPÉE (v10.1) ---
+    {"id": "v10.1:epee:KanoBot", "weapon": "epee", "gen": "v10.1", "module": "bots.epee_v10_1", "cls": "KanoBot", "label": "Koki Kano", "tag": "1.73m R · French Grip · Hand Sniper"},
+    {"id": "v10.1:epee:BorelBot", "weapon": "epee", "gen": "v10.1", "module": "bots.epee_v10_1", "cls": "BorelBot", "label": "Yannick Borel", "tag": "1.96m R · Power Prise-de-Fer"},
+    {"id": "v10.1:epee:LimardoBot", "weapon": "epee", "gen": "v10.1", "module": "bots.epee_v10_1", "cls": "LimardoBot", "label": "Rubén Limardo", "tag": "1.79m L · Counter-Attack Sniper"},
+    {"id": "v10.1:epee:CannoneBot", "weapon": "epee", "gen": "v10.1", "module": "bots.epee_v10_1", "cls": "CannoneBot", "label": "Romain Cannone", "tag": "1.80m R · Foot Picks & Flèche"},
+    {"id": "v10.1:epee:KongBot", "weapon": "epee", "gen": "v10.1", "module": "bots.epee_v10_1", "cls": "KongBot", "label": "Vivian Kong", "tag": "1.78m L · Distance & Blade Takes"},
+    {"id": "v10.1:epee:ParkBot", "weapon": "epee", "gen": "v10.1", "module": "bots.epee_v10_1", "cls": "ParkBot", "label": "Park Sang-young", "tag": "1.77m R · Tempo Breaks & 4-Binds"},
+    {"id": "v10.1:epee:MalloBot", "weapon": "epee", "gen": "v10.1", "module": "bots.epee_v10_1", "cls": "MalloBot", "label": "Auriane Mallo", "tag": "1.83m L · Versatile Picks & Foot"},
+    {"id": "v10.1:epee:SiklosiBot", "weapon": "epee", "gen": "v10.1", "module": "bots.epee_v10_1", "cls": "SiklosiBot", "label": "Gergely Siklósi", "tag": "1.94m R · High/Low Feints & Rushes"},
+    # --- FOIL (v10.1) ---
+    {"id": "v10.1:foil:FoconiBot", "weapon": "foil", "gen": "v10.1", "module": "bots.foil_v10_1", "cls": "FoconiBot", "label": "Alessio Foconi", "tag": "1.74m R · Counter-Parry & Flank"},
+    {"id": "v10.1:foil:CheungBot", "weapon": "foil", "gen": "v10.1", "module": "bots.foil_v10_1", "cls": "CheungBot", "label": "Cheung Ka Long", "tag": "1.93m L · Long-Reach Flicker"},
+    {"id": "v10.1:foil:KieferBot", "weapon": "foil", "gen": "v10.1", "module": "bots.foil_v10_1", "cls": "KieferBot", "label": "Lee Kiefer", "tag": "1.66m L · Flank & Infight Lockout"},
+    {"id": "v10.1:foil:ChoupenitchBot", "weapon": "foil", "gen": "v10.1", "module": "bots.foil_v10_1", "cls": "ChoupenitchBot", "label": "Alexander Choupenitch", "tag": "1.94m R · Long-Distance Absence"},
+    {"id": "v10.1:foil:BianchiBot", "weapon": "foil", "gen": "v10.1", "module": "bots.foil_v10_1", "cls": "BianchiBot", "label": "Guillaume Bianchi", "tag": "1.78m R · Broken-Time Infighter"},
+    {"id": "v10.1:foil:MassialasBot", "weapon": "foil", "gen": "v10.1", "module": "bots.foil_v10_1", "cls": "MassialasBot", "label": "Alexander Massialas", "tag": "1.89m R · Counter-Parry & Riposte"},
+    {"id": "v10.1:foil:ErrigoBot", "weapon": "foil", "gen": "v10.1", "module": "bots.foil_v10_1", "cls": "ErrigoBot", "label": "Arianna Errigo", "tag": "1.80m R · Tempo-Break Counters"},
+    {"id": "v10.1:foil:ShikineBot", "weapon": "foil", "gen": "v10.1", "module": "bots.foil_v10_1", "cls": "ShikineBot", "label": "Takahiro Shikine", "tag": "1.74m R · Agile Leap Tempo-Breaks"},
+    # --- SABRE (v10.1) ---
+    {"id": "v10.1:sabre:OhBot", "weapon": "sabre", "gen": "v10.1", "module": "bots.sabre_v10_1", "cls": "OhBot", "label": "Oh Sanguk", "tag": "1.92m R · Box Blitz & Tempo March"},
+    {"id": "v10.1:sabre:SzilagyiBot", "weapon": "sabre", "gen": "v10.1", "module": "bots.sabre_v10_1", "cls": "SzilagyiBot", "label": "Áron Szilágyi", "tag": "1.80m R · Parry-Riposte & Pull-Short"},
+    {"id": "v10.1:sabre:BazadzeBot", "weapon": "sabre", "gen": "v10.1", "module": "bots.sabre_v10_1", "cls": "BazadzeBot", "label": "Sandro Bazadze", "tag": "1.86m R · 4-Bind & Overhead Cut"},
+    {"id": "v10.1:sabre:DershwitzBot", "weapon": "sabre", "gen": "v10.1", "module": "bots.sabre_v10_1", "cls": "DershwitzBot", "label": "Eli Dershwitz", "tag": "1.83m R · Whip-Cut Arm Picks"},
+    {"id": "v10.1:sabre:HeathcockBot", "weapon": "sabre", "gen": "v10.1", "module": "bots.sabre_v10_1", "cls": "HeathcockBot", "label": "Colin Heathcock", "tag": "1.85m R · Absence & Beat Mixups"},
+    {"id": "v10.1:sabre:SameleBot", "weapon": "sabre", "gen": "v10.1", "module": "bots.sabre_v10_1", "cls": "SameleBot", "label": "Luigi Samele", "tag": "1.93m L · Distance Parry & Line"},
+    {"id": "v10.1:sabre:ApithyBot", "weapon": "sabre", "gen": "v10.1", "module": "bots.sabre_v10_1", "cls": "ApithyBot", "label": "Boladé Apithy", "tag": "1.78m R · Guard-6 Wrist Picks"},
+    {"id": "v10.1:sabre:KharlanBot", "weapon": "sabre", "gen": "v10.1", "module": "bots.sabre_v10_1", "cls": "KharlanBot", "label": "Olga Kharlan", "tag": "1.73m R · Attack-on-Prep & Whip Cut"},
 ]
 
 SPEC_BY_ID: dict[str, dict[str, Any]] = {s["id"]: s for s in BOT_SPECS}

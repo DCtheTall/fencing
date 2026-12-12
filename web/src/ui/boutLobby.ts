@@ -44,7 +44,7 @@ export interface OpponentOption {
   id: string;
   kind: "builtin" | "neural";
   weapon: WeaponMode | "all";
-  gen: "WASM" | "v7" | "v6.1" | "v5.2" | "v4.5";
+  gen: "WASM" | "v10.1" | "v10.3" | "v7" | "v6.1" | "v5.2" | "v4.5";
   label: string;
   tag: string;
   sparringMode?: number; // 0 = Idle, 1 = Reactive/Guard, 2 = Aggressive
@@ -536,8 +536,10 @@ export class BoutLobbyUI {
       // Ensure selected opponent matches weapon
       const opp = this.getSelectedOpponent();
       if (opp.weapon !== "all" && opp.weapon !== w) {
-        const firstV7 = this.neuralOpponents.find((o) => o.weapon === w && o.gen === "v7");
-        this.selectedOpponentId = firstV7 ? firstV7.id : "builtin:reactive";
+        const firstCurrent = this.neuralOpponents.find(
+          (o) => o.weapon === w && (o.gen === "v10.1" || o.gen === "v10.3"),
+        );
+        this.selectedOpponentId = firstCurrent ? firstCurrent.id : "builtin:reactive";
       }
       this.renderArchetypes();
       this.renderOpponents();
@@ -750,15 +752,20 @@ export class BoutLobbyUI {
 
   private renderOpponents(): void {
     const neuralForWeapon = this.neuralOpponents.filter((o) => o.weapon === this.weapon);
-    const v7Bots = neuralForWeapon.filter((o) => o.gen === "v7");
-    const priorBots = neuralForWeapon.filter((o) => o.gen !== "v7");
+    const currentBots = neuralForWeapon.filter((o) => o.gen === "v10.1" || o.gen === "v10.3");
+    const priorBots = neuralForWeapon.filter((o) => o.gen !== "v10.1" && o.gen !== "v10.3");
 
     const renderGroup = (title: string, list: readonly OpponentOption[]) => {
       if (list.length === 0) return "";
       const cards = list
         .map((o) => {
           const active = o.id === this.selectedOpponentId ? "active" : "";
-          const genCls = o.gen === "v7" ? "gen-v7" : o.gen === "WASM" ? "gen-wasm" : "gen-prior";
+          const genCls =
+            o.gen === "v10.1" || o.gen === "v10.3" || o.gen === "v7"
+              ? "gen-v7"
+              : o.gen === "WASM"
+                ? "gen-wasm"
+                : "gen-prior";
           return `
             <button type="button" class="lobby-choice-card opp-card ${active}" data-opp="${o.id}">
               <div class="choice-top">
@@ -773,9 +780,10 @@ export class BoutLobbyUI {
       return `<div class="opp-group-title">${title}</div>${cards}`;
     };
 
+    const currentGenLabel = currentBots[0]?.gen ?? "v10.1";
     this.oppListEl.innerHTML = [
       renderGroup("Built-In Practice & Sparring (Instant)", BUILTIN_OPPONENTS),
-      renderGroup(`Current v7 League Bots (${this.weapon.toUpperCase()})`, v7Bots),
+      renderGroup(`Olympic ${currentGenLabel} Bots (${this.weapon.toUpperCase()})`, currentBots),
       renderGroup("Prior-Generation Test Bots", priorBots),
     ].join("");
 
