@@ -1025,6 +1025,14 @@ async function bootstrap(): Promise<void> {
         match.place_fencer(1, drill.startPositions.p2X);
       }
       input.centerWrist();
+      latestNeuralAct = {
+        footwork: FOOTWORK.IDLE,
+        arm: ARM.NEUTRAL,
+        line: drill.weapon === "sabre" ? GUARD_LINE.TIERCE : GUARD_LINE.SIXTE,
+        wristPitch: 0,
+        wristYaw: 0,
+        stance: 0,
+      };
       if (activeDrillCoachMode === "python" && activeNeuralBotId !== null) {
         try {
           await fetch("/api/bot/reset", {
@@ -1362,7 +1370,7 @@ async function bootstrap(): Promise<void> {
     const dt = Math.min((now - lastTime) / 1000, 0.1);
     lastTime = now;
 
-    const refHolding = ui.isRefCalloutHolding();
+    const refHolding = activeDrill === null && ui.isRefCalloutHolding();
 
     if (boutLobby?.isVisible()) {
       const gp = input.pollGamepadLobby();
@@ -1412,12 +1420,24 @@ async function bootstrap(): Promise<void> {
         }
       }
     } else if (!paused) {
-      if (!refHolding) {
+      if (activeDrill !== null && drillRunner.isWaitingForReset()) {
+        // Freeze the touch/result pose during the brief post-rep toast hold so sim-core never
+        // snaps fencers to the center En Garde lines before resetting directly to drill positions.
+        accumulator = 0;
+        const ds = drillRunner.advanceHold(dt);
+        if (ds) {
+          drillStudio?.updateHud(ds);
+        }
+      } else if (!refHolding) {
         accumulator += dt * playbackSpeed;
         while (accumulator >= FIXED_DT) {
           stepOnce();
           accumulator -= FIXED_DT;
-          const clampTick = ui.getRefPauseAtTick();
+          if (activeDrill !== null && drillRunner.isWaitingForReset()) {
+            accumulator = 0;
+            break;
+          }
+          const clampTick = activeDrill === null ? ui.getRefPauseAtTick() : null;
           if (clampTick !== null && match.tick() >= clampTick) {
             accumulator = 0;
             break;

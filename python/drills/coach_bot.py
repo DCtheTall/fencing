@@ -54,8 +54,9 @@ class DistancePacerCoach(DrillCoachBot):
         cycle_secs = max(1.0, float(self.options.get("cycleSecs", 3.6)))
         min_dist = float(self.options.get("minDistM", 1.75))
         max_dist = float(self.options.get("maxDistM", 2.65))
+        poll_hz = max(1.0, float(self.options.get("pollHz", 30.0)))
 
-        elapsed = self.rep_tick / 60.0
+        elapsed = self.rep_tick / poll_hz
         self.rep_tick += 1
         phase = (elapsed % cycle_secs) / cycle_secs
 
@@ -76,8 +77,121 @@ class DistancePacerCoach(DrillCoachBot):
         )
 
 
+class OpenLineTargetCoach(DrillCoachBot):
+    """Basic offensive-drill coach that steps into lunge measure and presents an open high line.
+
+    Holds a calm low-outside Octave guard without counterattacking so the human can practice
+    extending first and finishing a clean single-light straight lunge.
+    """
+
+    coach_id = "coach:epee:open_line_target"
+    label = "Open-Line Target Coach"
+    description = "Steps into lunge measure (~2.15 m) and holds an open low-outside guard."
+
+    def __init__(self, options: dict[str, Any] | None = None) -> None:
+        super().__init__(
+            loadout=Loadout(weapon=Weapon.EPEE, height_m=1.80),
+            options=options,
+        )
+
+    def decide(self, obs: ObservationView) -> RawAction:
+        target_dist = float(self.options.get("targetDistM", 2.15))
+        dist_m = float(obs.distance_m)
+        self.rep_tick += 1
+
+        fw = Footwork.IDLE
+        if dist_m > target_dist + 0.12:
+            fw = Footwork.ADVANCE
+        elif dist_m < target_dist - 0.25 and obs.rear_wall_margin_m > 0.9:
+            fw = Footwork.RETREAT
+
+        return RawAction(
+            footwork=fw,
+            arm=Arm.RETRACT,
+            line=GuardLine.OCTAVE,
+            wrist_pitch=-0.25,
+            wrist_yaw=0.25,
+            stance=Stance.STANDARD,
+        )
+
+
+class StraightLungeFeederCoach(DrillCoachBot):
+    """Basic defensive-drill coach that repeats a telegraphed straight extension + lunge.
+
+    Pauses briefly so the human can set en-garde, closes into lunge measure, extends and
+    lunges straight in Quarte, holds the finish briefly so the human can parry-riposte, then recovers.
+    """
+
+    coach_id = "coach:epee:straight_lunge_feeder"
+    label = "Straight Lunge Feeder"
+    description = "Delivers a telegraphed straight lunge every ~2.8 s, pausing for your parry-riposte."
+
+    def __init__(self, options: dict[str, Any] | None = None) -> None:
+        super().__init__(
+            loadout=Loadout(weapon=Weapon.EPEE, height_m=1.80),
+            options=options,
+        )
+
+    def decide(self, obs: ObservationView) -> RawAction:
+        cycle_secs = max(1.8, float(self.options.get("cycleSecs", 2.8)))
+        poll_hz = max(1.0, float(self.options.get("pollHz", 30.0)))
+        elapsed = self.rep_tick / poll_hz
+        self.rep_tick += 1
+
+        # Cycle layout (default 2.8 s):
+        # 0.00 - 0.85 s: set measure (~2.18 m), neutral Sixte
+        # 0.85 - 1.10 s: telegraph straight extension in Quarte
+        # 1.10 - 1.65 s: drive & hold straight lunge (window to parry & riposte)
+        # 1.65 - 2.80 s: recover & hold open for riposte before next cycle
+        t = elapsed % cycle_secs
+        dist_m = float(obs.distance_m)
+
+        if t < 0.85:
+            fw = Footwork.IDLE
+            if dist_m > 2.25:
+                fw = Footwork.ADVANCE
+            elif dist_m < 1.95 and obs.rear_wall_margin_m > 0.9:
+                fw = Footwork.RETREAT
+            return RawAction(
+                footwork=fw,
+                arm=Arm.NEUTRAL,
+                line=GuardLine.SIXTE,
+                wrist_pitch=0.0,
+                wrist_yaw=0.0,
+                stance=Stance.STANDARD,
+            )
+        if t < 1.10:
+            return RawAction(
+                footwork=Footwork.ADVANCE if dist_m > 2.15 else Footwork.IDLE,
+                arm=Arm.EXTEND,
+                line=GuardLine.QUARTE,
+                wrist_pitch=0.02,
+                wrist_yaw=0.0,
+                stance=Stance.STANDARD,
+            )
+        if t < 1.65:
+            return RawAction(
+                footwork=Footwork.LUNGE,
+                arm=Arm.EXTEND,
+                line=GuardLine.QUARTE,
+                wrist_pitch=0.02,
+                wrist_yaw=0.0,
+                stance=Stance.STANDARD,
+            )
+        return RawAction(
+            footwork=Footwork.RECOVER,
+            arm=Arm.NEUTRAL,
+            line=GuardLine.SIXTE,
+            wrist_pitch=0.0,
+            wrist_yaw=0.0,
+            stance=Stance.STANDARD,
+        )
+
+
 COACH_REGISTRY: dict[str, type[DrillCoachBot]] = {
     DistancePacerCoach.coach_id: DistancePacerCoach,
+    OpenLineTargetCoach.coach_id: OpenLineTargetCoach,
+    StraightLungeFeederCoach.coach_id: StraightLungeFeederCoach,
 }
 
 

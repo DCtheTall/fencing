@@ -373,7 +373,9 @@ export class DrillStudioUI {
     try {
       await this.cb.onStartDrill(drill);
       this.hideSelector();
-      this.showHud(drill);
+      if (!this.hudVisible) {
+        this.showHud(drill);
+      }
     } catch (err) {
       this.statusEl.textContent = `Failed to start drill: ${err instanceof Error ? err.message : String(err)}`;
     } finally {

@@ -8,7 +8,7 @@ import type {
 } from "./types";
 
 const STORAGE_KEY = "fencing_drill_progress_v1";
-const POST_REP_HOLD_SECS = 1.15;
+const POST_REP_HOLD_SECS = 0.85;
 
 export function loadDrillProgress(): Record<string, DrillProgressRecord> {
   try {
@@ -107,6 +107,24 @@ export class DrillSessionRunner {
   }
 
   /**
+   * Advances only the post-rep toast hold timer while simulation stepping is frozen
+   * (prevents `sim-core`'s TouchScored pause from resetting fencers to center En Garde
+   * before the drill resets to its own `startPositions`).
+   */
+  public advanceHold(dt: number): DrillSessionSnapshot | null {
+    if (!this.drill) return null;
+    if (this.completed || this.postRepTimer <= 0) {
+      return this.snapshot();
+    }
+    this.postRepTimer = Math.max(0, this.postRepTimer - dt);
+    if (this.postRepTimer === 0) {
+      this.resetRep();
+      this.onRequestRepReset?.();
+    }
+    return this.snapshot();
+  }
+
+  /**
    * Advances the drill evaluator by one `60 Hz` tick.
    * Deduplicates repeated calls for the same `snap.tick`.
    */
@@ -159,6 +177,14 @@ export class DrillSessionRunner {
         message: outcome.feedback ?? "Rep failed — resetting…",
       };
       this.recordProgress(this.drill, false);
+      this.postRepTimer = POST_REP_HOLD_SECS;
+    } else if (snap.matchPhase.toUpperCase().includes("TOUCH")) {
+      // Touch occurred during a non-touch drill: hold briefly and reset straight to drill positions
+      // without letting sim-core snap fencers to the center En Garde lines.
+      this.toast = {
+        kind: "failed",
+        message: "Touch scored — resetting rep…",
+      };
       this.postRepTimer = POST_REP_HOLD_SECS;
     }
 
