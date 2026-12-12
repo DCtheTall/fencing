@@ -230,13 +230,14 @@ def run_meta_live_validation(
     mode_bias_np: np.ndarray,
     out_dir: Path,
     blade_segments: int = 8,
+    seg_decs: int | None = None,
 ) -> tuple[float, float]:
     """Runs 16 live 15-touch Olympic-height H2H bouts: v7.1 (candidate Meta) vs pure v7.0."""
     import fencing_sdk.skills.tactical_v5 as tv5
     from fencing_sdk.eval.arena import run_match
     from bots.fie_tournament_v7 import V7_BY_WEAPON, _apply_height_mode
 
-    ts_path, _ = export_meta_checkpoint(meta_pol, weapon_name, mode_bias_np, out_dir, filename_prefix="_val_tmp", quiet=True)
+    ts_path, _ = export_meta_checkpoint(meta_pol, weapon_name, mode_bias_np, out_dir, filename_prefix="_val_tmp", quiet=True, seg_decs=seg_decs)
     bots = V7_BY_WEAPON[weapon_name]
     w_idx = WEAPON_TO_IDX[weapon_name]
 
@@ -281,7 +282,8 @@ def run_meta_live_validation(
 
 
 def train_meta(args: argparse.Namespace) -> None:
-    is_v10 = bool(getattr(args, "v10", False))
+    is_v10_2 = bool(getattr(args, "v10_2", False))
+    is_v10 = bool(getattr(args, "v10", False)) or is_v10_2
     is_v9_2 = bool(getattr(args, "v9_2", False)) or is_v10
     is_v9_1 = bool(getattr(args, "v9_1", False)) or is_v9_2
     is_v9 = bool(getattr(args, "v9", False)) or is_v9_1
@@ -291,7 +293,12 @@ def train_meta(args: argparse.Namespace) -> None:
     weapon_idx = WEAPON_TO_IDX[weapon.value]
     dec_every = 2 if weapon == Weapon.SABRE else DECISION_EVERY
     step_dt = (4 * dec_every) / 60.0  # 0.20s (5Hz) or 0.133s (7.5Hz)
-    seg_decs = 15 if weapon == Weapon.SABRE else 10  # ~2.0s per macro-segment
+    if getattr(args, "seg_decs", 0) > 0:
+        seg_decs = int(args.seg_decs)
+    elif is_v10_2:
+        seg_decs = 8 if weapon == Weapon.SABRE else 5  # ~1.0s high-frequency Meta cadence (v10.2)
+    else:
+        seg_decs = 15 if weapon == Weapon.SABRE else 10  # ~2.0s per macro-segment
     meta_obs_dim = V9_META_OBS_DIM if is_v9 else META_OBS_DIM
     num_modes = V9_NUM_META_MODES if is_v9 else NUM_META_MODES
     neutral_mode = 4
@@ -931,12 +938,12 @@ def train_meta(args: argparse.Namespace) -> None:
 
         if args.eval_interval > 0 and (upd % args.eval_interval == 0 or upd == args.updates):
             val_wr, val_ind = run_meta_live_validation(
-                meta_pol, weapon.value, mode_bias_np, out_dir, blade_segments=args.blade_segments
+                meta_pol, weapon.value, mode_bias_np, out_dir, blade_segments=args.blade_segments, seg_decs=seg_decs
             )
             is_best = (val_wr, val_ind) > best_val_score
             if is_best:
                 best_val_score = (val_wr, val_ind)
-                export_meta_checkpoint(meta_pol, weapon.value, mode_bias_np, out_dir, filename_prefix="best", quiet=True)
+                export_meta_checkpoint(meta_pol, weapon.value, mode_bias_np, out_dir, filename_prefix="best", quiet=True, seg_decs=seg_decs)
             tag_b = " ** NEW BEST -> best_policy.ts.pt **" if is_best else ""
             print(f"  >> VAL [META-{weapon.value.upper()} u={upd:4d}] vs v7.0 (16b 15t Oly): WR={val_wr:5.1f}% Ind={val_ind:+.2f}/b{tag_b}")
 
@@ -952,7 +959,7 @@ def train_meta(args: argparse.Namespace) -> None:
                 out_dir / "latest.pt",
             )
             if upd == args.updates or upd % args.save_interval == 0:
-                export_meta_checkpoint(meta_pol, weapon.value, mode_bias_np, out_dir, quiet=(upd != args.updates))
+                export_meta_checkpoint(meta_pol, weapon.value, mode_bias_np, out_dir, quiet=(upd != args.updates), seg_decs=seg_decs)
 
 
 def main() -> None:
@@ -990,6 +997,8 @@ def main() -> None:
     p.add_argument("--v9_1", action="store_true", help="Use v9.1 setup (v9 + stronger stalemate loop-breaker + obs[43] opp_row fix)")
     p.add_argument("--v9_2", action="store_true", help="Use v9.2 setup (v9.1 + Foil anti-loop defensive skills & true OFF/DEF skill routing)")
     p.add_argument("--v10", action="store_true", help="Use v10 setup (v9.2 + Leap micro-skills + Opponent-Only Perception Delay)")
+    p.add_argument("--v10_2", action="store_true", help="Use v10.2 high-frequency 1.0s + touch-reset Meta cadence (seq_len=128, T_meta=48, gamma=0.99)")
+    p.add_argument("--seg-decs", type=int, default=0, help="Override Tier-2 decisions per Tier-3 Meta step (0=auto)")
     p.add_argument("--visual-delay", type=int, default=0, help="v10+: opponent visual perception delay in 15 Hz steps (2 = 133 ms)")
     p.add_argument("--tactile-delay", type=int, default=0, help="v10+: blade-feel tactile delay in 15 Hz steps (1 = 67 ms)")
     p.add_argument("--pfsp-league", action="store_true", help="50%% PFSP self-play Meta snapshots + archetype meta-style rewards")

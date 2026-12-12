@@ -509,6 +509,7 @@ def export_meta_checkpoint(
     out_dir: Path,
     filename_prefix: str | None = None,
     quiet: bool = False,
+    seg_decs: int | None = None,
 ) -> tuple[Path, Path]:
     """Exports TorchScript `*_meta_policy.ts.pt` + `*_meta_info.json` (including `mode_logit_bias`)."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -542,6 +543,8 @@ def export_meta_checkpoint(
         "seq_len": int(pol_cpu.seq_len),
         "mode_logit_bias": np.asarray(mode_logit_bias, dtype=np.float32).tolist(),
     }
+    if seg_decs is not None:
+        info["seg_decs"] = int(seg_decs)
     meta_path.write_text(json.dumps(info, indent=2))
     if not quiet:
         print(f"Exported frozen v7.1 Meta-Transformer -> {ts_path}")

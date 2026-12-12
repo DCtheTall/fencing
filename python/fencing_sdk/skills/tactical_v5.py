@@ -101,6 +101,9 @@ V101_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v10_1_league_sabre" / "t
 V101_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v10_1_league_epee" / "meta_v7_1_epee_policy.ts.pt"
 V101_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v10_1_league_foil" / "meta_v7_1_foil_policy.ts.pt"
 V101_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v10_1_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
+V102_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v10_2_league_epee" / "meta_v7_1_epee_policy.ts.pt"
+V102_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v10_2_league_foil" / "meta_v7_1_foil_policy.ts.pt"
+V102_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v10_2_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
 _FORCE_CKPT_OVERRIDE: Path | str | None = None
 _FORCE_META_CKPT_OVERRIDE: Path | str | None = None
 
@@ -114,7 +117,8 @@ class _BoutMetaRuntime:
         self.model = _load_ts_model(str(meta_ckpt))
         self.meta = _load_meta(meta_ckpt)
         self.weapon_idx = weapon_idx
-        self.seg_decs_limit = 15 if is_sabre else 10  # ~2.0s
+        self.seg_decs_limit = int(self.meta.get("seg_decs", 15 if is_sabre else 10))  # ~2.0s default; ~1.0s in v10.2
+        self.meta_sample_temp: float = 0.45 if (self.seg_decs_limit <= 8 and is_sabre) else 0.0  # v10.2 decoupled sharp Meta sampling for Sabre when Tier-2 temp=0
         self.step_dt = (4 * (2 if is_sabre else 3)) / 60.0
         self.n_layers = int(self.meta.get("n_layers", 2))
         self.seq_len = int(self.meta.get("seq_len", 64))
@@ -194,8 +198,13 @@ class _BoutMetaRuntime:
                 logits, self.k_cache, self.v_cache, self.kv_mask = out
                 self.active_gate = 1.0
             arr = logits[0].numpy().astype(np.float64)
-            if deterministic:
+            if deterministic and self.meta_sample_temp <= 1e-4:
                 mode = int(np.argmax(arr))
+            elif deterministic:
+                z = (arr - arr.max()) / self.meta_sample_temp
+                p = np.exp(z)
+                p /= p.sum()
+                mode = int(rng.choice(len(p), p=p))
             else:
                 arr -= arr.max()
                 p = np.exp(arr)
