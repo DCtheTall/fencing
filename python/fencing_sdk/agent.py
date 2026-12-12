@@ -29,18 +29,24 @@ class FencerAgent(ABC):
         prevent_planting: bool = True,
         perception_delay_ticks: int = 0,
         tactile_delay_ticks: int | None = None,
+        perspective_2d: bool = False,
     ) -> None:
         self.loadout: Loadout = loadout if loadout is not None else Loadout()
         self.prevent_planting: bool = prevent_planting
         self.perception_delay_ticks: int = max(0, int(perception_delay_ticks))
+        self.perspective_2d: bool = bool(perspective_2d)
         tac = (
             max(0, int(tactile_delay_ticks))
             if tactile_delay_ticks is not None
             else (self.perception_delay_ticks // 2)
         )
         self.perception_buffer: PerceptionDelayBuffer | None = (
-            PerceptionDelayBuffer(visual_delay_ticks=self.perception_delay_ticks, tactile_delay_ticks=tac)
-            if (self.perception_delay_ticks > 0 or tac > 0)
+            PerceptionDelayBuffer(
+                visual_delay_ticks=self.perception_delay_ticks,
+                tactile_delay_ticks=tac,
+                perspective_2d=self.perspective_2d,
+            )
+            if (self.perception_delay_ticks > 0 or tac > 0 or self.perspective_2d)
             else None
         )
         default_line = GuardLine.TIERCE if self.loadout.weapon == Weapon.SABRE else GuardLine.SIXTE
@@ -71,7 +77,7 @@ class FencerAgent(ABC):
         self.runner.clear()
         self.tempo.reset()
         if self.perception_buffer is not None:
-            self.perception_buffer.reset()
+            self.perception_buffer.reset(seed=seed)
         self.on_reset(seed, side)
 
     def safe_footwork(self, desired: Footwork, obs: ObservationView, wall_margin_m: float = 1.15) -> Footwork:

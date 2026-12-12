@@ -124,7 +124,16 @@ from rl_skills.tactics_v5_common import (
 )
 
 
-def _load_weapon_skills(weapon_name: str, v8_mode: bool = False, v8_1_mode: bool = False, v8_2_mode: bool = False, v9_2_mode: bool = False, v10_mode: bool = False):
+def _load_weapon_skills(weapon_name: str, v8_mode: bool = False, v8_1_mode: bool = False, v8_2_mode: bool = False, v9_2_mode: bool = False, v10_mode: bool = False, v11_mode: bool = False):
+    if v11_mode:
+        if weapon_name == "epee":
+            from rl_skills.tactics_v11_epee_rl import EPEE_V11_TACTICAL_SKILLS
+            return Weapon.EPEE, EPEE_V11_TACTICAL_SKILLS
+        if weapon_name == "foil":
+            from rl_skills.tactics_v11_foil_rl import FOIL_V11_TACTICAL_SKILLS
+            return Weapon.FOIL, FOIL_V11_TACTICAL_SKILLS
+        from rl_skills.tactics_v11_sabre_rl import SABRE_V11_TACTICAL_SKILLS
+        return Weapon.SABRE, SABRE_V11_TACTICAL_SKILLS
     if v10_mode:
         if weapon_name == "epee":
             from rl_skills.tactics_v10_epee_rl import EPEE_V10_TACTICAL_SKILLS
@@ -282,12 +291,13 @@ def run_meta_live_validation(
 
 
 def train_meta(args: argparse.Namespace) -> None:
-    is_v10_2 = bool(getattr(args, "v10_2", False))
+    is_v11 = bool(getattr(args, "v11", False))
+    is_v10_2 = bool(getattr(args, "v10_2", False)) or is_v11
     is_v10 = bool(getattr(args, "v10", False)) or is_v10_2
     is_v9_2 = bool(getattr(args, "v9_2", False)) or is_v10
     is_v9_1 = bool(getattr(args, "v9_1", False)) or is_v9_2
     is_v9 = bool(getattr(args, "v9", False)) or is_v9_1
-    weapon, skills = _load_weapon_skills(args.weapon, v8_mode=args.v8, v8_1_mode=args.v8_1, v8_2_mode=(args.v8_2 or is_v9), v9_2_mode=is_v9_2, v10_mode=is_v10)
+    weapon, skills = _load_weapon_skills(args.weapon, v8_mode=args.v8, v8_1_mode=args.v8_1, v8_2_mode=(args.v8_2 or is_v9), v9_2_mode=is_v9_2, v10_mode=is_v10, v11_mode=is_v11)
     num_skills = len(skills)
     num_archs = num_skills // 2
     weapon_idx = WEAPON_TO_IDX[weapon.value]
@@ -429,6 +439,8 @@ def train_meta(args: argparse.Namespace) -> None:
 
     # Meta-Transformer Policy + Optimizer
     gate_levels = WEAPON_GATE_LEVELS[weapon.value] if (args.v8_2 or is_v9) else (0.35, 0.70, 1.00)
+    use_persp = bool(getattr(args, "perspective_2d", False)) or is_v11
+    use_asym = bool(getattr(args, "asymmetric_critic", False)) or is_v11
     meta_pol = BoutMetaTransformer(
         in_dim=meta_obs_dim,
         num_modes=num_modes,
@@ -437,6 +449,7 @@ def train_meta(args: argparse.Namespace) -> None:
         n_heads=args.n_heads,
         seq_len=args.seq_len,
         gate_levels=gate_levels,
+        asymmetric_critic=use_asym,
     )
     optimizer = torch.optim.Adam(meta_pol.parameters(), lr=args.lr, eps=1e-5)
 
@@ -511,14 +524,15 @@ def train_meta(args: argparse.Namespace) -> None:
     meta_cache_p2 = meta_pol.init_cache(N, device="cpu")
 
     tracker_p1 = BoutSegmentTracker(N, weapon_idx, v9_mode=is_v9)
+    tracker_p1_priv = BoutSegmentTracker(N, weapon_idx, v9_mode=is_v9) if use_asym else None
     tracker_p2 = BoutSegmentTracker(N, weapon_idx, v9_mode=is_v9)
 
     obs_p1 = np.zeros((N, OBS_DIM), dtype=np.float32)
     obs_p2 = np.zeros((N, OBS_DIM), dtype=np.float32)
     prev_p1 = np.zeros((N, OBS_DIM), dtype=np.float32)
     prev_p2 = np.zeros((N, OBS_DIM), dtype=np.float32)
-    perc_p1 = BatchPerceptionDelayBuffer(N, OBS_DIM, getattr(args, "visual_delay", 0), getattr(args, "tactile_delay", 0))
-    perc_p2 = BatchPerceptionDelayBuffer(N, OBS_DIM, getattr(args, "visual_delay", 0), getattr(args, "tactile_delay", 0))
+    perc_p1 = BatchPerceptionDelayBuffer(N, OBS_DIM, getattr(args, "visual_delay", 0), getattr(args, "tactile_delay", 0), perspective_2d=use_persp, seed=args.seed + 101)
+    perc_p2 = BatchPerceptionDelayBuffer(N, OBS_DIM, getattr(args, "visual_delay", 0), getattr(args, "tactile_delay", 0), perspective_2d=use_persp, seed=args.seed + 202)
     for lo, hi, env in buckets:
         o = env.reset()
         obs_p1[lo:hi], obs_p2[lo:hi] = o[:, 0, :], o[:, 1, :]
@@ -564,6 +578,7 @@ def train_meta(args: argparse.Namespace) -> None:
         cur_snap = snapshots[int(rng.integers(0, len(snapshots)))]
 
         buf_x = np.zeros((T, N, meta_obs_dim), dtype=np.float32)
+        buf_priv = np.zeros((T, N, meta_obs_dim), dtype=np.float32) if use_asym else None
         buf_act = np.zeros((T, N), dtype=np.int64)
         buf_lp = np.zeros((T, N), dtype=np.float32)
         buf_val = np.zeros((T, N), dtype=np.float32)
@@ -589,8 +604,15 @@ def train_meta(args: argparse.Namespace) -> None:
             x_meta_p1 = tracker_p1.build_token(p1_perc, slot_p1_arch, slot_same_handed, step_dt=step_dt)
             buf_x[step_k] = x_meta_p1
             buf_done[step_k] = last_bout_done
+            x_priv_t = None
+            if use_asym and tracker_p1_priv is not None and buf_priv is not None:
+                x_meta_priv = tracker_p1_priv.build_token(obs_p1, slot_p1_arch, slot_same_handed, step_dt=step_dt)
+                buf_priv[step_k] = x_meta_priv
+                x_priv_t = torch.from_numpy(x_meta_priv)
 
-            act1_t, gate1_t, lp1_t, val1_t, meta_cache_p1 = meta_pol.act_step(torch.from_numpy(x_meta_p1), meta_cache_p1)
+            act1_t, gate1_t, lp1_t, val1_t, meta_cache_p1 = meta_pol.act_step(
+                torch.from_numpy(x_meta_p1), meta_cache_p1, x_priv=x_priv_t
+            )
             act1_joint = act1_t.numpy()
             act1_mode = act1_joint // NUM_GATE_LEVELS
             cur_gate_p1 = gate1_t.unsqueeze(-1)  # [N, 1]
@@ -621,6 +643,9 @@ def train_meta(args: argparse.Namespace) -> None:
                 tracker_p2.prev_mode[m_sp] = act2_mode[m_sp]
 
             tracker_p1.reset_segment(np.ones(N, dtype=bool))
+            if tracker_p1_priv is not None:
+                tracker_p1_priv.prev_mode[:] = act1_mode
+                tracker_p1_priv.reset_segment(np.ones(N, dtype=bool))
             tracker_p2.reset_segment(np.ones(N, dtype=bool))
 
             seg_rew = np.zeros(N, dtype=np.float32)
@@ -676,6 +701,8 @@ def train_meta(args: argparse.Namespace) -> None:
                     p2_perc = perc_p2.push_and_get(obs_p2)
 
                 tracker_p1.update(p1_perc)
+                if tracker_p1_priv is not None:
+                    tracker_p1_priv.update(obs_p1)
                 tracker_p2.update(p2_perc)
                 phrase_elapsed_s += step_dt
 
@@ -721,6 +748,8 @@ def train_meta(args: argparse.Namespace) -> None:
                     pre_cw = tracker_p1.consec_wins.copy()
                     pre_cl = tracker_p1.consec_losses.copy()
                     tracker_p1.record_touch_outcome(scored_touch, conceded_touch)
+                    if tracker_p1_priv is not None:
+                        tracker_p1_priv.record_touch_outcome(scored_touch, conceded_touch)
                     tracker_p2.record_touch_outcome(conceded_touch, scored_touch)
                     w_only = scored_touch & (~conceded_touch)
                     l_only = conceded_touch & (~scored_touch)
@@ -817,6 +846,8 @@ def train_meta(args: argparse.Namespace) -> None:
                     exec_p1.reset_mask(bout_end_now)
                     exec_p2.reset_mask(bout_end_now)
                     tracker_p1.reset_bout(bout_end_now)
+                    if tracker_p1_priv is not None:
+                        tracker_p1_priv.reset_bout(bout_end_now)
                     tracker_p2.reset_bout(bout_end_now)
                     prev_lost_touch_p1[bout_end_now] = False
                     switched_after_loss_p1[bout_end_now] = False
@@ -852,7 +883,12 @@ def train_meta(args: argparse.Namespace) -> None:
         # Bootstrap final value
         with torch.no_grad():
             x_last = tracker_p1.build_token(p1_perc, slot_p1_arch, slot_same_handed, step_dt=step_dt)
-            _, _, _, last_val_t, _ = meta_pol.act_step(torch.from_numpy(x_last), meta_cache_p1)
+            xp_last = (
+                torch.from_numpy(tracker_p1_priv.build_token(obs_p1, slot_p1_arch, slot_same_handed, step_dt=step_dt))
+                if tracker_p1_priv is not None
+                else None
+            )
+            _, _, _, last_val_t, _ = meta_pol.act_step(torch.from_numpy(x_last), meta_cache_p1, x_priv=xp_last)
             next_val = last_val_t.numpy()
 
         # GAE (gamma=0.98 across ~2s macro-steps -> ~100s horizon covering full 15-touch bout!)
@@ -874,6 +910,7 @@ def train_meta(args: argparse.Namespace) -> None:
         # PPO update on GPU (`train_dev`)
         meta_pol.to(train_dev).train()
         x_t = torch.from_numpy(buf_x).to(train_dev)
+        priv_t = torch.from_numpy(buf_priv).to(train_dev) if (use_asym and buf_priv is not None) else None
         act_t = torch.from_numpy(buf_act).to(train_dev)
         old_lp_t = torch.from_numpy(buf_lp).to(train_dev)
         done_t = torch.from_numpy(buf_done).to(train_dev)
@@ -888,7 +925,9 @@ def train_meta(args: argparse.Namespace) -> None:
             perm = torch.randperm(N, device=train_dev)
             for start in range(0, N, mb_size):
                 b = perm[start : start + mb_size]
-                lp, ent, vals = meta_pol.evaluate_seq(x_t[:, b], act_t[:, b], done_t[:, b])
+                lp, ent, vals = meta_pol.evaluate_seq(
+                    x_t[:, b], act_t[:, b], done_t[:, b], x_priv_seq=(priv_t[:, b] if priv_t is not None else None)
+                )
                 ratio = torch.exp(lp - old_lp_t[:, b])
                 pg1 = -adv_t[:, b] * ratio
                 pg2 = -adv_t[:, b] * torch.clamp(ratio, 1.0 - args.clip_coef, 1.0 + args.clip_coef)
@@ -998,6 +1037,9 @@ def main() -> None:
     p.add_argument("--v9_2", action="store_true", help="Use v9.2 setup (v9.1 + Foil anti-loop defensive skills & true OFF/DEF skill routing)")
     p.add_argument("--v10", action="store_true", help="Use v10 setup (v9.2 + Leap micro-skills + Opponent-Only Perception Delay)")
     p.add_argument("--v10_2", action="store_true", help="Use v10.2 high-frequency 1.0s + touch-reset Meta cadence (seq_len=128, T_meta=48, gamma=0.99)")
+    p.add_argument("--v11", action="store_true", help="Use v11 Asymmetric Actor-Critic + 2D Perspective + 1.0s Meta cadence")
+    p.add_argument("--perspective-2d", action="store_true", help="v11+: egocentric 2D perspective + d^2 depth noise + occlusion")
+    p.add_argument("--asymmetric-critic", action="store_true", help="v11+: privileged 0ms true-3D critic during PPO")
     p.add_argument("--seg-decs", type=int, default=0, help="Override Tier-2 decisions per Tier-3 Meta step (0=auto)")
     p.add_argument("--visual-delay", type=int, default=0, help="v10+: opponent visual perception delay in 15 Hz steps (2 = 133 ms)")
     p.add_argument("--tactile-delay", type=int, default=0, help="v10+: blade-feel tactile delay in 15 Hz steps (1 = 67 ms)")

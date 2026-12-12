@@ -158,6 +158,7 @@ class TacticalOptionTransformer(nn.Module):
         n_layers: int = 2,
         n_heads: int = 4,
         seq_len: int = 64,
+        asymmetric_critic: bool = False,
     ) -> None:
         super().__init__()
         self.in_dim = in_dim
@@ -168,6 +169,7 @@ class TacticalOptionTransformer(nn.Module):
         self.n_layers = n_layers
         self.n_heads = n_heads
         self.seq_len = seq_len
+        self.asymmetric_critic = bool(asymmetric_critic)
 
         self.encoder = nn.Sequential(
             nn.LayerNorm(in_dim),
@@ -184,6 +186,23 @@ class TacticalOptionTransformer(nn.Module):
         # v10.1 auxiliary predictive world-model head: predicts true current [dist, closing, opp_tip_xyz]
         # from delayed perception history (training-only; omitted from TracedTacticalTxStep export).
         self.head_pred = nn.Linear(d_model, 5)
+        if self.asymmetric_critic:
+            # v11 Asymmetric Privileged Critic: sees 0ms true-3D state + detached actor representation (omitted from export)
+            self.critic_net = nn.Sequential(
+                nn.LayerNorm(in_dim + d_model),
+                nn.Linear(in_dim + d_model, d_model),
+                nn.GELU(),
+                nn.Linear(d_model, d_model),
+                nn.GELU(),
+                nn.Linear(d_model, num_skills),
+            )
+            for layer in (self.critic_net[1], self.critic_net[3]):
+                nn.init.orthogonal_(layer.weight, gain=math.sqrt(2.0))
+                nn.init.zeros_(layer.bias)
+            nn.init.orthogonal_(self.critic_net[5].weight, gain=1.0)
+            nn.init.zeros_(self.critic_net[5].bias)
+        else:
+            self.critic_net = None
 
         for layer in (self.encoder[1], self.encoder[3]):
             nn.init.orthogonal_(layer.weight, gain=math.sqrt(2.0))
@@ -206,6 +225,7 @@ class TacticalOptionTransformer(nn.Module):
         x: torch.Tensor,
         kv_cache: torch.Tensor,
         kv_mask: torch.Tensor,
+        x_priv: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Runs one KV-cached step -> `(logits [B, O], val_all [B, S], next_kv_cache, next_kv_mask)`."""
         B = x.shape[0]
@@ -218,7 +238,11 @@ class TacticalOptionTransformer(nn.Module):
             new_caches.append(v_c)
         h = self.ln_out(h)
         next_cache = torch.stack(new_caches, dim=0)
-        return self.head_opt(h), self.head_val(h), next_cache, next_mask
+        if self.critic_net is not None and x_priv is not None:
+            val_all = self.critic_net(torch.cat([h.detach(), x_priv], dim=-1))
+        else:
+            val_all = self.head_val(h)
+        return self.head_opt(h), val_all, next_cache, next_mask
 
     @torch.no_grad()
     def act_step(
@@ -228,9 +252,10 @@ class TacticalOptionTransformer(nn.Module):
         skill_id: torch.Tensor,
         deterministic: bool = False,
         temperature: float = 1.0,
+        x_priv: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
         kv_cache, kv_mask = state
-        logits, val_all, next_cache, next_mask = self.step_logits(x, kv_cache, kv_mask)
+        logits, val_all, next_cache, next_mask = self.step_logits(x, kv_cache, kv_mask, x_priv=x_priv)
         if deterministic:
             opt = logits.argmax(dim=-1)
             dist = Categorical(logits=logits)
@@ -248,6 +273,7 @@ class TacticalOptionTransformer(nn.Module):
         sid_seq: torch.Tensor,
         bout_id_seq: torch.Tensor,
         return_pred: bool = False,
+        x_priv_seq: torch.Tensor | None = None,
     ):
         """Parallel causal PPO sequence evaluation.
 
@@ -276,7 +302,11 @@ class TacticalOptionTransformer(nn.Module):
         h = self.ln_out(h)
 
         logits = self.head_opt(h).transpose(0, 1)  # [T, B, O]
-        val_all = self.head_val(h).transpose(0, 1)  # [T, B, S]
+        if self.critic_net is not None and x_priv_seq is not None:
+            xp_bt = x_priv_seq.transpose(0, 1).contiguous()
+            val_all = self.critic_net(torch.cat([h.detach(), xp_bt], dim=-1)).transpose(0, 1)
+        else:
+            val_all = self.head_val(h).transpose(0, 1)  # [T, B, S]
         dist = Categorical(logits=logits)
         lp = dist.log_prob(opt_seq)
         ent = dist.entropy()

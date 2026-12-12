@@ -50,6 +50,8 @@ class TrainConfig:
     num_fw: int = 6                  # 6 (v0..v9.2) or 7 (v10+ with Footwork.LEAP = 6)
     visual_delay_steps: int = 0      # v10+: opponent visual perception delay in 15 Hz steps (2 = 133 ms)
     tactile_delay_steps: int = 0     # v10+: blade-feel tactile delay in 15 Hz steps (1 = 67 ms)
+    perspective_2d: bool = False     # v11+: egocentric 2D perspective + d^2 depth noise + occlusion
+    asymmetric_critic: bool = False  # v11+: privileged 0ms true-3D critic during PPO (discarded at inference)
 
 
 @dataclass(frozen=True)
@@ -186,19 +188,27 @@ def load_state_dict_expand_skills(
                 expanded = True
                 continue
         adapted[k] = v
-    model.load_state_dict(adapted)
+    model.load_state_dict(adapted, strict=False)
     return expanded
 
 
 class MultiSkillGRU(nn.Module):
     """Goal-conditioned multi-skill recurrent policy with exact 6D `sim-core` hybrid heads."""
 
-    def __init__(self, in_dim: int, num_skills: int, hidden_dim: int = 192, num_fw: int = 6) -> None:
+    def __init__(
+        self,
+        in_dim: int,
+        num_skills: int,
+        hidden_dim: int = 192,
+        num_fw: int = 6,
+        asymmetric_critic: bool = False,
+    ) -> None:
         super().__init__()
         self.in_dim = in_dim
         self.num_skills = num_skills
         self.hidden_dim = hidden_dim
         self.num_fw = num_fw
+        self.asymmetric_critic = bool(asymmetric_critic)
 
         self.encoder = nn.Sequential(
             nn.LayerNorm(in_dim),
@@ -221,8 +231,26 @@ class MultiSkillGRU(nn.Module):
         self.head_wrist_mean = ortho_init(nn.Linear(hidden_dim, 2), gain=0.01)
         self.wrist_log_std = nn.Parameter(torch.full((2,), -0.5))
         self.head_value = ortho_init(nn.Linear(hidden_dim, num_skills), gain=1.0)
+        if self.asymmetric_critic:
+            # v11 Asymmetric Privileged Critic: sees 0ms true-3D ground truth + detached actor GRU state
+            self.critic_net = nn.Sequential(
+                nn.LayerNorm(in_dim + hidden_dim),
+                ortho_init(nn.Linear(in_dim + hidden_dim, hidden_dim)),
+                nn.SiLU(),
+                ortho_init(nn.Linear(hidden_dim, hidden_dim)),
+                nn.SiLU(),
+                ortho_init(nn.Linear(hidden_dim, num_skills), gain=1.0),
+            )
+        else:
+            self.critic_net = None
 
-    def _heads(self, h: torch.Tensor, is_sabre: torch.Tensor, skill_ids: torch.Tensor):
+    def _heads(
+        self,
+        h: torch.Tensor,
+        is_sabre: torch.Tensor,
+        skill_ids: torch.Tensor,
+        x_priv: torch.Tensor | None = None,
+    ):
         fw_logits = self.head_fw(h)
         if is_sabre.any():
             fw_logits = fw_logits.clone()
@@ -232,7 +260,10 @@ class MultiSkillGRU(nn.Module):
         stance_logits = self.head_stance(h)
         wrist_mean = torch.tanh(self.head_wrist_mean(h))
         wrist_std = torch.exp(self.wrist_log_std.clamp(-3.0, 0.5)).expand_as(wrist_mean)
-        vals_all = self.head_value(h)
+        if self.critic_net is not None and x_priv is not None:
+            vals_all = self.critic_net(torch.cat([h.detach(), x_priv], dim=-1))
+        else:
+            vals_all = self.head_value(h)
         values = vals_all.gather(-1, skill_ids.unsqueeze(-1)).squeeze(-1)
         return fw_logits, arm_logits, line_logits, stance_logits, wrist_mean, wrist_std, values
 
@@ -244,11 +275,12 @@ class MultiSkillGRU(nn.Module):
         is_sabre: torch.Tensor,
         skill_ids: torch.Tensor,
         deterministic: bool = False,
+        x_priv: torch.Tensor | None = None,
     ):
         emb = self.encoder(x).unsqueeze(0)
         gru_out, next_h = self.gru(emb, h_state)
         h = gru_out.squeeze(0)
-        fw_l, arm_l, line_l, st_l, w_mean, w_std, val = self._heads(h, is_sabre, skill_ids)
+        fw_l, arm_l, line_l, st_l, w_mean, w_std, val = self._heads(h, is_sabre, skill_ids, x_priv=x_priv)
 
         d_fw = torch.distributions.Categorical(logits=fw_l)
         d_arm = torch.distributions.Categorical(logits=arm_l)
@@ -279,12 +311,13 @@ class MultiSkillGRU(nn.Module):
         act_seq: torch.Tensor,      # (L, B, 6)
         is_sabre: torch.Tensor,     # (L, B) bool
         skill_ids: torch.Tensor,    # (L, B) long
+        x_priv_seq: torch.Tensor | None = None,
     ):
         """Single fused multi-step GRU forward pass over `(L, B)` BPTT chunks (3-6x faster)."""
         emb = self.encoder(x_seq)
         gru_out, _ = self.gru(emb, h0)
 
-        fw_l, arm_l, line_l, st_l, w_mean, w_std, val = self._heads(gru_out, is_sabre, skill_ids)
+        fw_l, arm_l, line_l, st_l, w_mean, w_std, val = self._heads(gru_out, is_sabre, skill_ids, x_priv=x_priv_seq)
         d_fw = torch.distributions.Categorical(logits=fw_l)
         d_arm = torch.distributions.Categorical(logits=arm_l)
         d_line = torch.distributions.Categorical(logits=line_l)
@@ -376,6 +409,8 @@ def export_checkpoint(
         "num_fw": cfg.num_fw,
         "visual_delay_steps": cfg.visual_delay_steps,
         "tactile_delay_steps": cfg.tactile_delay_steps,
+        "perspective_2d": cfg.perspective_2d,
+        "asymmetric_critic": cfg.asymmetric_critic,
         "frame_skip": cfg.frame_skip,
         "blade_segments": cfg.blade_segments,
         "skills": [
@@ -418,9 +453,13 @@ def run_training(env, skills: list[SkillSpec], cfg: TrainConfig) -> None:
     ckpt_dir = Path(cfg.ckpt_dir) / cfg.group_name
     ckpt_dir.mkdir(parents=True, exist_ok=True)
 
-    policy = MultiSkillGRU(policy_in_dim, num_skills, hidden_dim=cfg.hidden_dim, num_fw=cfg.num_fw).to(train_dev)
+    policy = MultiSkillGRU(
+        policy_in_dim, num_skills, hidden_dim=cfg.hidden_dim, num_fw=cfg.num_fw, asymmetric_critic=cfg.asymmetric_critic
+    ).to(train_dev)
     rollout_policy = (
-        MultiSkillGRU(policy_in_dim, num_skills, hidden_dim=cfg.hidden_dim, num_fw=cfg.num_fw).to(rollout_dev)
+        MultiSkillGRU(
+            policy_in_dim, num_skills, hidden_dim=cfg.hidden_dim, num_fw=cfg.num_fw, asymmetric_critic=cfg.asymmetric_critic
+        ).to(rollout_dev)
         if hybrid
         else policy
     )
@@ -466,7 +505,9 @@ def run_training(env, skills: list[SkillSpec], cfg: TrainConfig) -> None:
     assert T % chunk_len == 0, f"rollout_steps ({T}) must be divisible by chunk_len ({chunk_len})"
     num_chunks = T // chunk_len
 
+    use_priv = bool(cfg.asymmetric_critic and hasattr(env, "get_privileged_obs"))
     buf_obs = torch.zeros(T, N, policy_in_dim, device=rollout_dev)
+    buf_priv_obs = torch.zeros(T, N, policy_in_dim, device=rollout_dev) if use_priv else None
     buf_act = torch.zeros(T, N, 6, device=rollout_dev)
     buf_logp = torch.zeros(T, N, device=rollout_dev)
     buf_rew = torch.zeros(T, N, device=rollout_dev)
@@ -487,11 +528,17 @@ def run_training(env, skills: list[SkillSpec], cfg: TrainConfig) -> None:
         for t in range(T):
             obs_t = torch.as_tensor(obs_np, dtype=torch.float32, device=rollout_dev)
             buf_obs[t] = obs_t
+            priv_t = None
+            if use_priv and buf_priv_obs is not None:
+                priv_t = torch.as_tensor(env.get_privileged_obs(), dtype=torch.float32, device=rollout_dev)
+                buf_priv_obs[t] = priv_t
             h_state = h_state * (1.0 - prev_done_r.view(1, N, 1))
             if t % chunk_len == 0:
                 buf_chunk_h[t // chunk_len] = h_state.squeeze(0)
 
-            act_t, logp_t, val_t, h_state = rollout_policy.act_step(obs_t, h_state, is_sabre_r, skill_ids_r)
+            act_t, logp_t, val_t, h_state = rollout_policy.act_step(
+                obs_t, h_state, is_sabre_r, skill_ids_r, x_priv=priv_t
+            )
             buf_act[t] = act_t
             buf_logp[t] = logp_t
             buf_val[t] = val_t
@@ -506,8 +553,13 @@ def run_training(env, skills: list[SkillSpec], cfg: TrainConfig) -> None:
 
         with torch.no_grad():
             obs_last = torch.as_tensor(obs_np, dtype=torch.float32, device=rollout_dev)
+            priv_last = (
+                torch.as_tensor(env.get_privileged_obs(), dtype=torch.float32, device=rollout_dev)
+                if use_priv
+                else None
+            )
             h_last = h_state * (1.0 - prev_done_r.view(1, N, 1))
-            _, _, last_val, _ = rollout_policy.act_step(obs_last, h_last, is_sabre_r, skill_ids_r)
+            _, _, last_val, _ = rollout_policy.act_step(obs_last, h_last, is_sabre_r, skill_ids_r, x_priv=priv_last)
 
         # 2. Compute GAE & per-skill advantage normalization on rollout_dev
         adv = torch.zeros(T, N, device=rollout_dev)
@@ -530,6 +582,11 @@ def run_training(env, skills: list[SkillSpec], cfg: TrainConfig) -> None:
         # 3. Reshape into (chunk_len, num_chunks * N) fused BPTT sequences and move ONCE to train_dev
         B_tot = num_chunks * N
         c_obs = buf_obs.view(num_chunks, chunk_len, N, policy_in_dim).permute(1, 0, 2, 3).reshape(chunk_len, B_tot, policy_in_dim).to(train_dev)
+        c_priv = (
+            buf_priv_obs.view(num_chunks, chunk_len, N, policy_in_dim).permute(1, 0, 2, 3).reshape(chunk_len, B_tot, policy_in_dim).to(train_dev)
+            if (use_priv and buf_priv_obs is not None)
+            else None
+        )
         c_act = buf_act.view(num_chunks, chunk_len, N, 6).permute(1, 0, 2, 3).reshape(chunk_len, B_tot, 6).to(train_dev)
         c_logp = buf_logp.view(num_chunks, chunk_len, N).permute(1, 0, 2).reshape(chunk_len, B_tot).to(train_dev)
         c_adv = adv_norm.view(num_chunks, chunk_len, N).permute(1, 0, 2).reshape(chunk_len, B_tot).to(train_dev)
@@ -555,6 +612,7 @@ def run_training(env, skills: list[SkillSpec], cfg: TrainConfig) -> None:
                         c_act[:, idx],
                         c_sab[:, idx],
                         c_sid[:, idx],
+                        x_priv_seq=(c_priv[:, idx] if c_priv is not None else None),
                     )
                     log_ratio = new_logp - c_logp[:, idx]
                     ratio = log_ratio.exp()

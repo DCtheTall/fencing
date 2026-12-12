@@ -346,6 +346,7 @@ class BoutMetaTransformer(nn.Module):
         n_heads: int = 4,
         seq_len: int = 64,
         gate_levels: tuple[float, ...] = GATE_LEVELS,
+        asymmetric_critic: bool = False,
     ) -> None:
         super().__init__()
         self.in_dim = in_dim
@@ -355,6 +356,7 @@ class BoutMetaTransformer(nn.Module):
         self.n_layers = n_layers
         self.n_heads = n_heads
         self.seq_len = seq_len
+        self.asymmetric_critic = bool(asymmetric_critic)
 
         self.in_proj = nn.Sequential(
             nn.LayerNorm(in_dim),
@@ -383,6 +385,22 @@ class BoutMetaTransformer(nn.Module):
         nn.init.orthogonal_(self.head_val.weight, gain=1.0)
         nn.init.zeros_(self.head_val.bias)
         self.register_buffer("gate_levels_t", torch.tensor(gate_levels, dtype=torch.float32))
+        if self.asymmetric_critic:
+            self.critic_net = nn.Sequential(
+                nn.LayerNorm(in_dim + d_model),
+                nn.Linear(in_dim + d_model, d_model),
+                nn.GELU(),
+                nn.Linear(d_model, d_model),
+                nn.GELU(),
+                nn.Linear(d_model, 1),
+            )
+            for layer in (self.critic_net[1], self.critic_net[3]):
+                nn.init.orthogonal_(layer.weight, gain=math.sqrt(2.0))
+                nn.init.zeros_(layer.bias)
+            nn.init.orthogonal_(self.critic_net[5].weight, gain=1.0)
+            nn.init.zeros_(self.critic_net[5].bias)
+        else:
+            self.critic_net = None
 
     def init_cache(self, batch_size: int, device: torch.device | str = "cpu") -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         k_cache = torch.zeros(self.n_layers, batch_size, self.seq_len, self.d_model, device=device)
@@ -403,6 +421,7 @@ class BoutMetaTransformer(nn.Module):
         self,
         x: torch.Tensor,
         cache: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+        x_priv: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
         k_cache, v_cache, kv_mask = cache
         B = x.shape[0]
@@ -419,7 +438,10 @@ class BoutMetaTransformer(nn.Module):
         h = self.final_ln(h)
         logits = self.head_mode(h)
         gate_logits = self.head_gate_cat(h)
-        val = self.head_val(h).squeeze(-1)
+        if self.critic_net is not None and x_priv is not None:
+            val = self.critic_net(torch.cat([h.detach(), x_priv], dim=-1)).squeeze(-1)
+        else:
+            val = self.head_val(h).squeeze(-1)
         return logits, gate_logits, val, (torch.stack(new_ks, dim=0), torch.stack(new_vs, dim=0), new_mask)
 
     @torch.no_grad()
@@ -429,8 +451,9 @@ class BoutMetaTransformer(nn.Module):
         cache: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
         deterministic: bool = False,
         temperature: float = 1.0,
+        x_priv: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
-        logits, gate_logits, val, new_cache = self.forward_step(x, cache)
+        logits, gate_logits, val, new_cache = self.forward_step(x, cache, x_priv=x_priv)
         t_eff = max(temperature, 1e-4)
         dist_m = Categorical(logits=logits / t_eff)
         dist_g = Categorical(logits=gate_logits / t_eff)
@@ -446,6 +469,7 @@ class BoutMetaTransformer(nn.Module):
         x_seq: torch.Tensor,
         act_seq: torch.Tensor,
         done_seq: torch.Tensor,
+        x_priv_seq: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Parallel causal PPO evaluation over `[T, B, D]` sequences.
 
@@ -474,7 +498,11 @@ class BoutMetaTransformer(nn.Module):
 
         logits = self.head_mode(h).transpose(0, 1)  # [T, B, M]
         gate_logits = self.head_gate_cat(h).transpose(0, 1)  # [T, B, G]
-        vals = self.head_val(h).squeeze(-1).transpose(0, 1)  # [T, B]
+        if self.critic_net is not None and x_priv_seq is not None:
+            xp_bt = x_priv_seq.transpose(0, 1).contiguous()
+            vals = self.critic_net(torch.cat([h.detach(), xp_bt], dim=-1)).squeeze(-1).transpose(0, 1)
+        else:
+            vals = self.head_val(h).squeeze(-1).transpose(0, 1)  # [T, B]
         act_m = torch.div(act_seq, NUM_GATE_LEVELS, rounding_mode="floor")
         act_g = act_seq % NUM_GATE_LEVELS
         dist_m = Categorical(logits=logits)

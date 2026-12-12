@@ -355,7 +355,9 @@ class BatchedMicroExecutor:
 
         if is_v6:
             mroot = micro_root or (REPO_ROOT / "checkpoints" / "skills_v6_adversarial")
-            if (mroot / "skills_v10_footwork_evasion").exists():
+            if (mroot / "skills_v11_footwork_evasion").exists():
+                pfx = "skills_v11"
+            elif (mroot / "skills_v10_footwork_evasion").exists():
                 pfx = "skills_v10"
             elif (mroot / "skills_v8_footwork_evasion").exists():
                 pfx = "skills_v8"
@@ -367,10 +369,10 @@ class BatchedMicroExecutor:
             meta_a = mroot / f"{pfx}_footwork_evasion" / f"{pfx}_footwork_evasion_meta.json"
             meta_b = mroot / f"{pfx}_blade_defense" / f"{pfx}_blade_defense_meta.json"
             meta_c = mroot / f"{pfx}_offense_execution" / f"{pfx}_offense_execution_meta.json"
-            def_a = 14 if pfx == "skills_v10" else (11 if pfx == "skills_v8" else 8)
-            def_b = 16 if pfx in ("skills_v10", "skills_v8") else 13
-            def_c = 19 if pfx in ("skills_v10", "skills_v8") else 16
-            def_obs = 71 if pfx in ("skills_v10", "skills_v8") else 69
+            def_a = 15 if pfx == "skills_v11" else (14 if pfx == "skills_v10" else (11 if pfx == "skills_v8" else 8))
+            def_b = 17 if pfx == "skills_v11" else (16 if pfx in ("skills_v10", "skills_v8") else 13)
+            def_c = 21 if pfx == "skills_v11" else (19 if pfx in ("skills_v10", "skills_v8") else 16)
+            def_obs = 71 if pfx in ("skills_v11", "skills_v10", "skills_v8") else 69
             if meta_a.exists() and meta_b.exists() and meta_c.exists():
                 ma = json.loads(meta_a.read_text())
                 mb = json.loads(meta_b.read_text())
@@ -854,6 +856,8 @@ def train_weapon_tactics(
     parser.add_argument("--v9_1", action="store_true", help="Enable v9.1 (v9 + Foil/Sabre no-RoW 2-light counterattack penalty, clean-RoW bonus & repeated simultaneous penalty)")
     parser.add_argument("--visual-delay", type=int, default=0, help="v10+: opponent visual perception delay in 15 Hz steps (2 = 133 ms)")
     parser.add_argument("--tactile-delay", type=int, default=0, help="v10+: blade-feel tactile delay in 15 Hz steps (1 = 67 ms)")
+    parser.add_argument("--perspective-2d", action="store_true", help="v11+: egocentric 2D perspective + d^2 depth noise + occlusion")
+    parser.add_argument("--asymmetric-critic", action="store_true", help="v11+: privileged 0ms true-3D critic during PPO (discarded at inference)")
     parser.add_argument("--pred-coef", type=float, default=0.0, help="v10.1+: auxiliary predictive world-model MSE loss weight (e.g. 0.15)")
     args = parser.parse_args()
     if getattr(args, "v9_1", False):
@@ -1016,6 +1020,7 @@ def train_weapon_tactics(
             n_layers=args.n_layers,
             n_heads=args.n_heads,
             seq_len=args.seq_len,
+            asymmetric_critic=bool(getattr(args, "asymmetric_critic", False)),
         )
     else:
         policy = TacticalOptionGRU(tac_obs_dim, num_skills=num_skills, num_options=NUM_OPTIONS, hidden_dim=256)
@@ -1046,9 +1051,9 @@ def train_weapon_tactics(
         if not ckpt_p.exists():
             raise FileNotFoundError(f"--resume-from requested but missing {ckpt_p}")
         ck = torch.load(ckpt_p, map_location="cpu", weights_only=False)
-        for pk in ("head_pred.weight", "head_pred.bias"):
-            if pk in policy.state_dict() and pk not in ck["policy"]:
-                ck["policy"][pk] = policy.state_dict()[pk]
+        for pk, pv in policy.state_dict().items():
+            if (pk.startswith("head_pred.") or pk.startswith("critic_net.")) and pk not in ck["policy"]:
+                ck["policy"][pk] = pv
         first_w = ck["policy"].get("in_proj.1.weight", ck["policy"].get("encoder.1.weight"))
         old_in = int(first_w.shape[1]) if first_w is not None else tac_obs_dim
         old_n_sk = num_skills - (tac_obs_dim - old_in)
@@ -1074,8 +1079,10 @@ def train_weapon_tactics(
     obs_p2 = np.zeros((N, OBS_DIM), dtype=np.float32)
     prev_p1 = np.zeros((N, OBS_DIM), dtype=np.float32)
     prev_p2 = np.zeros((N, OBS_DIM), dtype=np.float32)
-    perc_p1 = BatchPerceptionDelayBuffer(N, OBS_DIM, getattr(args, "visual_delay", 0), getattr(args, "tactile_delay", 0))
-    perc_p2 = BatchPerceptionDelayBuffer(N, OBS_DIM, getattr(args, "visual_delay", 0), getattr(args, "tactile_delay", 0))
+    use_persp = bool(getattr(args, "perspective_2d", False))
+    use_asym = bool(is_tx and getattr(args, "asymmetric_critic", False))
+    perc_p1 = BatchPerceptionDelayBuffer(N, OBS_DIM, getattr(args, "visual_delay", 0), getattr(args, "tactile_delay", 0), perspective_2d=use_persp, seed=args.seed + 101)
+    perc_p2 = BatchPerceptionDelayBuffer(N, OBS_DIM, getattr(args, "visual_delay", 0), getattr(args, "tactile_delay", 0), perspective_2d=use_persp, seed=args.seed + 202)
 
     for lo, hi, env in buckets:
         o = env.reset()
@@ -1173,6 +1180,7 @@ def train_weapon_tactics(
         buf_lp = np.zeros((T, N), dtype=np.float32)
         buf_rew = np.zeros((T, N), dtype=np.float32)
         buf_val = np.zeros((T, N), dtype=np.float32)
+        buf_priv = np.zeros((T, N, tac_obs_dim), dtype=np.float32) if use_asym else None
         buf_done = np.zeros((T, N), dtype=bool)
         buf_sid = np.broadcast_to(slot_sid[None, :], (T, N)).copy()
         if is_tx:
@@ -1183,15 +1191,25 @@ def train_weapon_tactics(
         for t in range(T):
             x1 = build_tactical_input(p1_perc, p1_prev_perc, slot_sid, slot_loadout_feats, cur_opt_p1, exec_p1.sub_ticks, num_skills=num_skills)
             buf_x[t] = x1
+            x1_priv_t = None
+            if use_asym and buf_priv is not None:
+                x1_priv = build_tactical_input(obs_p1, prev_p1, slot_sid, slot_loadout_feats, cur_opt_p1, exec_p1.sub_ticks, num_skills=num_skills)
+                buf_priv[t] = x1_priv
+                x1_priv_t = torch.from_numpy(x1_priv)
             buf_pred_tgt[t] = obs_p1[:, [0, 1, 39, 40, 41]]
             if is_tx:
                 buf_bout_id[t] = bout_id_p1
             else:
                 buf_h0[t] = h_p1[0].numpy()
 
-            opt1_t, lp1_t, val1_t, h_p1 = policy.act_step(
-                torch.from_numpy(x1), h_p1, torch.from_numpy(slot_sid), deterministic=False
-            )
+            if use_asym:
+                opt1_t, lp1_t, val1_t, h_p1 = policy.act_step(
+                    torch.from_numpy(x1), h_p1, torch.from_numpy(slot_sid), deterministic=False, x_priv=x1_priv_t
+                )
+            else:
+                opt1_t, lp1_t, val1_t, h_p1 = policy.act_step(
+                    torch.from_numpy(x1), h_p1, torch.from_numpy(slot_sid), deterministic=False
+                )
             opt1_np = opt1_t.numpy()
             buf_opt[t] = opt1_np
             buf_lp[t] = lp1_t.numpy()
@@ -1449,6 +1467,7 @@ def train_weapon_tactics(
 
         policy.to(train_dev).train()
         x_t = torch.from_numpy(buf_x).to(train_dev)
+        priv_t = torch.from_numpy(buf_priv).to(train_dev) if (use_asym and buf_priv is not None) else None
         h0_t = torch.from_numpy(buf_h0).to(train_dev)
         bid_t = torch.from_numpy(buf_bout_id).to(train_dev) if is_tx else None
         opt_t = torch.from_numpy(buf_opt).to(train_dev)
@@ -1471,14 +1490,15 @@ def train_weapon_tactics(
                     c1 = min(T, c0 + chunk_len)
                     pred_loss = 0.0
                     if is_tx:
+                        xp_mb = priv_t[c0:c1, mb] if priv_t is not None else None
                         if pred_coef > 0.0:
                             lp, ent, val, pred_out = policy.evaluate_seq(
-                                x_t[c0:c1, mb], opt_t[c0:c1, mb], sid_t[c0:c1, mb], bid_t[c0:c1, mb], return_pred=True
+                                x_t[c0:c1, mb], opt_t[c0:c1, mb], sid_t[c0:c1, mb], bid_t[c0:c1, mb], return_pred=True, x_priv_seq=xp_mb
                             )
                             pred_loss = torch.nn.functional.mse_loss(pred_out, pred_tgt_t[c0:c1, mb])
                         else:
                             lp, ent, val = policy.evaluate_seq(
-                                x_t[c0:c1, mb], opt_t[c0:c1, mb], sid_t[c0:c1, mb], bid_t[c0:c1, mb]
+                                x_t[c0:c1, mb], opt_t[c0:c1, mb], sid_t[c0:c1, mb], bid_t[c0:c1, mb], x_priv_seq=xp_mb
                             )
                     else:
                         lp, ent, val = policy.evaluate_seq(
