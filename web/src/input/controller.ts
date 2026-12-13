@@ -59,6 +59,8 @@ export class SandboxInputController {
   public onLineChange?: (line: number) => void;
   public onStanceChange?: (stance: number) => void;
   public onPointerLockChange?: (locked: boolean) => void;
+  public onAutoParryTrigger?: () => void;
+  public onAutoParryCancel?: () => void;
 
   public readonly gamepad = new GamepadInputDriver();
   public activeSource: "kbm" | "gamepad" = "kbm";
@@ -69,6 +71,8 @@ export class SandboxInputController {
       this.activeStance = stance;
       this.onStanceChange?.(stance);
     };
+    this.gamepad.onAutoParryTrigger = () => this.onAutoParryTrigger?.();
+    this.gamepad.onAutoParryCancel = () => this.onAutoParryCancel?.();
   }
 
   public setWeaponMode(weapon: WeaponMode): void {
@@ -90,6 +94,10 @@ export class SandboxInputController {
 
   public setHapticsEnabled(enabled: boolean): void {
     this.gamepad.hapticsEnabled = enabled;
+  }
+
+  public setParryAssistEnabled(enabled: boolean): void {
+    this.gamepad.parryAssistEnabled = enabled;
   }
 
   public setCurveMode(mode: AimCurveMode): void {
@@ -143,6 +151,8 @@ export class SandboxInputController {
         e.preventDefault();
         const idx = GUARD_LINE_CYCLE.indexOf(this.activeLine);
         this.activeLine = GUARD_LINE_CYCLE[(idx + 1) % GUARD_LINE_CYCLE.length];
+      } else if (e.code === "KeyE" && !e.repeat) {
+        this.onAutoParryTrigger?.();
       } else if (e.code === "KeyC" && !e.repeat) {
         this.centerWrist();
       } else if (e.code === "KeyR" && !e.repeat) {
@@ -151,6 +161,7 @@ export class SandboxInputController {
       }
 
       if (this.activeLine !== prevLine) {
+        this.onAutoParryCancel?.();
         this.onLineChange?.(this.activeLine);
       }
       if (this.activeStance !== prevStance) {

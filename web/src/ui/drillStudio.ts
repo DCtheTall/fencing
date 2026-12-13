@@ -27,6 +27,8 @@ export interface DrillStudioCallbacks {
   onRestartDrill: () => void;
   onExitToLobby: () => void;
   onOpenSelector: () => void;
+  onAimAssistChange: (enabled: boolean) => void;
+  onParryAssistChange: (enabled: boolean) => void;
 }
 
 const CATEGORY_LABELS: Record<DrillCategory, string> = {
@@ -89,6 +91,8 @@ export class DrillStudioUI {
   private detailEl!: HTMLElement;
   private statusEl!: HTMLElement;
   private startBtn!: HTMLButtonElement;
+  private aimAssistChkEl!: HTMLInputElement;
+  private parryAssistChkEl!: HTMLInputElement;
 
   // In-drill HUD DOM
   private hudTitleEl!: HTMLElement;
@@ -146,7 +150,9 @@ export class DrillStudioUI {
             <span class="bout-lobby-kicker">TRAINING DRILLS (?DRILL)</span>
             <h2>SELECT A DRILL &amp; COACH</h2>
           </div>
-          <div class="drill-header-actions">
+          <div class="drill-header-actions" style="display:flex;align-items:center;gap:12px;">
+            <label class="lobby-chk" title="Subtle magnetic snap to target when extending your arm (player only)"><input type="checkbox" id="drill-chk-aim-assist" checked /> Aim Assist</label>
+            <label class="lobby-chk" title="Tap LB (or E) for a brief line-locked geometric auto-parry (player only)"><input type="checkbox" id="drill-chk-parry-assist" checked /> Auto-Parry (LB / E)</label>
             <button type="button" class="lobby-ghost-btn" id="drill-back-lobby">Bout Lobby</button>
           </div>
         </div>
@@ -252,6 +258,8 @@ export class DrillStudioUI {
     this.detailEl = this.selectorRoot.querySelector("#drill-detail") as HTMLElement;
     this.statusEl = this.selectorRoot.querySelector("#drill-status-msg") as HTMLElement;
     this.startBtn = this.selectorRoot.querySelector("#drill-start-btn") as HTMLButtonElement;
+    this.aimAssistChkEl = this.selectorRoot.querySelector("#drill-chk-aim-assist") as HTMLInputElement;
+    this.parryAssistChkEl = this.selectorRoot.querySelector("#drill-chk-parry-assist") as HTMLInputElement;
 
     this.hudTitleEl = this.hudRoot.querySelector("#dhud-title") as HTMLElement;
     this.hudCatEl = this.hudRoot.querySelector("#dhud-cat") as HTMLElement;
@@ -275,6 +283,12 @@ export class DrillStudioUI {
       this.hideSelector();
       this.hideHud();
       this.cb.onExitToLobby();
+    });
+    this.aimAssistChkEl.addEventListener("change", () => {
+      this.cb.onAimAssistChange(this.aimAssistChkEl.checked);
+    });
+    this.parryAssistChkEl.addEventListener("change", () => {
+      this.cb.onParryAssistChange(this.parryAssistChkEl.checked);
     });
 
     this.selectorRoot.querySelectorAll<HTMLButtonElement>("#drill-stage-seg button").forEach((btn) => {
@@ -533,6 +547,11 @@ export class DrillStudioUI {
       this.starting = false;
       this.startBtn.disabled = false;
     }
+  }
+
+  public syncAssistSettings(aimAssist: boolean, parryAssist: boolean): void {
+    this.aimAssistChkEl.checked = aimAssist;
+    this.parryAssistChkEl.checked = parryAssist;
   }
 
   public showSelector(): void {

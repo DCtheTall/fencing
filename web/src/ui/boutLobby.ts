@@ -75,6 +75,8 @@ export interface BoutLobbyCallbacks {
   onLightsaberChange: (enabled: boolean) => void;
   onOrientationChange: (orientation: ControllerOrientation) => void;
   onHapticsChange: (enabled: boolean) => void;
+  onAimAssistChange: (enabled: boolean) => void;
+  onParryAssistChange: (enabled: boolean) => void;
   onCurveChange: (mode: AimCurveMode) => void;
   onTestRumble: () => void;
   onToggleSandboxPanel: () => void;
@@ -304,6 +306,9 @@ export class BoutLobbyUI {
   private gpRefListEl!: HTMLElement;
   private gpPills: Record<string, HTMLElement> = {};
   private hapticsChkEl!: HTMLInputElement;
+  private aimAssistChkEl!: HTMLInputElement;
+  private parryAssistChkEl!: HTMLInputElement;
+  private parryAssistEnabled = true;
   private pixelChkEl!: HTMLInputElement;
   private lightsChkEl!: HTMLInputElement;
   private saberChkEl!: HTMLInputElement;
@@ -473,6 +478,10 @@ export class BoutLobbyUI {
                 <label class="lobby-chk"><input type="checkbox" id="lobby-gp-haptics" checked /> Dual-Rumble Haptics</label>
                 <button type="button" class="lobby-tiny-btn" id="lobby-test-rumble">Test</button>
               </div>
+              <div class="lobby-chk-row">
+                <label class="lobby-chk" title="Subtle magnetic snap to target when extending your arm (player only)"><input type="checkbox" id="lobby-chk-aim-assist" checked /> Aim Assist (Extend)</label>
+                <label class="lobby-chk" title="Tap LB (or E) for a brief line-locked geometric auto-parry (player only)"><input type="checkbox" id="lobby-chk-parry-assist" checked /> Auto-Parry (Tap LB / E)</label>
+              </div>
               <div class="lobby-mini-seg" id="lobby-curve-seg">
                 <button type="button" data-curve="balanced" class="active">Balanced Curve</button>
                 <button type="button" data-curve="precision">Precision Curve</button>
@@ -508,6 +517,8 @@ export class BoutLobbyUI {
     this.gpStanceValEl = this.root.querySelector("#lobby-gp-stance") as HTMLElement;
     this.gpRefListEl = this.root.querySelector("#lobby-gp-ref") as HTMLElement;
     this.hapticsChkEl = this.root.querySelector("#lobby-gp-haptics") as HTMLInputElement;
+    this.aimAssistChkEl = this.root.querySelector("#lobby-chk-aim-assist") as HTMLInputElement;
+    this.parryAssistChkEl = this.root.querySelector("#lobby-chk-parry-assist") as HTMLInputElement;
     this.pixelChkEl = this.root.querySelector("#lobby-chk-pixel") as HTMLInputElement;
     this.lightsChkEl = this.root.querySelector("#lobby-chk-lights") as HTMLInputElement;
     this.saberChkEl = this.root.querySelector("#lobby-chk-saber") as HTMLInputElement;
@@ -617,6 +628,14 @@ export class BoutLobbyUI {
     this.hapticsChkEl.addEventListener("change", () => {
       this.hapticsEnabled = this.hapticsChkEl.checked;
       this.cb.onHapticsChange(this.hapticsEnabled);
+    });
+    this.aimAssistChkEl.addEventListener("change", () => {
+      this.cb.onAimAssistChange(this.aimAssistChkEl.checked);
+    });
+    this.parryAssistChkEl.addEventListener("change", () => {
+      this.parryAssistEnabled = this.parryAssistChkEl.checked;
+      this.cb.onParryAssistChange(this.parryAssistEnabled);
+      this.renderControlReference(this.isEffectiveMirrored());
     });
     this.root.querySelector("#lobby-test-rumble")?.addEventListener("click", () => {
       this.cb.onTestRumble();
@@ -820,7 +839,7 @@ export class BoutLobbyUI {
       <div class="ref-row"><span>${bladeStick}</span><b>Direct Blade Torque &amp; Flicks</b></div>
       <div class="ref-row"><span>${ext} / ${ret}</span><b>Extend / Retract Arm</b></div>
       <div class="ref-row"><span>${lunge}</span><b>Lunge · Balestra (moving) · Reprise (2nd press)</b></div>
-      <div class="ref-row"><span>${parry}</span><b>Tap: Quick Parry · Hold+${guards}: Alt Lines</b></div>
+      <div class="ref-row"><span>${parry}</span><b>${this.parryAssistEnabled ? "Tap: Auto-Parry (line-locked)" : "Tap: Quick Parry"} · Hold+${guards}: Alt Lines</b></div>
       <div class="ref-row"><span>${guards}</span><b>${primaryLineHint}</b></div>
       <div class="ref-row"><span>${stance} / ${micro}</span><b>Stance Depth / Micro-Step Gather-Brake</b></div>
       <div class="ref-row"><span>${lunge}+Back / ${moveClick}</span><b>Lateral Leap (keeps momentum · back from neutral)</b></div>
@@ -845,6 +864,13 @@ export class BoutLobbyUI {
   public setCameraMode(mode: CameraMode): void {
     this.cameraMode = mode;
     this.syncSeg("#lobby-camera-seg", "cam", mode);
+  }
+
+  public syncAssistSettings(aimAssist: boolean, parryAssist: boolean): void {
+    this.aimAssistChkEl.checked = aimAssist;
+    this.parryAssistChkEl.checked = parryAssist;
+    this.parryAssistEnabled = parryAssist;
+    this.renderControlReference(this.isEffectiveMirrored());
   }
 
   public syncVisualSettings(s: LobbyVisualSettings): void {

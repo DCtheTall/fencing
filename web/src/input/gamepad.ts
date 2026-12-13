@@ -149,12 +149,15 @@ export class GamepadInputDriver {
   public orientation: ControllerOrientation = "standard";
   public firstPersonMoveAxis = false;
   public hapticsEnabled = true;
+  public parryAssistEnabled = true;
   public curveMode: AimCurveMode = "balanced";
 
   public onReset?: () => void;
   public onStartBout?: () => void;
   public onStanceChange?: (stance: number) => void;
   public onCurveChange?: (mode: AimCurveMode) => void;
+  public onAutoParryTrigger?: () => void;
+  public onAutoParryCancel?: () => void;
 
   private activePadIndex: number | null = null;
   private activePadName = "";
@@ -362,18 +365,23 @@ export class GamepadInputDriver {
     else if (lineOutside) pressedSlot = "outside";
     else if (lineBottom) pressedSlot = "bottom";
 
-    // Shift bumper: Hold + Line Button = alt lines 5-8; Quick Tap (< 180 ms) = Quick Parry toggle
+    // Shift bumper: Hold + Line Button = alt lines 5-8;
+    // Tap = Line-Locked Auto-Parry (when parryAssistEnabled), or Quick Parry toggle when off
     if (shiftBtn && !this.prevShift) {
       this.shiftDownAt = now;
       this.shiftUsedWithLine = false;
+      if (this.parryAssistEnabled && !inLobby) {
+        this.onAutoParryTrigger?.();
+      }
     }
     if (pressedSlot !== null) {
       if (shiftBtn) this.shiftUsedWithLine = true;
+      this.onAutoParryCancel?.();
       this.activeLine = resolveGuardLine(pressedSlot, this.weaponMode, shiftBtn);
     }
     if (!shiftBtn && this.prevShift) {
       const heldMs = now - this.shiftDownAt;
-      if (!this.shiftUsedWithLine && heldMs <= QUICK_PARRY_MAX_MS) {
+      if (!this.parryAssistEnabled && !this.shiftUsedWithLine && heldMs <= QUICK_PARRY_MAX_MS) {
         // Zero-thumb-lift Quick Parry toggle between primary high-line pair
         if (this.weaponMode === "sabre") {
           this.activeLine =

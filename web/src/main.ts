@@ -8,6 +8,7 @@ import {
   type FencerGender,
 } from "./renderer/wireframePipeline";
 import { ARM, FOOTWORK, GUARD_LINE, SandboxInputController, type FencerInput } from "./input/controller";
+import { PlayerAssistProcessor } from "./input/assists";
 import { DrillSessionRunner } from "./drills/evaluator";
 import type { DrillCoachTickContext, DrillDefinition } from "./drills/types";
 import { BladeAimHud } from "./ui/bladeAimHud";
@@ -170,6 +171,14 @@ async function bootstrap(): Promise<void> {
   setupArenaPositions();
 
   const input = new SandboxInputController();
+  const playerAssists = new PlayerAssistProcessor();
+  input.setParryAssistEnabled(playerAssists.settings.parryAssist);
+  input.onAutoParryTrigger = () => {
+    playerAssists.triggerAutoParry();
+  };
+  input.onAutoParryCancel = () => {
+    playerAssists.cancelAutoParry();
+  };
   input.attach(canvas, () => {
     const lobbyOpen = boutLobby?.isVisible() ?? false;
     const drillMenuOpen = drillStudio?.isSelectorVisible() ?? false;
@@ -363,7 +372,23 @@ async function bootstrap(): Promise<void> {
   };
 
   const stepOnce = () => {
-    const p1 = input.sample();
+    const rawP1 = input.sample();
+    // Apply optional player-only handicaps (Aim Assist on extension + Line-Locked Auto-Parry)
+    // strictly to human P1 — never to P2 bots.
+    const liveBones = new Float32Array(
+      wasmExports.memory.buffer,
+      match.bones_ptr(),
+      match.bones_f32_len(),
+    );
+    const p1 = playerAssists.apply(
+      rawP1,
+      liveBones,
+      match.bones_count(),
+      match.blade_segments(),
+      weaponMode,
+      p1LeftHanded,
+      FIXED_DT,
+    );
 
     if (sandboxMode === "playground") {
       if (activeDrill !== null && activeDrillCoachMode === "scripted" && activeDrillScriptStep !== null) {
@@ -469,6 +494,9 @@ async function bootstrap(): Promise<void> {
     }
 
     const snap = match.hud_snapshot() as HudSnapshot;
+    if (playerAssists.onPostTick(snap)) {
+      input.triggerHaptic("parry");
+    }
     pushTickMarker(snap);
     // Feed every simulated tick to the HUD/RefCalloutOverlay so sub-frame RoW transitions are never skipped
     ui.updateHud(snap);
@@ -660,6 +688,7 @@ async function bootstrap(): Promise<void> {
     },
     onReset: () => {
       input.centerWrist();
+      playerAssists.reset();
       setupArenaPositions();
     },
     onWeaponChange: (weapon) => {
@@ -674,6 +703,7 @@ async function bootstrap(): Promise<void> {
       window.history.replaceState(null, "", url);
       ui.syncWeaponRom(weapon);
       input.centerWrist();
+      playerAssists.reset();
       setupArenaPositions();
       applyBladeTuning(ui.getBladeTuning());
     },
@@ -717,6 +747,7 @@ async function bootstrap(): Promise<void> {
     onStartBout: (limit) => {
       boutScoreLimit = limit;
       input.centerWrist();
+      playerAssists.reset();
       setupArenaPositions();
     },
     onSparringChange: (mode) => {
@@ -824,6 +855,7 @@ async function bootstrap(): Promise<void> {
       window.history.replaceState(null, "", url);
       if (sandboxMode !== "replay") {
         input.centerWrist();
+      playerAssists.reset();
         setupArenaPositions();
       }
     },
@@ -1028,6 +1060,7 @@ async function bootstrap(): Promise<void> {
         match.place_fencer(1, drill.startPositions.p2X);
       }
       input.centerWrist();
+      playerAssists.reset();
       latestNeuralAct = {
         footwork: FOOTWORK.IDLE,
         arm: ARM.NEUTRAL,
@@ -1181,7 +1214,16 @@ async function bootstrap(): Promise<void> {
       onExitToLobby: () => {
         window.location.search = "";
       },
+      onAimAssistChange: (enabled) => playerAssists.setAimAssist(enabled),
+      onParryAssistChange: (enabled) => {
+        playerAssists.setParryAssist(enabled);
+        input.setParryAssistEnabled(enabled);
+      },
     });
+    drillStudio.syncAssistSettings(
+      playerAssists.settings.aimAssist,
+      playerAssists.settings.parryAssist,
+    );
 
     inBoutBar.querySelector("#btn-open-lobby")?.addEventListener("click", () => {
       paused = true;
@@ -1284,6 +1326,7 @@ async function bootstrap(): Promise<void> {
         setActiveCameraView(setup.cameraMode);
         setupArenaPositions();
         input.centerWrist();
+      playerAssists.reset();
         paused = false;
         document.body.classList.add("lobby-mode");
         inBoutBar.classList.remove("hidden");
@@ -1319,6 +1362,11 @@ async function bootstrap(): Promise<void> {
       },
       onOrientationChange: (orientation) => input.setControllerOrientation(orientation),
       onHapticsChange: (enabled) => input.setHapticsEnabled(enabled),
+      onAimAssistChange: (enabled) => playerAssists.setAimAssist(enabled),
+      onParryAssistChange: (enabled) => {
+        playerAssists.setParryAssist(enabled);
+        input.setParryAssistEnabled(enabled);
+      },
       onCurveChange: (mode) => input.setCurveMode(mode),
       onTestRumble: () => input.triggerHaptic("touch"),
       onToggleSandboxPanel: () => {
@@ -1352,6 +1400,10 @@ async function bootstrap(): Promise<void> {
 
     // Apply initial lobby defaults to the live 3D preview
     applyLobbyPreview(boutLobby.getSelection());
+    boutLobby.syncAssistSettings(
+      playerAssists.settings.aimAssist,
+      playerAssists.settings.parryAssist,
+    );
     syncAllVisualUis();
   }
 
