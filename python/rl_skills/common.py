@@ -117,6 +117,11 @@ def load_state_dict_expand_obs(model: nn.Module, state_dict: dict[str, torch.Ten
     adapted: dict[str, torch.Tensor] = {}
     for k, v in state_dict.items():
         if k in model_sd and v.shape != model_sd[k].shape:
+            if k.startswith("critic_net."):
+                # Re-initialize privileged critic cleanly when skill count changes
+                adapted[k] = model_sd[k].clone().to(device=v.device, dtype=v.dtype)
+                expanded = True
+                continue
             target = model_sd[k]
             if v.ndim == 2 and target.ndim == 2 and v.shape[0] == target.shape[0] and v.shape[1] < target.shape[1]:
                 delta = target.shape[1] - v.shape[1]
@@ -156,6 +161,11 @@ def load_state_dict_expand_skills(
     adapted: dict[str, torch.Tensor] = {}
     for k, v in state_dict.items():
         if k in model_sd and v.shape != model_sd[k].shape:
+            if k.startswith("critic_net."):
+                # Re-initialize privileged critic cleanly when skill count changes
+                adapted[k] = model_sd[k].clone().to(device=v.device, dtype=v.dtype)
+                expanded = True
+                continue
             target = model_sd[k]
             # Input column expansion (2D Linear.weight: [out, old_in] -> [out, new_in])
             if v.ndim == 2 and target.ndim == 2 and v.shape[0] == target.shape[0] and v.shape[1] < target.shape[1]:

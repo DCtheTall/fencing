@@ -110,6 +110,12 @@ V11_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v11_league_sabre" / "tact
 V11_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_league_epee" / "meta_v7_1_epee_policy.ts.pt"
 V11_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_league_foil" / "meta_v7_1_foil_policy.ts.pt"
 V11_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
+V111_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v11_1_league_epee" / "tactics_v6_epee_policy.ts.pt"
+V111_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v11_1_league_foil" / "tactics_v6_foil_policy.ts.pt"
+V111_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v11_1_league_sabre" / "tactics_v6_sabre_policy.ts.pt"
+V111_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_1_league_epee" / "meta_v7_1_epee_policy.ts.pt"
+V111_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_1_league_foil" / "meta_v7_1_foil_policy.ts.pt"
+V111_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_1_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
 _FORCE_CKPT_OVERRIDE: Path | str | None = None
 _FORCE_META_CKPT_OVERRIDE: Path | str | None = None
 
@@ -283,6 +289,8 @@ _FINISHING_LABELS = frozenset({
     "V8OverheadPrimeQuinteInfight",
     "V8OverheadQuinteInfight",
     "V8LowSeptimeDuckInfight",
+    "V111FiloOppositionGlide",
+    "V111MolinelloCompoundCut",
 })
 
 
@@ -363,7 +371,9 @@ class TacticalSkillV5(Skill):
             mroot = Path(micro_root)
             if not mroot.is_absolute():
                 mroot = Path(__file__).resolve().parents[3] / mroot
-            if (mroot / "skills_v11_footwork_evasion").exists():
+            if (mroot / "skills_v11_1_footwork_evasion").exists():
+                pfx = "skills_v11_1"
+            elif (mroot / "skills_v11_footwork_evasion").exists():
                 pfx = "skills_v11"
             elif (mroot / "skills_v10_footwork_evasion").exists():
                 pfx = "skills_v10"
@@ -374,10 +384,10 @@ class TacticalSkillV5(Skill):
             self._mod_a = _load_ts_model(str(mroot / f"{pfx}_footwork_evasion" / f"{pfx}_footwork_evasion_policy.ts.pt"))
             self._mod_b = _load_ts_model(str(mroot / f"{pfx}_blade_defense" / f"{pfx}_blade_defense_policy.ts.pt"))
             self._mod_c = _load_ts_model(str(mroot / f"{pfx}_offense_execution" / f"{pfx}_offense_execution_policy.ts.pt"))
-            def_a = 15 if pfx == "skills_v11" else (14 if pfx == "skills_v10" else (11 if pfx == "skills_v8" else 8))
-            def_b = 17 if pfx == "skills_v11" else (16 if pfx in ("skills_v10", "skills_v8") else 13)
-            def_c = 21 if pfx == "skills_v11" else (19 if pfx in ("skills_v10", "skills_v8") else 16)
-            def_obs = 71 if pfx in ("skills_v11", "skills_v10", "skills_v8") else 69
+            def_a = 15 if pfx in ("skills_v11_1", "skills_v11") else (14 if pfx == "skills_v10" else (11 if pfx == "skills_v8" else 8))
+            def_b = 18 if pfx == "skills_v11_1" else (17 if pfx == "skills_v11" else (16 if pfx in ("skills_v10", "skills_v8") else 13))
+            def_c = 23 if pfx == "skills_v11_1" else (21 if pfx == "skills_v11" else (19 if pfx in ("skills_v10", "skills_v8") else 16))
+            def_obs = 71 if pfx in ("skills_v11_1", "skills_v11", "skills_v10", "skills_v8") else 69
             self._num_a = int(self._meta.get("num_a", def_a))
             self._num_b = int(self._meta.get("num_b", def_b))
             self._num_c = int(self._meta.get("num_c", def_c))
@@ -584,6 +594,8 @@ MalloCenterlineMarchLock = _bind_tactical(Weapon.EPEE, 12, "MalloCenterlineMarch
 MalloDeepLungeBindCounter = _bind_tactical(Weapon.EPEE, 13, "MalloDeepLungeBindCounter")
 SiklosiGeometricFortress = _bind_tactical(Weapon.EPEE, 14, "SiklosiGeometricFortress")
 SiklosiSecondIntentionRiposte = _bind_tactical(Weapon.EPEE, 15, "SiklosiSecondIntentionRiposte")
+NadiSpadaFiloLegatura = _bind_tactical(Weapon.EPEE, 16, "NadiSpadaFiloLegatura")
+NadiSpadaTempoArresto = _bind_tactical(Weapon.EPEE, 17, "NadiSpadaTempoArresto")
 
 # Foil (12: 4 original + 2 v8 Olympians)
 FoconiItalianRoWMarch = _bind_tactical(Weapon.FOIL, 0, "FoconiItalianRoWMarch")
@@ -602,6 +614,8 @@ ErrigoBladeTakeoverMarch = _bind_tactical(Weapon.FOIL, 12, "ErrigoBladeTakeoverM
 ErrigoHeavyBeatCounter = _bind_tactical(Weapon.FOIL, 13, "ErrigoHeavyBeatCounter")
 ShikineSlowCrawlMarch = _bind_tactical(Weapon.FOIL, 14, "ShikineSlowCrawlMarch")
 ShikineExplosiveFlickCounter = _bind_tactical(Weapon.FOIL, 15, "ShikineExplosiveFlickCounter")
+NadiScuolaTempoMarch = _bind_tactical(Weapon.FOIL, 16, "NadiScuolaTempoMarch")
+NadiScuolaParataArresto = _bind_tactical(Weapon.FOIL, 17, "NadiScuolaParataArresto")
 
 # Sabre (12: 4 original + 2 v8 Olympians)
 OhDualGearBoxInit = _bind_tactical(Weapon.SABRE, 0, "OhDualGearBoxInit")
@@ -620,3 +634,5 @@ ApithyMicroPullDiscipline = _bind_tactical(Weapon.SABRE, 12, "ApithyMicroPullDis
 ApithyCleanLineRiposte = _bind_tactical(Weapon.SABRE, 13, "ApithyCleanLineRiposte")
 KharlanPrepCrashBlitz = _bind_tactical(Weapon.SABRE, 14, "KharlanPrepCrashBlitz")
 KharlanBrokenTimeSkyhook = _bind_tactical(Weapon.SABRE, 15, "KharlanBrokenTimeSkyhook")
+NadiSciabolaMolinelloPoint = _bind_tactical(Weapon.SABRE, 16, "NadiSciabolaMolinelloPoint")
+NadiSciabolaParataArresto = _bind_tactical(Weapon.SABRE, 17, "NadiSciabolaParataArresto")

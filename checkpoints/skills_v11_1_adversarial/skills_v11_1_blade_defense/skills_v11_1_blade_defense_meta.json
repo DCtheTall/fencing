@@ -1,0 +1,263 @@
+{
+  "group": "skills_v11_1_blade_defense",
+  "obs_dim": 71,
+  "aug_obs_dim": 80,
+  "policy_in_dim": 107,
+  "hidden_dim": 256,
+  "num_fw": 7,
+  "visual_delay_steps": 2,
+  "tactile_delay_steps": 1,
+  "perspective_2d": true,
+  "asymmetric_critic": true,
+  "frame_skip": 4,
+  "blade_segments": 8,
+  "skills": [
+    {
+      "local_id": 0,
+      "global_id": 2,
+      "name": "Active_Parry_Deflect",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "parry_side",
+        "height_bias",
+        "riposte_urgency"
+      ]
+    },
+    {
+      "local_id": 1,
+      "global_id": 4,
+      "name": "Blade_Beat_Takeover",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "beat_side",
+        "intensity"
+      ]
+    },
+    {
+      "local_id": 2,
+      "global_id": 8,
+      "name": "Opposition_Bind_Drive",
+      "weapons": [
+        "foil",
+        "epee"
+      ],
+      "goal_names": [
+        "bind_line",
+        "drive_pressure"
+      ]
+    },
+    {
+      "local_id": 3,
+      "global_id": 9,
+      "name": "Point_In_Line_Hold",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "threat_intensity",
+        "target_y_bias"
+      ]
+    },
+    {
+      "local_id": 4,
+      "global_id": 16,
+      "name": "Circular_Counter_Parry",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "sweep_dir",
+        "target_line"
+      ]
+    },
+    {
+      "local_id": 5,
+      "global_id": 17,
+      "name": "Prise_De_Fer_Transport",
+      "weapons": [
+        "foil",
+        "epee"
+      ],
+      "goal_names": [
+        "transport_mode",
+        "side_bias"
+      ]
+    },
+    {
+      "local_id": 6,
+      "global_id": 26,
+      "name": "Yielding_Parry_Cede",
+      "weapons": [
+        "foil",
+        "epee"
+      ],
+      "goal_names": [
+        "cede_side",
+        "counter_y",
+        "counter_z"
+      ]
+    },
+    {
+      "local_id": 7,
+      "global_id": 28,
+      "name": "Low_Invitation_Parry_Riposte",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "invite_depth",
+        "riposte_urgency"
+      ]
+    },
+    {
+      "local_id": 8,
+      "global_id": 29,
+      "name": "Infighting_Prime_Quinte_Parry",
+      "weapons": [
+        "foil",
+        "epee"
+      ],
+      "goal_names": [
+        "guard_choice",
+        "riposte_y"
+      ]
+    },
+    {
+      "local_id": 9,
+      "global_id": 30,
+      "name": "Opposition_Counter_Hit_Shield",
+      "weapons": [
+        "epee",
+        "foil"
+      ],
+      "goal_names": [
+        "shield_side",
+        "counter_y"
+      ]
+    },
+    {
+      "local_id": 10,
+      "global_id": 31,
+      "name": "Low_Line_Sweep_Parry_Riposte",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "sweep_line",
+        "riposte_urgency"
+      ]
+    },
+    {
+      "local_id": 11,
+      "global_id": 32,
+      "name": "Extended_Counter_Parry_Riposte",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "counter_side",
+        "riposte_urgency"
+      ]
+    },
+    {
+      "local_id": 12,
+      "global_id": 39,
+      "name": "Counter_Attack_Bind_Out",
+      "weapons": [
+        "foil",
+        "epee",
+        "sabre"
+      ],
+      "goal_names": [
+        "bind_out_side",
+        "counter_y"
+      ]
+    },
+    {
+      "local_id": 13,
+      "global_id": 43,
+      "name": "Sword_Arm_Blade_Trap",
+      "weapons": [
+        "foil",
+        "epee"
+      ],
+      "goal_names": [
+        "trap_side",
+        "push_intensity"
+      ]
+    },
+    {
+      "local_id": 14,
+      "global_id": 44,
+      "name": "Counter_Time_Parry_Punish",
+      "weapons": [
+        "epee",
+        "foil",
+        "sabre"
+      ],
+      "goal_names": [
+        "probe_side",
+        "riposte_urgency"
+      ]
+    },
+    {
+      "local_id": 15,
+      "global_id": 45,
+      "name": "Southpaw_Angled_Line_Trap",
+      "weapons": [
+        "epee",
+        "foil"
+      ],
+      "goal_names": [
+        "line_angle",
+        "retreat_pace"
+      ]
+    },
+    {
+      "local_id": 16,
+      "global_id": 53,
+      "name": "Blade_Search_Rangefinder",
+      "weapons": [
+        "epee",
+        "foil",
+        "sabre"
+      ],
+      "goal_names": [
+        "search_side",
+        "follow_up"
+      ]
+    },
+    {
+      "local_id": 17,
+      "global_id": 58,
+      "name": "Tempo_Arresto_Opposition_Stop",
+      "weapons": [
+        "epee",
+        "foil",
+        "sabre"
+      ],
+      "goal_names": [
+        "arresto_side",
+        "target_y"
+      ]
+    }
+  ]
+}

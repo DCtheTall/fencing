@@ -58,11 +58,11 @@ from rl_skills.meta_transformer import (
 # strategic identity when winning while remaining 100% free to counter-switch when trailing/punished.
 ARCH_META_STYLE_MODES: dict[str, tuple[tuple[int, int], ...]] = {
     # 0=PATIENT_SNIPE, 1=BLADE_DRIVE, 2=COUNTER_DEFEND, 3=EXPLOSIVE_SURGE, 4=NEUTRAL
-    "epee": ((0, 2), (1, 3), (0, 3), (3, 1), (0, 2), (3, 1), (1, 3), (2, 0)),   # Kano, Borel, Limardo, Cannone, Kong, Park, Mallo, Siklosi
+    "epee": ((0, 2), (1, 3), (0, 3), (3, 1), (0, 2), (3, 1), (1, 3), (2, 0), (1, 2)),   # Kano, Borel, Limardo, Cannone, Kong, Park, Mallo, Siklosi, Nadi
     # 0=MARCH_PRESS, 1=BROKEN_EVADE, 2=COUNTER_PARRY, 3=BLADE_INFIGHT, 4=NEUTRAL
-    "foil": ((2, 0), (1, 0), (3, 0), (1, 2), (1, 3), (2, 0), (0, 3), (1, 0)),   # Foconi, Cheung, Kiefer, Choupenitch, Bianchi, Massialas, Errigo, Shikine
+    "foil": ((2, 0), (1, 0), (3, 0), (1, 2), (1, 3), (2, 0), (0, 3), (1, 0), (0, 2)),   # Foconi, Cheung, Kiefer, Choupenitch, Bianchi, Massialas, Errigo, Shikine, Nadi
     # 0=BOX_SURGE, 1=PULL_COUNTER, 2=PARRY_BEAT, 3=WHIP_DISRUPT, 4=NEUTRAL
-    "sabre": ((0, 3), (1, 2), (2, 0), (3, 1), (0, 3), (2, 1), (1, 2), (3, 0)),  # Oh, Szilagyi, Bazadze, Dershwitz, Heathcock, Samele, Apithy, Kharlan
+    "sabre": ((0, 3), (1, 2), (2, 0), (3, 1), (0, 3), (2, 1), (1, 2), (3, 0), (2, 3)),  # Oh, Szilagyi, Bazadze, Dershwitz, Heathcock, Samele, Apithy, Kharlan, Nadi
 }
 
 # v8.1 Situational Bout-Context Meta-Style Modes per Olympian: (LEADING>=+2, TRAILING<=-2, HOT>=2W, COLD>=2L).
@@ -78,6 +78,7 @@ ARCH_CONTEXT_META_MODES: dict[str, tuple[tuple[int, int, int, int], ...]] = {
         (1, 3, 3, 3),  # Park: blade-drive lead, explosive surge trailing/hot/cold
         (2, 1, 1, 3),  # Mallo: counter lead, blade-drive trailing/hot, surge cold
         (2, 0, 2, 4),  # Siklosi: counter-defend lead/hot, patient snipe trailing, Zen neutral cold
+        (2, 1, 1, 2),  # Nadi: classical tempo-arresto counter-defend lead/cold, filo blade-drive trailing/hot
     ),
     "foil": (
         (2, 0, 0, 2),  # Foconi: counter-parry lead/cold, march-press trailing/hot
@@ -88,6 +89,7 @@ ARCH_CONTEXT_META_MODES: dict[str, tuple[tuple[int, int, int, int], ...]] = {
         (2, 2, 2, 4),  # Massialas: counter-parry lead/trailing/hot, neutral cold (v9.2 anti-counterattack-loop)
         (2, 3, 0, 3),  # Errigo: counter-parry lead, blade-infight trailing/cold, march-press hot
         (2, 1, 0, 2),  # Shikine: counter-parry lead/cold, broken-evade trailing, march-press hot (v9.2 anti-loop)
+        (2, 0, 0, 2),  # Nadi: classical Scuola Italiana parry-riposte lead/cold, tempo march-press trailing/hot
     ),
     "sabre": (
         (0, 3, 0, 1),  # Oh: box-surge lead/hot, whip-disrupt trailing, pull-counter cold
@@ -98,14 +100,15 @@ ARCH_CONTEXT_META_MODES: dict[str, tuple[tuple[int, int, int, int], ...]] = {
         (2, 1, 2, 4),  # Samele: parry-beat lead/hot, pull-counter trailing, neutral cold
         (1, 0, 2, 3),  # Apithy: pull-counter lead, box-surge trailing, parry-beat hot, whip-disrupt cold
         (3, 0, 3, 0),  # Kharlan: whip-disrupt lead/hot, box-surge trailing/cold
+        (2, 3, 3, 2),  # Nadi: classical parry-beat lead/cold, molinello whip-disrupt trailing/hot
     ),
 }
 
 # v9 Tired-State Olympian Modes (when my_stamina < 0.35; 5 = PACE_CONSERVE)
 ARCH_TIRED_META_MODES: dict[str, tuple[int, ...]] = {
-    "epee": (5, 1, 5, 3, 5, 3, 2, 5),   # Kano=PACE, Borel=BLADE_DRIVE, Limardo=PACE, Cannone=SURGE, Kong=PACE, Park=SURGE, Mallo=COUNTER, Siklosi=PACE
-    "foil": (2, 5, 5, 5, 5, 2, 3, 5),   # Foconi=COUNTER, Cheung=PACE, Kiefer=PACE (v10.1 15t pacing), Choupenitch=PACE, Bianchi=PACE, Massialas=COUNTER, Errigo=INFIGHT, Shikine=PACE
-    "sabre": (5, 1, 2, 3, 5, 2, 1, 3),  # Oh=PACE, Szilagyi=PULL, Bazadze=PARRY, Dershwitz=WHIP, Heathcock=PACE, Samele=PARRY, Apithy=PULL, Kharlan=WHIP
+    "epee": (5, 1, 5, 3, 5, 3, 2, 5, 5),   # + Nadi=PACE_CONSERVE
+    "foil": (2, 5, 5, 5, 5, 2, 3, 5, 2),   # + Nadi=COUNTER_PARRY
+    "sabre": (5, 1, 2, 3, 5, 2, 1, 3, 2),  # + Nadi=PARRY_BEAT
 }
 # v9 Aggressive pressure modes rewarded (+0.12, touch-gated) when opponent is gassed (<0.35) & we have stamina edge
 PRESSURE_META_MODES: dict[str, tuple[int, int]] = {
@@ -124,7 +127,16 @@ from rl_skills.tactics_v5_common import (
 )
 
 
-def _load_weapon_skills(weapon_name: str, v8_mode: bool = False, v8_1_mode: bool = False, v8_2_mode: bool = False, v9_2_mode: bool = False, v10_mode: bool = False, v11_mode: bool = False):
+def _load_weapon_skills(weapon_name: str, v8_mode: bool = False, v8_1_mode: bool = False, v8_2_mode: bool = False, v9_2_mode: bool = False, v10_mode: bool = False, v11_mode: bool = False, v11_1_mode: bool = False):
+    if v11_1_mode:
+        if weapon_name == "epee":
+            from rl_skills.tactics_v11_1_epee_rl import EPEE_V111_TACTICAL_SKILLS
+            return Weapon.EPEE, EPEE_V111_TACTICAL_SKILLS
+        if weapon_name == "foil":
+            from rl_skills.tactics_v11_1_foil_rl import FOIL_V111_TACTICAL_SKILLS
+            return Weapon.FOIL, FOIL_V111_TACTICAL_SKILLS
+        from rl_skills.tactics_v11_1_sabre_rl import SABRE_V111_TACTICAL_SKILLS
+        return Weapon.SABRE, SABRE_V111_TACTICAL_SKILLS
     if v11_mode:
         if weapon_name == "epee":
             from rl_skills.tactics_v11_epee_rl import EPEE_V11_TACTICAL_SKILLS
@@ -207,8 +219,8 @@ def _load_frozen_v7_tactics(weapon_name: str, ckpt_path: Path, num_skills: int =
     return pol
 
 
-_FOIL_DEF_SID = np.array([1, 3, 5, 6, 8, 10, 13, 15], dtype=np.int64)
-_FOIL_OFF_SID = np.array([0, 2, 4, 7, 9, 11, 12, 14], dtype=np.int64)
+_FOIL_DEF_SID = np.array([1, 3, 5, 6, 8, 10, 13, 15, 17], dtype=np.int64)
+_FOIL_OFF_SID = np.array([0, 2, 4, 7, 9, 11, 12, 14, 16], dtype=np.int64)
 
 
 def _pick_skill_id_for_arch(obs: np.ndarray, arch_idx: np.ndarray, weapon_name: str) -> np.ndarray:
@@ -291,13 +303,14 @@ def run_meta_live_validation(
 
 
 def train_meta(args: argparse.Namespace) -> None:
-    is_v11 = bool(getattr(args, "v11", False))
+    is_v11_1 = bool(getattr(args, "v11_1", False))
+    is_v11 = bool(getattr(args, "v11", False)) or is_v11_1
     is_v10_2 = bool(getattr(args, "v10_2", False)) or is_v11
     is_v10 = bool(getattr(args, "v10", False)) or is_v10_2
     is_v9_2 = bool(getattr(args, "v9_2", False)) or is_v10
     is_v9_1 = bool(getattr(args, "v9_1", False)) or is_v9_2
     is_v9 = bool(getattr(args, "v9", False)) or is_v9_1
-    weapon, skills = _load_weapon_skills(args.weapon, v8_mode=args.v8, v8_1_mode=args.v8_1, v8_2_mode=(args.v8_2 or is_v9), v9_2_mode=is_v9_2, v10_mode=is_v10, v11_mode=is_v11)
+    weapon, skills = _load_weapon_skills(args.weapon, v8_mode=args.v8, v8_1_mode=args.v8_1, v8_2_mode=(args.v8_2 or is_v9), v9_2_mode=is_v9_2, v10_mode=is_v10, v11_mode=is_v11, v11_1_mode=is_v11_1)
     num_skills = len(skills)
     num_archs = num_skills // 2
     weapon_idx = WEAPON_TO_IDX[weapon.value]
@@ -368,6 +381,28 @@ def train_meta(args: argparse.Namespace) -> None:
             # Height jitter (+/- 8 cm, plus 1.80m coverage on alternating buckets) so Meta-RL generalizes to 1.80m & Olympic heights
             p1_h = 1.80 if ((a1 + a2) % 4 == 0) else float(np.clip(lo1.height_m + rng.uniform(-0.08, 0.08), 1.62, 1.98))
             p2_h = 1.80 if ((a1 + a2) % 4 == 2) else float(np.clip(lo2.height_m + rng.uniform(-0.08, 0.08), 1.62, 1.98))
+            p2_stats_list = lo2.stats.to_list()
+            p2_firm = lo2.firmness.value
+            p2_fg = lo2.effective_french_grip()
+            # v11.1 --rand-builds: ~15% of opponent buckets use skewed/suboptimal heights & stat builds to teach exploitation
+            if bool(getattr(args, "rand_builds", False)) and ((a1 * num_archs + a2) % 7 == 6):
+                p2_h = float(rng.choice([1.58, 1.64, 1.98, 2.04])) if rng.random() < 0.6 else float(rng.uniform(1.58, 2.04))
+                # Skewed 60-pt build (e.g., glass-cannon max lunge / zero defense, or slow heavy tank)
+                raw_w = rng.dirichlet(np.full(6, 0.45))
+                pts = np.floor(raw_w * 60.0).astype(int)
+                pts = np.clip(pts, 1, 20)
+                while int(pts.sum()) < 60:
+                    idx_add = int(rng.integers(0, 6))
+                    if pts[idx_add] < 20:
+                        pts[idx_add] += 1
+                while int(pts.sum()) > 60:
+                    idx_sub = int(rng.integers(0, 6))
+                    if pts[idx_sub] > 1:
+                        pts[idx_sub] -= 1
+                p2_stats_list = pts.tolist()
+                p2_firm = str(rng.choice(["soft", "medium", "firm"]))
+                if weapon == Weapon.EPEE:
+                    p2_fg = bool(rng.random() < 0.4)
             b_lim = (5 if ((a1 + a2) % 3 == 0) else 15) if is_v9 else args.bout_score_limit
             env = sim_py.ParallelFencingEnv(
                 num_envs=envs_per_bucket,
@@ -381,11 +416,11 @@ def train_meta(args: argparse.Namespace) -> None:
                 p1_left_handed=lo1.left_handed,
                 p2_left_handed=p2_left,
                 p1_french_grip=lo1.effective_french_grip(),
-                p2_french_grip=lo2.effective_french_grip(),
+                p2_french_grip=p2_fg,
                 p1_stats=lo1.stats.to_list(),
-                p2_stats=lo2.stats.to_list(),
+                p2_stats=p2_stats_list,
                 p1_firmness=lo1.firmness.value,
-                p2_firmness=lo2.firmness.value,
+                p2_firmness=p2_firm,
                 p1_rest_arc_cm=lo1.rest_arc_cm,
                 p2_rest_arc_cm=lo2.rest_arc_cm,
                 p1_height_m=p1_h,
@@ -512,7 +547,7 @@ def train_meta(args: argparse.Namespace) -> None:
         start_upd = 0
         print(f"Warm-started meta_{'v9' if is_v9 else 'v7_1'}_{weapon.value} from {lp} (prior upd={ck.get('update', '?')}, dim={meta_obs_dim}, modes={num_modes}, gates={gate_levels}) -> {out_dir}")
 
-    snapshots: deque[BoutMetaTransformer] = deque(maxlen=6)
+    snapshots: deque[BoutMetaTransformer] = deque(maxlen=max(4, int(getattr(args, "snapshot_pool", 6))))
     snapshots.append(copy.deepcopy(meta_pol).cpu().eval())
 
     # Micro executors & Tier-2 KV caches
@@ -1038,6 +1073,9 @@ def main() -> None:
     p.add_argument("--v10", action="store_true", help="Use v10 setup (v9.2 + Leap micro-skills + Opponent-Only Perception Delay)")
     p.add_argument("--v10_2", action="store_true", help="Use v10.2 high-frequency 1.0s + touch-reset Meta cadence (seq_len=128, T_meta=48, gamma=0.99)")
     p.add_argument("--v11", action="store_true", help="Use v11 Asymmetric Actor-Critic + 2D Perspective + 1.0s Meta cadence")
+    p.add_argument("--v11_1", action="store_true", help="Use v11.1 9-Archetype (24 Olympians + Nedo Nadi) + classical skills setup")
+    p.add_argument("--rand-builds", action="store_true", help="v11.1+: ~15%% skewed/suboptimal opponent heights & stat builds")
+    p.add_argument("--snapshot-pool", type=int, default=6, help="PFSP Meta snapshot ring size (12 for v11.1)")
     p.add_argument("--perspective-2d", action="store_true", help="v11+: egocentric 2D perspective + d^2 depth noise + occlusion")
     p.add_argument("--asymmetric-critic", action="store_true", help="v11+: privileged 0ms true-3D critic during PPO")
     p.add_argument("--seg-decs", type=int, default=0, help="Override Tier-2 decisions per Tier-3 Meta step (0=auto)")

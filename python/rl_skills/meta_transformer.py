@@ -63,23 +63,23 @@ _PACE_CONSERVE_KEYWORDS: tuple[str, ...] = (
 _WEAPON_MODE_KEYWORDS: dict[str, tuple[tuple[str, ...], ...]] = {
     "epee": (
         ("HandPick", "Foot", "Low", "StopHit", "PrecisionThrust", "Spacing", "Retreat", "CheckBack", "Absence"),
-        ("Bind", "Prise", "Beat", "Coule", "Opposition", "Line", "Transport", "Advance"),
-        ("Parry", "Pull", "BindOut", "Counter", "Sweep", "Yield", "ExtendedCounter", "LowInv"),
+        ("Bind", "Prise", "Beat", "Coule", "Opposition", "Line", "Transport", "Advance", "Filo"),
+        ("Parry", "Pull", "BindOut", "Counter", "Sweep", "Yield", "ExtendedCounter", "LowInv", "Arresto"),
         ("Fleche", "Flick", "Lunge", "AttackInPrep", "Crash", "Infight", "Remise", "Esquive", "Feint", "Disengage", "Flank"),
         (),
     ),
     "foil": (
         ("Box", "Launch", "Lunge", "Direct", "AttackInPrep", "PrecisionThrust", "Advance", "March"),
         ("Absence", "Flick", "Esquive", "Feint", "Disengage", "Coupe", "Float", "Derobement", "Flank", "Low"),
-        ("Parry", "Pull", "BindOut", "Counter", "Sweep", "Yield", "Retreat", "CheckBack", "Spacing", "Line"),
-        ("Beat", "Bind", "Prise", "Coule", "Crash", "Jam", "Infight", "Remise", "Retract", "Prime", "Quinte", "Breakout"),
+        ("Parry", "Pull", "BindOut", "Counter", "Sweep", "Yield", "Retreat", "CheckBack", "Spacing", "Line", "Arresto"),
+        ("Beat", "Bind", "Prise", "Coule", "Crash", "Jam", "Infight", "Remise", "Retract", "Prime", "Quinte", "Breakout", "Filo"),
         (),
     ),
     "sabre": (
         ("Box", "Launch", "EdgeCut", "SabreCut", "March", "Direct", "Centerline", "Lunge", "Advance"),
         ("Pull", "StopHit", "SkyHook", "Counter", "Retreat", "CheckBack", "Spacing"),
-        ("Parry", "Beat", "Line", "Sweep", "LowInv", "ExtendedCounter", "BindOut"),
-        ("Whip", "Feint", "Disengage", "Absence", "AttackInPrep", "Crash", "Infight", "Remise", "FalseBeat", "Esquive"),
+        ("Parry", "Beat", "Line", "Sweep", "LowInv", "ExtendedCounter", "BindOut", "Arresto"),
+        ("Whip", "Feint", "Disengage", "Absence", "AttackInPrep", "Crash", "Infight", "Remise", "FalseBeat", "Esquive", "Molinello"),
         (),
     ),
 }
@@ -279,8 +279,8 @@ class BoutSegmentTracker:
         out[:, 6] = self.consec_wins / 5.0
         out[:, 7] = np.clip((self.seg_steps * step_dt) / 5.0, 0.0, 1.0)
 
-        # 2. Matchup & Biomechanics [8:18] (10 dims; arch 0..3 at 8..11, arch 4..7 encoded in 34..35)
-        arch_c = np.clip(arch_idx, 0, 7)
+        # 2. Matchup & Biomechanics [8:18] (10 dims; arch 0..3 at 8..11, arch 4..8 encoded in 34..35)
+        arch_c = np.clip(arch_idx, 0, 8)
         m_low = arch_c < 4
         if np.any(m_low):
             out[np.flatnonzero(m_low), 8 + arch_c[m_low]] = 1.0
@@ -298,6 +298,10 @@ class BoutSegmentTracker:
         if np.any(m_7):
             out[m_7, 34] = -1.0
             out[m_7, 35] = 1.0
+        m_8 = arch_c == 8
+        if np.any(m_8):
+            out[m_8, 34] = 1.0
+            out[m_8, 35] = -1.0
         out[:, 12:15] = self.weapon_oh
         out[:, 15] = obs[:, 67] if obs.shape[1] >= 69 else 0.0  # my_height_norm
         out[:, 16] = obs[:, 68] if obs.shape[1] >= 69 else 0.0  # opp_height_norm

@@ -355,7 +355,9 @@ class BatchedMicroExecutor:
 
         if is_v6:
             mroot = micro_root or (REPO_ROOT / "checkpoints" / "skills_v6_adversarial")
-            if (mroot / "skills_v11_footwork_evasion").exists():
+            if (mroot / "skills_v11_1_footwork_evasion").exists():
+                pfx = "skills_v11_1"
+            elif (mroot / "skills_v11_footwork_evasion").exists():
                 pfx = "skills_v11"
             elif (mroot / "skills_v10_footwork_evasion").exists():
                 pfx = "skills_v10"
@@ -369,10 +371,10 @@ class BatchedMicroExecutor:
             meta_a = mroot / f"{pfx}_footwork_evasion" / f"{pfx}_footwork_evasion_meta.json"
             meta_b = mroot / f"{pfx}_blade_defense" / f"{pfx}_blade_defense_meta.json"
             meta_c = mroot / f"{pfx}_offense_execution" / f"{pfx}_offense_execution_meta.json"
-            def_a = 15 if pfx == "skills_v11" else (14 if pfx == "skills_v10" else (11 if pfx == "skills_v8" else 8))
-            def_b = 17 if pfx == "skills_v11" else (16 if pfx in ("skills_v10", "skills_v8") else 13)
-            def_c = 21 if pfx == "skills_v11" else (19 if pfx in ("skills_v10", "skills_v8") else 16)
-            def_obs = 71 if pfx in ("skills_v11", "skills_v10", "skills_v8") else 69
+            def_a = 15 if pfx in ("skills_v11_1", "skills_v11") else (14 if pfx == "skills_v10" else (11 if pfx == "skills_v8" else 8))
+            def_b = 18 if pfx == "skills_v11_1" else (17 if pfx == "skills_v11" else (16 if pfx in ("skills_v10", "skills_v8") else 13))
+            def_c = 23 if pfx == "skills_v11_1" else (21 if pfx == "skills_v11" else (19 if pfx in ("skills_v10", "skills_v8") else 16))
+            def_obs = 71 if pfx in ("skills_v11_1", "skills_v11", "skills_v10", "skills_v8") else 69
             if meta_a.exists() and meta_b.exists() and meta_c.exists():
                 ma = json.loads(meta_a.read_text())
                 mb = json.loads(meta_b.read_text())
@@ -745,13 +747,16 @@ class AdversarialBotPool:
         seed: int,
         visual_delay_ticks: int = 0,
         tactile_delay_ticks: int = 0,
+        perspective_2d: bool = False,
     ) -> None:
         self.bots = bots_by_slot
         self.slots = np.array(sorted(bots_by_slot.keys()), dtype=np.int64)
         for idx, slot in enumerate(self.slots):
             bot = self.bots[int(slot)]
-            if visual_delay_ticks > 0 or tactile_delay_ticks > 0:
-                bot.perception_buffer = PerceptionDelayBuffer(visual_delay_ticks, tactile_delay_ticks)
+            if visual_delay_ticks > 0 or tactile_delay_ticks > 0 or perspective_2d:
+                bot.perception_buffer = PerceptionDelayBuffer(
+                    visual_delay_ticks, tactile_delay_ticks, perspective_2d=perspective_2d, seed=seed + idx * 17
+                )
             bot.reset(seed=seed + idx * 31, side=1)
 
     def reset_slots(self, done_idxs: np.ndarray, rng: np.random.Generator) -> None:
@@ -858,6 +863,7 @@ def train_weapon_tactics(
     parser.add_argument("--tactile-delay", type=int, default=0, help="v10+: blade-feel tactile delay in 15 Hz steps (1 = 67 ms)")
     parser.add_argument("--perspective-2d", action="store_true", help="v11+: egocentric 2D perspective + d^2 depth noise + occlusion")
     parser.add_argument("--asymmetric-critic", action="store_true", help="v11+: privileged 0ms true-3D critic during PPO (discarded at inference)")
+    parser.add_argument("--rand-builds", action="store_true", help="v11.1+: 15%% randomized/skewed opponent heights & stat builds to teach weakness exploitation")
     parser.add_argument("--pred-coef", type=float, default=0.0, help="v10.1+: auxiliary predictive world-model MSE loss weight (e.g. 0.15)")
     args = parser.parse_args()
     if getattr(args, "v9_1", False):
@@ -868,7 +874,7 @@ def train_weapon_tactics(
     dec_every = max(1, int(args.decision_every))
     use_30hz_adv = bool(args.adversarial and weapon == Weapon.SABRE and dec_every <= 2)
 
-    assert len(skills) in (8, 12, 16), f"Expected 8, 12, or 16 tactical skills for {weapon.value}, got {len(skills)}"
+    assert len(skills) in (8, 12, 16, 18), f"Expected 8, 12, 16, or 18 tactical skills for {weapon.value}, got {len(skills)}"
     for s in skills:
         assert len(s.options) == NUM_OPTIONS, f"{s.name} must define {NUM_OPTIONS} options, got {len(s.options)}"
 
@@ -931,13 +937,34 @@ def train_weapon_tactics(
                 if v6_mode and p1_lo.height_m < 1.79 and f_delta in (-1, 1):
                     p2_h = max(p2_h, float(rng.uniform(1.89, 1.96)))
                 p2_arc = float(np.clip(opp_base.rest_arc_cm + (rng.uniform(-0.15, 0.15) if (v6_mode and not args.no_jitter and weapon != Weapon.SABRE) else 0.0), 0.0, 1.0))
+                p2_stats = opp_base.stats
+                p2_firm = opp_base.firmness
+                p2_fg = opp_base.french_grip
+                # v11.1 Randomized / skewed opponent builds (~16.7% of buckets) to teach exploiting sub-optimal builds!
+                if getattr(args, "rand_builds", False) and (b_idx % 6 == 0):
+                    p2_h = float(rng.uniform(1.58, 2.04))
+                    skew_presets = (
+                        (10, 10, 16, 16, 4, 4),   # Glass-cannon sprinter (gasses out fast)
+                        (16, 6, 4, 6, 14, 14),    # Slow heavy tank (low footwork speed)
+                        (4, 16, 12, 12, 8, 8),    # Low-torque whip-only (loses blade binds)
+                        (14, 14, 10, 10, 6, 6),   # Aggressive blade-heavy low-stamina
+                    )
+                    if rng.random() < 0.70:
+                        raw_s = skew_presets[int(rng.integers(0, len(skew_presets)))]
+                    else:
+                        w_dir = rng.dirichlet(np.ones(6)) * 36.0 + 4.0
+                        raw_s = tuple(int(round(x)) for x in w_dir)
+                    p2_stats = FencerStats.from_60pt(*raw_s)
+                    p2_firm = list(BladeFirmness)[int(rng.integers(0, 4))]
+                    if weapon == Weapon.EPEE:
+                        p2_fg = bool(rng.random() < 0.35)
                 p2_lo = Loadout(
                     weapon=weapon,
                     left_handed=opp_lh,
-                    french_grip=opp_base.french_grip,
-                    firmness=opp_base.firmness,
+                    french_grip=p2_fg,
+                    firmness=p2_firm,
                     rest_arc_cm=p2_arc,
-                    stats=opp_base.stats,
+                    stats=p2_stats,
                     height_m=p2_h,
                 )
                 b_score_limit = 5 if (getattr(args, "v9", False) and (b_idx % 3 == 0)) else 15
@@ -1004,6 +1031,7 @@ def train_weapon_tactics(
             seed=args.seed + 777,
             visual_delay_ticks=getattr(args, "visual_delay", 0) * 4,
             tactile_delay_ticks=getattr(args, "tactile_delay", 0) * 4,
+            perspective_2d=bool(getattr(args, "perspective_2d", False)),
         )
         if args.adversarial
         else None
