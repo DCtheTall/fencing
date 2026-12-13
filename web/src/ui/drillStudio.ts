@@ -19,10 +19,18 @@ import {
   type DrillStage,
   type DrillWeaponScope,
 } from "../drills/types";
+import type { FencerGender } from "../renderer/wireframePipeline";
 import type { WeaponMode } from "./formSandbox";
 
+export interface DrillPlayerConfig {
+  leftHanded: boolean;
+  heightM: number;
+  gender: FencerGender;
+}
+
 export interface DrillStudioCallbacks {
-  onStartDrill: (drill: DrillDefinition, weapon: WeaponMode) => Promise<void>;
+  onStartDrill: (drill: DrillDefinition, weapon: WeaponMode, player: DrillPlayerConfig) => Promise<void>;
+  onPlayerConfigChange?: (player: DrillPlayerConfig) => void;
   onResetRep: () => void;
   onRestartDrill: () => void;
   onExitToLobby: () => void;
@@ -44,6 +52,34 @@ const WEAPON_LABELS: Record<WeaponMode, string> = {
 };
 
 const WEAPON_STORAGE_KEY = "fencing_drill_weapon_v1";
+const PLAYER_STORAGE_KEY = "fencing_drill_player_v1";
+
+function loadSavedPlayerConfig(): DrillPlayerConfig {
+  try {
+    const raw = window.localStorage.getItem(PLAYER_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<DrillPlayerConfig>;
+      const h = Number(parsed.heightM);
+      const g: FencerGender = parsed.gender === "male" ? "male" : "female";
+      return {
+        leftHanded: Boolean(parsed.leftHanded),
+        heightM: Number.isFinite(h) ? Math.max(1.6, Math.min(2.05, h)) : 1.8,
+        gender: g,
+      };
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return { leftHanded: false, heightM: 1.8, gender: "female" };
+}
+
+function savePlayerConfig(cfg: DrillPlayerConfig): void {
+  try {
+    window.localStorage.setItem(PLAYER_STORAGE_KEY, JSON.stringify(cfg));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function loadSavedWeapon(): WeaponMode | null {
   try {
@@ -80,6 +116,7 @@ export class DrillStudioUI {
   private filterCategory: "all" | DrillCategory = "all";
   private filterWeapon: "all" | WeaponMode = "all";
   private chosenWeapon: WeaponMode = loadSavedWeapon() ?? "epee";
+  private playerConfig: DrillPlayerConfig = loadSavedPlayerConfig();
   private selectedId: string = DRILL_CATALOG[0]?.id ?? "";
   private activeDrillId: string | null = null;
   private selectorVisible = false;
@@ -91,6 +128,8 @@ export class DrillStudioUI {
   private detailEl!: HTMLElement;
   private statusEl!: HTMLElement;
   private startBtn!: HTMLButtonElement;
+  private heightSliderEl!: HTMLInputElement;
+  private heightValEl!: HTMLElement;
   private aimAssistChkEl!: HTMLInputElement;
   private parryAssistChkEl!: HTMLInputElement;
 
@@ -177,6 +216,23 @@ export class DrillStudioUI {
           </div>
         </div>
 
+        <div class="drill-player-bar">
+          <span class="drill-player-label">Your Fencer</span>
+          <div class="lobby-mini-seg" id="drill-gender-seg">
+            <button type="button" data-gender="female" class="${this.playerConfig.gender === "female" ? "active" : ""}">Female</button>
+            <button type="button" data-gender="male" class="${this.playerConfig.gender === "male" ? "active" : ""}">Male</button>
+          </div>
+          <div class="lobby-mini-seg" id="drill-hand-seg">
+            <button type="button" data-lh="0" class="${this.playerConfig.leftHanded ? "" : "active"}">Right-Handed</button>
+            <button type="button" data-lh="1" class="${this.playerConfig.leftHanded ? "active" : ""}">Left-Handed</button>
+          </div>
+          <label class="drill-height-control">
+            <span>Height</span>
+            <input type="range" id="drill-height-slider" min="1.60" max="2.05" step="0.01" value="${this.playerConfig.heightM.toFixed(2)}" />
+            <strong id="drill-height-val">${this.playerConfig.heightM.toFixed(2)} m</strong>
+          </label>
+        </div>
+
         <div class="drill-selector-grid">
           <section class="lobby-col">
             <div class="lobby-col-head">
@@ -258,6 +314,8 @@ export class DrillStudioUI {
     this.detailEl = this.selectorRoot.querySelector("#drill-detail") as HTMLElement;
     this.statusEl = this.selectorRoot.querySelector("#drill-status-msg") as HTMLElement;
     this.startBtn = this.selectorRoot.querySelector("#drill-start-btn") as HTMLButtonElement;
+    this.heightSliderEl = this.selectorRoot.querySelector("#drill-height-slider") as HTMLInputElement;
+    this.heightValEl = this.selectorRoot.querySelector("#drill-height-val") as HTMLElement;
     this.aimAssistChkEl = this.selectorRoot.querySelector("#drill-chk-aim-assist") as HTMLInputElement;
     this.parryAssistChkEl = this.selectorRoot.querySelector("#drill-chk-parry-assist") as HTMLInputElement;
 
@@ -329,6 +387,37 @@ export class DrillStudioUI {
       });
     });
 
+    this.selectorRoot.querySelectorAll<HTMLButtonElement>("#drill-gender-seg button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.playerConfig.gender = btn.dataset.gender === "male" ? "male" : "female";
+        savePlayerConfig(this.playerConfig);
+        this.selectorRoot
+          .querySelectorAll<HTMLButtonElement>("#drill-gender-seg button")
+          .forEach((b) => b.classList.toggle("active", b === btn));
+        this.cb.onPlayerConfigChange?.({ ...this.playerConfig });
+      });
+    });
+
+    this.selectorRoot.querySelectorAll<HTMLButtonElement>("#drill-hand-seg button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.playerConfig.leftHanded = btn.dataset.lh === "1";
+        savePlayerConfig(this.playerConfig);
+        this.selectorRoot
+          .querySelectorAll<HTMLButtonElement>("#drill-hand-seg button")
+          .forEach((b) => b.classList.toggle("active", b === btn));
+        this.cb.onPlayerConfigChange?.({ ...this.playerConfig });
+      });
+    });
+
+    this.heightSliderEl.addEventListener("input", () => {
+      const h = Number(this.heightSliderEl.value);
+      if (!Number.isFinite(h)) return;
+      this.playerConfig.heightM = Math.max(1.6, Math.min(2.05, h));
+      this.heightValEl.textContent = `${this.playerConfig.heightM.toFixed(2)} m`;
+      savePlayerConfig(this.playerConfig);
+      this.cb.onPlayerConfigChange?.({ ...this.playerConfig });
+    });
+
     this.startBtn.addEventListener("click", () => {
       void this.triggerStartSelected();
     });
@@ -351,7 +440,7 @@ export class DrillStudioUI {
       this.starting = true;
       this.hudNextBtnEl.disabled = true;
       void this.cb
-        .onStartDrill(next, nextWeapon)
+        .onStartDrill(next, nextWeapon, { ...this.playerConfig })
         .finally(() => {
           this.starting = false;
           this.hudNextBtnEl.disabled = false;
@@ -374,6 +463,10 @@ export class DrillStudioUI {
       }
       return true;
     });
+  }
+
+  public getPlayerConfig(): DrillPlayerConfig {
+    return { ...this.playerConfig };
   }
 
   public setDefaultWeapon(weapon: WeaponMode, force = false): void {
@@ -536,7 +629,7 @@ export class DrillStudioUI {
     this.startBtn.disabled = true;
     this.statusEl.textContent = `Starting ${drill.title} (${WEAPON_LABELS[activeWeapon]} · ${drill.coach.label})…`;
     try {
-      await this.cb.onStartDrill(drill, activeWeapon);
+      await this.cb.onStartDrill(drill, activeWeapon, { ...this.playerConfig });
       this.hideSelector();
       if (!this.hudVisible) {
         this.showHud(drill, activeWeapon);

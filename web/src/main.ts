@@ -12,7 +12,7 @@ import { PlayerAssistProcessor } from "./input/assists";
 import { DrillSessionRunner } from "./drills/evaluator";
 import type { DrillCoachTickContext, DrillDefinition } from "./drills/types";
 import { BladeAimHud } from "./ui/bladeAimHud";
-import { DrillStudioUI } from "./ui/drillStudio";
+import { DrillStudioUI, type DrillPlayerConfig } from "./ui/drillStudio";
 import {
   attachReplayDropZone,
   ReplayTheaterController,
@@ -606,8 +606,16 @@ async function bootstrap(): Promise<void> {
       }
       renderer.setFrenchGrip(0, Boolean(summary.p1FrenchGrip));
       renderer.setFrenchGrip(1, Boolean(summary.p2FrenchGrip));
-      renderer.setShoeColor(0, summary.p1ShoeColor ?? null);
-      renderer.setShoeColor(1, summary.p2ShoeColor ?? null);
+      const normalizeReplayShoe = (c: [number, number, number] | null | undefined) => {
+        if (!c) return null;
+        // Map Nedo Nadi's legacy gold shoe tint to default white in existing replays
+        if (Math.abs(c[0] - 0.85) < 0.02 && Math.abs(c[1] - 0.70) < 0.02 && Math.abs(c[2] - 0.20) < 0.02) {
+          return null;
+        }
+        return c;
+      };
+      renderer.setShoeColor(0, normalizeReplayShoe(summary.p1ShoeColor));
+      renderer.setShoeColor(1, normalizeReplayShoe(summary.p2ShoeColor));
       if (summary.p1Gender === "male" || summary.p1Gender === "female") {
         renderer.setFencerGenderFor(0, summary.p1Gender);
         match.set_fencer_gender(0, summary.p1Gender);
@@ -1083,7 +1091,23 @@ async function bootstrap(): Promise<void> {
       neuralTickCounter = 0;
     };
 
-    const startDrill = async (drill: DrillDefinition, activeWeapon: WeaponMode) => {
+    const applyDrillPlayerConfig = (player: DrillPlayerConfig) => {
+      p1LeftHanded = player.leftHanded;
+      p1HeightM = player.heightM;
+      input.setHandedness(player.leftHanded);
+      match.set_handedness(0, player.leftHanded);
+      match.set_fencer_height(0, player.heightM);
+      renderer.setFencerGenderFor(0, player.gender);
+      match.set_fencer_gender(0, player.gender);
+      syncAllVisualUis();
+    };
+
+    const startDrill = async (
+      drill: DrillDefinition,
+      activeWeapon: WeaponMode,
+      player: DrillPlayerConfig,
+    ) => {
+      applyDrillPlayerConfig(player);
       activeDrill = drill;
       activeDrillWeapon = activeWeapon;
       activeDrillScriptStep = null;
@@ -1145,6 +1169,14 @@ async function bootstrap(): Promise<void> {
             activeDrillCoachMode = "scripted";
             activeNeuralBotId = null;
             activeDrillScriptStep = drill.coach.fallbackStep;
+            p2HeightM = 1.88;
+            p2LeftHanded = false;
+            p2FrenchGrip = false;
+            p2Stats = [0, 0, 0, 0, 0, 0];
+            p2ShoeColor = null;
+            renderer.setFencerGenderFor(1, "male");
+            match.set_fencer_gender(1, "male");
+            syncAllVisualUis();
             fallbackNotice = "local coach";
           } else {
             throw new Error(`Python coach ${drill.coach.botId} unavailable (start Vite dev server)`);
@@ -1154,20 +1186,26 @@ async function bootstrap(): Promise<void> {
         activeDrillCoachMode = "scripted";
         activeNeuralBotId = null;
         activeDrillScriptStep = drill.coach.step;
-        p2HeightM = 1.80;
+        p2HeightM = 1.88;
         p2LeftHanded = false;
         p2FrenchGrip = false;
         p2Stats = [0, 0, 0, 0, 0, 0];
         p2ShoeColor = null;
+        renderer.setFencerGenderFor(1, "male");
+        match.set_fencer_gender(1, "male");
+        syncAllVisualUis();
       } else {
         activeDrillCoachMode = "builtin";
         activeNeuralBotId = null;
         sparringMode = drill.coach.sparringMode;
-        p2HeightM = 1.80;
+        p2HeightM = 1.88;
         p2LeftHanded = false;
         p2FrenchGrip = false;
         p2Stats = [0, 0, 0, 0, 0, 0];
         p2ShoeColor = null;
+        renderer.setFencerGenderFor(1, "male");
+        match.set_fencer_gender(1, "male");
+        syncAllVisualUis();
       }
 
       sandboxMode = "playground";
@@ -1190,6 +1228,10 @@ async function bootstrap(): Promise<void> {
 
     drillStudio = new DrillStudioUI(hudRoot, {
       onStartDrill: startDrill,
+      onPlayerConfigChange: (player) => {
+        applyDrillPlayerConfig(player);
+        setupArenaPositions();
+      },
       onResetRep: () => {
         if (activeDrill) {
           drillRunner.resetRep();
@@ -1252,6 +1294,7 @@ async function bootstrap(): Promise<void> {
       }
     });
 
+    applyDrillPlayerConfig(drillStudio.getPlayerConfig());
     drillStudio.setDefaultWeapon(weaponMode, launchParams.has("weapon"));
     const requestedDrill = launchParams.get("drill") || launchParams.get("drills") || "";
     if (requestedDrill) {

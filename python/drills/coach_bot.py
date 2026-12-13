@@ -42,17 +42,21 @@ class DrillCoachBot(FencerAgent):
         opts = dict(options or {})
         base_loadout = loadout if loadout is not None else Loadout()
         resolved_weapon = _parse_weapon_option(opts, base_loadout.weapon)
-        if resolved_weapon != base_loadout.weapon:
-            base_loadout = Loadout(
-                weapon=resolved_weapon,
-                height_m=base_loadout.height_m,
-                left_handed=base_loadout.left_handed,
-                french_grip=base_loadout.french_grip if resolved_weapon == Weapon.EPEE else False,
-                firmness=base_loadout.firmness,
-                rest_arc_cm=base_loadout.rest_arc_cm,
-                stats=base_loadout.stats,
-                shoe_color=base_loadout.shoe_color,
-            )
+        # Canonical drill coach physique: Nedo Nadi (1.88 m, male model, white shoes)
+        coach_height_m = float(opts.get("heightM", 1.88))
+        coach_gender = str(opts.get("gender", "male"))
+        coach_shoe = base_loadout.shoe_color
+        base_loadout = Loadout(
+            weapon=resolved_weapon,
+            height_m=coach_height_m,
+            left_handed=base_loadout.left_handed,
+            french_grip=base_loadout.french_grip if resolved_weapon == Weapon.EPEE else False,
+            firmness=base_loadout.firmness,
+            rest_arc_cm=base_loadout.rest_arc_cm,
+            stats=base_loadout.stats,
+            shoe_color=coach_shoe,
+            gender=coach_gender,
+        )
         super().__init__(loadout=base_loadout, prevent_planting=False)
         self.options: dict[str, Any] = opts
         self.rep_tick: int = 0
@@ -82,8 +86,8 @@ class DistancePacerCoach(DrillCoachBot):
 
     def decide(self, obs: ObservationView) -> RawAction:
         cycle_secs = max(1.0, float(self.options.get("cycleSecs", 3.6)))
-        min_dist = float(self.options.get("minDistM", 1.75))
-        max_dist = float(self.options.get("maxDistM", 2.65))
+        min_dist = float(self.options.get("minDistM", 2.15))
+        max_dist = float(self.options.get("maxDistM", 3.00))
         poll_hz = max(1.0, float(self.options.get("pollHz", 30.0)))
 
         elapsed = self.rep_tick / poll_hz

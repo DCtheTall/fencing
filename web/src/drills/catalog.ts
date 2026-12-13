@@ -1,11 +1,11 @@
 import { ARM, FOOTWORK, GUARD_LINE, STANCE_DEPTH } from "../input/types";
 import type { DrillDefinition } from "./types";
 
-const TARGET_MIN_M = 1.85;
-const TARGET_MAX_M = 2.35;
+const TARGET_MIN_M = 2.20;
+const TARGET_MAX_M = 2.70;
 const HOLD_TARGET_SECS = 4.0;
 const TOO_CLOSE_M = 0.72;
-const TOO_FAR_M = 3.60;
+const TOO_FAR_M = 3.95;
 
 interface CueStep {
   kind: "line" | "stance";
@@ -161,7 +161,7 @@ export const DRILL_CATALOG: readonly DrillDefinition[] = [
     category: "footwork",
     weapon: "any",
     targetReps: 3,
-    summary: "Track the pacing dummy and hold lunge measure (1.85m – 2.35m) for 4.0s per rep.",
+    summary: `Track the pacing dummy and hold lunge measure (${TARGET_MIN_M.toFixed(2)}m – ${TARGET_MAX_M.toFixed(2)}m) for ${HOLD_TARGET_SECS.toFixed(1)}s per rep.`,
     instructions:
       "Match the Distance Pacer Coach's advances and retreats using smooth footwork. Keep your separation inside the green measure band without crowding into corps-à-corps or drifting out of range.",
     controls: [
@@ -181,16 +181,16 @@ export const DRILL_CATALOG: readonly DrillDefinition[] = [
       description: "Steadily alternates slow advances and retreats in neutral Sixte guard.",
       options: {
         cycleSecs: 3.6,
-        minDistM: 1.75,
-        maxDistM: 2.65,
+        minDistM: 2.15,
+        maxDistM: 3.00,
       },
       // Identical scripted fallback if the Vite Python bot bridge is offline
       fallbackStep: ({ snap, repElapsedSecs }) => {
         const phase = (repElapsedSecs % 3.6) / 3.6;
         let footwork: number = FOOTWORK.IDLE;
-        if (phase < 0.35 && snap.distance > 1.75) {
+        if (phase < 0.35 && snap.distance > 2.15) {
           footwork = FOOTWORK.ADVANCE;
-        } else if (phase >= 0.50 && phase < 0.85 && snap.distance < 2.65) {
+        } else if (phase >= 0.50 && phase < 0.85 && snap.distance < 3.00) {
           footwork = FOOTWORK.RETREAT;
         }
         return {
@@ -203,7 +203,7 @@ export const DRILL_CATALOG: readonly DrillDefinition[] = [
         };
       },
     },
-    startPositions: { p1X: -1.05, p2X: 1.05 },
+    startPositions: { p1X: -1.22, p2X: 1.22 },
     evaluateTick: (snap, _prevSnap, state, dt) => {
       const distM = snap.distance;
       const inZone = distM >= TARGET_MIN_M && distM <= TARGET_MAX_M;
@@ -214,7 +214,7 @@ export const DRILL_CATALOG: readonly DrillDefinition[] = [
         label: "Measure Distance",
         value: distM,
         min: 0.6,
-        max: 3.8,
+        max: 4.1,
         targetMin: TARGET_MIN_M,
         targetMax: TARGET_MAX_M,
         unit: "m",

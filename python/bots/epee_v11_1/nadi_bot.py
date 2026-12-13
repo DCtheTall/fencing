@@ -39,7 +39,7 @@ class NadiBot(FencerAgent):
                 rest_arc_cm=0.0,
                 stats=FencerStats.from_60pt(12, 7, 11, 11, 10, 9),
                 height_m=height_m,
-                shoe_color=(0.85, 0.70, 0.20),
+                shoe_color=None,
                 gender="male",
             ),
             perception_delay_ticks=8,

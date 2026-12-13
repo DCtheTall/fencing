@@ -1711,6 +1711,45 @@ body.lobby-mode .settings-gear-btn {
   align-items: center;
 }
 
+.drill-player-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(130, 175, 230, 0.16);
+}
+
+.drill-player-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #84a4c7;
+}
+
+.drill-height-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #b7cde4;
+}
+
+.drill-height-control input[type="range"] {
+  width: 130px;
+  accent-color: #4aa3ff;
+  cursor: pointer;
+}
+
+.drill-height-control strong {
+  min-width: 48px;
+  font-variant-numeric: tabular-nums;
+  color: #eef6ff;
+}
+
 .drill-selector-grid {
   display: grid;
   grid-template-columns: 1fr 1.25fr;

@@ -115,8 +115,15 @@ export class HeadlessReplayRenderer {
       }
       renderer.setFrenchGrip(0, Boolean(summary.p1FrenchGrip));
       renderer.setFrenchGrip(1, Boolean(summary.p2FrenchGrip));
-      renderer.setShoeColor(0, summary.p1ShoeColor ?? null);
-      renderer.setShoeColor(1, summary.p2ShoeColor ?? null);
+      const normalizeReplayShoe = (c: [number, number, number] | null | undefined) => {
+        if (!c) return null;
+        if (Math.abs(c[0] - 0.85) < 0.02 && Math.abs(c[1] - 0.70) < 0.02 && Math.abs(c[2] - 0.20) < 0.02) {
+          return null;
+        }
+        return c;
+      };
+      renderer.setShoeColor(0, normalizeReplayShoe(summary.p1ShoeColor));
+      renderer.setShoeColor(1, normalizeReplayShoe(summary.p2ShoeColor));
 
       const camera = new ArenaCamera();
       camera.setMode("side");
