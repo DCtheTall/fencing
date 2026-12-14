@@ -62,7 +62,7 @@ _PACE_CONSERVE_KEYWORDS: tuple[str, ...] = (
 # Weapon-tailored option label keyword matching (ensuring rich, balanced coverage across all 4 active modes)
 _WEAPON_MODE_KEYWORDS: dict[str, tuple[tuple[str, ...], ...]] = {
     "epee": (
-        ("HandPick", "Foot", "Low", "StopHit", "PrecisionThrust", "Spacing", "Retreat", "CheckBack", "Absence"),
+        ("HandPick", "Foot", "Low", "StopHit", "PrecisionThrust", "Spacing", "Retreat", "CheckBack", "Absence", "LineSnipe", "PatientLine"),
         ("Bind", "Prise", "Beat", "Coule", "Opposition", "Line", "Transport", "Advance", "Filo"),
         ("Parry", "Pull", "BindOut", "Counter", "Sweep", "Yield", "ExtendedCounter", "LowInv", "Arresto"),
         ("Fleche", "Flick", "Lunge", "AttackInPrep", "Crash", "Infight", "Remise", "Esquive", "Feint", "Disengage", "Flank"),
@@ -71,7 +71,7 @@ _WEAPON_MODE_KEYWORDS: dict[str, tuple[tuple[str, ...], ...]] = {
     "foil": (
         ("Box", "Launch", "Lunge", "Direct", "AttackInPrep", "PrecisionThrust", "Advance", "March"),
         ("Absence", "Flick", "Esquive", "Feint", "Disengage", "Coupe", "Float", "Derobement", "Flank", "Low"),
-        ("Parry", "Pull", "BindOut", "Counter", "Sweep", "Yield", "Retreat", "CheckBack", "Spacing", "Line", "Arresto"),
+        ("Parry", "Pull", "BindOut", "Counter", "Sweep", "Yield", "Retreat", "CheckBack", "Spacing", "Line", "Arresto", "LineSnipe", "PatientLine"),
         ("Beat", "Bind", "Prise", "Coule", "Crash", "Jam", "Infight", "Remise", "Retract", "Prime", "Quinte", "Breakout", "Filo"),
         (),
     ),

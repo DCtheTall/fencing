@@ -101,6 +101,8 @@ ATOM_SABRE_CUT_FLANK = 10
 ATOM_DUCK_INVITE = 11
 ATOM_RETRACT_CLOSE = 12
 ATOM_ABSENCE_BOUNCE = 13
+ATOM_PATIENT_LINE_SNIPER = 14
+ATOM_DISTANCE_BIND_LOCK = 15
 
 # Tactical observation dimension:
 # 76 (aug ego obs) + 8 (skill one-hot) + 4 (tempo/score) + 10 (loadout/stats) + 6 (option context) = 104
@@ -355,7 +357,9 @@ class BatchedMicroExecutor:
 
         if is_v6:
             mroot = micro_root or (REPO_ROOT / "checkpoints" / "skills_v6_adversarial")
-            if (mroot / "skills_v11_1_footwork_evasion").exists():
+            if (mroot / "skills_v11_2_footwork_evasion").exists():
+                pfx = "skills_v11_2"
+            elif (mroot / "skills_v11_1_footwork_evasion").exists():
                 pfx = "skills_v11_1"
             elif (mroot / "skills_v11_footwork_evasion").exists():
                 pfx = "skills_v11"
@@ -371,10 +375,10 @@ class BatchedMicroExecutor:
             meta_a = mroot / f"{pfx}_footwork_evasion" / f"{pfx}_footwork_evasion_meta.json"
             meta_b = mroot / f"{pfx}_blade_defense" / f"{pfx}_blade_defense_meta.json"
             meta_c = mroot / f"{pfx}_offense_execution" / f"{pfx}_offense_execution_meta.json"
-            def_a = 15 if pfx in ("skills_v11_1", "skills_v11") else (14 if pfx == "skills_v10" else (11 if pfx == "skills_v8" else 8))
-            def_b = 18 if pfx == "skills_v11_1" else (17 if pfx == "skills_v11" else (16 if pfx in ("skills_v10", "skills_v8") else 13))
-            def_c = 23 if pfx == "skills_v11_1" else (21 if pfx == "skills_v11" else (19 if pfx in ("skills_v10", "skills_v8") else 16))
-            def_obs = 71 if pfx in ("skills_v11_1", "skills_v11", "skills_v10", "skills_v8") else 69
+            def_a = 15 if pfx in ("skills_v11_2", "skills_v11_1", "skills_v11") else (14 if pfx == "skills_v10" else (11 if pfx == "skills_v8" else 8))
+            def_b = 19 if pfx == "skills_v11_2" else (18 if pfx == "skills_v11_1" else (17 if pfx == "skills_v11" else (16 if pfx in ("skills_v10", "skills_v8") else 13)))
+            def_c = 24 if pfx == "skills_v11_2" else (23 if pfx == "skills_v11_1" else (21 if pfx == "skills_v11" else (19 if pfx in ("skills_v10", "skills_v8") else 16)))
+            def_obs = 71 if pfx in ("skills_v11_2", "skills_v11_1", "skills_v11", "skills_v10", "skills_v8") else 69
             if meta_a.exists() and meta_b.exists() and meta_c.exists():
                 ma = json.loads(meta_a.read_text())
                 mb = json.loads(meta_b.read_text())
@@ -594,6 +598,67 @@ def _step_atomic_batch(
         act[m, 2] = np.where(same_handed[m], 3.0, 6.0)  # OCTAVE / SECONDE
         act[m, 3] = -0.25
         act[m, 5] = 1.0
+
+    # 14: PATIENT_LINE_SNIPER (v11.4 calibrated: lethal tall open-line Point-in-Line ambusher across all 3 weapons)
+    m = atom_id == ATOM_PATIENT_LINE_SNIPER
+    if np.any(m):
+        blade_gap = np.linalg.norm(obs[m, 21:24] - obs[m, 36:39], axis=-1)
+        my_bl = obs[m, 49]
+        opp_tip_y = 1.24 + obs[m, 40]
+        opp_line = np.round(obs[m, 13] * 3.0).astype(np.int32)
+        opp_fw = np.round(obs[m, 10] * 7.0).astype(np.int32)
+        closing_m = obs[m, 1] * 5.0
+        opp_advancing = (closing_m > 0.20) | np.isin(opp_fw, (1, 2, 4, 5, 7))
+        blade_taken = my_bl > 0.08
+        # Fire crisp straight extension LUNGE (Footwork.LUNGE == 3.0!) when opponent steps forward into lunge range
+        fire_lunge = (~blade_taken) & (
+            ((dist[m] <= 2.48) & opp_advancing) | (dist[m] <= 2.15)
+        )
+        too_close = (dist[m] < 1.95) & (rear_wall[m] > 0.90) & (~fire_lunge)
+        too_far = dist[m] > 2.85
+        act[m, 0] = np.where(
+            blade_taken & (rear_wall[m] > 0.90),
+            2.0,
+            np.where(fire_lunge, 3.0, np.where(too_close, 2.0, np.where(too_far, 1.0, 0.0))),
+        )
+        # Hold calm extended Point-in-Line in measure; retract briefly only if blade is beaten
+        act[m, 1] = np.where(fire_lunge | ((dist[m] < 3.10) & (~blade_taken)), 1.0, 0.0)
+        # Hold steady closed Sixte Point-in-Line (avoiding twitchy line-flips that drop PiL priority); disengage to Quarte only if beaten
+        chosen_line = np.where(blade_taken, 0.0, 1.0)
+        act[m, 2] = chosen_line
+        # Aim tip directly at weapon-valid target center (compensating for Sixte +0.16m / Quarte -0.15m guard offset & height!)
+        w_code = np.round(obs[m, 42]).astype(np.int32)
+        epee_pitch = np.where(opp_tip_y > 1.28, -0.36, np.where(opp_tip_y < 1.00, -0.14, -0.26))
+        foil_pitch = np.where(opp_tip_y > 1.26, -0.28, -0.22)
+        sabre_pitch = np.where(opp_tip_y > 1.26, -0.20, -0.12)
+        snipe_pitch = np.where(w_code == 0, epee_pitch, np.where(w_code == 1, foil_pitch, sabre_pitch))
+        act[m, 3] = snipe_pitch
+        # Sixte (1.0) hand sits at z=+0.16m -> yaw=-0.22 aims straight at chest; Quarte (0.0) sits at z=-0.15m -> yaw=+0.20
+        act[m, 4] = np.where(chosen_line > 0.5, -0.22, 0.20)
+        act[m, 5] = 0.0
+
+    # 15: DISTANCE_BIND_LOCK (v11.4 calibrated: engages opponent's blade from distance -> straight opposition lockout lunge)
+    m = atom_id == ATOM_DISTANCE_BIND_LOCK
+    if np.any(m):
+        blade_gap = np.linalg.norm(obs[m, 21:24] - obs[m, 36:39], axis=-1)
+        my_bl = obs[m, 49]
+        opp_bl = obs[m, 50]
+        opp_line = np.round(obs[m, 13] * 3.0).astype(np.int32)
+        opp_in_sixte = np.isin(opp_line, (1, 3, 5))
+        # Match opponent's physical blade side (same line if RvR/LvL, mirrored line if RvL/LvR!)
+        match_my_sixte = np.where(same_handed[m], opp_in_sixte, ~opp_in_sixte)
+        bind_line = np.where(match_my_sixte, 1.0, 0.0)
+        have_bind = (opp_bl > 0.03) | ((blade_gap < 0.20) & (my_bl < 0.08))
+        fire_lock = have_bind & (dist[m] <= 2.50)
+        need_close = (~fire_lock) & (dist[m] > 2.15)
+        pull_reset = (~have_bind) & (dist[m] < 1.95) & (rear_wall[m] > 0.90)
+        act[m, 0] = np.where(fire_lock, 3.0, np.where(pull_reset, 2.0, np.where(need_close, 1.0, 0.0)))
+        act[m, 1] = np.where(fire_lock | (dist[m] < 2.90), 1.0, 0.0)
+        act[m, 2] = bind_line
+        w_code = np.round(obs[m, 42]).astype(np.int32)
+        act[m, 3] = np.where(w_code == 0, -0.24, np.where(w_code == 1, -0.24, -0.14))
+        act[m, 4] = np.where(bind_line > 0.5, -0.22, 0.20)
+        act[m, 5] = 0.0
 
     return act
 
@@ -864,6 +929,9 @@ def train_weapon_tactics(
     parser.add_argument("--perspective-2d", action="store_true", help="v11+: egocentric 2D perspective + d^2 depth noise + occlusion")
     parser.add_argument("--asymmetric-critic", action="store_true", help="v11+: privileged 0ms true-3D critic during PPO (discarded at inference)")
     parser.add_argument("--rand-builds", action="store_true", help="v11.1+: 15%% randomized/skewed opponent heights & stat builds to teach weakness exploitation")
+    parser.add_argument("--sniper-opp", action="store_true", help="v11.2+: 15%% tall patient line-sniper opponent slots + Epee anti-double shaping")
+    parser.add_argument("--v11_3", action="store_true", help="v11.3 Epee tactical patience: no speed bonus + unprotected-rush penalty (-0.25)")
+    parser.add_argument("--v11_4", action="store_true", help="v11.4 Point-in-Line & Distance-Bind tall precision drills (10%% inside stress-drill bucket) + RoW-safe anti-walk-in penalty")
     parser.add_argument("--pred-coef", type=float, default=0.0, help="v10.1+: auxiliary predictive world-model MSE loss weight (e.g. 0.15)")
     args = parser.parse_args()
     if getattr(args, "v9_1", False):
@@ -958,6 +1026,9 @@ def train_weapon_tactics(
                     p2_firm = list(BladeFirmness)[int(rng.integers(0, 4))]
                     if weapon == Weapon.EPEE:
                         p2_fg = bool(rng.random() < 0.35)
+                # v11.4: Ensure tall (1.93m) reach on buckets containing Point-in-Line / Distance-Bind drill slots
+                if getattr(args, "v11_4", False) and (b_idx % 10 in (8, 9)):
+                    p2_h = float(rng.uniform(1.91, 1.96))
                 p2_lo = Loadout(
                     weapon=weapon,
                     left_handed=opp_lh,
@@ -992,7 +1063,25 @@ def train_weapon_tactics(
                     slot_i = offset + k
                     if args.league:
                         r = slot_i % 20
-                        if r < 9:  # 45% PFSP self-play league
+                        if getattr(args, "sniper_opp", False):
+                            if r < 8:  # 40% PFSP self-play league
+                                slot_opp_mode[slot_i] = 1
+                            elif r < 10:  # 10% stochastic self-play (T=0.6)
+                                slot_opp_mode[slot_i] = 5
+                            elif r < 12:  # 10% LIVE v5.2
+                                slot_opp_mode[slot_i] = 3
+                                adv_bots_by_slot[slot_i] = (v52_classes if v6_mode else v45_classes)[opp_arch_idx](left_handed=opp_lh)
+                            elif r < 13:  # 5% LIVE v4.5
+                                slot_opp_mode[slot_i] = 6
+                                adv_bots_by_slot[slot_i] = (v45_classes if v6_mode else v44_classes)[opp_arch_idx](left_handed=opp_lh)
+                            elif r < 15:  # 10% LIVE v8/v7.1 prior-gen champion anchor
+                                slot_opp_mode[slot_i] = 4
+                                adv_bots_by_slot[slot_i] = (v8_anchor_classes if v6_mode else v33_classes)[opp_arch_idx](left_handed=opp_lh)
+                            elif r < 17:  # 10% targeted stress drills
+                                slot_opp_mode[slot_i] = 0
+                            else:  # 15% Tall Patient Line-Sniper (v11.2 human-hardening)
+                                slot_opp_mode[slot_i] = 7
+                        elif r < 9:  # 45% PFSP self-play league
                             slot_opp_mode[slot_i] = 1
                         elif r < 12:  # 15% stochastic self-play (T=0.6)
                             slot_opp_mode[slot_i] = 5
@@ -1005,7 +1094,11 @@ def train_weapon_tactics(
                         elif r < 17:  # 10% LIVE v8/v7.1 prior-gen champion anchor (v6) or v3.3 (v5)
                             slot_opp_mode[slot_i] = 4
                             adv_bots_by_slot[slot_i] = (v8_anchor_classes if v6_mode else v33_classes)[opp_arch_idx](left_handed=opp_lh)
-                        else:  # 15% targeted stress drills
+                        elif getattr(args, "v11_4", False) and r == 17:  # 5% Tall Point-in-Line Open-Line Sniper (inside stress-drill bucket, 0% PFSP stolen)
+                            slot_opp_mode[slot_i] = 7
+                        elif getattr(args, "v11_4", False) and r == 18:  # 5% Tall Distance-Bind Lockout (inside stress-drill bucket, 0% PFSP stolen)
+                            slot_opp_mode[slot_i] = 8
+                        else:  # 5% (v11.4) or 15% targeted stress drills
                             slot_opp_mode[slot_i] = 0
                     elif args.adversarial:
                         r = slot_i % 20
@@ -1304,6 +1397,23 @@ def train_weapon_tactics(
                     )
                 exec_p2.assign_options(b_idxs, b_opts, same_handed=slot_same_handed)
 
+            m_sniper_opp = slot_opp_mode == 7
+            if np.any(m_sniper_opp):
+                sn_idxs = np.flatnonzero(m_sniper_opp)
+                exec_p2.assign_options(
+                    sn_idxs,
+                    [OptionSpec("ATOM", ATOM_PATIENT_LINE_SNIPER, (), "PatientLineSniper") for _ in range(len(sn_idxs))],
+                    same_handed=slot_same_handed,
+                )
+            m_bind_opp = slot_opp_mode == 8
+            if np.any(m_bind_opp):
+                bd_idxs = np.flatnonzero(m_bind_opp)
+                exec_p2.assign_options(
+                    bd_idxs,
+                    [OptionSpec("ATOM", ATOM_DISTANCE_BIND_LOCK, (), "DistanceBindLock") for _ in range(len(bd_idxs))],
+                    same_handed=slot_same_handed,
+                )
+
             # Execute DECISION_EVERY (3) 15-Hz sub-steps (= 12 physics ticks = 0.20 s)
             step_rew = np.zeros(N, dtype=np.float32)
             ep_done = np.zeros(N, dtype=bool)
@@ -1368,7 +1478,10 @@ def train_weapon_tactics(
 
             # Clean outcome rewards (+ v5.2 archetype style bonus strictly gated on ep_scored)
             spd_frac = np.clip(1.0 - dec_count.astype(np.float32) / np.maximum(slot_max_dec.astype(np.float32), 1.0), 0.0, 1.0)
-            step_rew += np.where(ep_scored, 1.0 + 0.20 * spd_frac, 0.0)
+            if getattr(args, "v11_3", False) and is_epee:
+                step_rew += np.where(ep_scored, 1.0, 0.0)
+            else:
+                step_rew += np.where(ep_scored, 1.0 + 0.20 * spd_frac, 0.0)
             if style_tracker is not None and np.any(ep_scored):
                 sb = style_tracker.compute_bonus(ep_scored, obs_p1, prev_p1, slot_sid, cur_opt_p1, dec_count) * float(args.style_coef)
                 if getattr(args, "v9", False):
@@ -1386,6 +1499,38 @@ def train_weapon_tactics(
                 oh_stall = (~ep_done) & (slot_sid == 0) & (cur_opt_p1 == oh_pause_opt) & ((obs_p1[:, 0] * 7.0) > 3.20)
                 step_rew -= np.where(oh_stall, 0.015, 0.0)
             step_rew -= np.where(ep_hit, 0.85, 0.0)
+            if (getattr(args, "v11_3", False) and is_epee) or getattr(args, "v11_4", False):
+                if np.any(ep_hit):
+                    if style_tracker is not None:
+                        from rl_skills.tactics_v5_2_league import CAT_BEAT, CAT_BIND, CAT_FREEZE, CAT_PARRY, CAT_PULL
+                        was_def_opt = (style_tracker.opt_cat[slot_sid, cur_opt_p1] & (CAT_PARRY | CAT_BIND)) != 0
+                        was_pil_clear = (style_tracker.opt_cat[slot_sid, cur_opt_p1] & (CAT_BEAT | CAT_BIND | CAT_PARRY | CAT_PULL | CAT_FREEZE)) != 0
+                    else:
+                        was_def_opt = np.zeros(N, dtype=bool)
+                        was_pil_clear = np.zeros(N, dtype=bool)
+                    blade_gap_prev = np.linalg.norm(prev_p1[:, 21:24] - prev_p1[:, 36:39], axis=-1)
+                    no_blade_act = (prev_p1[:, 49] < 0.03) & (prev_p1[:, 50] < 0.03) & (blade_gap_prev > 0.20)
+                    pen_mask = np.zeros(N, dtype=bool)
+                    if getattr(args, "v11_3", False) and is_epee:
+                        adv_or_ext = (prev_p1[:, 3] > 0.05) | (prev_p1[:, 7] > 0.55)
+                        pen_mask |= ep_hit & (~ep_double) & (~was_def_opt) & no_blade_act & (blade_gap_prev > 0.24) & adv_or_ext
+                    if getattr(args, "v11_4", False):
+                        # v11.4 RoW-safe Point-in-Line walk-in penalty (-0.25): strictly gated on ep_hit (lost touch!),
+                        # so RoW attacks that win with priority are NEVER penalized.
+                        opp_pil = prev_p1[:, 12] > 0.72
+                        pen_mask |= ep_hit & (~ep_double) & opp_pil & (prev_p1[:, 3] > 0.05) & (~was_pil_clear) & no_blade_act
+                    step_rew -= np.where(pen_mask, 0.25, 0.0)
+                if getattr(args, "v11_4", False) and np.any(ep_scored):
+                    # Touch-gated +0.10 reward for cleanly clearing or evading an extended Point-in-Line blade and scoring
+                    if style_tracker is not None:
+                        from rl_skills.tactics_v5_2_league import CAT_BEAT, CAT_BIND, CAT_FREEZE, CAT_PARRY, CAT_PULL
+                        cleared_pil = (style_tracker.opt_cat[slot_sid, cur_opt_p1] & (CAT_BEAT | CAT_BIND | CAT_PARRY | CAT_PULL | CAT_FREEZE)) != 0
+                    else:
+                        cleared_pil = np.zeros(N, dtype=bool)
+                    step_rew += np.where(ep_scored & (prev_p1[:, 12] > 0.72) & cleared_pil, 0.10, 0.0)
+            if getattr(args, "sniper_opp", False) and is_epee:
+                # v11.2 Epee anti-double shaping: discourage reckless mutual rushes in favor of clean single-light snipes & blade-takes
+                step_rew -= np.where(ep_double, 0.10, 0.0)
             if getattr(args, "v9_1", False) and weapon_idx in (1, 2):
                 # v9.1 Foil/Sabre RoW discipline & repeated-simultaneous breaker:
                 # 1. Extra -0.25 penalty when losing a touch by throwing an arm extension without RoW (2-light counterattack)

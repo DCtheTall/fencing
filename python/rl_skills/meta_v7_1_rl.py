@@ -118,16 +118,31 @@ PRESSURE_META_MODES: dict[str, tuple[int, int]] = {
 }
 from rl_skills.tactical_transformer import TacticalOptionTransformer
 from rl_skills.tactics_v5_common import (
+    ATOM_DISTANCE_BIND_LOCK,
+    ATOM_PATIENT_LINE_SNIPER,
     BatchedMicroExecutor,
     DECISION_EVERY,
     NUM_OPTIONS,
+    OptionSpec,
     TACTICAL_OBS_DIM,
     build_tactical_input,
     encode_loadout_features,
 )
 
 
-def _load_weapon_skills(weapon_name: str, v8_mode: bool = False, v8_1_mode: bool = False, v8_2_mode: bool = False, v9_2_mode: bool = False, v10_mode: bool = False, v11_mode: bool = False, v11_1_mode: bool = False):
+def _load_weapon_skills(weapon_name: str, v8_mode: bool = False, v8_1_mode: bool = False, v8_2_mode: bool = False, v9_2_mode: bool = False, v10_mode: bool = False, v11_mode: bool = False, v11_1_mode: bool = False, v11_2_mode: bool = False, v11_3_mode: bool = False):
+    if v11_3_mode and weapon_name == "epee":
+        from rl_skills.tactics_v11_3_epee_rl import EPEE_V113_TACTICAL_SKILLS
+        return Weapon.EPEE, EPEE_V113_TACTICAL_SKILLS
+    if v11_2_mode:
+        if weapon_name == "epee":
+            from rl_skills.tactics_v11_2_epee_rl import EPEE_V112_TACTICAL_SKILLS
+            return Weapon.EPEE, EPEE_V112_TACTICAL_SKILLS
+        if weapon_name == "foil":
+            from rl_skills.tactics_v11_2_foil_rl import FOIL_V112_TACTICAL_SKILLS
+            return Weapon.FOIL, FOIL_V112_TACTICAL_SKILLS
+        from rl_skills.tactics_v11_2_sabre_rl import SABRE_V112_TACTICAL_SKILLS
+        return Weapon.SABRE, SABRE_V112_TACTICAL_SKILLS
     if v11_1_mode:
         if weapon_name == "epee":
             from rl_skills.tactics_v11_1_epee_rl import EPEE_V111_TACTICAL_SKILLS
@@ -303,14 +318,17 @@ def run_meta_live_validation(
 
 
 def train_meta(args: argparse.Namespace) -> None:
-    is_v11_1 = bool(getattr(args, "v11_1", False))
+    is_v11_4 = bool(getattr(args, "v11_4", False))
+    is_v11_3 = bool(getattr(args, "v11_3", False)) or is_v11_4
+    is_v11_2 = bool(getattr(args, "v11_2", False)) or is_v11_3
+    is_v11_1 = bool(getattr(args, "v11_1", False)) or is_v11_2
     is_v11 = bool(getattr(args, "v11", False)) or is_v11_1
     is_v10_2 = bool(getattr(args, "v10_2", False)) or is_v11
     is_v10 = bool(getattr(args, "v10", False)) or is_v10_2
     is_v9_2 = bool(getattr(args, "v9_2", False)) or is_v10
     is_v9_1 = bool(getattr(args, "v9_1", False)) or is_v9_2
     is_v9 = bool(getattr(args, "v9", False)) or is_v9_1
-    weapon, skills = _load_weapon_skills(args.weapon, v8_mode=args.v8, v8_1_mode=args.v8_1, v8_2_mode=(args.v8_2 or is_v9), v9_2_mode=is_v9_2, v10_mode=is_v10, v11_mode=is_v11, v11_1_mode=is_v11_1)
+    weapon, skills = _load_weapon_skills(args.weapon, v8_mode=args.v8, v8_1_mode=args.v8_1, v8_2_mode=(args.v8_2 or is_v9), v9_2_mode=is_v9_2, v10_mode=is_v10, v11_mode=is_v11, v11_1_mode=is_v11_1, v11_2_mode=is_v11_2, v11_3_mode=is_v11_3)
     num_skills = len(skills)
     num_archs = num_skills // 2
     weapon_idx = WEAPON_TO_IDX[weapon.value]
@@ -381,6 +399,11 @@ def train_meta(args: argparse.Namespace) -> None:
             # Height jitter (+/- 8 cm, plus 1.80m coverage on alternating buckets) so Meta-RL generalizes to 1.80m & Olympic heights
             p1_h = 1.80 if ((a1 + a2) % 4 == 0) else float(np.clip(lo1.height_m + rng.uniform(-0.08, 0.08), 1.62, 1.98))
             p2_h = 1.80 if ((a1 + a2) % 4 == 2) else float(np.clip(lo2.height_m + rng.uniform(-0.08, 0.08), 1.62, 1.98))
+            if is_v11_4 and a2 == 0:
+                # v11.4: Guarantee every archetype trains against a 1.93m Lefty PIL_SNIPER & DIST_BIND in 5-touch bouts!
+                p2_left = True
+                same_h = (lo1.left_handed == p2_left)
+                p2_h = 1.93
             p2_stats_list = lo2.stats.to_list()
             p2_firm = lo2.firmness.value
             p2_fg = lo2.effective_french_grip()
@@ -447,9 +470,14 @@ def train_meta(args: argparse.Namespace) -> None:
     for i in range(N):
         r = i % 20
         if args.pfsp_league:
-            if r < 5:
+            if getattr(args, "sniper_opp", False) and r >= 17:
+                slot_opp_kind[i] = 3  # 15% Tall Patient Line-Sniper (v11.2 human-hardening)
+            elif is_v11_4 and slot_p2_arch[i] == 0:
+                # v11.4: Guaranteed per-archetype 1.93m Lefty PIL_SNIPER (slot 0) + DIST_BIND (slot 1) = 11.1% total
+                slot_opp_kind[i] = 3 if (i % 2 == 0) else 4
+            elif r < 5:
                 slot_opp_kind[i] = 0
-            elif r < 10:
+            elif r < 9:
                 slot_opp_kind[i] = 1
                 slot_opp_fixed_mode[i] = int(active_modes_list[int(rng.integers(0, len(active_modes_list)))])
             else:
@@ -710,7 +738,17 @@ def train_meta(args: argparse.Namespace) -> None:
                 cur_opt_p1[:] = opt1_np
                 cur_opt_p2[:] = opt2_np
                 exec_p1.assign_options(np.arange(N), [skills[sid1[i]].options[opt1_np[i]] for i in range(N)], same_handed=slot_same_handed)
-                exec_p2.assign_options(np.arange(N), [skills[sid2[i]].options[opt2_np[i]] for i in range(N)], same_handed=slot_same_handed)
+                _sniper_opt = OptionSpec("ATOM", ATOM_PATIENT_LINE_SNIPER, (), "PatientLineSniper")
+                _bind_opt = OptionSpec("ATOM", ATOM_DISTANCE_BIND_LOCK, (), "DistanceBindLock")
+                exec_p2.assign_options(
+                    np.arange(N),
+                    [
+                        _sniper_opt if slot_opp_kind[i] == 3
+                        else (_bind_opt if slot_opp_kind[i] == 4 else skills[sid2[i]].options[opt2_np[i]])
+                        for i in range(N)
+                    ],
+                    same_handed=slot_same_handed,
+                )
 
                 # Step physics `dec_every` x 4 = 8 or 12 ticks
                 pre_step_stam_p1 = obs_p1[:, 53].copy()
@@ -818,14 +856,40 @@ def train_meta(args: argparse.Namespace) -> None:
                         if np.any(broke_loop):
                             seg_rew[broke_loop] += 0.18 if is_v9_1 else 0.15
                             stalemate_breaks += int(np.sum(broke_loop))
-                    if is_v9_1 and weapon == Weapon.FOIL:
-                        # v9.1/v9.2 Quick-loss reckless-rush penalty: Foil-only (<2.5s); Epee snipes & Sabre box touches legitimately finish faster
+                    if (is_v9_1 and weapon == Weapon.FOIL) or (is_v11_3 and weapon == Weapon.EPEE):
+                        # Quick-loss reckless-rush penalty (<2.5s): Foil (v9.1+) and Epee (v11.3+)
                         quick_loss = l_only & (phrase_elapsed_s < fast_loss_thresh)
                         if np.any(quick_loss):
                             seg_rew[quick_loss] -= 0.15
                             quick_losses += int(np.sum(quick_loss))
                     if adapt_bonus_scale > 0.0:
                         seg_rew[w_only & switched_after_loss_p1] += adapt_bonus_scale
+                    if is_v11_2:
+                        # v11.2+: faster 1-loss adaptation in 5-touch bouts (+0.25) & Epee anti-double shaping
+                        seg_rew[w_only & switched_after_loss_p1 & slot_is_5t] += 0.25
+                        if weapon == Weapon.EPEE and np.any(double_touch):
+                            if is_v11_3:
+                                # v11.3 score-aware Epee double-touch shaping:
+                                # -0.18 when trailing (don't help leader reach 15), -0.05 tied, 0.0 when leading
+                                dbl_pen = np.where(pre_diff <= -1, 0.18, np.where(pre_diff == 0, 0.05, 0.0))
+                                seg_rew[double_touch] -= dbl_pen[double_touch]
+                            else:
+                                seg_rew[double_touch] -= 0.05
+                        if is_v11_3 and weapon == Weapon.EPEE and np.any(w_only):
+                            # v11.3 universal Epee snipe-pick bonus (+0.10, strictly single-light gated):
+                            #   1. Hand/wrist pick at range (>=1.90m, tip_y 0.85-1.32m) when opponent's blade is angled/off-line
+                            #   2. Leg/foot pick (tip_y < 0.72m) when opponent is stepping/advancing/lunging forward
+                            dist_prev = prev_p1[:, 0] * 7.0
+                            my_tip_y = 1.24 + prev_p1[:, 28]
+                            b_opp = prev_p1[:, 39:42] - prev_p1[:, 30:33]
+                            b_opp_norm = np.linalg.norm(b_opp, axis=-1) + 1e-6
+                            opp_angled = (np.hypot(b_opp[:, 1], b_opp[:, 2]) / b_opp_norm) > 0.35
+                            bg_prev = np.linalg.norm(prev_p1[:, 21:24] - prev_p1[:, 36:39], axis=-1)
+                            hand_pick = (dist_prev >= 1.90) & (my_tip_y >= 0.85) & (my_tip_y <= 1.32) & (opp_angled | (bg_prev > 0.35))
+                            opp_fw = np.round(prev_p1[:, 10] * 7.0).astype(np.int32)
+                            opp_stepping = np.isin(opp_fw, (1, 2, 4, 5, 7)) | ((prev_p1[:, 1] * 5.0) > 0.35)
+                            leg_pick = (my_tip_y < 0.72) & opp_stepping
+                            seg_rew[w_only & (hand_pick | leg_pick)] += 0.10
                     prev_lost_touch_p1[l_only] = True
                     prev_lost_touch_p1[w_only] = False
                     switched_after_loss_p1[w_only | l_only] = False
@@ -1074,6 +1138,10 @@ def main() -> None:
     p.add_argument("--v10_2", action="store_true", help="Use v10.2 high-frequency 1.0s + touch-reset Meta cadence (seq_len=128, T_meta=48, gamma=0.99)")
     p.add_argument("--v11", action="store_true", help="Use v11 Asymmetric Actor-Critic + 2D Perspective + 1.0s Meta cadence")
     p.add_argument("--v11_1", action="store_true", help="Use v11.1 9-Archetype (24 Olympians + Nedo Nadi) + classical skills setup")
+    p.add_argument("--v11_2", action="store_true", help="Use v11.2 Human-Hardened Patient Line-Sniper Meta + faster 5t adaptation + Epee anti-double")
+    p.add_argument("--v11_3", action="store_true", help="Use v11.3 Epee tactical patience (8.0s Tier-2, quick-loss <2.5s pen, score-aware double-touch)")
+    p.add_argument("--v11_4", action="store_true", help="Use v11.4 Tall Point-in-Line + Distance-Bind precision drills (10%% from frozen-neutral, 0%% PFSP stolen) across all 3 weapons")
+    p.add_argument("--sniper-opp", action="store_true", help="v11.2+: 15%% Tall Patient Line-Sniper opponent slots")
     p.add_argument("--rand-builds", action="store_true", help="v11.1+: ~15%% skewed/suboptimal opponent heights & stat builds")
     p.add_argument("--snapshot-pool", type=int, default=6, help="PFSP Meta snapshot ring size (12 for v11.1)")
     p.add_argument("--perspective-2d", action="store_true", help="v11+: egocentric 2D perspective + d^2 depth noise + occlusion")

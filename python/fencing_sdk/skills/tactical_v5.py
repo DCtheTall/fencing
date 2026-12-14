@@ -116,6 +116,20 @@ V111_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v11_1_league_sabre" / "t
 V111_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_1_league_epee" / "meta_v7_1_epee_policy.ts.pt"
 V111_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_1_league_foil" / "meta_v7_1_foil_policy.ts.pt"
 V111_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_1_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
+V112_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v11_2_league_epee" / "tactics_v6_epee_policy.ts.pt"
+V112_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v11_2_league_foil" / "tactics_v6_foil_policy.ts.pt"
+V112_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v11_2_league_sabre" / "tactics_v6_sabre_policy.ts.pt"
+V112_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_2_league_epee" / "meta_v7_1_epee_policy.ts.pt"
+V112_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_2_league_foil" / "meta_v7_1_foil_policy.ts.pt"
+V112_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_2_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
+V113_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v11_3_league_epee" / "tactics_v6_epee_policy.ts.pt"
+V113_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_3_league_epee" / "meta_v7_1_epee_policy.ts.pt"
+V114_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v11_4_league_epee" / "tactics_v6_epee_policy.ts.pt"
+V114_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v11_4_league_foil" / "tactics_v6_foil_policy.ts.pt"
+V114_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v11_4_league_sabre" / "tactics_v6_sabre_policy.ts.pt"
+V114_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_4_league_epee" / "meta_v7_1_epee_policy.ts.pt"
+V114_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_4_league_foil" / "meta_v7_1_foil_policy.ts.pt"
+V114_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_4_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
 _FORCE_CKPT_OVERRIDE: Path | str | None = None
 _FORCE_META_CKPT_OVERRIDE: Path | str | None = None
 
@@ -291,6 +305,8 @@ _FINISHING_LABELS = frozenset({
     "V8LowSeptimeDuckInfight",
     "V111FiloOppositionGlide",
     "V111MolinelloCompoundCut",
+    "V112PatientLineSnipe",
+    "V112AdvancingBeatEntry",
 })
 
 
@@ -371,7 +387,9 @@ class TacticalSkillV5(Skill):
             mroot = Path(micro_root)
             if not mroot.is_absolute():
                 mroot = Path(__file__).resolve().parents[3] / mroot
-            if (mroot / "skills_v11_1_footwork_evasion").exists():
+            if (mroot / "skills_v11_2_footwork_evasion").exists():
+                pfx = "skills_v11_2"
+            elif (mroot / "skills_v11_1_footwork_evasion").exists():
                 pfx = "skills_v11_1"
             elif (mroot / "skills_v11_footwork_evasion").exists():
                 pfx = "skills_v11"
@@ -384,10 +402,10 @@ class TacticalSkillV5(Skill):
             self._mod_a = _load_ts_model(str(mroot / f"{pfx}_footwork_evasion" / f"{pfx}_footwork_evasion_policy.ts.pt"))
             self._mod_b = _load_ts_model(str(mroot / f"{pfx}_blade_defense" / f"{pfx}_blade_defense_policy.ts.pt"))
             self._mod_c = _load_ts_model(str(mroot / f"{pfx}_offense_execution" / f"{pfx}_offense_execution_policy.ts.pt"))
-            def_a = 15 if pfx in ("skills_v11_1", "skills_v11") else (14 if pfx == "skills_v10" else (11 if pfx == "skills_v8" else 8))
-            def_b = 18 if pfx == "skills_v11_1" else (17 if pfx == "skills_v11" else (16 if pfx in ("skills_v10", "skills_v8") else 13))
-            def_c = 23 if pfx == "skills_v11_1" else (21 if pfx == "skills_v11" else (19 if pfx in ("skills_v10", "skills_v8") else 16))
-            def_obs = 71 if pfx in ("skills_v11_1", "skills_v11", "skills_v10", "skills_v8") else 69
+            def_a = 15 if pfx in ("skills_v11_2", "skills_v11_1", "skills_v11") else (14 if pfx == "skills_v10" else (11 if pfx == "skills_v8" else 8))
+            def_b = 19 if pfx == "skills_v11_2" else (18 if pfx == "skills_v11_1" else (17 if pfx == "skills_v11" else (16 if pfx in ("skills_v10", "skills_v8") else 13)))
+            def_c = 24 if pfx == "skills_v11_2" else (23 if pfx == "skills_v11_1" else (21 if pfx == "skills_v11" else (19 if pfx in ("skills_v10", "skills_v8") else 16)))
+            def_obs = 71 if pfx in ("skills_v11_2", "skills_v11_1", "skills_v11", "skills_v10", "skills_v8") else 69
             self._num_a = int(self._meta.get("num_a", def_a))
             self._num_b = int(self._meta.get("num_b", def_b))
             self._num_c = int(self._meta.get("num_c", def_c))
