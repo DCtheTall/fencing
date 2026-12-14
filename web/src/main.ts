@@ -33,7 +33,6 @@ import {
   type SparringOpponent,
   type TargetBladeMode,
   type WeaponMode,
-  DEFAULT_BLADE_SEGMENTS,
   MAX_BLADE_SEGMENTS,
   MIN_BLADE_SEGMENTS,
 } from "./ui/formSandbox";
@@ -61,20 +60,25 @@ function resolveWeaponFlag(): WeaponMode {
   return "epee";
 }
 
+const LIVE_BLADE_SEGMENTS = 16;
+const REPLAY_DEFAULT_BLADE_SEGMENTS = 8;
+
 /**
  * Blade segment count flag. Priority: `?segments=N` (alias `?bladeSegments=N`) URL query param,
- * then the `VITE_BLADE_SEGMENTS` env var at dev-server/build time, then the 4-segment default.
+ * then the `VITE_BLADE_SEGMENTS` env var at dev-server/build time, then mode default
+ * (`16` for bout/drill/live modes, `8` for `?theatre` replay mode before a replay is loaded;
+ * loaded replays always adopt their own recorded `bladeSegments`).
  */
-function resolveBladeSegmentsFlag(): number {
+function resolveBladeSegmentsFlag(defaultSegments: number): number {
   const params = new URLSearchParams(window.location.search);
   const raw =
     params.get("segments") ??
     params.get("bladeSegments") ??
     (import.meta.env.VITE_BLADE_SEGMENTS as string | undefined) ??
-    String(DEFAULT_BLADE_SEGMENTS);
+    String(defaultSegments);
   const n = Math.round(Number(raw));
   if (!Number.isFinite(n)) {
-    return DEFAULT_BLADE_SEGMENTS;
+    return defaultSegments;
   }
   return Math.min(MAX_BLADE_SEGMENTS, Math.max(MIN_BLADE_SEGMENTS, n));
 }
@@ -102,6 +106,13 @@ async function bootstrap(): Promise<void> {
   camera.setMode("side");
   camera.attachPointerControls(canvas);
 
+  const launchParams = new URLSearchParams(window.location.search);
+  const isTheatreLaunch = launchParams.has("theatre") || launchParams.has("theater");
+  const isDrillLaunch = launchParams.has("drill") || launchParams.has("drills");
+  const defaultBladeSegments = isTheatreLaunch
+    ? REPLAY_DEFAULT_BLADE_SEGMENTS
+    : LIVE_BLADE_SEGMENTS;
+
   let sandboxMode: SandboxMode = "playground";
   let sparringMode: SparringOpponent = 1; // ReactiveGuard default
   let boutScoreLimit = 5;
@@ -110,7 +121,8 @@ async function bootstrap(): Promise<void> {
   let targetMode: TargetBladeMode = "static";
   let targetLine: number = GUARD_LINE.SIXTE;
   let targetDistance = 2.1;
-  let bladeSegments = resolveBladeSegmentsFlag();
+  let bladeSegments = resolveBladeSegmentsFlag(defaultBladeSegments);
+  match.set_blade_segments(bladeSegments);
   let weaponMode: WeaponMode = resolveWeaponFlag();
   renderer.setWeapon(weaponMode);
 
@@ -854,7 +866,7 @@ async function bootstrap(): Promise<void> {
     onBladeSegmentsChange: (segments) => {
       bladeSegments = segments;
       const url = new URL(window.location.href);
-      if (segments === DEFAULT_BLADE_SEGMENTS) {
+      if (segments === defaultBladeSegments) {
         url.searchParams.delete("segments");
       } else {
         url.searchParams.set("segments", String(segments));
@@ -966,10 +978,6 @@ async function bootstrap(): Promise<void> {
     },
   );
   syncAllVisualUis();
-
-  const launchParams = new URLSearchParams(window.location.search);
-  const isTheatreLaunch = launchParams.has("theatre") || launchParams.has("theater");
-  const isDrillLaunch = launchParams.has("drill") || launchParams.has("drills");
 
   // Compact in-bout floating controls (Setup button + Camera switcher + Gamepad Mini-Reticle HUD Pill)
   const inBoutBar = document.createElement("div");

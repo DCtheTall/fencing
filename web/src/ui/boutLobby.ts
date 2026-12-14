@@ -44,7 +44,7 @@ export interface OpponentOption {
   id: string;
   kind: "builtin" | "neural";
   weapon: WeaponMode | "all";
-  gen: "WASM" | "v11.1" | "v10.1" | "v10.2" | "v10.3" | "v7" | "v6.1" | "v5.2" | "v4.5";
+  gen: "WASM" | "v11.3" | "v11.2" | "v11.1" | "v10.1" | "v10.2" | "v10.3" | "v7" | "v6.1" | "v5.2" | "v4.5";
   label: string;
   tag: string;
   sparringMode?: number; // 0 = Idle, 1 = Reactive/Guard, 2 = Aggressive
@@ -548,7 +548,14 @@ export class BoutLobbyUI {
       const opp = this.getSelectedOpponent();
       if (opp.weapon !== "all" && opp.weapon !== w) {
         const firstCurrent = this.neuralOpponents.find(
-          (o) => o.weapon === w && (o.gen === "v11.1" || o.gen === "v10.2" || o.gen === "v10.3" || o.gen === "v10.1"),
+          (o) =>
+            o.weapon === w &&
+            (o.gen === "v11.3" ||
+              o.gen === "v11.2" ||
+              o.gen === "v11.1" ||
+              o.gen === "v10.2" ||
+              o.gen === "v10.3" ||
+              o.gen === "v10.1"),
         );
         this.selectedOpponentId = firstCurrent ? firstCurrent.id : "builtin:reactive";
       }
@@ -772,7 +779,7 @@ export class BoutLobbyUI {
   private renderOpponents(): void {
     const neuralForWeapon = this.neuralOpponents.filter((o) => o.weapon === this.weapon);
     const isCurrentGen = (g: OpponentOption["gen"]) =>
-      g === "v11.1" || g === "v10.2" || g === "v10.3" || g === "v10.1";
+      g === "v11.3" || g === "v11.2" || g === "v11.1" || g === "v10.2" || g === "v10.3" || g === "v10.1";
     const currentBots = neuralForWeapon.filter((o) => isCurrentGen(o.gen));
     const priorBots = neuralForWeapon.filter((o) => !isCurrentGen(o.gen));
 
