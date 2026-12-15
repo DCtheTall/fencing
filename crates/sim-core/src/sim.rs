@@ -228,6 +228,9 @@ pub struct MatchState {
     /// Lateral leap toggle (`FootworkCmd::Leap`, 2 cm max lift, landing momentum + reversal CoM penalty).
     /// Defaults to `true` for new matches; prior replays omitting this field load with `false`.
     pub leaps_enabled: bool,
+    /// Downward coaxial buckle default (`-Vec3::Y`) on straight scoring hits (preserving active flick bend).
+    /// Defaults to `true` for new matches; prior replays omitting this field load with `false`.
+    pub downward_buckle_enabled: bool,
 }
 
 /// FIE Article t.22.5 compliant halt-resume half-separation (`1.75 m` -> `3.50 m` center-to-center),
@@ -302,6 +305,7 @@ impl MatchState {
             infighting_smooth_enabled: true,
             persistent_stamina: true,
             leaps_enabled: true,
+            downward_buckle_enabled: true,
         }
     }
 
@@ -340,6 +344,11 @@ impl MatchState {
         for f in &mut self.fencers {
             f.leaps_enabled = enabled;
         }
+    }
+
+    /// Enables or disables downward coaxial buckle default on straight hits (`false` preserves prior replays).
+    pub fn set_downward_buckle_enabled(&mut self, enabled: bool) {
+        self.downward_buckle_enabled = enabled;
     }
 
     /// Enables or disables v7 footwork momentum, balestra hop-lunges, and reprise chains.
@@ -445,6 +454,7 @@ impl MatchState {
         let infighting_smooth_enabled = self.infighting_smooth_enabled;
         let persistent_stamina = self.persistent_stamina;
         let leaps_enabled = self.leaps_enabled;
+        let downward_buckle_enabled = self.downward_buckle_enabled;
         *self = Self::with_params(
             weapon,
             seed,
@@ -461,6 +471,7 @@ impl MatchState {
         self.set_infighting_smooth_enabled(infighting_smooth_enabled);
         self.set_persistent_stamina(persistent_stamina);
         self.set_leaps_enabled(leaps_enabled);
+        self.set_downward_buckle_enabled(downward_buckle_enabled);
         for i in 0..2 {
             if handedness[i] < 0.0 {
                 self.set_handedness(i, true);
@@ -1277,6 +1288,11 @@ impl MatchState {
                 }
             };
 
+            let buckle_normal = if self.downward_buckle_enabled {
+                -Vec3::Y
+            } else {
+                Vec3::Y
+            };
             if let Some(hit) = p1_tip_hit {
                 // Coaxial body reaction buckles the scoring blade cleanly on impact
                 let tip_seg = self.fencers[0].blade.segments.saturating_sub(1);
@@ -1285,7 +1301,7 @@ impl MatchState {
                 let f0_wrist = self.fencers[0].pose.sword_wrist;
                 self.fencers[0]
                     .blade
-                    .apply_coaxial_buckle(f0_facing, tip_seg, j_ax, Vec3::Y);
+                    .apply_coaxial_buckle(f0_facing, tip_seg, j_ax, buckle_normal);
                 let arm_def = self.fencers[0].blade.arm_deflection;
                 self.fencers[0]
                     .blade
@@ -1312,7 +1328,7 @@ impl MatchState {
                 let f1_wrist = self.fencers[1].pose.sword_wrist;
                 self.fencers[1]
                     .blade
-                    .apply_coaxial_buckle(f1_facing, tip_seg, j_ax, Vec3::Y);
+                    .apply_coaxial_buckle(f1_facing, tip_seg, j_ax, buckle_normal);
                 let arm_def = self.fencers[1].blade.arm_deflection;
                 self.fencers[1]
                     .blade

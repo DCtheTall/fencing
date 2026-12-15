@@ -3896,4 +3896,48 @@ mod tests {
             "leaps_enabled=false must ignore Leap displacement"
         );
     }
+
+    #[test]
+    fn downward_buckle_flag_controls_hit_bend_direction() {
+        let run_straight_hit = |downward: bool| -> f64 {
+            let mut m = MatchState::with_blade_segments(Weapon::Epee, 9601, 8);
+            m.set_downward_buckle_enabled(downward);
+            m.place_fencer(0, -1.05);
+            m.place_fencer(1, 1.05);
+            let lunge = InputState::new(
+                FootworkCmd::Lunge,
+                ArmCmd::Extend,
+                GuardLine::Sixte,
+                0.0,
+                -0.35,
+            );
+            let idle = InputState::new(
+                FootworkCmd::Idle,
+                ArmCmd::Retract,
+                GuardLine::Octave,
+                -0.4,
+                0.5,
+            );
+            for _ in 0..60 {
+                m.step(lunge, idle);
+                if m.scoring_lights[0] {
+                    return m.fencers[0].blade.bend_pitch[..m.fencers[0].blade.segments]
+                        .iter()
+                        .sum();
+                }
+            }
+            panic!("Expected straight lunge to score a hit");
+        };
+
+        let new_pitch = run_straight_hit(true);
+        let legacy_pitch = run_straight_hit(false);
+        assert!(
+            new_pitch < -0.05,
+            "downward_buckle_enabled=true must bend straight hit downward, got {new_pitch:.4}"
+        );
+        assert!(
+            legacy_pitch > 0.05,
+            "downward_buckle_enabled=false must preserve legacy upward hit buckle, got {legacy_pitch:.4}"
+        );
+    }
 }

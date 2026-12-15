@@ -166,6 +166,9 @@ struct ReplayFileJson {
     /// Lateral leaps with 2 cm max lift, locked airborne velocity, and landing momentum carry (omitted in pre-leap replays -> `false`).
     #[serde(default, alias = "leaps_enabled", skip_serializing_if = "Option::is_none")]
     leaps_enabled: Option<bool>,
+    /// Downward coaxial buckle default on straight hits (omitted in prior replays -> `false`).
+    #[serde(default, alias = "downward_buckle_enabled", skip_serializing_if = "Option::is_none")]
+    downward_buckle_enabled: Option<bool>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -278,6 +281,11 @@ impl WasmMatch {
     /// Enables or disables lateral leaps (`FootworkCmd::Leap`).
     pub fn set_leaps_enabled(&mut self, enabled: bool) {
         self.state.set_leaps_enabled(enabled);
+    }
+
+    /// Enables or disables downward coaxial buckle default on straight hits.
+    pub fn set_downward_buckle_enabled(&mut self, enabled: bool) {
+        self.state.set_downward_buckle_enabled(enabled);
     }
 
     /// Sets the desired stance depth for fencer `idx` (`0 = Standard`, `1 = Deep`, `2 = High`, `3 = Duck`).
@@ -686,6 +694,7 @@ impl WasmMatch {
             infighting_smooth_enabled: Some(self.state.infighting_smooth_enabled),
             persistent_stamina: Some(self.state.persistent_stamina),
             leaps_enabled: Some(self.state.leaps_enabled),
+            downward_buckle_enabled: Some(self.state.downward_buckle_enabled),
             final_hash: format!("{:016x}", self.replay.final_hash),
             scores: self.state.scores,
             frames,
@@ -719,6 +728,8 @@ impl WasmMatch {
         sim_state.set_persistent_stamina(file.persistent_stamina.unwrap_or(false));
         // Pre-leap replays lacking `leapsEnabled` replay bit-identically without lateral leaps
         sim_state.set_leaps_enabled(file.leaps_enabled.unwrap_or(false));
+        // Prior replays lacking `downwardBuckleEnabled` replay bit-identically with upward buckle fallback
+        sim_state.set_downward_buckle_enabled(file.downward_buckle_enabled.unwrap_or(false));
         if file.p1_left_handed {
             sim_state.set_handedness(0, true);
         }
