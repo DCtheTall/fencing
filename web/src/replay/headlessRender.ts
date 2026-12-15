@@ -47,7 +47,20 @@ export class HeadlessReplayRenderer {
   }
 
   public async renderAndDownload(opts: HeadlessRenderOptions): Promise<boolean> {
-    if (this.active) return false;
+    const blob = await this.renderToBlob(opts);
+    if (!blob) return false;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${opts.baseName}_headless.webm`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+    opts.onProgress?.(100, 1, 1, `Downloaded ${opts.baseName}_headless.webm`);
+    return true;
+  }
+
+  public async renderToBlob(opts: HeadlessRenderOptions): Promise<Blob | null> {
+    if (this.active) return null;
     if (typeof MediaRecorder === "undefined") {
       throw new Error("MediaRecorder is not supported in this browser.");
     }
@@ -98,7 +111,7 @@ export class HeadlessReplayRenderer {
         : [opts.fencerGender ?? "female", opts.fencerGender ?? "female"];
       renderer = await WireframeRenderer.create(canvas, initialGenders);
       await renderer.waitForAssets();
-      if (this.cancelled) return false;
+      if (this.cancelled) return null;
 
       renderer.setWireframeStyle(opts.visualSettings.style);
       renderer.setPixelArtMode(opts.visualSettings.pixelArt);
@@ -334,18 +347,10 @@ export class HeadlessReplayRenderer {
       await stopPromise;
 
       if (this.cancelled || chunks.length === 0) {
-        return false;
+        return null;
       }
 
-      const blob = new Blob(chunks, { type: mimeType || "video/webm" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${opts.baseName}_headless.webm`;
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-      opts.onProgress?.(100, totalTicks, totalTicks, `Downloaded ${opts.baseName}_headless.webm`);
-      return true;
+      return new Blob(chunks, { type: mimeType || "video/webm" });
     } finally {
       if (recorder && recorder.state !== "inactive") {
         try {

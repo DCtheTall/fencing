@@ -88,6 +88,80 @@ async function bootstrap(): Promise<void> {
   const hudRoot = document.getElementById("hud-overlay") as HTMLElement;
 
   const earlyParams = new URLSearchParams(window.location.search);
+  if (earlyParams.has("cliRender")) {
+    try {
+      const wasmExports = await initWasm();
+      const replayResp = await fetch("/__cli/replay.json");
+      if (!replayResp.ok) {
+        throw new Error(`Failed to fetch /__cli/replay.json: HTTP ${replayResp.status}`);
+      }
+      const replayJson = await replayResp.text();
+      const styleParam = earlyParams.get("style");
+      const style = styleParam === "cel3d" ? "cel3d" : "model3d";
+      const width = Math.max(320, Math.round(Number(earlyParams.get("width") ?? 854)) || 854);
+      const height = Math.max(180, Math.round(Number(earlyParams.get("height") ?? 480)) || 480);
+      const overheadLight = earlyParams.get("overhead") !== "0";
+      const pixelArt = earlyParams.get("pixelArt") === "1";
+      const lightsaber = earlyParams.get("lightsaber") === "1";
+      const baseGenders = resolveGenderFlags();
+      let p1Gender: FencerGender = baseGenders[0];
+      let p2Gender: FencerGender = baseGenders[1];
+      try {
+        const parsedReplay = JSON.parse(replayJson) as { p1Gender?: string; p2Gender?: string };
+        if (!earlyParams.has("p1gender") && !earlyParams.has("gender")) {
+          p1Gender = parseGenderStr(parsedReplay.p1Gender, p1Gender);
+        }
+        if (!earlyParams.has("p2gender") && !earlyParams.has("gender")) {
+          p2Gender = parseGenderStr(parsedReplay.p2Gender, p2Gender);
+        }
+      } catch {
+        // Let sim-wasm report JSON syntax errors cleanly
+      }
+      const fencerGenders: [FencerGender, FencerGender] = [p1Gender, p2Gender];
+      const baseName = earlyParams.get("baseName") ?? "replay";
+
+      const headless = new HeadlessReplayRenderer();
+      let lastPostedPct = -10;
+      const blob = await headless.renderToBlob({
+        replayJson,
+        baseName,
+        width,
+        height,
+        fencerGenders,
+        visualSettings: { style, pixelArt, overheadLight, lightsaber },
+        wasmMemory: wasmExports.memory,
+        onProgress: (pct, tick, totalTicks, status) => {
+          if (pct !== lastPostedPct && (pct - lastPostedPct >= 5 || pct === 100 || pct === 0)) {
+            lastPostedPct = pct;
+            void fetch("/__cli/progress", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ pct, tick, totalTicks, status }),
+            }).catch(() => {});
+          }
+        },
+      });
+      if (!blob) {
+        throw new Error("Headless render produced an empty video blob.");
+      }
+      const upResp = await fetch("/__cli/upload", {
+        method: "POST",
+        headers: { "Content-Type": "video/webm" },
+        body: blob,
+      });
+      if (!upResp.ok) {
+        throw new Error(`Upload failed: HTTP ${upResp.status}`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.stack || err.message : String(err);
+      await fetch("/__cli/error", {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: msg,
+      }).catch(() => {});
+    }
+    return;
+  }
   if (earlyParams.has("rigging")) {
     const { launchRiggingStudio } = await import("./rigging/riggingStudio");
     await launchRiggingStudio(canvas, hudRoot);
