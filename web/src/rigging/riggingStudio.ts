@@ -293,6 +293,7 @@ export async function launchRiggingStudio(
   let leftHanded = false;
   let showFloor = true;
   let overheadLight = true;
+  let specularMapEnabled = true;
   let showSkeleton = false;
   let showJointAxes = true;
   let showRuler = false;
@@ -355,12 +356,13 @@ export async function launchRiggingStudio(
     model3d.setFrenchGrip(0, isFrench);
     model3d.setRestPoseMode(posePreset === "t_pose");
     model3d.overheadLightEnabled = overheadLight;
+    model3d.setSpecularMapEnabled(specularMapEnabled);
     if (!customGlbLabel && uploadedModelVariant !== modelVariant) {
       uploadedModelVariant = modelVariant;
       if (modelVariant === "male_v2" && maleV2Parsed) {
         model3d.overrideFencerGlb(maleV2Parsed);
       } else {
-        model3d.clearCustomOverrides();
+        model3d.clearFencerGlbOverride();
       }
     }
     model3d.setForceAnimeMesh(modelVariant === "anime");
@@ -462,6 +464,7 @@ export async function launchRiggingStudio(
           <label class="rig-check"><input type="checkbox" id="rig-lefty-chk" /> Left-Handed Z-Mirror</label>
           <label class="rig-check"><input type="checkbox" id="rig-floor-chk" checked /> Arena Floor &amp; Backdrop</label>
           <label class="rig-check"><input type="checkbox" id="rig-light-chk" checked /> Overhead Arena Lighting</label>
+          <label class="rig-check"><input type="checkbox" id="rig-spec-chk" checked /> Specular Highlight Map</label>
         </div>
 
         <div class="rig-section">
@@ -1034,6 +1037,10 @@ export async function launchRiggingStudio(
     overheadLight = (e.target as HTMLInputElement).checked;
     applyRendererConfig();
   });
+  document.getElementById("rig-spec-chk")!.addEventListener("change", (e) => {
+    specularMapEnabled = (e.target as HTMLInputElement).checked;
+    applyRendererConfig();
+  });
   document.getElementById("rig-skel-chk")!.addEventListener("change", (e) => {
     showSkeleton = (e.target as HTMLInputElement).checked;
   });
@@ -1133,11 +1140,17 @@ export async function launchRiggingStudio(
           }
         } else if (/\.(jpg|jpeg|png|webp)$/.test(lower)) {
           const bitmap = await createImageBitmap(file);
-          model3d.overrideFencerTexture(bitmap);
-          bitmap.close();
-          customTexLabel = file.name;
-          updateCustomBadge();
-          showToast(`Applied skin texture: ${file.name}`);
+          if (lower.includes("spec")) {
+            model3d.setFencerSpecularTexture(bitmap);
+            bitmap.close();
+            showToast(`Applied specular highlight map: ${file.name}`);
+          } else {
+            model3d.overrideFencerTexture(bitmap);
+            bitmap.close();
+            customTexLabel = file.name;
+            updateCustomBadge();
+            showToast(`Applied skin texture: ${file.name}`);
+          }
         } else if (lower.endsWith(".json")) {
           const data = JSON.parse(await file.text());
           if (applyHandPosesJson(data)) {
@@ -1179,6 +1192,7 @@ export async function launchRiggingStudio(
     model3d.clearCustomOverrides();
     customGlbLabel = null;
     customTexLabel = null;
+    uploadedModelVariant = null;
     updateCustomBadge();
     applyRendererConfig();
     showToast("Cleared custom GLB/texture overrides");
@@ -1188,7 +1202,18 @@ export async function launchRiggingStudio(
   showToast("Loading 3D fencer & weapon assets (including Male 3D v2)...");
   await model3d.loadAssets();
   try {
-    maleV2Parsed = await loadGlb("/models/v2/fencer_male_3d_v2.glb?v=7");
+    maleV2Parsed = await loadGlb("/models/v2/fencer_male_3d_v2.glb?v=10");
+    try {
+      const specResp = await fetch("/models/v2/fencer_male_3d_v2_spec_epee.jpg?v=1");
+      if (specResp.ok) {
+        const specBlob = await specResp.blob();
+        const specBmp = await createImageBitmap(specBlob);
+        model3d.setFencerSpecularTexture(specBmp);
+        specBmp.close();
+      }
+    } catch {
+      // Optional specular highlight map
+    }
     try {
       const hpResp = await fetch("/models/v2/hand_poses.json", { cache: "no-store" });
       if (hpResp.ok) {
@@ -1197,7 +1222,7 @@ export async function launchRiggingStudio(
     } catch {
       // Optional hand_poses.json
     }
-    showToast("Loaded Male 3D v2 + saved hand_poses.json!");
+    showToast("Loaded Male 3D v2 + Specular Map + hand_poses.json!");
   } catch (err) {
     console.warn("[RiggingStudio] Could not load Male 3D v2:", err);
     modelVariant = "female";

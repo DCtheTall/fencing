@@ -8,7 +8,8 @@ import os
 import sys
 import bpy
 import bmesh
-from mathutils import Matrix
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 FBX_PATH = "/Users/dylan/fencing/assets/v2/3d/male_3d_raw/tripo_convert_0309a974-b9a6-4ab2-b39a-f27f1a41d39d.fbx"
 TEX_PATH = "/Users/dylan/fencing/assets/v2/3d/male_3d_raw/tripo_convert_0309a974-b9a6-4ab2-b39a-f27f1a41d39d.fbm/tripo_image_0309a974-b9a6-4ab2-b39a-f27f1a41d39d_0_0.jpg"
@@ -46,9 +47,10 @@ def main():
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
     # Ensure shadowless albedo image is packed into the material's Principled BSDF Base Color
+    packed_img = None
     if os.path.exists(TEX_PATH):
-        img = bpy.data.images.load(TEX_PATH, check_existing=True)
-        img.pack()
+        packed_img = bpy.data.images.load(TEX_PATH, check_existing=True)
+        packed_img.pack()
         for mat in mesh_obj.data.materials:
             if not mat:
                 continue
@@ -59,7 +61,7 @@ def main():
                 tex_node = next((n for n in nt.nodes if n.type == "TEX_IMAGE"), None)
                 if not tex_node:
                     tex_node = nt.nodes.new("ShaderNodeTexImage")
-                tex_node.image = img
+                tex_node.image = packed_img
                 nt.links.new(tex_node.outputs["Color"], bsdf.inputs["Base Color"])
 
     # Verify final height & floor contact
@@ -67,43 +69,158 @@ def main():
     zs2 = [(mesh_obj.matrix_world @ v.co).z for v in mesh_obj.data.vertices]
     print(f"Calibrated height: {max(zs2) - min(zs2):.4f}m, min_z={min(zs2)*1000:.2f}mm")
 
-    # Seal any micro-slits between the wire-mesh mask rim and the white cheek/bib padding
-    # by adding a clean, dark-charcoal inner mask/neck backing core (like real FIE mask inner padding)
-    # tucked safely inside the head/chin/neck interior (never protruding through exterior surfaces).
+    # Seal ALL side/chin micro-slits between the wire-mesh mask rim and the white cheek/bib padding
+    # by building a BVH-conformed dark-charcoal inner mask/bib liner tucked 5 mm inside the true
+    # exterior surface (computed via inward raycasting so internal Tripo geometry is ignored and
+    # the liner reaches all the way out to the side mask-bib seams on both sides without ever poking out).
+    # Patch tiny pinholes (e.g. stray 1-2 triangle holes on the white bib cheek) in head/bib zone
     bm_inner = bmesh.new()
     bm_inner.from_mesh(mesh_obj.data)
+    bm_inner.verts.ensure_lookup_table()
+    bm_inner.faces.ensure_lookup_table()
     uv_layer_bm = bm_inner.loops.layers.uv.verify()
-
-    # Sample a dark charcoal UV texel from the mask front (y < -0.08, z in [1.62, 1.72])
-    mw_cur = mesh_obj.matrix_world
-    dark_us, dark_vs = [], []
-    for f in bm_inner.faces:
-        c = mw_cur @ f.calc_center_median()
-        if abs(c.x) < 0.05 and c.y < -0.075 and 1.62 <= c.z <= 1.72:
+    head_boundary_edges = [
+        e for e in bm_inner.edges
+        if e.is_boundary and (mesh_obj.matrix_world @ e.verts[0].co).z > 1.48
+    ]
+    if head_boundary_edges:
+        filled = bmesh.ops.holes_fill(bm_inner, edges=head_boundary_edges, sides=8)
+        for f in filled.get("faces", []):
+            # Copy adjacent loop UVs so filled bib triangles blend seamlessly with surrounding white bib
             for l in f.loops:
-                dark_us.append(l[uv_layer_bm].uv.x)
-                dark_vs.append(l[uv_layer_bm].uv.y)
-    du = sorted(dark_us)[len(dark_us) // 2] if dark_us else 0.5
-    dv = sorted(dark_vs)[len(dark_vs) // 2] if dark_vs else 0.5
+                adj = [
+                    ol[uv_layer_bm].uv
+                    for of in l.vert.link_faces
+                    if of != f
+                    for ol in of.loops
+                    if ol.vert == l.vert
+                ]
+                if adj:
+                    l[uv_layer_bm].uv = sum(adj, adj[0] * 0.0) / len(adj)
+        print(f"Filled {len(filled.get('faces', []))} pinhole faces in head/bib region")
+    bvh_orig = BVHTree.FromBMesh(bm_inner)
 
-    # Build a smooth, compact ellipsoid inner liner inside the chin/jaw/mask interior
-    # Center: (0.003, 0.008, 1.610), radii: rx=0.062m, ry=0.068m, rz=0.092m (safely inside mask & bib!)
-    liner_mat = (
-        mw_cur.inverted()
-        @ Matrix.Translation((0.003, 0.008, 1.610))
-        @ Matrix.Diagonal((0.062, 0.068, 0.092, 1.0))
+    # Sample a guaranteed dark-charcoal UV texel directly from the packed albedo image
+    # (avoiding independent U/V medians which can land on a different UV island!)
+    mw_cur = mesh_obj.matrix_world
+    mw_inv = mw_cur.inverted()
+    du, dv = 0.5, 0.5
+    tex_img = packed_img
+    if tex_img and tex_img.size[0] > 0 and tex_img.size[1] > 0:
+        tw, th = tex_img.size[0], tex_img.size[1]
+        px = tex_img.pixels[:]
+        best_lum = 999.0
+        for f in bm_inner.faces:
+            c = mw_cur @ f.calc_center_median()
+            if abs(c.x) < 0.06 and c.y < -0.09 and 1.60 <= c.z <= 1.72:
+                u = sum(l[uv_layer_bm].uv.x for l in f.loops) / len(f.loops)
+                v = sum(l[uv_layer_bm].uv.y for l in f.loops) / len(f.loops)
+                ix = max(0, min(tw - 1, int(u * tw)))
+                iy = max(0, min(th - 1, int(v * th)))
+                idx = (iy * tw + ix) * 4
+                lum = 0.299 * px[idx] + 0.587 * px[idx + 1] + 0.114 * px[idx + 2]
+                if lum < best_lum:
+                    best_lum = lum
+                    du, dv = u, v
+                    if best_lum < 0.04:
+                        break
+        print(f"Sampled verified dark mask UV ({du:.4f}, {dv:.4f}) lum={best_lum:.4f}")
+
+    # Create a smooth unit sphere inside the mask/bib cavity and conform each vertex strictly inside
+    # the true exterior mesh surface via multi-ray inward BVH casts.
+    liner_center = Vector((-0.003, -0.045, 1.612))
+    ret = bmesh.ops.create_uvsphere(
+        bm_inner,
+        u_segments=32,
+        v_segments=22,
+        radius=1.0,
+        matrix=Matrix.Identity(4),
     )
-    ret = bmesh.ops.create_uvsphere(bm_inner, u_segments=20, v_segments=14, radius=1.0, matrix=liner_mat)
-    liner_verts = set(ret["verts"])
-    liner_faces = [f for f in bm_inner.faces if all(v in liner_verts for v in f.verts)]
+    liner_verts = list(ret["verts"])
+    liner_vert_set = set(liner_verts)
+    orig_vert_count = len(mesh_obj.data.vertices)
+
+    # For each vertex direction, measure the conservative minimum outer surface radius
+    radii = {}
+    max_safe_radii = {}
+    for v in liner_verts:
+        d = v.co.normalized()
+        # Orthogonal basis around d for 5-tap conservative inward raycast
+        ref = Vector((0.0, 0.0, 1.0)) if abs(d.z) < 0.9 else Vector((1.0, 0.0, 0.0))
+        t1 = d.cross(ref).normalized()
+        t2 = d.cross(t1).normalized()
+        dirs = [
+            d,
+            (d + t1 * 0.035).normalized(),
+            (d - t1 * 0.035).normalized(),
+            (d + t2 * 0.035).normalized(),
+            (d - t2 * 0.035).normalized(),
+        ]
+        hit_rs = []
+        for rd in dirs:
+            orig_pt = liner_center + rd * 0.35
+            loc, _, _, _ = bvh_orig.ray_cast(orig_pt, -rd, 0.34)
+            if loc is not None:
+                hit_rs.append((loc - liner_center).length)
+        r_outer = min(hit_rs) if hit_rs else 0.075
+        # Keep the liner tucked inside the front/side mask & bib (never protruding out the rear collar/neck)
+        cap_r = 0.135
+        if d.y > 0.15:
+            cap_r = min(cap_r, 0.070 / max(0.15, d.y))
+        if d.z < -0.35:
+            cap_r = min(cap_r, 0.095 / max(0.35, -d.z))
+        r_safe = max(0.025, min(r_outer - 0.0080, cap_r))
+        radii[v] = r_safe
+        max_safe_radii[v] = max(0.025, min(r_outer - 0.0070, cap_r))
+
+    # 2 passes of light neighbor smoothing on the radial field, then hard-clamp inside outer shell
+    for _ in range(2):
+        new_radii = {}
+        for v in liner_verts:
+            nbrs = [e.other_vert(v) for e in v.link_edges if e.other_vert(v) in liner_vert_set]
+            if nbrs:
+                avg_r = sum(radii[n] for n in nbrs) / len(nbrs)
+                new_radii[v] = min(max_safe_radii[v], radii[v] * 0.65 + avg_r * 0.35)
+            else:
+                new_radii[v] = radii[v]
+        radii = new_radii
+
+    for v in liner_verts:
+        d = v.co.normalized()
+        wp = liner_center + d * radii[v]
+        v.co = mw_inv @ wp
+
+    # Also add left & right dark-charcoal rubber side-seam gaskets tucked strictly inside the
+    # mask-to-bib groove (z in [1.545, 1.655], y ~ -0.056) so grazing side angles cannot see
+    # through the concave gap between the mask rim and the white bib ear-flap.
+    for side_sign, x_center in ((-1.0, -0.077), (1.0, 0.068)):
+        gasket_center = Vector((x_center, -0.056, 1.602))
+        gasket_mat = (
+            mw_inv
+            @ Matrix.Translation(gasket_center)
+            @ Matrix.Rotation(side_sign * 0.14, 4, "Y")
+            @ Matrix.Diagonal((0.0085, 0.020, 0.056, 1.0))
+        )
+        gret = bmesh.ops.create_uvsphere(
+            bm_inner,
+            u_segments=18,
+            v_segments=14,
+            radius=1.0,
+            matrix=gasket_mat,
+        )
+        liner_verts.extend(gret["verts"])
+        liner_vert_set.update(gret["verts"])
+
+    liner_faces = [f for f in bm_inner.faces if all(v in liner_vert_set for v in f.verts)]
     for f in liner_faces:
+        f.smooth = True
         for l in f.loops:
             l[uv_layer_bm].uv.x = du
             l[uv_layer_bm].uv.y = dv
     bm_inner.to_mesh(mesh_obj.data)
     bm_inner.free()
     mesh_obj.data.update()
-    print(f"Added solid inner mask/chin liner ({len(liner_verts)} verts) mapped to dark UV ({du:.3f}, {dv:.3f})")
+    print(f"Added BVH-conformed inner mask/bib liner ({len(liner_verts)} verts) mapped to dark UV ({du:.3f}, {dv:.3f})")
 
     # Fix mask+bib separation AND rear-neck collar twisting:
     # - Above z >= 1.565m (entire mask, chin, hair, straps): 100% Head
@@ -121,10 +238,20 @@ def main():
         mw2 = mesh_obj.matrix_world
         fixed_head_verts = 0
         for v in mesh_obj.data.vertices:
+            if v.index >= orig_vert_count:
+                # Inner mask/bib liner always moves 100% rigidly with Head
+                for gid in [g.group for g in v.groups]:
+                    mesh_obj.vertex_groups[gid].remove([v.index])
+                vg_head.add([v.index], 1.0, "REPLACE")
+                fixed_head_verts += 1
+                continue
             wp = mw2 @ v.co
             if wp.z < 1.455:
                 continue
-            lat_fade = 1.0 - smoothstep(0.095, 0.145, abs(wp.x))
+            # Only apply lateral shoulder fade below the mask/bib rim (z < 1.545);
+            # above z >= 1.545, the entire mask & white bib ear-flaps (|x| up to 0.11m) are 100% rigid Head!
+            shoulder_zone = 1.0 - smoothstep(1.520, 1.545, wp.z)
+            lat_fade = 1.0 - shoulder_zone * smoothstep(0.095, 0.145, abs(wp.x))
             if lat_fade <= 0.005:
                 continue
 
@@ -136,8 +263,8 @@ def main():
             w_head = smoothstep(z_lo, z_hi, wp.z) * lat_fade
 
             if w_head >= 0.995:
-                for g in list(v.groups):
-                    mesh_obj.vertex_groups[g.group].remove([v.index])
+                for gid in [g.group for g in v.groups]:
+                    mesh_obj.vertex_groups[gid].remove([v.index])
                 vg_head.add([v.index], 1.0, "REPLACE")
                 fixed_head_verts += 1
             elif is_rear > 0.5 and wp.z < 1.545:
@@ -146,12 +273,12 @@ def main():
                 w_spine_target = (1.0 - w_neck_target) * lat_fade
                 # Preserve shoulder/arm weights on outer edge when lat_fade < 1
                 existing = [
-                    (mesh_obj.vertex_groups[g.group], g.weight)
+                    (mesh_obj.vertex_groups[g.group], float(g.weight))
                     for g in v.groups
                     if g.group != vg_head.index and g.weight > 1e-4
                 ]
-                for g in list(v.groups):
-                    mesh_obj.vertex_groups[g.group].remove([v.index])
+                for gid in [g.group for g in v.groups]:
+                    mesh_obj.vertex_groups[gid].remove([v.index])
                 rem = 1.0 - lat_fade
                 ex_sum = sum(w for _, w in existing)
                 if rem > 0.005 and ex_sum > 1e-5:
@@ -164,14 +291,14 @@ def main():
                 fixed_head_verts += 1
             elif w_head > 0.01:
                 existing = [
-                    (mesh_obj.vertex_groups[g.group], g.weight)
+                    (mesh_obj.vertex_groups[g.group], float(g.weight))
                     for g in v.groups
                     if g.group != vg_head.index and g.weight > 1e-4
                 ]
                 rem = 1.0 - w_head
                 ex_sum = sum(w for _, w in existing)
-                for g in list(v.groups):
-                    mesh_obj.vertex_groups[g.group].remove([v.index])
+                for gid in [g.group for g in v.groups]:
+                    mesh_obj.vertex_groups[gid].remove([v.index])
                 vg_head.add([v.index], w_head, "REPLACE")
                 if ex_sum > 1e-5:
                     for vg, w in existing:
@@ -232,8 +359,8 @@ def main():
             # z <= 0.072 -> 100% Foot (shoe stays rigid & flat on floor); z >= 0.118 -> 100% Leg
             w_leg = smoothstep(0.072, 0.118, wp.z)
             w_foot = 1.0 - w_leg
-            for g in list(v.groups):
-                mesh_obj.vertex_groups[g.group].remove([v.index])
+            for gid in [g.group for g in v.groups]:
+                mesh_obj.vertex_groups[gid].remove([v.index])
             if w_leg > 0.005:
                 vg_leg.add([v.index], w_leg, "REPLACE")
             if w_foot > 0.005:

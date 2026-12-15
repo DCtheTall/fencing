@@ -210,21 +210,21 @@ fn shade3d(in: VertexOut) -> vec4<f32> {
     let specGain = (specMap * specMap * 1.55 + specMap * 0.18) * smoothstep(0.08, 0.22, specMap);
     let specKey = pow(max(dot(n, hKey), 0.0), mappedShininess) * shadow;
     let hFill = normalize(fillDir + v);
-    let specFill = pow(max(dot(n, hFill), 0.0), mix(18.0, 64.0, gloss)) * 0.38 * gloss;
+    let specFill = pow(max(dot(n, hFill), 0.0), mix(22.0, 72.0, gloss)) * 0.16 * gloss;
     let hRim = normalize(rimDir + v);
-    let specRim = pow(max(dot(n, hRim), 0.0), mix(24.0, 72.0, gloss)) * 0.42 * gloss;
+    let specRim = pow(max(dot(n, hRim), 0.0), mix(32.0, 84.0, gloss)) * 0.12 * gloss;
     spec = (specKey + specFill + specRim) * specGain * mix(0.40, 1.0, overhead);
-    // Subtle metallic Fresnel sheen on wire-mesh mask, rivets, and lamé
-    let metalFresnel = pow(1.0 - max(dot(n, v), 0.0), 3.0) * gloss * 0.28 * mix(0.45, 1.0, overhead);
+    // Tight, subtle metallic Fresnel edge sheen on wire-mesh mask, rivets, and lamé
+    let metalFresnel = pow(1.0 - max(dot(n, v), 0.0), 4.5) * gloss * 0.08 * mix(0.45, 1.0, overhead);
     specRimBoost = vec3<f32>(0.78, 0.86, 1.0) * metalFresnel;
   } else {
     let shininess = mix(24.0, 72.0, obj.flags.z);
     spec = pow(max(dot(n, hKey), 0.0), shininess) * obj.tint.a * shadow * mix(0.36, 1.0, overhead);
   }
 
-  // Subtle indigo-violet Fresnel rim for silhouette clarity against the Grand Palais nave
-  let fresnel = pow(1.0 - max(dot(n, v), 0.0), 3.0) * obj.flags.y;
-  let rimCol = vec3<f32>(0.50, 0.68, 1.0) * fresnel * (0.35 + 0.65 * max(dot(n, rimDir), 0.0)) * mix(0.45, 1.0, overhead);
+  // Subtle edge-only cool Fresnel rim for silhouette clarity without washing out dark masks
+  let fresnel = pow(1.0 - max(dot(n, v), 0.0), 4.2) * obj.flags.y;
+  let rimCol = vec3<f32>(0.50, 0.68, 1.0) * fresnel * (0.30 + 0.70 * max(dot(n, rimDir), 0.0)) * mix(0.35, 0.28, overhead);
 
   // Real reactive touch bounce light from the Left (Red) / Right (Green) podium & desk LEDs
   let bounceUp = clamp(0.45 - 0.55 * n.y, 0.0, 1.0) * (1.0 - smoothstep(0.0, 2.0, in.worldPos.y));

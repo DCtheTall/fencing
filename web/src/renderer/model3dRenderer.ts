@@ -1137,7 +1137,15 @@ export class Model3DRenderer {
   private handPoseOverrides: HandPoseOverrides | null = null;
   private customFencerAsset: GpuGlbAsset | null = null;
   private customFencerSlots: [DrawSlot, DrawSlot] | null = null;
+  private customAlbedoTex: GPUTexture | null = null;
+  private customSpecularTex: GPUTexture | null = null;
+  private specularMapEnabled = true;
   private customTextureSlots: [DrawSlot, DrawSlot] | null = null;
+  private defaultSpecularTex: GPUTexture;
+  private uploadedFencerCache = new WeakMap<
+    ParsedGlbMesh,
+    { asset: GpuGlbAsset; slots: [DrawSlot, DrawSlot] }
+  >();
   private lastRigSnapshot: RigSnapshot | null = null;
 
   private celColorTex: GPUTexture | null = null;
@@ -1210,12 +1218,26 @@ export class Model3DRenderer {
       ],
     });
 
+    this.defaultSpecularTex = device.createTexture({
+      size: { width: 1, height: 1 },
+      format: "rgba8unorm",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    // Alpha = 0 signals "no specular map bound" so v1 models & weapons keep their existing specular model
+    device.queue.writeTexture(
+      { texture: this.defaultSpecularTex },
+      new Uint8Array([255, 255, 255, 0]),
+      { bytesPerRow: 4 },
+      [1, 1],
+    );
+
     this.objBindGroupLayout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
         { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } },
         { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
         { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
       ],
     });
 
@@ -1612,12 +1634,47 @@ export class Model3DRenderer {
     return [0.055, 0.020, -0.013];
   }
 
+  private rebuildCustomSlots(): void {
+    const specTex = this.specularMapEnabled && this.customSpecularTex
+      ? this.customSpecularTex
+      : this.defaultSpecularTex;
+    if (this.customFencerAsset) {
+      this.customFencerSlots = [
+        this.createDrawSlot(this.customFencerAsset.texture, specTex),
+        this.createDrawSlot(this.customFencerAsset.texture, specTex),
+      ];
+    }
+    if (this.customAlbedoTex) {
+      this.customTextureSlots = [
+        this.createDrawSlot(this.customAlbedoTex, specTex),
+        this.createDrawSlot(this.customAlbedoTex, specTex),
+      ];
+    }
+  }
+
   public overrideFencerGlb(parsed: ParsedGlbMesh): void {
-    this.customFencerAsset = this.uploadGlb(parsed, 0);
-    this.customFencerSlots = [
-      this.createDrawSlot(this.customFencerAsset.texture),
-      this.createDrawSlot(this.customFencerAsset.texture),
+    const cached = this.uploadedFencerCache.get(parsed);
+    if (cached) {
+      this.customFencerAsset = cached.asset;
+      this.rebuildCustomSlots();
+      return;
+    }
+    const asset = this.uploadGlb(parsed, 0);
+    const specTex = this.specularMapEnabled && this.customSpecularTex
+      ? this.customSpecularTex
+      : this.defaultSpecularTex;
+    const slots: [DrawSlot, DrawSlot] = [
+      this.createDrawSlot(asset.texture, specTex),
+      this.createDrawSlot(asset.texture, specTex),
     ];
+    this.uploadedFencerCache.set(parsed, { asset, slots });
+    this.customFencerAsset = asset;
+    this.customFencerSlots = slots;
+  }
+
+  public clearFencerGlbOverride(): void {
+    this.customFencerAsset = null;
+    this.customFencerSlots = null;
   }
 
   public overrideFencerTexture(bitmap: ImageBitmap): void {
@@ -1627,10 +1684,31 @@ export class Model3DRenderer {
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
     });
     this.device.queue.copyExternalImageToTexture({ source: bitmap }, { texture }, [bitmap.width, bitmap.height]);
-    this.customTextureSlots = [
-      this.createDrawSlot(texture),
-      this.createDrawSlot(texture),
-    ];
+    this.customAlbedoTex = texture;
+    this.rebuildCustomSlots();
+  }
+
+  public setFencerSpecularTexture(bitmap: ImageBitmap | null): void {
+    if (!bitmap) {
+      this.customSpecularTex = null;
+      this.rebuildCustomSlots();
+      return;
+    }
+    // Linear rgba8unorm (alpha = 255 -> shader detects hasSpecMap = true)
+    const texture = this.device.createTexture({
+      size: { width: bitmap.width, height: bitmap.height },
+      format: "rgba8unorm",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    this.device.queue.copyExternalImageToTexture({ source: bitmap }, { texture }, [bitmap.width, bitmap.height]);
+    this.customSpecularTex = texture;
+    this.rebuildCustomSlots();
+  }
+
+  public setSpecularMapEnabled(enabled: boolean): void {
+    if (this.specularMapEnabled === enabled) return;
+    this.specularMapEnabled = enabled;
+    this.rebuildCustomSlots();
   }
 
   public overrideWeaponGlb(
@@ -1663,6 +1741,7 @@ export class Model3DRenderer {
   public clearCustomOverrides(): void {
     this.customFencerAsset = null;
     this.customFencerSlots = null;
+    this.customAlbedoTex = null;
     this.customTextureSlots = null;
     this.gripOffsetOverride = null;
   }
@@ -1818,7 +1897,7 @@ export class Model3DRenderer {
     const indexBuffer = mkBuf(parsed.indices, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST);
 
     let texture: GPUTexture;
-    if (parsed.baseColorImage) {
+    if (parsed.baseColorImage && parsed.baseColorImage.width > 0 && parsed.baseColorImage.height > 0) {
       const img = parsed.baseColorImage;
       texture = this.device.createTexture({
         size: { width: img.width, height: img.height },
@@ -1852,7 +1931,7 @@ export class Model3DRenderer {
     };
   }
 
-  private createDrawSlot(texture: GPUTexture): DrawSlot {
+  private createDrawSlot(texture: GPUTexture, specularTexture?: GPUTexture): DrawSlot {
     const objUniformBuffer = this.device.createBuffer({
       size: OBJ_UNIFORM_BYTES,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
@@ -1868,6 +1947,7 @@ export class Model3DRenderer {
         { binding: 1, resource: { buffer: jointStorageBuffer } },
         { binding: 2, resource: texture.createView() },
         { binding: 3, resource: this.sampler },
+        { binding: 4, resource: (specularTexture ?? this.defaultSpecularTex).createView() },
       ],
     });
     const jointScratch = new Float32Array(MAX_JOINTS * 16);
