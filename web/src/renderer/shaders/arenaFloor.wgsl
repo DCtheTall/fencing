@@ -166,14 +166,14 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     // Dim cool-blue ground floodlights 10 m behind each end of the piste (X = +-17 m, Z = 0)
     let backPool1 = exp(-(pow(x + 17.0, 2.0) * 0.012 + z * z * 0.045));
     let backPool2 = exp(-(pow(x - 17.0, 2.0) * 0.012 + z * z * 0.045));
-    floorCol += vec3<f32>(0.12, 0.34, 0.86) * (backPool1 + backPool2) * (0.14 + 0.14 * fres);
+    floorCol += vec3<f32>(0.12, 0.34, 0.86) * (backPool1 + backPool2) * (0.14 + 0.14 * fres) * mix(1.0, 0.25, overhead);
 
     // Subtle soft podium ambient occlusion right against the skirting
     let skirtAo = smoothstep(0.0, 0.35, max(max(0.0, ax - 8.4), max(0.0, az - 1.4)));
     floorCol *= mix(0.62, 1.0, skirtAo);
 
-    // Subtle distant cyan ribbon reflection near the far stands (Z around -10..-18)
-    let standGlow = exp(-pow((z + 11.5) * 0.22, 2.0)) * 0.07;
+    // Subtle distant cyan ribbon reflection pushed further back near the far stands (Z around -14..-22), dimmed to 10%
+    let standGlow = exp(-pow((z + 16.0) * 0.13, 2.0)) * 0.07 * 0.10;
     floorCol += vec3<f32>(0.10, 0.65, 0.88) * standGlow * (0.5 + 0.5 * fres);
 
     return vec4<f32>(clamp(floorCol, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
@@ -240,7 +240,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
   let underPisteGlow = vec3<f32>(0.14, 0.24, 0.42) * (f1Pool + f2Pool) * darkMode * 0.18;
   let backPiste1 = exp(-(pow(x + 17.0, 2.0) * 0.008 + z * z * 0.18));
   let backPiste2 = exp(-(pow(x - 17.0, 2.0) * 0.008 + z * z * 0.18));
-  let backPisteGlow = vec3<f32>(0.12, 0.34, 0.86) * (backPiste1 + backPiste2) * 0.15;
+  let backPisteGlow = vec3<f32>(0.12, 0.34, 0.86) * (backPiste1 + backPiste2) * 0.15 * mix(1.0, 0.25, overhead);
   pisteCol = pisteCol * pisteShade + vec3<f32>(0.96, 0.98, 1.0) * anisoSpec * mix(0.32, 1.0, overhead) + underPisteGlow + backPisteGlow + dynFloorLight * 0.70;
   pisteCol += camera.p1Light.rgb * camera.p1Light.a * leftApron * 0.07;
   pisteCol += camera.p2Light.rgb * camera.p2Light.a * rightApron * 0.07;

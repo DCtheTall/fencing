@@ -30,6 +30,7 @@ struct JointTransform {
 @group(1) @binding(1) var<storage, read> jointTransforms: array<JointTransform>;
 @group(1) @binding(2) var baseColorTex: texture_2d<f32>;
 @group(1) @binding(3) var baseColorSampler: sampler;
+@group(1) @binding(4) var specularTex: texture_2d<f32>;
 
 struct VertexIn {
   @location(0) position: vec3<f32>,
@@ -215,11 +216,15 @@ fn fs_main(in: VertexOut) -> GBufferOut {
   }
 
   // One-tone crisp specular highlight (kept ON even when overhead diffuse is OFF to preserve form!)
+  let specSample = textureSample(specularTex, baseColorSampler, in.uv);
+  let hasSpecMap = specSample.a > 0.5;
+  let specMap = specSample.r;
   let overhead = camera.envParams.x;
-  let specPow = select(32.0, 20.0, obj.flags.z > 0.5);
+  let specPow = select(select(32.0, 20.0, obj.flags.z > 0.5), mix(40.0, 18.0, specMap), hasSpecMap);
   let specVal = pow(ndh, specPow) * shadow;
   let specMask = select(0.0, smoothstep(0.46, 0.52, specVal), isLit || (overhead < 0.5 && ndl > 0.05));
-  let specStrength = select(0.16, 0.32, obj.flags.z > 0.5) * mix(0.36, 1.0, overhead);
+  let baseSpecStrength = select(0.16, 0.32, obj.flags.z > 0.5);
+  let specStrength = select(baseSpecStrength, smoothstep(0.22, 0.85, specMap) * 0.58, hasSpecMap) * mix(0.36, 1.0, overhead);
 
   // Reactive Red / Green / White bounce light from podium edge & referee touch indicators
   let bounceUp = clamp(0.45 - 0.55 * n.y, 0.0, 1.0) * (1.0 - smoothstep(0.0, 2.0, in.worldPos.y));
@@ -249,7 +254,7 @@ fn fs_main(in: VertexOut) -> GBufferOut {
   let fresRim = pow(1.0 - max(dot(n, viewDir), 0.0), 2.2);
   let back1 = exp(-dB1 * 0.0028) * (0.30 * max(dot(n, lB1), 0.0) + 0.70 * fresRim * clamp(0.35 + 0.65 * max(dot(n, lB1), 0.0), 0.0, 1.0));
   let back2 = exp(-dB2 * 0.0028) * (0.30 * max(dot(n, lB2), 0.0) + 0.70 * fresRim * clamp(0.35 + 0.65 * max(dot(n, lB2), 0.0), 0.0, 1.0));
-  let backBlueGlow = vec3<f32>(0.18, 0.46, 1.00) * (back1 + back2) * 0.32;
+  let backBlueGlow = vec3<f32>(0.18, 0.46, 1.00) * (back1 + back2) * 0.32 * mix(1.0, 0.25, overhead);
 
   // Sparse light-painting blade trails & spark bursts: 2-tone cel-banded + subtle smooth blend
   var dynLightAcc = vec3<f32>(0.0);

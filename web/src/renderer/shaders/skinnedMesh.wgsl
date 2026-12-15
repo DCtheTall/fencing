@@ -30,6 +30,7 @@ struct JointTransform {
 @group(1) @binding(1) var<storage, read> jointTransforms: array<JointTransform>;
 @group(1) @binding(2) var baseColorTex: texture_2d<f32>;
 @group(1) @binding(3) var baseColorSampler: sampler;
+@group(1) @binding(4) var specularTex: texture_2d<f32>;
 
 struct VertexIn {
   @location(0) position: vec3<f32>,
@@ -195,9 +196,31 @@ fn shade3d(in: VertexOut) -> vec4<f32> {
   let diffuse = albedo * (0.26 + 0.16 * hemi + 0.72 * ndlKey + 0.22 * ndlFill) * mix(0.06, 1.0, overhead);
 
   // Specular highlight kept ON even when overhead diffuse is OFF to preserve sleek fencer form!
+  // When a linear grayscale specular map is bound (specSample.a > 0.5), it drives both specular
+  // intensity and glossiness so matte 800N cloth stays velvety while metallic mask mesh & rivets glint.
+  let specSample = textureSample(specularTex, baseColorSampler, in.uv);
+  let hasSpecMap = specSample.a > 0.5;
+  let specMap = specSample.r;
   let hKey = normalize(keyDir + v);
-  let shininess = mix(24.0, 72.0, obj.flags.z);
-  let spec = pow(max(dot(n, hKey), 0.0), shininess) * obj.tint.a * shadow * mix(0.36, 1.0, overhead);
+  var spec = 0.0;
+  var specRimBoost = vec3<f32>(0.0);
+  if (hasSpecMap) {
+    let gloss = smoothstep(0.16, 0.88, specMap);
+    let mappedShininess = mix(14.0, 96.0, gloss);
+    let specGain = (specMap * specMap * 1.55 + specMap * 0.18) * smoothstep(0.08, 0.22, specMap);
+    let specKey = pow(max(dot(n, hKey), 0.0), mappedShininess) * shadow;
+    let hFill = normalize(fillDir + v);
+    let specFill = pow(max(dot(n, hFill), 0.0), mix(18.0, 64.0, gloss)) * 0.38 * gloss;
+    let hRim = normalize(rimDir + v);
+    let specRim = pow(max(dot(n, hRim), 0.0), mix(24.0, 72.0, gloss)) * 0.42 * gloss;
+    spec = (specKey + specFill + specRim) * specGain * mix(0.40, 1.0, overhead);
+    // Subtle metallic Fresnel sheen on wire-mesh mask, rivets, and lamé
+    let metalFresnel = pow(1.0 - max(dot(n, v), 0.0), 3.0) * gloss * 0.28 * mix(0.45, 1.0, overhead);
+    specRimBoost = vec3<f32>(0.78, 0.86, 1.0) * metalFresnel;
+  } else {
+    let shininess = mix(24.0, 72.0, obj.flags.z);
+    spec = pow(max(dot(n, hKey), 0.0), shininess) * obj.tint.a * shadow * mix(0.36, 1.0, overhead);
+  }
 
   // Subtle indigo-violet Fresnel rim for silhouette clarity against the Grand Palais nave
   let fresnel = pow(1.0 - max(dot(n, v), 0.0), 3.0) * obj.flags.y;
@@ -229,7 +252,7 @@ fn shade3d(in: VertexOut) -> vec4<f32> {
   let fresRim = pow(1.0 - max(dot(n, v), 0.0), 2.2);
   let back1 = exp(-dB1 * 0.0028) * (0.30 * max(dot(n, lB1), 0.0) + 0.70 * fresRim * clamp(0.35 + 0.65 * max(dot(n, lB1), 0.0), 0.0, 1.0));
   let back2 = exp(-dB2 * 0.0028) * (0.30 * max(dot(n, lB2), 0.0) + 0.70 * fresRim * clamp(0.35 + 0.65 * max(dot(n, lB2), 0.0), 0.0, 1.0));
-  let backBlueGlow = vec3<f32>(0.18, 0.46, 1.00) * (back1 + back2) * 0.32;
+  let backBlueGlow = vec3<f32>(0.18, 0.46, 1.00) * (back1 + back2) * 0.32 * mix(1.0, 0.25, overhead);
 
   // Sparse light-painting blade trails & spark bursts as subtle dynamic point lights
   var dynLightAcc = vec3<f32>(0.0);
@@ -248,13 +271,14 @@ fn shade3d(in: VertexOut) -> vec4<f32> {
       let lDir = toL * inverseSqrt(max(d2, 1e-4));
       let ndlDyn = max(dot(n, lDir), 0.0) * 0.80 + 0.20;
       let hDyn = normalize(lDir + v);
-      let specDyn = pow(max(dot(n, hDyn), 0.0), 24.0) * 0.55;
+      let dynSpecScale = select(1.0, 0.15 + specMap * 2.4, hasSpecMap);
+      let specDyn = pow(max(dot(n, hDyn), 0.0), 24.0) * 0.55 * dynSpecScale;
       let power = atten * atten * lp.w * dynGain;
       dynLightAcc += (albedo * ndlDyn + vec3<f32>(specDyn)) * lc.rgb * power;
     }
   }
 
-  let col = diffuse + vec3<f32>(1.0, 0.98, 0.96) * spec + rimCol + touchBounce + underGlow + backBlueGlow + dynLightAcc;
+  let col = diffuse + vec3<f32>(1.0, 0.98, 0.96) * spec + specRimBoost + rimCol + touchBounce + underGlow + backBlueGlow + dynLightAcc;
   // Soft filmic tone clamp to keep white 800N uniforms crisp without blowing out
   var mapped = col / (col + vec3<f32>(0.45)) * 1.38;
   var saberTag = 0.0;
