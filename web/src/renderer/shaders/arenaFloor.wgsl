@@ -172,8 +172,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let skirtAo = smoothstep(0.0, 0.35, max(max(0.0, ax - 8.4), max(0.0, az - 1.4)));
     floorCol *= mix(0.62, 1.0, skirtAo);
 
-    // Subtle distant cyan ribbon reflection pushed further back near the far stands (Z around -14..-22), dimmed to 10%
-    let standGlow = exp(-pow((z + 16.0) * 0.13, 2.0)) * 0.07 * 0.10;
+    // Very subtle distant cyan ribbon reflection pushed far back near the stands (Z around -14..-22)
+    let standGlow = exp(-pow((z + 16.0) * 0.13, 2.0)) * 0.07 * 0.03;
     floorCol += vec3<f32>(0.10, 0.65, 0.88) * standGlow * (0.5 + 0.5 * fres);
 
     return vec4<f32>(clamp(floorCol, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);

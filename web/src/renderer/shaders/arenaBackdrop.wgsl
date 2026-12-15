@@ -49,16 +49,14 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     (textureSample(backdropTex, backdropSampler, vec2<f32>(in.uv.x, clamp(in.uv.y - dy * 3.0, 0.0, 1.0))).rgb +
      textureSample(backdropTex, backdropSampler, vec2<f32>(in.uv.x, clamp(in.uv.y + dy * 3.0, 0.0, 1.0))).rgb) * 0.08;
 
-  let ribbonBand = smoothstep(1.75, 2.18, in.worldPos.y) * (1.0 - smoothstep(2.68, 3.15, in.worldPos.y));
+  let ribbonBand = smoothstep(1.65, 2.15, in.worldPos.y) * (1.0 - smoothstep(2.70, 3.25, in.worldPos.y));
   var col = mix(baseCol, blurredCol, ribbonBand);
 
   // Dim Grand Palais backdrop smoothly when overhead arena lights are OFF
   col *= mix(0.16, 0.88, camera.envParams.x);
 
-  // Dim the diffused cyan-blue ribbon behind the piste to 10% + faint wide atmospheric haze
-  col *= mix(1.0, 0.10, ribbonBand);
-  let ribbonHaze = exp(-pow((in.worldPos.y - 2.43) / 0.65, 2.0)) * 0.013 * mix(0.35, 1.0, camera.envParams.x);
-  col += vec3<f32>(0.12, 0.44, 0.72) * ribbonHaze;
+  // Keep the diffused distant cyan-blue ribbon behind the piste very subtle
+  col *= mix(1.0, 0.03, ribbonBand);
 
   // Subtle atmospheric bounce near the lower stands from active Left (Red) / Right (Green) touch lights
   let lowMask = 1.0 - smoothstep(0.0, 5.8, in.worldPos.y);
