@@ -158,10 +158,14 @@ export async function loadGlb(url: string): Promise<ParsedGlbMesh> {
     throw new Error(`Failed to fetch GLB ${url}: HTTP ${resp.status}`);
   }
   const buf = await resp.arrayBuffer();
+  return parseGlbBuffer(buf, url);
+}
+
+export async function parseGlbBuffer(buf: ArrayBuffer, label = "<buffer>"): Promise<ParsedGlbMesh> {
   const view = new DataView(buf);
   const magic = view.getUint32(0, true);
   if (magic !== 0x46546c67) {
-    throw new Error(`Invalid GLB header magic in ${url}`);
+    throw new Error(`Invalid GLB header magic in ${label}`);
   }
 
   let offset = 12;
@@ -182,7 +186,7 @@ export async function loadGlb(url: string): Promise<ParsedGlbMesh> {
   }
 
   if (!gltf || !binSlice) {
-    throw new Error(`Missing JSON or BIN chunk in ${url}`);
+    throw new Error(`Missing JSON or BIN chunk in ${label}`);
   }
 
   const prim = gltf.meshes[0].primitives[0];

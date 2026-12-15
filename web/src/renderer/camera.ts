@@ -131,7 +131,7 @@ export class ArenaCamera {
     }
     const eye = this.getEyePos();
     const view = lookAt(eye, [this.targetX, this.targetY, this.targetZ], [0, 1, 0]);
-    const proj = perspectiveWebGPU((42 * Math.PI) / 180, aspect, 0.1, 60.0);
+    const proj = perspectiveWebGPU((42 * Math.PI) / 180, aspect, 0.02, 60.0);
     return mulMat4(proj, view);
   }
 }

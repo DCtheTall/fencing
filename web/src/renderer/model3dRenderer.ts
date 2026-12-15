@@ -2,6 +2,7 @@ import skinnedShaderCode from "./shaders/skinnedMesh.wgsl?raw";
 import skinnedCelShaderCode from "./shaders/skinnedCel.wgsl?raw";
 import celOutlineShaderCode from "./shaders/celOutline.wgsl?raw";
 import shadowMapShaderCode from "./shaders/shadowMap.wgsl?raw";
+import weightHeatmapShaderCode from "./shaders/weightHeatmap.wgsl?raw";
 import arenaFloorShaderCode from "./shaders/arenaFloor.wgsl?raw";
 import arenaPropsShaderCode from "./shaders/arenaProps.wgsl?raw";
 import arenaBackdropShaderCode from "./shaders/arenaBackdrop.wgsl?raw";
@@ -16,6 +17,42 @@ const CAMERA_UNIFORM_BYTES = 576; // viewProj(64) + lightViewProj(64) + eyePos(1
 const SHADOW_MAP_SIZE = 1024;
 
 export type FencerGender = "female" | "male";
+
+export interface FingerJointAngles {
+  curl: number;  // radians: positive = flex/curl toward palm
+  splay: number; // radians: lateral spread in palm plane
+  roll: number;  // radians: axial twist along phalanx
+}
+
+export type HandPoseOverrides = Record<string, FingerJointAngles>;
+
+export interface RigJointWorldState {
+  name: string;
+  parent: number;
+  restPos: [number, number, number];
+  livePos: [number, number, number];
+  axisX: [number, number, number];
+  axisY: [number, number, number];
+  axisZ: [number, number, number];
+}
+
+export interface RigSnapshot {
+  vertexCount: number;
+  triangleCount: number;
+  jointCount: number;
+  restHeightM: number;
+  restMinY: number;
+  restThighLenM: number;
+  mirrored: boolean;
+  bodyScale: number;
+  palmPos: [number, number, number];
+  lHandPos: [number, number, number];
+  pelvisPos: [number, number, number];
+  guardPos: [number, number, number];
+  bladeTipPos: [number, number, number];
+  weaponBasis: [[number, number, number], [number, number, number], [number, number, number]];
+  joints: RigJointWorldState[];
+}
 
 type Vec3 = [number, number, number];
 
@@ -1019,6 +1056,7 @@ export class Model3DRenderer {
   private pipeline: GPURenderPipeline;
   private celPipeline: GPURenderPipeline;
   private pixel3dPipeline: GPURenderPipeline;
+  private weightHeatmapPipeline: GPURenderPipeline;
   private shadowPipeline: GPURenderPipeline;
   private floorPipeline: GPURenderPipeline;
   private arenaPropsPipeline: GPURenderPipeline;
@@ -1088,6 +1126,19 @@ export class Model3DRenderer {
   };
   public lastBladeTips: [Vec3 | null, Vec3 | null] = [null, null];
   private prevWristRoll: [number, number] = [0, 0];
+
+  // Rigging Studio inspection & hot-reload hooks (inactive during live bouts)
+  public captureRigSnapshot = false;
+  private restPoseMode = false;
+  private forceAnimeMesh = false;
+  private weightHeatmapJoint: number | null = null;
+  private gripOffsetOverride: Vec3 | null = null;
+  private gripRotOverride: Vec3 | null = null;
+  private handPoseOverrides: HandPoseOverrides | null = null;
+  private customFencerAsset: GpuGlbAsset | null = null;
+  private customFencerSlots: [DrawSlot, DrawSlot] | null = null;
+  private customTextureSlots: [DrawSlot, DrawSlot] | null = null;
+  private lastRigSnapshot: RigSnapshot | null = null;
 
   private celColorTex: GPUTexture | null = null;
   private celNormDepthTex: GPUTexture | null = null;
@@ -1195,6 +1246,15 @@ export class Model3DRenderer {
         entryPoint: "fs_pixel_gbuf",
         targets: [{ format: "rgba8unorm" }, { format: "rgba16float" }],
       },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
+    });
+
+    const weightHeatmapShader = device.createShaderModule({ code: weightHeatmapShaderCode });
+    this.weightHeatmapPipeline = device.createRenderPipeline({
+      layout: meshPipelineLayout,
+      vertex: { module: weightHeatmapShader, entryPoint: "vs_main", buffers: skinnedVertexBuffers },
+      fragment: { module: weightHeatmapShader, entryPoint: "fs_main", targets: [{ format }] },
       primitive: { topology: "triangle-list", cullMode: "none" },
       depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
     });
@@ -1428,7 +1488,7 @@ export class Model3DRenderer {
     if (this.maleFencerAsset) return Promise.resolve();
     if (!this.maleLoadPromise) {
       this.maleLoadPromise = Promise.all([
-        loadGlb("/models/fencer_epee_male.glb?v=6"),
+        loadGlb("/models/fencer_epee_male.glb?v=10"),
         this.loadImageTexture("/models/fencer_foil_male_tex.jpg?v=1"),
         this.loadImageTexture("/models/fencer_sabre_male_tex.jpg?v=1"),
       ])
@@ -1518,6 +1578,99 @@ export class Model3DRenderer {
     this.dynLights = lights;
   }
 
+  public setRestPoseMode(enabled: boolean): void {
+    this.restPoseMode = enabled;
+  }
+
+  public setForceAnimeMesh(enabled: boolean): void {
+    this.forceAnimeMesh = enabled;
+  }
+
+  public setWeightHeatmapJoint(jointIndex: number | null): void {
+    this.weightHeatmapJoint = jointIndex;
+  }
+
+  public setGripOffsetOverride(offset: [number, number, number] | null): void {
+    this.gripOffsetOverride = offset ? [offset[0], offset[1], offset[2]] : null;
+  }
+
+  public setGripRotOverride(rotRad: [number, number, number] | null): void {
+    this.gripRotOverride = rotRad ? [rotRad[0], rotRad[1], rotRad[2]] : null;
+  }
+
+  public setHandPoseOverrides(overrides: HandPoseOverrides | null): void {
+    this.handPoseOverrides = overrides;
+  }
+
+  public getDefaultGripOffset(
+    weapon: "epee" | "foil" | "sabre",
+    frenchGrip = false,
+  ): [number, number, number] {
+    if (weapon === "epee" && frenchGrip) return [0.088, 0.008, 0.024];
+    if (weapon === "foil") return [0.055, 0.004, 0.001];
+    if (weapon === "sabre") return [0.072, 0.008, 0.026];
+    return [0.055, 0.020, -0.013];
+  }
+
+  public overrideFencerGlb(parsed: ParsedGlbMesh): void {
+    this.customFencerAsset = this.uploadGlb(parsed, 0);
+    this.customFencerSlots = [
+      this.createDrawSlot(this.customFencerAsset.texture),
+      this.createDrawSlot(this.customFencerAsset.texture),
+    ];
+  }
+
+  public overrideFencerTexture(bitmap: ImageBitmap): void {
+    const texture = this.device.createTexture({
+      size: { width: bitmap.width, height: bitmap.height },
+      format: "rgba8unorm-srgb",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    this.device.queue.copyExternalImageToTexture({ source: bitmap }, { texture }, [bitmap.width, bitmap.height]);
+    this.customTextureSlots = [
+      this.createDrawSlot(texture),
+      this.createDrawSlot(texture),
+    ];
+  }
+
+  public overrideWeaponGlb(
+    weaponKey: "epee" | "epee_french" | "foil" | "sabre",
+    parsed: ParsedGlbMesh,
+  ): void {
+    const cutoff = weaponKey === "foil" ? 0.088 : weaponKey === "sabre" ? 0.056 : 0.078;
+    straightenWeaponBlade(parsed.positions, cutoff);
+    const asset = this.uploadGlb(parsed);
+    const slots: [DrawSlot, DrawSlot] = [
+      this.createDrawSlot(asset.texture),
+      this.createDrawSlot(asset.texture),
+    ];
+    this.skinnedBladeSegCounts[weaponKey] = -1;
+    if (weaponKey === "epee") {
+      this.epeeAsset = asset;
+      this.epeeSlots = slots;
+    } else if (weaponKey === "epee_french") {
+      this.epeeFrenchAsset = asset;
+      this.epeeFrenchSlots = slots;
+    } else if (weaponKey === "foil") {
+      this.foilAsset = asset;
+      this.foilSlots = slots;
+    } else {
+      this.sabreAsset = asset;
+      this.sabreSlots = slots;
+    }
+  }
+
+  public clearCustomOverrides(): void {
+    this.customFencerAsset = null;
+    this.customFencerSlots = null;
+    this.customTextureSlots = null;
+    this.gripOffsetOverride = null;
+  }
+
+  public getLastRigSnapshot(): RigSnapshot | null {
+    return this.lastRigSnapshot;
+  }
+
   private async loadImageTexture(url: string): Promise<GPUTexture> {
     const resp = await fetch(url);
     if (!resp.ok) {
@@ -1551,7 +1704,7 @@ export class Model3DRenderer {
       backdropTex,
     ] = await Promise.all([
       loadGlb("/models/fencer_epee.glb?v=6"),
-      loadGlb("/models/fencer_epee_anime.glb?v=2"),
+      loadGlb("/models/fencer_epee_anime.glb?v=3"),
       loadGlb("/models/weapon_epee.glb?v=3"),
       loadGlb("/models/weapon_epee_french.glb?v=1"),
       loadGlb("/models/weapon_foil.glb?v=6"),
@@ -1738,7 +1891,7 @@ export class Model3DRenderer {
     pose: ExtractedPose,
     team: 0 | 1,
     out: Float32Array,
-  ): { palmPos: Vec3; handBasis: [Vec3, Vec3, Vec3] } {
+  ): { palmPos: Vec3; handBasis: [Vec3, Vec3, Vec3]; weaponBasis: [Vec3, Vec3, Vec3] } {
     const getRest = (name: string): Vec3 => {
       const idx = asset.jointIndexByName.get(name);
       return idx !== undefined ? asset.restPos[idx] : [0, 0, 0];
@@ -1789,13 +1942,57 @@ export class Model3DRenderer {
     const lUpLegRestPos = getRest("mixamorig:LeftUpLeg");
     const lLegRestPos = getRest("mixamorig:LeftLeg");
     const lFootRestPos = getRest("mixamorig:LeftFoot");
-    const lToeRestPos = getRest("mixamorig:LeftToeBase");
 
     // Uniform linear height scale derived from rigid unsmoothed thigh bone length (`THIGH_LEN = 0.44 m` at 1.80 m;
     // immune to both chest breathing lift and between-touches chord shortening).
     const bodyScale =
       this.bodyScaleOverrides[team] ??
       Math.max(0.85, Math.min(1.20, dist(pose.frontHip, pose.frontKnee) / 0.44));
+
+    if (this.restPoseMode) {
+      const names = asset.parsed.jointNames;
+      for (let j = 0; j < names.length && j < MAX_JOINTS; j++) {
+        const off = j * 16;
+        out[off + 0] = 0; out[off + 1] = 0; out[off + 2] = 0; out[off + 3] = 1;
+        out[off + 4] = 0; out[off + 5] = 0; out[off + 6] = 0; out[off + 7] = 0;
+        out[off + 8] = 1; out[off + 9] = 0; out[off + 10] = 0; out[off + 11] = 0;
+        out[off + 12] = 0; out[off + 13] = 0; out[off + 14] = 0; out[off + 15] = bodyScale;
+      }
+      if (this.handPoseOverrides) {
+        const rHandRestBasis = makeBasis([-1, 0, 0], restFwd);
+        const lHandRestBasis = makeBasis([1, 0, 0], [0, -1, 0]);
+        this.applyFingerFK(
+          asset,
+          "Right",
+          rHandRestPos,
+          rHandRestBasis,
+          scale(rHandRestPos, bodyScale),
+          rHandRestBasis,
+          bodyScale,
+          out,
+        );
+        this.applyFingerFK(
+          asset,
+          "Left",
+          lHandRestPos,
+          lHandRestBasis,
+          scale(lHandRestPos, bodyScale),
+          lHandRestBasis,
+          bodyScale,
+          out,
+        );
+      }
+      const rPalmRest: Vec3 = [
+        (rHandRestPos[0] - 0.073) * bodyScale,
+        (rHandRestPos[1] - 0.015) * bodyScale,
+        rHandRestPos[2] * bodyScale,
+      ];
+      return {
+        palmPos: rPalmRest,
+        handBasis: makeBasis([-1, 0, 0], restFwd),
+        weaponBasis: makeBasis([1, 0, 0], [0, 1, 0]),
+      };
+    }
 
     // Connected articulated spine chain (Hips -> Spine -> Spine1 -> Spine2) with zero stretching
     const xformHips = (p: Vec3): Vec3 =>
@@ -1906,7 +2103,7 @@ export class Model3DRenderer {
     const {
       foreProxLive: rForeProxRaw,
       foreDistLive: rForeDistRaw,
-      handLive: rHandLive,
+      handLive: rHandLiveBase,
       roll: solvedRoll,
     } = solveAnatomicalWrist(
       this.activeWeapon,
@@ -1919,15 +2116,36 @@ export class Model3DRenderer {
     this.prevWristRoll[team] = solvedRoll;
 
     // Exact real-world weapon guard basis at `pose.bladeNodes[0]` (blade centerline = exact `pose.bladeDir`,
-    // roll around blade axis = flip-free biological roll from `rHandLive`).
-    const [hx, hy] = rHandLive;
+    // roll around blade axis = flip-free biological roll from `rHandLiveBase` — kept stationary during wrist edits).
+    const [hx, hy] = rHandLiveBase;
     const weaponRollHint = this.activeWeapon === "sabre" ? scale(hx, -1) : hy;
     const [wbx, wby, wbz] = makeBasis(pose.bladeDir, weaponRollHint);
+
+    // Optional studio wrist rotation offset relative to the stationary weapon (pitch, yaw, roll in rad)
+    let rHandLive: [Vec3, Vec3, Vec3] = rHandLiveBase;
+    if (this.gripRotOverride) {
+      const [gPitch, gYaw, gRoll] = this.gripRotOverride;
+      const rotB = (b: [Vec3, Vec3, Vec3], axis: Vec3, ang: number): [Vec3, Vec3, Vec3] =>
+        Math.abs(ang) < 1e-5
+          ? b
+          : [
+              norm(rotateVecAroundAxis(b[0], axis, ang), b[0]),
+              norm(rotateVecAroundAxis(b[1], axis, ang), b[1]),
+              norm(rotateVecAroundAxis(b[2], axis, ang), b[2]),
+            ];
+      rHandLive = rotB(rHandLive, rHandLive[1], gPitch);
+      rHandLive = rotB(rHandLive, rHandLive[2], gYaw);
+      rHandLive = rotB(rHandLive, rHandLive[0], gRoll);
+    }
 
     let fwdBx = 0.055;
     let upBy = 0.020;
     let latBz = -0.013;
-    if (useFrench) {
+    if (this.gripOffsetOverride) {
+      fwdBx = this.gripOffsetOverride[0];
+      upBy = this.gripOffsetOverride[1];
+      latBz = this.gripOffsetOverride[2];
+    } else if (useFrench) {
       // Sabre-like palm wrap centered on the French grip handle with subtle forward tilt
       fwdBx = 0.088;
       upBy = 0.008;
@@ -2054,8 +2272,9 @@ export class Model3DRenderer {
     const lUpLegLive = makeBasis(lThighLiveDir, rearFootFwd);
     const lLegRest = makeBasis(sub(lFootRestPos, lLegRestPos), restFwd);
     const lLegLive = makeBasis(lShinLiveDir, rearFootFwd);
-    const lFootRest = makeBasis(sub(lToeRestPos, lFootRestPos), restUp);
-    const lFootLive = makeBasis(sub(pose.rearToe, pose.rearAnkle), [0, 1, 0]);
+    // Keep rear shoe sole level with the piste floor in grounded stances (prevents nose-up pitch from angled rest ToeBase)
+    const lFootRest = makeBasis(restFwd, restUp);
+    const lFootLive = makeBasis(rearFootFwd, [0, 1, 0]);
 
     const lLegLivePos = add(lUpLegLivePos, scale(lThighLiveDir, dist(lUpLegRestPos, lLegRestPos) * bodyScale));
     const lFootLivePos = add(lLegLivePos, scale(lShinLiveDir, dist(lLegRestPos, lFootRestPos) * bodyScale));
@@ -2122,6 +2341,18 @@ export class Model3DRenderer {
       }
     }
 
+    if (this.handPoseOverrides) {
+      // On pistol-grip weapons (Épée / Foil), allow the fingers at the knuckles to subtly follow
+      // the weapon handle (`wbx`) when the wrist reaches its biological ROM clamp so fingers stay
+      // naturally seated on the orthopedic grip throughout extreme Wrist ROM sweeps!
+      const isPistol = (this.activeWeapon === "epee" || this.activeWeapon === "foil") && !useFrench;
+      const rFingerLiveBasis: [Vec3, Vec3, Vec3] = isPistol
+        ? swingBasis(rHandLive, rHandLive[0], wbx, 0.78, 0.52)
+        : rHandLive;
+      this.applyFingerFK(asset, "Right", rHandRestPos, rHandRest, rHandLivePos, rFingerLiveBasis, bodyScale, out);
+      this.applyFingerFK(asset, "Left", lHandRestPos, lHandRest, lHandLivePos, lHandLive, bodyScale, out);
+    }
+
     // Exact live world position of the gloved palm center (7.3 cm past wrist, 1.5 cm into palm in rest pose)
     // so the weapon pivots around the palm center and NEVER separates from the hand even when the wrist clamps!
     const rPalmRestPos: Vec3 = [
@@ -2138,7 +2369,107 @@ export class Model3DRenderer {
       bodyScale,
     );
 
-    return { palmPos: rPalmCenterLive, handBasis: rHandLive };
+    return { palmPos: rPalmCenterLive, handBasis: rHandLiveBase, weaponBasis: [wbx, wby, wbz] as [Vec3, Vec3, Vec3] };
+  }
+
+  /**
+   * Forward-kinematics solver for all 5 finger chains (`Thumb`, `Index`, `Middle`, `Ring`, `Pinky`,
+   * segments 1..4) on `Right` or `Left` hand driven by `handPoseOverrides`.
+   */
+  private applyFingerFK(
+    asset: GpuGlbAsset,
+    side: "Right" | "Left",
+    handRestPos: Vec3,
+    handRestBasis: [Vec3, Vec3, Vec3],
+    handLivePos: Vec3,
+    handLiveBasis: [Vec3, Vec3, Vec3],
+    bodyScale: number,
+    out: Float32Array,
+  ): void {
+    const overrides = this.handPoseOverrides;
+    if (!overrides) return;
+
+    const rotateBasis = (
+      b: [Vec3, Vec3, Vec3],
+      axis: Vec3,
+      angle: number,
+    ): [Vec3, Vec3, Vec3] => {
+      if (Math.abs(angle) < 1e-5) return b;
+      return [
+        norm(rotateVecAroundAxis(b[0], axis, angle), b[0]),
+        norm(rotateVecAroundAxis(b[1], axis, angle), b[1]),
+        norm(rotateVecAroundAxis(b[2], axis, angle), b[2]),
+      ];
+    };
+
+    const fingers = ["Thumb", "Index", "Middle", "Ring", "Pinky"] as const;
+    for (const finger of fingers) {
+      let hasAny = false;
+      for (let seg = 1; seg <= 4; seg++) {
+        const a = overrides[`mixamorig:${side}Hand${finger}${seg}`];
+        if (a && (Math.abs(a.curl) > 1e-4 || Math.abs(a.splay) > 1e-4 || Math.abs(a.roll) > 1e-4)) {
+          hasAny = true;
+          break;
+        }
+      }
+      if (!hasAny) continue;
+
+      let pRestPos = handRestPos;
+      let pLivePos = handLivePos;
+      let pLiveBasis: [Vec3, Vec3, Vec3] = handLiveBasis;
+
+      for (let seg = 1; seg <= 4; seg++) {
+        const bName = `mixamorig:${side}Hand${finger}${seg}`;
+        const jIdx = asset.jointIndexByName.get(bName);
+        if (jIdx === undefined || jIdx >= MAX_JOINTS) continue;
+        const jRestPos = asset.restPos[jIdx];
+
+        const jLivePos = transformPointByFrameDelta(
+          jRestPos,
+          pRestPos,
+          handRestBasis,
+          pLivePos,
+          pLiveBasis,
+          bodyScale,
+        );
+
+        const ang = overrides[bName];
+        let jLiveBasis: [Vec3, Vec3, Vec3] = pLiveBasis;
+        if (ang) {
+          // RightHand basis: b[0]=distal(-X), b[1]=radial(+Z), b[2]=dorsal(+Y)
+          // LeftHand basis:  b[0]=distal(+X), b[1]=palmar(-Y), b[2]=ulnar(-Z)
+          const distalAxis = jLiveBasis[0];
+          const curlAxis =
+            side === "Right"
+              ? finger === "Thumb"
+                ? norm(add(scale(jLiveBasis[1], 0.65), scale(jLiveBasis[2], -0.76)), jLiveBasis[1])
+                : jLiveBasis[1]
+              : finger === "Thumb"
+                ? norm(add(scale(jLiveBasis[2], 0.65), scale(jLiveBasis[1], 0.76)), jLiveBasis[2])
+                : jLiveBasis[2];
+          const splayAxis = side === "Right" ? jLiveBasis[2] : scale(jLiveBasis[1], -1);
+
+          jLiveBasis = rotateBasis(jLiveBasis, splayAxis, ang.splay);
+          jLiveBasis = rotateBasis(jLiveBasis, curlAxis, ang.curl);
+          jLiveBasis = rotateBasis(jLiveBasis, distalAxis, ang.roll);
+        }
+
+        writeFrameDeltaDQ(
+          out,
+          jIdx * 16,
+          jRestPos,
+          handRestBasis,
+          jLivePos,
+          jLiveBasis,
+          1.0,
+          bodyScale,
+        );
+
+        pRestPos = jRestPos;
+        pLivePos = jLivePos;
+        pLiveBasis = jLiveBasis;
+      }
+    }
   }
 
   /**
@@ -2416,10 +2747,11 @@ export class Model3DRenderer {
     pass.setBindGroup(0, cameraGroup);
 
     // 1. Draw Skinned Fencers (per-team 3D gender selection):
-    //    - cel-shaded (`useCelNormals`) uses the androgynous anime fencer model
+    //    - cel-shaded (`useCelNormals`) or `forceAnimeMesh` uses the androgynous anime fencer model
     //    - realistic 3D selects male or female model independently for P1 (team 0) and P2 (team 1)
+    const isHeatmapPass = pipeline === this.weightHeatmapPipeline;
     const useAnime =
-      useCelNormals &&
+      (useCelNormals || this.forceAnimeMesh) &&
       this.animeFencerAsset !== null &&
       this.animeFencerSlots !== null &&
       this.animeFoilFencerSlots !== null &&
@@ -2436,25 +2768,35 @@ export class Model3DRenderer {
       poseForSolver: ExtractedPose;
     }> = [];
     for (const { pose, team } of poses) {
-      const useMale = !useCelNormals && this.fencerGenders[team === 1 ? 1 : 0] === "male" && maleReady;
-      const fa = useAnime ? this.animeFencerAsset! : useMale ? this.maleFencerAsset! : this.fencerAsset;
-      const activeFencerSlots = useAnime
-        ? this.activeWeapon === "foil"
-          ? this.animeFoilFencerSlots!
-          : this.activeWeapon === "sabre"
-            ? this.animeSabreFencerSlots!
-            : this.animeFencerSlots!
-        : useMale
-          ? this.activeWeapon === "foil"
-            ? this.maleFoilFencerSlots!
-            : this.activeWeapon === "sabre"
-              ? this.maleSabreFencerSlots!
-              : this.maleFencerSlots!
-          : this.activeWeapon === "foil"
-            ? this.foilFencerSlots
-            : this.activeWeapon === "sabre"
-              ? this.sabreFencerSlots
-              : this.fencerSlots;
+      const useMale = !useAnime && this.fencerGenders[team === 1 ? 1 : 0] === "male" && maleReady;
+      const fa = this.customFencerAsset
+        ? this.customFencerAsset
+        : useAnime
+          ? this.animeFencerAsset!
+          : useMale
+            ? this.maleFencerAsset!
+            : this.fencerAsset;
+      const activeFencerSlots = this.customTextureSlots
+        ? this.customTextureSlots
+        : this.customFencerSlots
+          ? this.customFencerSlots
+          : useAnime
+            ? this.activeWeapon === "foil"
+              ? this.animeFoilFencerSlots!
+              : this.activeWeapon === "sabre"
+                ? this.animeSabreFencerSlots!
+                : this.animeFencerSlots!
+            : useMale
+              ? this.activeWeapon === "foil"
+                ? this.maleFoilFencerSlots!
+                : this.activeWeapon === "sabre"
+                  ? this.maleSabreFencerSlots!
+                  : this.maleFencerSlots!
+              : this.activeWeapon === "foil"
+                ? this.foilFencerSlots
+                : this.activeWeapon === "sabre"
+                  ? this.sabreFencerSlots
+                  : this.fencerSlots;
       pass.setVertexBuffer(0, fa.posBuffer);
       pass.setVertexBuffer(1, useCelNormals ? fa.celNormBuffer : fa.normBuffer);
       pass.setVertexBuffer(2, fa.uvBuffer);
@@ -2469,6 +2811,10 @@ export class Model3DRenderer {
       solvedHands.push({ ...solvedHand, mirrored, poseForSolver });
       this.device.queue.writeBuffer(slot.jointStorageBuffer, 0, slot.jointScratch.buffer as ArrayBuffer, 0, MAX_JOINTS * 64);
 
+      if (this.captureRigSnapshot && team === 0 && pipeline !== this.shadowPipeline) {
+        this.captureRigTelemetry(fa, slot.jointScratch, pose, solvedHand.palmPos, solvedHand.weaponBasis, mirrored);
+      }
+
       // Identity model matrix (or Z-mirror for left-handed fencers so dual quaternions stay proper det=+1 rotations)
       const u = slot.objScratch;
       u.fill(0);
@@ -2482,6 +2828,9 @@ export class Model3DRenderer {
       u[20] = 1.0; // useSkin = true
       u[21] = 0.22; // rimStrength
       u[22] = 0.15; // metallicHint (fabric)
+      if (isHeatmapPass) {
+        u[23] = this.weightHeatmapJoint !== null ? this.weightHeatmapJoint : -1.0;
+      }
       const shoeCol = this.shoeColors[team];
       if (shoeCol) {
         u[24] = shoeCol[0];
@@ -2493,6 +2842,11 @@ export class Model3DRenderer {
 
       pass.setBindGroup(1, slot.bindGroup);
       pass.drawIndexed(fa.indexCount);
+    }
+
+    if (this.restPoseMode) {
+      this.lastBladeTips = [null, null];
+      return;
     }
 
     // 2. Draw Elastic Skinned 3D Weapon (Épée Pistol/French, Foil, or Sabre; each blade segment pinned to sim-core physics nodes)
@@ -2545,7 +2899,7 @@ export class Model3DRenderer {
       u[20] = 1.0; // useSkin = true (elastic N-segment blade!)
       u[21] = 0.30; // rimStrength
       u[22] = 0.85; // metallicHint (steel)
-      u[23] = weaponKey === "foil" ? (team === 0 ? 1.0 : -1.0) : 0.0; // Foil tip tape color (+1 P1 red, -1 P2 green)
+      u[23] = isHeatmapPass ? -1.0 : weaponKey === "foil" ? (team === 0 ? 1.0 : -1.0) : 0.0; // Foil tip tape color (+1 P1 red, -1 P2 green)
       if (saberActive) {
         // Encode per-weapon blade-start X cutoff in u[27] (past the rigid bell guard dome) so guards stay metallic steel
         const saberStartX = weaponKey === "foil" ? 0.094 : weaponKey === "sabre" ? 0.062 : 0.084;
@@ -2612,6 +2966,116 @@ export class Model3DRenderer {
     pass.draw(this.arenaPropsVertCount);
   }
 
+  private captureRigTelemetry(
+    fa: GpuGlbAsset,
+    jointScratch: Float32Array,
+    pose: ExtractedPose,
+    palmPosUnmirrored: Vec3,
+    weaponBasisUnmirrored: [Vec3, Vec3, Vec3],
+    mirrored: boolean,
+  ): void {
+    const pos = fa.parsed.positions;
+    const vertCount = pos.length / 3;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < vertCount; i++) {
+      const y = pos[i * 3 + 1];
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    if (!Number.isFinite(minY)) {
+      minY = 0;
+      maxY = 0;
+    }
+    const rUpIdx = fa.jointIndexByName.get("mixamorig:RightUpLeg");
+    const rLegIdx = fa.jointIndexByName.get("mixamorig:RightLeg");
+    const restThighLenM =
+      rUpIdx !== undefined && rLegIdx !== undefined
+        ? dist(fa.restPos[rUpIdx], fa.restPos[rLegIdx])
+        : 0;
+
+    const qRot = (qx: number, qy: number, qz: number, qw: number, v: Vec3): Vec3 => {
+      const tx = 2 * (qy * v[2] - qz * v[1]);
+      const ty = 2 * (qz * v[0] - qx * v[2]);
+      const tz = 2 * (qx * v[1] - qy * v[0]);
+      return [
+        v[0] + qw * tx + (qy * tz - qz * ty),
+        v[1] + qw * ty + (qz * tx - qx * tz),
+        v[2] + qw * tz + (qx * ty - qy * tx),
+      ];
+    };
+    const zSign = mirrored ? -1 : 1;
+    const joints: RigJointWorldState[] = [];
+    const names = fa.parsed.jointNames;
+    let bodyScale = 1.0;
+    for (let j = 0; j < names.length && j < MAX_JOINTS; j++) {
+      const off = j * 16;
+      const qx = jointScratch[off + 0];
+      const qy = jointScratch[off + 1];
+      const qz = jointScratch[off + 2];
+      const qw = jointScratch[off + 3];
+      const dx = jointScratch[off + 4];
+      const dy = jointScratch[off + 5];
+      const dz = jointScratch[off + 6];
+      const dw = jointScratch[off + 7];
+      const uScale = jointScratch[off + 15] || 1.0;
+      if (j === 0) bodyScale = uScale;
+
+      const rp = fa.restPos[j] ?? [0, 0, 0];
+      const pScaled: Vec3 = [rp[0] * uScale, rp[1] * uScale, rp[2] * uScale];
+      const rotP = qRot(qx, qy, qz, qw, pScaled);
+      const transX = 2 * (qw * dx - dw * qx + (qy * dz - qz * dy));
+      const transY = 2 * (qw * dy - dw * qy + (qz * dx - qx * dz));
+      const transZ = 2 * (qw * dz - dw * qz + (qx * dy - qy * dx));
+      const livePos: Vec3 = [rotP[0] + transX, rotP[1] + transY, (rotP[2] + transZ) * zSign];
+      const ax = qRot(qx, qy, qz, qw, [1, 0, 0]);
+      const ay = qRot(qx, qy, qz, qw, [0, 1, 0]);
+      const az = qRot(qx, qy, qz, qw, [0, 0, 1]);
+      const parent = j < fa.parsed.jointParents.length ? fa.parsed.jointParents[j] : -1;
+      joints.push({
+        name: names[j],
+        parent,
+        restPos: [rp[0], rp[1], rp[2]],
+        livePos,
+        axisX: [ax[0], ax[1], ax[2] * zSign],
+        axisY: [ay[0], ay[1], ay[2] * zSign],
+        axisZ: [az[0], az[1], az[2] * zSign],
+      });
+    }
+
+    const lHandIdx = fa.jointIndexByName.get("mixamorig:LeftHand");
+    const hipsIdx = fa.jointIndexByName.get("mixamorig:Hips");
+    const lHandPos: Vec3 = lHandIdx !== undefined && joints[lHandIdx] ? joints[lHandIdx].livePos : pose.offHand;
+    const pelvisPos: Vec3 = hipsIdx !== undefined && joints[hipsIdx] ? joints[hipsIdx].livePos : pose.pelvis;
+    const palmPos: Vec3 = [palmPosUnmirrored[0], palmPosUnmirrored[1], palmPosUnmirrored[2] * zSign];
+    const bladeNodes = pose.bladeNodes;
+    const guardPos: Vec3 = bladeNodes.length > 0 ? bladeNodes[0] : pose.bladeStart;
+    const bladeTipPos: Vec3 =
+      bladeNodes.length > 1 ? bladeNodes[bladeNodes.length - 1] : add(guardPos, scale(pose.bladeDir, 0.88));
+
+    this.lastRigSnapshot = {
+      vertexCount: vertCount,
+      triangleCount: Math.floor(fa.indexCount / 3),
+      jointCount: names.length,
+      restHeightM: maxY - minY,
+      restMinY: minY,
+      restThighLenM,
+      mirrored,
+      bodyScale,
+      palmPos,
+      lHandPos,
+      pelvisPos,
+      guardPos,
+      bladeTipPos,
+      weaponBasis: [
+        [weaponBasisUnmirrored[0][0], weaponBasisUnmirrored[0][1], weaponBasisUnmirrored[0][2] * zSign],
+        [weaponBasisUnmirrored[1][0], weaponBasisUnmirrored[1][1], weaponBasisUnmirrored[1][2] * zSign],
+        [weaponBasisUnmirrored[2][0], weaponBasisUnmirrored[2][1], weaponBasisUnmirrored[2][2] * zSign],
+      ],
+      joints,
+    };
+  }
+
   public draw(
     pass: GPURenderPassEncoder,
     viewProj: Float32Array,
@@ -2619,6 +3083,15 @@ export class Model3DRenderer {
     boneCount: number,
   ): void {
     this.drawGeometry(pass, this.pipeline, this.cameraBindGroup, viewProj, bones, boneCount);
+  }
+
+  public drawWeightHeatmap(
+    pass: GPURenderPassEncoder,
+    viewProj: Float32Array,
+    bones: Float32Array,
+    boneCount: number,
+  ): void {
+    this.drawGeometry(pass, this.weightHeatmapPipeline, this.cameraBindGroup, viewProj, bones, boneCount);
   }
 
   public renderCelGbuffer(

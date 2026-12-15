@@ -1,0 +1,127 @@
+{
+  "schema_version": "2.0.0",
+  "project": "fencing-sim-v2-fencers",
+  "coordinate_system": {
+    "units": "meters",
+    "up_axis": "+Y",
+    "face_forward_axis": "+Z",
+    "right_sword_arm_axis": "-X",
+    "left_off_arm_axis": "+X",
+    "floor_y": 0.0,
+    "handedness": "right-handed"
+  },
+  "skeleton_calibration_m": {
+    "total_standing_height": 1.80,
+    "ankle_height": 0.07,
+    "shin_length": 0.44,
+    "thigh_length": 0.44,
+    "hip_height_standing": 0.95,
+    "torso_length": 0.50,
+    "shoulder_height_standing": 1.45,
+    "neck_length": 0.09,
+    "mask_height": 0.24,
+    "pelvis_half_width": 0.11,
+    "shoulder_half_width": 0.20,
+    "upper_arm_length": 0.31,
+    "forearm_length": 0.29,
+    "foot_length": 0.23
+  },
+  "texture_pipeline": {
+    "resolution_px": 2048,
+    "albedo_map": {
+      "suffix": "_albedo.jpg",
+      "format": "rgba8unorm-srgb",
+      "lighting": "shadowless flat 5000K diffuse"
+    },
+    "specular_map": {
+      "suffix": "_spec.png",
+      "format": "rgba8unorm",
+      "channels": {
+        "R": "specular_intensity (0..1)",
+        "G": "roughness (0..1)",
+        "B": "metallic_lame_mask (0..1)",
+        "A": "ambient_occlusion (0..1)"
+      },
+      "material_presets": {
+        "fabric_800n_white": { "R": 0.14, "G": 0.84, "B": 0.00 },
+        "socks_ribbed": { "R": 0.08, "G": 0.92, "B": 0.00 },
+        "glove_leather_white": { "R": 0.32, "G": 0.52, "B": 0.00 },
+        "skin_bare_hand": { "R": 0.22, "G": 0.58, "B": 0.00 },
+        "shoes_fencing": { "R": 0.28, "G": 0.55, "B": 0.00 },
+        "lame_metallic": { "R": 0.85, "G": 0.32, "B": 0.82 },
+        "mask_wire_mesh": { "R": 0.68, "G": 0.36, "B": 0.78 }
+      }
+    }
+  },
+  "nano_banana_protocol": {
+    "aspect_ratio": "1:1",
+    "resolution_px": "1024x1024",
+    "background_hex": "#808080",
+    "margin_pct": 8,
+    "multiview_order": ["front", "left", "back", "right"],
+    "invariants": [
+      "Single centered full-body character in strict 90-degree horizontal T-pose",
+      "Palms facing down, 5 cleanly separated straight fingers on both hands, empty hands (no weapon)",
+      "Straight vertical legs, feet parallel 0.22m apart, soles level on horizontal floor line",
+      "Solid neutral #808080 mid-grey background, zero floor shadows, zero text or labels",
+      "Flat shadowless 5000K studio albedo lighting",
+      "White leather fencing glove with gauntlet cuff on RIGHT hand only; bare LEFT hand",
+      "Matching sleek unbranded white athletic fencing shoes loosely inspired by Nike Air Zoom Ballestras (aerodynamic synthetic upper, sculpted rounded heel, subtle light-grey medial drag guard, zero brand logos)",
+      "Cel models rendered as smooth-shaded 3D anime form with ZERO baked 2D black ink outlines (cel shading & outlines are added in WebGPU postprocess)",
+      "100% opaque dark steel FIE wire-mesh mask with white padded bib facing straight forward — ZERO visible face, eyes, or skin showing through the mesh"
+    ],
+    "variant_lock_rule": "Always pass the approved master 4-view base PNGs as image references when generating Foil lamé, Sabre lamé, custom lamé colors, or national mask flag decorations; modify ONLY the target garment/mask region while locking silhouette, pose, proportions, camera framing, and #808080 background."
+  },
+  "models": [
+    {
+      "id": "fencer_female_3d_v2",
+      "gender": "female",
+      "style": "realistic_3d",
+      "target_tris": [18000, 24000],
+      "master_dir": "assets/v2/2d/female_3d",
+      "output_glb": "web/public/models/v2/fencer_female_3d_v2.glb",
+      "physique": "Adult female Olympic fencer, 1.80m reference height, lean athletic build, realistic 7.5-head proportions"
+    },
+    {
+      "id": "fencer_male_3d_v2",
+      "gender": "male",
+      "style": "realistic_3d",
+      "target_tris": [18000, 24000],
+      "master_dir": "assets/v2/2d/male_3d",
+      "output_glb": "web/public/models/v2/fencer_male_3d_v2.glb",
+      "physique": "Adult male Olympic fencer, 1.80m reference height, lean athletic build matching female 3D proportions"
+    },
+    {
+      "id": "fencer_female_cel_v2",
+      "gender": "female",
+      "style": "cel_anime",
+      "target_tris": [16000, 22000],
+      "master_dir": "assets/v2/2d/female_cel",
+      "output_glb": "web/public/models/v2/fencer_female_cel_v2.glb",
+      "physique": "Adult female anime fencer with realistic 7.5-head athletic proportions matching fencer_female_3d_v2"
+    },
+    {
+      "id": "fencer_male_cel_v2",
+      "gender": "male",
+      "style": "cel_anime",
+      "target_tris": [16000, 22000],
+      "master_dir": "assets/v2/2d/male_cel",
+      "output_glb": "web/public/models/v2/fencer_male_cel_v2.glb",
+      "physique": "Adult male anime fencer with realistic 7.5-head athletic proportions matching fencer_male_3d_v2"
+    }
+  ],
+  "planned_skin_variants": [
+    "epee_white",
+    "foil_lame_silver",
+    "sabre_lame_silver",
+    "lame_gold",
+    "lame_cobalt_blue",
+    "lame_crimson",
+    "lame_obsidian",
+    "mask_flag_usa",
+    "mask_flag_fra",
+    "mask_flag_ita",
+    "mask_flag_jpn",
+    "mask_flag_kor"
+  ]
+}

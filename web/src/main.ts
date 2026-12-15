@@ -87,6 +87,13 @@ async function bootstrap(): Promise<void> {
   const canvas = document.getElementById("gpu-canvas") as HTMLCanvasElement;
   const hudRoot = document.getElementById("hud-overlay") as HTMLElement;
 
+  const earlyParams = new URLSearchParams(window.location.search);
+  if (earlyParams.has("rigging")) {
+    const { launchRiggingStudio } = await import("./rigging/riggingStudio");
+    await launchRiggingStudio(canvas, hudRoot);
+    return;
+  }
+
   const initialGenders = resolveGenderFlags();
   let renderer: WireframeRenderer;
   let wasmExports: Awaited<ReturnType<typeof initWasm>>;
