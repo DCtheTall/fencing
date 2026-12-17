@@ -1153,6 +1153,7 @@ export class Model3DRenderer {
   private fencerAsset: GpuGlbAsset | null = null;
   private maleFencerAsset: GpuGlbAsset | null = null;
   private animeFencerAsset: GpuGlbAsset | null = null;
+  private animeMaleFencerAsset: GpuGlbAsset | null = null;
   private epeeAsset: GpuGlbAsset | null = null;
   private epeeFrenchAsset: GpuGlbAsset | null = null;
   private foilAsset: GpuGlbAsset | null = null;
@@ -1166,6 +1167,9 @@ export class Model3DRenderer {
   private animeFencerSlots: [DrawSlot, DrawSlot] | null = null;
   private animeFoilFencerSlots: [DrawSlot, DrawSlot] | null = null;
   private animeSabreFencerSlots: [DrawSlot, DrawSlot] | null = null;
+  private animeMaleFencerSlots: [DrawSlot, DrawSlot] | null = null;
+  private animeMaleFoilFencerSlots: [DrawSlot, DrawSlot] | null = null;
+  private animeMaleSabreFencerSlots: [DrawSlot, DrawSlot] | null = null;
   private fencerGenders: [FencerGender, FencerGender] = ["female", "female"];
   private maleLoadPromise: Promise<void> | null = null;
   private epeeSlots: [DrawSlot, DrawSlot] | null = null;
@@ -1205,6 +1209,26 @@ export class Model3DRenderer {
   private offHandLungeBlend: [number, number] = [0, 0];
   private offHandLungePrevMs: [number, number] = [0, 0];
   private fingerIdleMotionEnabled = true;
+  // Built-in per-model sculpted v2 hand poses (used automatically during bouting, drills & replay theatre)
+  private v2HandPoses: Partial<
+    Record<
+      "male_3d" | "female_3d" | "male_cel" | "female_cel",
+      {
+        grips: Record<
+          "epee_pistol" | "epee_french" | "foil_pistol" | "sabre_grip",
+          { offset: Vec3; rotRad: Vec3; fingers: HandPoseOverrides }
+        >;
+        offHand: { rotRad: Vec3; fingers: HandPoseOverrides };
+        offHandLunge: { rotRad: Vec3; fingers: HandPoseOverrides };
+      }
+    >
+  > = {};
+  private activeV2GripOffset: Vec3 | null = null;
+  private activeV2GripRot: Vec3 | null = null;
+  private activeV2OffHandRot: Vec3 | null = null;
+  private activeV2OffHandLungeRot: Vec3 | null = null;
+  private activeV2HandPose: HandPoseOverrides | null = null;
+  private activeV2OffHandLunge: HandPoseOverrides | null = null;
   private customFencerAsset: GpuGlbAsset | null = null;
   private customFencerSlots: [DrawSlot, DrawSlot] | null = null;
   private customAlbedoTex: GPUTexture | null = null;
@@ -1754,32 +1778,131 @@ export class Model3DRenderer {
     }
   }
 
+  private async loadHandPosesJson(url: string): Promise<{
+    grips: Record<
+      "epee_pistol" | "epee_french" | "foil_pistol" | "sabre_grip",
+      { offset: Vec3; rotRad: Vec3; fingers: HandPoseOverrides }
+    >;
+    offHand: { rotRad: Vec3; fingers: HandPoseOverrides };
+    offHandLunge: { rotRad: Vec3; fingers: HandPoseOverrides };
+  } | null> {
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) return null;
+      const data = await resp.json();
+      const D2R = Math.PI / 180;
+      const parseFingers = (obj: Record<string, { curlDeg?: number; splayDeg?: number; rollDeg?: number }> | undefined): HandPoseOverrides => {
+        const out: HandPoseOverrides = {};
+        if (!obj) return out;
+        for (const [k, v] of Object.entries(obj)) {
+          out[k] = {
+            curl: (v.curlDeg ?? 0) * D2R,
+            splay: (v.splayDeg ?? 0) * D2R,
+            roll: (v.rollDeg ?? 0) * D2R,
+          };
+        }
+        return out;
+      };
+      const parseVec3 = (arr: number[] | undefined, scaleFactor = 1): Vec3 =>
+        arr && arr.length >= 3
+          ? [arr[0] * scaleFactor, arr[1] * scaleFactor, arr[2] * scaleFactor]
+          : [0, 0, 0];
+      const parseGrip = (key: "epee_pistol" | "epee_french" | "foil_pistol" | "sabre_grip") => {
+        const g = data?.grips?.[key];
+        return {
+          offset: parseVec3(g?.palmToGuardOffset, 1),
+          rotRad: parseVec3(g?.gripRotDeg, D2R),
+          fingers: parseFingers(g?.fingers),
+        };
+      };
+      return {
+        grips: {
+          epee_pistol: parseGrip("epee_pistol"),
+          epee_french: parseGrip("epee_french"),
+          foil_pistol: parseGrip("foil_pistol"),
+          sabre_grip: parseGrip("sabre_grip"),
+        },
+        offHand: {
+          rotRad: parseVec3(data?.off_hand?.wristRotDeg, D2R),
+          fingers: parseFingers(data?.off_hand?.fingers),
+        },
+        offHandLunge: {
+          rotRad: parseVec3(data?.off_hand_lunge?.wristRotDeg, D2R),
+          fingers: parseFingers(data?.off_hand_lunge?.fingers),
+        },
+      };
+    } catch {
+      return null;
+    }
+  }
+
   private ensureMaleAssets(): Promise<void> {
-    if (this.maleFencerAsset) return Promise.resolve();
+    if (this.maleFencerAsset && this.animeMaleFencerAsset) return Promise.resolve();
     if (!this.maleLoadPromise) {
       this.maleLoadPromise = Promise.all([
-        loadGlb("/models/fencer_epee_male.glb?v=10"),
-        this.loadImageTexture("/models/fencer_foil_male_tex.jpg?v=1"),
-        this.loadImageTexture("/models/fencer_sabre_male_tex.jpg?v=1"),
+        loadGlb("/models/v2/fencer_male_3d_v2.glb?v=14"),
+        loadGlb("/models/v2/fencer_male_cel_v2.glb?v=5"),
+        this.loadImageTexture("/models/v2/fencer_male_3d_v2_albedo_foil.jpg?v=1"),
+        this.loadImageTexture("/models/v2/fencer_male_3d_v2_albedo_sabre.jpg?v=1"),
+        this.loadLinearImageTexture("/models/v2/fencer_male_3d_v2_spec_epee.jpg?v=1"),
+        this.loadLinearImageTexture("/models/v2/fencer_male_3d_v2_spec_foil.jpg?v=1"),
+        this.loadLinearImageTexture("/models/v2/fencer_male_3d_v2_spec_sabre.jpg?v=1"),
+        this.loadImageTexture("/models/v2/fencer_male_cel_v2_albedo_foil.jpg?v=2"),
+        this.loadImageTexture("/models/v2/fencer_male_cel_v2_albedo_sabre.jpg?v=2"),
+        this.loadLinearImageTexture("/models/v2/fencer_male_cel_v2_spec_epee.jpg?v=1"),
+        this.loadLinearImageTexture("/models/v2/fencer_male_cel_v2_spec_foil.jpg?v=1"),
+        this.loadLinearImageTexture("/models/v2/fencer_male_cel_v2_spec_sabre.jpg?v=1"),
+        this.loadHandPosesJson("/models/v2/hand_poses.json?v=2"),
+        this.loadHandPosesJson("/models/v2/hand_poses_male_cel_v2.json?v=2"),
       ])
-        .then(([maleParsed, maleFoilTex, maleSabreTex]) => {
+        .then(([
+          maleParsed,
+          maleCelParsed,
+          maleFoilTex,
+          maleSabreTex,
+          maleSpecEpee,
+          maleSpecFoil,
+          maleSpecSabre,
+          maleCelFoilTex,
+          maleCelSabreTex,
+          maleCelSpecEpee,
+          maleCelSpecFoil,
+          maleCelSpecSabre,
+          male3dHandPoses,
+          maleCelHandPoses,
+        ]) => {
           this.maleFencerAsset = this.uploadGlb(maleParsed, 0);
+          this.animeMaleFencerAsset = this.uploadGlb(maleCelParsed, 0);
           this.maleFencerSlots = [
-            this.createDrawSlot(this.maleFencerAsset.texture),
-            this.createDrawSlot(this.maleFencerAsset.texture),
+            this.createDrawSlot(this.maleFencerAsset.texture, maleSpecEpee),
+            this.createDrawSlot(this.maleFencerAsset.texture, maleSpecEpee),
           ];
           this.maleFoilFencerSlots = [
-            this.createDrawSlot(maleFoilTex),
-            this.createDrawSlot(maleFoilTex),
+            this.createDrawSlot(maleFoilTex, maleSpecFoil),
+            this.createDrawSlot(maleFoilTex, maleSpecFoil),
           ];
           this.maleSabreFencerSlots = [
-            this.createDrawSlot(maleSabreTex),
-            this.createDrawSlot(maleSabreTex),
+            this.createDrawSlot(maleSabreTex, maleSpecSabre),
+            this.createDrawSlot(maleSabreTex, maleSpecSabre),
           ];
+          this.animeMaleFencerSlots = [
+            this.createDrawSlot(this.animeMaleFencerAsset.texture, maleCelSpecEpee),
+            this.createDrawSlot(this.animeMaleFencerAsset.texture, maleCelSpecEpee),
+          ];
+          this.animeMaleFoilFencerSlots = [
+            this.createDrawSlot(maleCelFoilTex, maleCelSpecFoil),
+            this.createDrawSlot(maleCelFoilTex, maleCelSpecFoil),
+          ];
+          this.animeMaleSabreFencerSlots = [
+            this.createDrawSlot(maleCelSabreTex, maleCelSpecSabre),
+            this.createDrawSlot(maleCelSabreTex, maleCelSpecSabre),
+          ];
+          if (male3dHandPoses) this.v2HandPoses.male_3d = male3dHandPoses;
+          if (maleCelHandPoses) this.v2HandPoses.male_cel = maleCelHandPoses;
         })
         .catch((err) => {
           this.maleLoadPromise = null;
-          console.error("[Model3DRenderer] Failed to load male fencer assets:", err);
+          console.error("[Model3DRenderer] Failed to load male v2 fencer assets:", err);
         });
     }
     return this.maleLoadPromise;
@@ -2115,32 +2238,73 @@ export class Model3DRenderer {
     return texture;
   }
 
+  private async loadLinearImageTexture(url: string): Promise<GPUTexture> {
+    const resp = await fetch(url);
+    if (!resp.ok) {
+      return this.defaultSpecularTex;
+    }
+    const blob = await resp.blob();
+    const img = await createImageBitmap(blob);
+    const texture = this.device.createTexture({
+      size: { width: img.width, height: img.height },
+      format: "rgba8unorm",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    this.device.queue.copyExternalImageToTexture({ source: img }, { texture }, [img.width, img.height]);
+    img.close();
+    return texture;
+  }
+
   public async loadAssets(): Promise<void> {
     const [
       fencerParsed,
       animeParsed,
       epeeParsed,
       epeeFrenchParsed,
-      foilParsed,
+      foilRedParsed,
+      foilGreenParsed,
       sabreParsed,
       foilFencerTex,
       sabreFencerTex,
-      animeEpeeTex,
+      femSpecEpee,
+      femSpecFoil,
+      femSpecSabre,
       animeFoilTex,
       animeSabreTex,
+      animeSpecEpee,
+      animeSpecFoil,
+      animeSpecSabre,
+      epeeSpecTex,
+      epeeFrenchSpecTex,
+      foilSpecTex,
+      sabreSpecTex,
+      fem3dHandPoses,
+      femCelHandPoses,
       backdropTex,
     ] = await Promise.all([
-      loadGlb("/models/fencer_epee.glb?v=6"),
-      loadGlb("/models/fencer_epee_anime.glb?v=3"),
-      loadGlb("/models/weapon_epee.glb?v=3"),
-      loadGlb("/models/weapon_epee_french.glb?v=1"),
-      loadGlb("/models/weapon_foil.glb?v=6"),
-      loadGlb("/models/weapon_sabre.glb?v=3"),
-      this.loadImageTexture("/models/fencer_foil_tex.jpg?v=1"),
-      this.loadImageTexture("/models/fencer_sabre_tex.jpg?v=1"),
-      this.loadImageTexture("/models/fencer_epee_anime_tex.jpg?v=2"),
-      this.loadImageTexture("/models/fencer_foil_anime_tex.jpg?v=3"),
-      this.loadImageTexture("/models/fencer_sabre_anime_tex.jpg?v=2"),
+      loadGlb("/models/v2/fencer_female_3d_v2.glb?v=4"),
+      loadGlb("/models/v2/fencer_female_cel_v2.glb?v=5"),
+      loadGlb("/models/v2/weapon_epee_v2.glb?v=1"),
+      loadGlb("/models/v2/weapon_epee_french_v2.glb?v=1"),
+      loadGlb("/models/v2/weapon_foil_red_v2.glb?v=1"),
+      loadGlb("/models/v2/weapon_foil_green_v2.glb?v=1"),
+      loadGlb("/models/v2/weapon_sabre_v2.glb?v=1"),
+      this.loadImageTexture("/models/v2/fencer_female_3d_v2_albedo_foil.jpg?v=1"),
+      this.loadImageTexture("/models/v2/fencer_female_3d_v2_albedo_sabre.jpg?v=1"),
+      this.loadLinearImageTexture("/models/v2/fencer_female_3d_v2_spec_epee.jpg?v=1"),
+      this.loadLinearImageTexture("/models/v2/fencer_female_3d_v2_spec_foil.jpg?v=1"),
+      this.loadLinearImageTexture("/models/v2/fencer_female_3d_v2_spec_sabre.jpg?v=1"),
+      this.loadImageTexture("/models/v2/fencer_female_cel_v2_albedo_foil.jpg?v=1"),
+      this.loadImageTexture("/models/v2/fencer_female_cel_v2_albedo_sabre.jpg?v=2"),
+      this.loadLinearImageTexture("/models/v2/fencer_female_cel_v2_spec_epee.jpg?v=1"),
+      this.loadLinearImageTexture("/models/v2/fencer_female_cel_v2_spec_foil.jpg?v=1"),
+      this.loadLinearImageTexture("/models/v2/fencer_female_cel_v2_spec_sabre.jpg?v=1"),
+      this.loadLinearImageTexture("/models/v2/weapon_epee_v2_spec.jpg?v=1"),
+      this.loadLinearImageTexture("/models/v2/weapon_epee_french_v2_spec.jpg?v=1"),
+      this.loadLinearImageTexture("/models/v2/weapon_foil_v2_spec.jpg?v=1"),
+      this.loadLinearImageTexture("/models/v2/weapon_sabre_v2_spec.jpg?v=1"),
+      this.loadHandPosesJson("/models/v2/hand_poses_female_3d_v2.json?v=2"),
+      this.loadHandPosesJson("/models/v2/hand_poses_female_cel_v2.json?v=2"),
       this.loadImageTexture("/textures/grand_palais_backdrop.jpg?v=1"),
     ]);
     this.backdropBindGroup = this.device.createBindGroup({
@@ -2150,55 +2314,54 @@ export class Model3DRenderer {
         { binding: 1, resource: this.sampler },
       ],
     });
-    straightenWeaponBlade(epeeParsed.positions, 0.078);
-    straightenWeaponBlade(epeeFrenchParsed.positions, 0.078);
-    straightenWeaponBlade(foilParsed.positions, 0.088);
-    straightenWeaponBlade(sabreParsed.positions, 0.056);
     this.fencerAsset = this.uploadGlb(fencerParsed, 0);
     this.animeFencerAsset = this.uploadGlb(animeParsed, 0);
     this.epeeAsset = this.uploadGlb(epeeParsed);
     this.epeeFrenchAsset = this.uploadGlb(epeeFrenchParsed);
-    this.foilAsset = this.uploadGlb(foilParsed);
+    this.foilAsset = this.uploadGlb(foilRedParsed);
+    const foilGreenAsset = this.uploadGlb(foilGreenParsed);
     this.sabreAsset = this.uploadGlb(sabreParsed);
+    if (fem3dHandPoses) this.v2HandPoses.female_3d = fem3dHandPoses;
+    if (femCelHandPoses) this.v2HandPoses.female_cel = femCelHandPoses;
     this.fencerSlots = [
-      this.createDrawSlot(this.fencerAsset.texture),
-      this.createDrawSlot(this.fencerAsset.texture),
+      this.createDrawSlot(this.fencerAsset.texture, femSpecEpee),
+      this.createDrawSlot(this.fencerAsset.texture, femSpecEpee),
     ];
     this.foilFencerSlots = [
-      this.createDrawSlot(foilFencerTex),
-      this.createDrawSlot(foilFencerTex),
+      this.createDrawSlot(foilFencerTex, femSpecFoil),
+      this.createDrawSlot(foilFencerTex, femSpecFoil),
     ];
     this.sabreFencerSlots = [
-      this.createDrawSlot(sabreFencerTex),
-      this.createDrawSlot(sabreFencerTex),
+      this.createDrawSlot(sabreFencerTex, femSpecSabre),
+      this.createDrawSlot(sabreFencerTex, femSpecSabre),
     ];
     this.animeFencerSlots = [
-      this.createDrawSlot(animeEpeeTex),
-      this.createDrawSlot(animeEpeeTex),
+      this.createDrawSlot(this.animeFencerAsset.texture, animeSpecEpee),
+      this.createDrawSlot(this.animeFencerAsset.texture, animeSpecEpee),
     ];
     this.animeFoilFencerSlots = [
-      this.createDrawSlot(animeFoilTex),
-      this.createDrawSlot(animeFoilTex),
+      this.createDrawSlot(animeFoilTex, animeSpecFoil),
+      this.createDrawSlot(animeFoilTex, animeSpecFoil),
     ];
     this.animeSabreFencerSlots = [
-      this.createDrawSlot(animeSabreTex),
-      this.createDrawSlot(animeSabreTex),
+      this.createDrawSlot(animeSabreTex, animeSpecSabre),
+      this.createDrawSlot(animeSabreTex, animeSpecSabre),
     ];
     this.epeeSlots = [
-      this.createDrawSlot(this.epeeAsset.texture),
-      this.createDrawSlot(this.epeeAsset.texture),
+      this.createDrawSlot(this.epeeAsset.texture, epeeSpecTex),
+      this.createDrawSlot(this.epeeAsset.texture, epeeSpecTex),
     ];
     this.epeeFrenchSlots = [
-      this.createDrawSlot(this.epeeFrenchAsset.texture),
-      this.createDrawSlot(this.epeeFrenchAsset.texture),
+      this.createDrawSlot(this.epeeFrenchAsset.texture, epeeFrenchSpecTex),
+      this.createDrawSlot(this.epeeFrenchAsset.texture, epeeFrenchSpecTex),
     ];
     this.foilSlots = [
-      this.createDrawSlot(this.foilAsset.texture),
-      this.createDrawSlot(this.foilAsset.texture),
+      this.createDrawSlot(this.foilAsset.texture, foilSpecTex),
+      this.createDrawSlot(foilGreenAsset.texture, foilSpecTex),
     ];
     this.sabreSlots = [
-      this.createDrawSlot(this.sabreAsset.texture),
-      this.createDrawSlot(this.sabreAsset.texture),
+      this.createDrawSlot(this.sabreAsset.texture, sabreSpecTex),
+      this.createDrawSlot(this.sabreAsset.texture, sabreSpecTex),
     ];
     if (this.fencerGenders[0] === "male" || this.fencerGenders[1] === "male") {
       await this.ensureMaleAssets();
@@ -2386,7 +2549,7 @@ export class Model3DRenderer {
         out[off + 8] = 1; out[off + 9] = 0; out[off + 10] = 0; out[off + 11] = 0;
         out[off + 12] = 0; out[off + 13] = 0; out[off + 14] = 0; out[off + 15] = bodyScale;
       }
-      if (this.handPoseOverrides || (this.fingerIdleMotionEnabled && !this.restPoseMode)) {
+      if (this.handPoseOverrides || this.activeV2HandPose || (this.fingerIdleMotionEnabled && !this.restPoseMode)) {
         const rHandRestBasis = makeBasis([-1, 0, 0], restFwd);
         const lHandRestBasis = makeBasis([1, 0, 0], [0, -1, 0]);
         this.applyFingerFK(
@@ -2558,9 +2721,10 @@ export class Model3DRenderer {
             norm(rotateVecAroundAxis(m[1], axis, ang), m[1]),
             norm(rotateVecAroundAxis(m[2], axis, ang), m[2]),
           ];
+    const effectiveGripRot = this.gripRotOverride ?? this.activeV2GripRot;
     const applyGripRot = (b: [Vec3, Vec3, Vec3]): [Vec3, Vec3, Vec3] => {
-      if (!this.gripRotOverride) return b;
-      const [gPitch, gYaw, gRoll] = this.gripRotOverride;
+      if (!effectiveGripRot) return b;
+      const [gPitch, gYaw, gRoll] = effectiveGripRot;
       let outB = rotB(b, b[1], gPitch);
       outB = rotB(outB, outB[2], gYaw);
       outB = rotB(outB, outB[0], gRoll);
@@ -2574,10 +2738,11 @@ export class Model3DRenderer {
     let fwdBx = 0.055;
     let upBy = 0.020;
     let latBz = -0.013;
-    if (this.gripOffsetOverride) {
-      fwdBx = this.gripOffsetOverride[0];
-      upBy = this.gripOffsetOverride[1];
-      latBz = this.gripOffsetOverride[2];
+    const effectiveGripOffset = this.gripOffsetOverride ?? this.activeV2GripOffset;
+    if (effectiveGripOffset) {
+      fwdBx = effectiveGripOffset[0];
+      upBy = effectiveGripOffset[1];
+      latBz = effectiveGripOffset[2];
     } else if (useFrench) {
       // Sabre-like palm wrap centered on the French grip handle with subtle forward tilt
       fwdBx = 0.088;
@@ -2689,9 +2854,11 @@ export class Model3DRenderer {
     // In rest pose (glTF Y-up): left fingers = +X, left palm normal = -Y, thumb/index = +Z.
     const lHandRest = makeBasis([1, 0, 0], [0, -1, 0]);
     let lHandLive: [Vec3, Vec3, Vec3] = makeBasis(lForeLiveDir, torsoFwd);
-    if (this.offHandRotOverride || (this.offHandLungeRotOverride && lungeBlend > 0.001)) {
-      const baseR: Vec3 = this.offHandRotOverride ?? [0, 0, 0];
-      const lungeR: Vec3 = this.offHandLungeRotOverride ?? baseR;
+    const effectiveOffRot = this.offHandRotOverride ?? this.activeV2OffHandRot;
+    const effectiveOffLungeRot = this.offHandLungeRotOverride ?? this.activeV2OffHandLungeRot;
+    if (effectiveOffRot || (effectiveOffLungeRot && lungeBlend > 0.001)) {
+      const baseR: Vec3 = effectiveOffRot ?? [0, 0, 0];
+      const lungeR: Vec3 = effectiveOffLungeRot ?? baseR;
       const oPitch = baseR[0] + (lungeR[0] - baseR[0]) * lungeBlend;
       const oYaw = baseR[1] + (lungeR[1] - baseR[1]) * lungeBlend;
       const oRoll = baseR[2] + (lungeR[2] - baseR[2]) * lungeBlend;
@@ -2880,7 +3047,8 @@ export class Model3DRenderer {
     out: Float32Array,
     team: 0 | 1 = 0,
   ): void {
-    const overrides = this.handPoseOverrides;
+    const overrides = this.handPoseOverrides ?? this.activeV2HandPose;
+    const lungeOverrides = this.offHandLungeOverrides ?? this.activeV2OffHandLunge;
     const useOffIdle = side === "Left" && this.fingerIdleMotionEnabled && !this.restPoseMode;
     if (!overrides && !useOffIdle) return;
 
@@ -2940,9 +3108,9 @@ export class Model3DRenderer {
         let splay = ang ? ang.splay : 0;
         let roll = ang ? ang.roll : 0;
         // Smoothly interpolate off-hand fingers into the dynamic lunge hand pose during lunge & recovery
-        const lungeW = side === "Left" && this.offHandLungeOverrides ? this.offHandLungeBlend[team] : 0;
-        if (lungeW > 0.001 && this.offHandLungeOverrides) {
-          const lAng = this.offHandLungeOverrides[bName];
+        const lungeW = side === "Left" && lungeOverrides ? this.offHandLungeBlend[team] : 0;
+        if (lungeW > 0.001 && lungeOverrides) {
+          const lAng = lungeOverrides[bName];
           const lCurl = lAng ? lAng.curl : 0;
           const lSplay = lAng ? lAng.splay : 0;
           const lRoll = lAng ? lAng.roll : 0;
@@ -3294,6 +3462,11 @@ export class Model3DRenderer {
       this.maleFencerSlots !== null &&
       this.maleFoilFencerSlots !== null &&
       this.maleSabreFencerSlots !== null;
+    const maleCelReady =
+      this.animeMaleFencerAsset !== null &&
+      this.animeMaleFencerSlots !== null &&
+      this.animeMaleFoilFencerSlots !== null &&
+      this.animeMaleSabreFencerSlots !== null;
     if (pipeline === this.shadowPipeline) {
       this.lastShadowFencers = [];
       this.lastShadowWeapons = [];
@@ -3319,35 +3492,80 @@ export class Model3DRenderer {
       poseForSolver: ExtractedPose;
     }> = [];
     for (const { pose, team } of poses) {
-      const useMale = !useAnime && this.fencerGenders[team === 1 ? 1 : 0] === "male" && maleReady;
+      const tIdx: 0 | 1 = team === 1 ? 1 : 0;
+      const isMale = this.fencerGenders[tIdx] === "male";
+      const useMale3d = !useAnime && isMale && maleReady;
+      const useMaleCel = useAnime && isMale && maleCelReady;
       const fa = this.customFencerAsset
         ? this.customFencerAsset
-        : useAnime
-          ? this.animeFencerAsset!
-          : useMale
-            ? this.maleFencerAsset!
-            : this.fencerAsset;
+        : useMaleCel
+          ? this.animeMaleFencerAsset!
+          : useAnime
+            ? this.animeFencerAsset!
+            : useMale3d
+              ? this.maleFencerAsset!
+              : this.fencerAsset;
       const activeFencerSlots = this.customTextureSlots
         ? this.customTextureSlots
         : this.customFencerSlots
           ? this.customFencerSlots
-          : useAnime
+          : useMaleCel
             ? this.activeWeapon === "foil"
-              ? this.animeFoilFencerSlots!
+              ? this.animeMaleFoilFencerSlots!
               : this.activeWeapon === "sabre"
-                ? this.animeSabreFencerSlots!
-                : this.animeFencerSlots!
-            : useMale
+                ? this.animeMaleSabreFencerSlots!
+                : this.animeMaleFencerSlots!
+            : useAnime
               ? this.activeWeapon === "foil"
-                ? this.maleFoilFencerSlots!
+                ? this.animeFoilFencerSlots!
                 : this.activeWeapon === "sabre"
-                  ? this.maleSabreFencerSlots!
-                  : this.maleFencerSlots!
-              : this.activeWeapon === "foil"
-                ? this.foilFencerSlots
-                : this.activeWeapon === "sabre"
-                  ? this.sabreFencerSlots
-                  : this.fencerSlots;
+                  ? this.animeSabreFencerSlots!
+                  : this.animeFencerSlots!
+              : useMale3d
+                ? this.activeWeapon === "foil"
+                  ? this.maleFoilFencerSlots!
+                  : this.activeWeapon === "sabre"
+                    ? this.maleSabreFencerSlots!
+                    : this.maleFencerSlots!
+                : this.activeWeapon === "foil"
+                  ? this.foilFencerSlots
+                  : this.activeWeapon === "sabre"
+                    ? this.sabreFencerSlots
+                    : this.fencerSlots;
+
+      // Bind per-model sculpted v2 hand pose for live bouts, drills & replay theatre
+      const modelPoseKey: "male_3d" | "female_3d" | "male_cel" | "female_cel" = useMaleCel
+        ? "male_cel"
+        : useAnime
+          ? "female_cel"
+          : useMale3d
+            ? "male_3d"
+            : "female_3d";
+      const v2PoseSet = this.v2HandPoses[modelPoseKey];
+      if (v2PoseSet) {
+        const gKey: "epee_pistol" | "epee_french" | "foil_pistol" | "sabre_grip" =
+          this.activeWeapon === "sabre"
+            ? "sabre_grip"
+            : this.activeWeapon === "foil"
+              ? "foil_pistol"
+              : this.frenchGrip[tIdx]
+                ? "epee_french"
+                : "epee_pistol";
+        const g = v2PoseSet.grips[gKey];
+        this.activeV2GripOffset = g.offset;
+        this.activeV2GripRot = g.rotRad;
+        this.activeV2OffHandRot = v2PoseSet.offHand.rotRad;
+        this.activeV2OffHandLungeRot = v2PoseSet.offHandLunge.rotRad;
+        this.activeV2HandPose = { ...g.fingers, ...v2PoseSet.offHand.fingers };
+        this.activeV2OffHandLunge = v2PoseSet.offHandLunge.fingers;
+      } else {
+        this.activeV2GripOffset = null;
+        this.activeV2GripRot = null;
+        this.activeV2OffHandRot = null;
+        this.activeV2OffHandLungeRot = null;
+        this.activeV2HandPose = null;
+        this.activeV2OffHandLunge = null;
+      }
       pass.setVertexBuffer(0, fa.posBuffer);
       pass.setVertexBuffer(1, useCelNormals ? fa.celNormBuffer : fa.normBuffer);
       pass.setVertexBuffer(2, fa.uvBuffer);
@@ -3453,7 +3671,7 @@ export class Model3DRenderer {
       u[20] = 1.0; // useSkin = true (elastic N-segment blade!)
       u[21] = 0.30; // rimStrength
       u[22] = 0.85; // metallicHint (steel)
-      u[23] = isHeatmapPass ? -1.0 : weaponKey === "foil" ? (team === 0 ? 1.0 : -1.0) : 0.0; // Foil tip tape color (+1 P1 red, -1 P2 green)
+      u[23] = isHeatmapPass ? -1.0 : (useCelNormals && weaponKey === "foil") ? (team === 0 ? 1.0 : -1.0) : 0.0; // Cel Foil tip tape color (3D uses baked red/green tape textures)
       if (saberActive) {
         // Encode per-weapon blade-start X cutoff in u[27] (past the rigid bell guard dome) so guards stay metallic steel
         const saberStartX = weaponKey === "foil" ? 0.094 : weaponKey === "sabre" ? 0.062 : 0.084;
