@@ -1,6 +1,6 @@
 {
   "schema_version": "2.0.0",
-  "exported_at": "2026-12-17T11:53:11.805Z",
+  "exported_at": "2026-12-17T12:28:32.039Z",
   "model_variant": "male_v2",
   "grips": {
     "epee_pistol": {
@@ -94,14 +94,14 @@
     },
     "epee_french": {
       "palmToGuardOffset": [
-        0.07836762260564734,
-        0.015471977166982358,
-        -0.021984060623816488
+        0.078,
+        0.015,
+        -0.022
       ],
       "gripRotDeg": [
-        41,
-        -45,
-        28
+        47,
+        -21,
+        3
       ],
       "fingers": {
         "mixamorig:RightHandThumb1": {
@@ -165,18 +165,18 @@
           "rollDeg": 0
         },
         "mixamorig:RightHandPinky1": {
-          "curlDeg": 105,
+          "curlDeg": 96,
           "splayDeg": 8,
           "rollDeg": 21
         },
         "mixamorig:RightHandPinky2": {
-          "curlDeg": 12,
+          "curlDeg": 9,
           "splayDeg": 0,
           "rollDeg": -1
         },
         "mixamorig:RightHandPinky3": {
-          "curlDeg": -3.9,
-          "splayDeg": -0.2,
+          "curlDeg": 7,
+          "splayDeg": 0,
           "rollDeg": 0
         }
       }

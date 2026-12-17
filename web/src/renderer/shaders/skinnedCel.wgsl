@@ -223,8 +223,10 @@ fn fs_main(in: VertexOut) -> GBufferOut {
   let specPow = select(select(32.0, 20.0, obj.flags.z > 0.5), mix(40.0, 18.0, specMap), hasSpecMap);
   let specVal = pow(ndh, specPow) * shadow;
   let specMask = select(0.0, smoothstep(0.46, 0.52, specVal), isLit || (overhead < 0.5 && ndl > 0.05));
-  let baseSpecStrength = select(0.16, 0.32, obj.flags.z > 0.5);
-  let specStrength = select(baseSpecStrength, smoothstep(0.22, 0.85, specMap) * 0.58, hasSpecMap) * mix(0.36, 1.0, overhead);
+  let isWeapon = obj.flags.z > 0.5;
+  let celFencerSpecOpacity = select(0.40, 1.0, isWeapon);
+  let baseSpecStrength = select(0.16, 0.32, isWeapon);
+  let specStrength = select(baseSpecStrength, smoothstep(0.22, 0.85, specMap) * 0.58, hasSpecMap) * celFencerSpecOpacity * mix(0.36, 1.0, overhead);
 
   // Reactive Red / Green / White bounce light from podium edge & referee touch indicators
   let bounceUp = clamp(0.45 - 0.55 * n.y, 0.0, 1.0) * (1.0 - smoothstep(0.0, 2.0, in.worldPos.y));

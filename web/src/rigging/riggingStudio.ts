@@ -22,7 +22,7 @@ type RenderStyleMode =
   | "pixel_cel"
   | "heatmap";
 
-type ModelVariant = "male_v2" | "female" | "male" | "anime";
+type ModelVariant = "male_v2" | "female_3d_v2" | "male_cel_v2" | "female_cel_v2" | "female" | "male" | "anime";
 type WeaponOption = "epee_pistol" | "epee_french" | "foil" | "sabre";
 type HandEditSide = "Right" | "Left";
 
@@ -302,6 +302,15 @@ export async function launchRiggingStudio(
   let modelVariant: ModelVariant = "male_v2";
   let uploadedModelVariant: ModelVariant | null = null;
   let maleV2Parsed: ParsedGlbMesh | null = null;
+  let femaleV2Parsed: ParsedGlbMesh | null = null;
+  let maleCelV2Parsed: ParsedGlbMesh | null = null;
+  let femaleCelV2Parsed: ParsedGlbMesh | null = null;
+  const epeeSpecByModel: Partial<Record<ModelVariant, ImageBitmap | null>> = {};
+  const foilSpecByModel: Partial<Record<ModelVariant, ImageBitmap | null>> = {};
+  const sabreSpecByModel: Partial<Record<ModelVariant, ImageBitmap | null>> = {};
+  const foilAlbedoByModel: Partial<Record<ModelVariant, ImageBitmap | null>> = {};
+  const sabreAlbedoByModel: Partial<Record<ModelVariant, ImageBitmap | null>> = {};
+  const savedHandPosesByModel: Partial<Record<ModelVariant, any>> = {};
   let useV2Weapons = true;
   let foilTapeColor: "red" | "green" = "red";
   let v2Weapons: {
@@ -411,9 +420,29 @@ export async function launchRiggingStudio(
       uploadedModelVariant = modelVariant;
       if (modelVariant === "male_v2" && maleV2Parsed) {
         model3d.overrideFencerGlb(maleV2Parsed);
+      } else if (modelVariant === "female_3d_v2" && femaleV2Parsed) {
+        model3d.overrideFencerGlb(femaleV2Parsed);
+      } else if (modelVariant === "male_cel_v2" && maleCelV2Parsed) {
+        model3d.overrideFencerGlb(maleCelV2Parsed);
+      } else if (modelVariant === "female_cel_v2" && femaleCelV2Parsed) {
+        model3d.overrideFencerGlb(femaleCelV2Parsed);
       } else {
         model3d.clearFencerGlbOverride();
       }
+    }
+    if (!customGlbLabel) {
+      const weaponAlbedo = weaponOption === "foil"
+        ? (foilAlbedoByModel[modelVariant] ?? null)
+        : weaponOption === "sabre"
+          ? (sabreAlbedoByModel[modelVariant] ?? null)
+          : null;
+      const weaponSpec = weaponOption === "foil"
+        ? (foilSpecByModel[modelVariant] ?? epeeSpecByModel[modelVariant] ?? null)
+        : weaponOption === "sabre"
+          ? (sabreSpecByModel[modelVariant] ?? epeeSpecByModel[modelVariant] ?? null)
+          : (epeeSpecByModel[modelVariant] ?? null);
+      model3d.overrideFencerTexture(weaponAlbedo);
+      model3d.setFencerSpecularTexture(weaponSpec);
     }
     model3d.setForceAnimeMesh(modelVariant === "anime");
     if (modelVariant === "male" || modelVariant === "female") {
@@ -472,6 +501,9 @@ export async function launchRiggingStudio(
           </div>
           <div class="rig-btn-grid" id="rig-model-btns">
             <button class="rig-btn active" data-model="male_v2">Male 3D v2</button>
+            <button class="rig-btn" data-model="female_3d_v2">Female 3D v2</button>
+            <button class="rig-btn" data-model="male_cel_v2">Male Cel v2</button>
+            <button class="rig-btn" data-model="female_cel_v2">Female Cel v2</button>
             <button class="rig-btn" data-model="female">Female v1</button>
             <button class="rig-btn" data-model="male">Male v1</button>
             <button class="rig-btn" data-model="anime">Anime v1</button>
@@ -985,17 +1017,16 @@ export async function launchRiggingStudio(
     return true;
   }
 
-  // Export hand_poses.json (preserves ALL 4 weapon grips + off-hand + lunge off-hand!)
-  document.getElementById("rig-export-json-btn")!.addEventListener("click", async () => {
-    const payload = {
+  function buildHandPosesPayload() {
+    return {
       schema_version: "2.0.0",
       exported_at: new Date().toISOString(),
       model_variant: customGlbLabel ?? modelVariant,
       grips: {
-        epee_pistol: { palmToGuardOffset: gripOffsets.epee_pistol, gripRotDeg: gripRotDegs.epee_pistol, fingers: serializeFingerStore(gripFingerPoses.epee_pistol) },
-        epee_french: { palmToGuardOffset: gripOffsets.epee_french, gripRotDeg: gripRotDegs.epee_french, fingers: serializeFingerStore(gripFingerPoses.epee_french) },
-        foil_pistol: { palmToGuardOffset: gripOffsets.foil, gripRotDeg: gripRotDegs.foil, fingers: serializeFingerStore(gripFingerPoses.foil) },
-        sabre_grip: { palmToGuardOffset: gripOffsets.sabre, gripRotDeg: gripRotDegs.sabre, fingers: serializeFingerStore(gripFingerPoses.sabre) },
+        epee_pistol: { palmToGuardOffset: [...gripOffsets.epee_pistol], gripRotDeg: [...gripRotDegs.epee_pistol], fingers: serializeFingerStore(gripFingerPoses.epee_pistol) },
+        epee_french: { palmToGuardOffset: [...gripOffsets.epee_french], gripRotDeg: [...gripRotDegs.epee_french], fingers: serializeFingerStore(gripFingerPoses.epee_french) },
+        foil_pistol: { palmToGuardOffset: [...gripOffsets.foil], gripRotDeg: [...gripRotDegs.foil], fingers: serializeFingerStore(gripFingerPoses.foil) },
+        sabre_grip: { palmToGuardOffset: [...gripOffsets.sabre], gripRotDeg: [...gripRotDegs.sabre], fingers: serializeFingerStore(gripFingerPoses.sabre) },
       },
       off_hand: {
         wristRotDeg: [...offHandRotDeg],
@@ -1006,12 +1037,17 @@ export async function launchRiggingStudio(
         fingers: serializeFingerStore(offHandLungeFingerPose),
       },
     };
+  }
+
+  // Export hand_poses.json (preserves ALL 4 weapon grips + off-hand + lunge off-hand!)
+  document.getElementById("rig-export-json-btn")!.addEventListener("click", async () => {
+    const payload = buildHandPosesPayload();
     const json = JSON.stringify(payload, null, 2);
     const blob = new Blob([json], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "hand_poses.json";
+    a.download = modelVariant === "male_v2" ? "hand_poses.json" : `hand_poses_${modelVariant}.json`;
     a.click();
     URL.revokeObjectURL(url);
     try {
@@ -1093,10 +1129,21 @@ export async function launchRiggingStudio(
   document.getElementById("rig-model-btns")!.addEventListener("click", (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-model]");
     if (!btn) return;
-    modelVariant = btn.dataset.model as ModelVariant;
+    const nextVariant = btn.dataset.model as ModelVariant;
+    if (nextVariant === modelVariant) return;
+    savedHandPosesByModel[modelVariant] = buildHandPosesPayload();
+    modelVariant = nextVariant;
     document.querySelectorAll<HTMLButtonElement>("#rig-model-btns .rig-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.model === modelVariant);
     });
+    if (savedHandPosesByModel[modelVariant]) {
+      applyHandPosesJson(savedHandPosesByModel[modelVariant]);
+    }
+    if ((modelVariant === "male_cel_v2" || modelVariant === "female_cel_v2") && renderStyle === "model3d") {
+      setRenderStyle("cel3d");
+    } else if ((modelVariant === "male_v2" || modelVariant === "female_3d_v2") && renderStyle === "cel3d") {
+      setRenderStyle("model3d");
+    }
     applyRendererConfig();
   });
 
@@ -1375,6 +1422,9 @@ export async function launchRiggingStudio(
   try {
     const [
       mV2,
+      fV2,
+      mCelV2,
+      fCelV2,
       epeeV2,
       epeeFrenchV2,
       foilRedV2,
@@ -1385,7 +1435,10 @@ export async function launchRiggingStudio(
       foilSpec,
       sabreSpec,
     ] = await Promise.all([
-      loadGlb("/models/v2/fencer_male_3d_v2.glb?v=10"),
+      loadGlb("/models/v2/fencer_male_3d_v2.glb?v=14"),
+      loadGlb("/models/v2/fencer_female_3d_v2.glb?v=4").catch(() => null),
+      loadGlb("/models/v2/fencer_male_cel_v2.glb?v=5").catch(() => null),
+      loadGlb("/models/v2/fencer_female_cel_v2.glb?v=5").catch(() => null),
       loadGlb("/models/v2/weapon_epee_v2.glb?v=1").catch(() => null),
       loadGlb("/models/v2/weapon_epee_french_v2.glb?v=1").catch(() => null),
       loadGlb("/models/v2/weapon_foil_red_v2.glb?v=1").catch(() => null),
@@ -1397,26 +1450,89 @@ export async function launchRiggingStudio(
       loadSpecBitmap("/models/v2/weapon_sabre_v2_spec.jpg?v=1"),
     ]);
     maleV2Parsed = mV2;
+    femaleV2Parsed = fV2;
+    maleCelV2Parsed = mCelV2;
+    femaleCelV2Parsed = fCelV2;
     if (epeeV2) v2Weapons.epee = { parsed: epeeV2, spec: epeeSpec };
     if (epeeFrenchV2) v2Weapons.epee_french = { parsed: epeeFrenchV2, spec: epeeFrenchSpec };
     if (foilRedV2) v2Weapons.foil_red = { parsed: foilRedV2, spec: foilSpec };
     if (foilGreenV2) v2Weapons.foil_green = { parsed: foilGreenV2, spec: foilSpec };
     if (sabreV2) v2Weapons.sabre = { parsed: sabreV2, spec: sabreSpec };
     try {
-      const specResp = await fetch("/models/v2/fencer_male_3d_v2_spec_epee.jpg?v=1");
-      if (specResp.ok) {
-        const specBlob = await specResp.blob();
-        const specBmp = await createImageBitmap(specBlob);
-        model3d.setFencerSpecularTexture(specBmp);
-        specBmp.close();
+      const [
+        mSpec, fSpec, mCelSpec, fCelSpec,
+        mFoilAlb, fFoilAlb, mCelFoilAlb, fCelFoilAlb,
+        mFoilSpec, fFoilSpec, mCelFoilSpec, fCelFoilSpec,
+        mSabreAlb, fSabreAlb, mCelSabreAlb, fCelSabreAlb,
+        mSabreSpec, fSabreSpec, mCelSabreSpec, fCelSabreSpec,
+      ] = await Promise.all([
+        loadSpecBitmap("/models/v2/fencer_male_3d_v2_spec_epee.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_female_3d_v2_spec_epee.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_male_cel_v2_spec_epee.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_female_cel_v2_spec_epee.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_male_3d_v2_albedo_foil.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_female_3d_v2_albedo_foil.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_male_cel_v2_albedo_foil.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_female_cel_v2_albedo_foil.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_male_3d_v2_spec_foil.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_female_3d_v2_spec_foil.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_male_cel_v2_spec_foil.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_female_cel_v2_spec_foil.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_male_3d_v2_albedo_sabre.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_female_3d_v2_albedo_sabre.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_male_cel_v2_albedo_sabre.jpg?v=2"),
+        loadSpecBitmap("/models/v2/fencer_female_cel_v2_albedo_sabre.jpg?v=2"),
+        loadSpecBitmap("/models/v2/fencer_male_3d_v2_spec_sabre.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_female_3d_v2_spec_sabre.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_male_cel_v2_spec_sabre.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_female_cel_v2_spec_sabre.jpg?v=1"),
+      ]);
+      epeeSpecByModel.male_v2 = mSpec;
+      epeeSpecByModel.female_3d_v2 = fSpec;
+      epeeSpecByModel.male_cel_v2 = mCelSpec;
+      epeeSpecByModel.female_cel_v2 = fCelSpec;
+      foilAlbedoByModel.male_v2 = mFoilAlb;
+      foilAlbedoByModel.female_3d_v2 = fFoilAlb;
+      foilAlbedoByModel.male_cel_v2 = mCelFoilAlb;
+      foilAlbedoByModel.female_cel_v2 = fCelFoilAlb;
+      foilSpecByModel.male_v2 = mFoilSpec;
+      foilSpecByModel.female_3d_v2 = fFoilSpec;
+      foilSpecByModel.male_cel_v2 = mCelFoilSpec;
+      foilSpecByModel.female_cel_v2 = fCelFoilSpec;
+      sabreAlbedoByModel.male_v2 = mSabreAlb;
+      sabreAlbedoByModel.female_3d_v2 = fSabreAlb;
+      sabreAlbedoByModel.male_cel_v2 = mCelSabreAlb;
+      sabreAlbedoByModel.female_cel_v2 = fCelSabreAlb;
+      sabreSpecByModel.male_v2 = mSabreSpec;
+      sabreSpecByModel.female_3d_v2 = fSabreSpec;
+      sabreSpecByModel.male_cel_v2 = mCelSabreSpec;
+      sabreSpecByModel.female_cel_v2 = fCelSabreSpec;
+      if (mSpec) {
+        model3d.setFencerSpecularTexture(mSpec);
       }
     } catch {
-      // Optional specular highlight map
+      // Optional specular highlight & weapon albedo maps
     }
     try {
-      const hpResp = await fetch("/models/v2/hand_poses.json", { cache: "no-store" });
+      const [hpResp, hpFemResp, hpCelResp, hpFemCelResp] = await Promise.all([
+        fetch("/models/v2/hand_poses.json", { cache: "no-store" }),
+        fetch("/models/v2/hand_poses_female_3d_v2.json", { cache: "no-store" }).catch(() => null),
+        fetch("/models/v2/hand_poses_male_cel_v2.json", { cache: "no-store" }).catch(() => null),
+        fetch("/models/v2/hand_poses_female_cel_v2.json", { cache: "no-store" }).catch(() => null),
+      ]);
       if (hpResp.ok) {
-        applyHandPosesJson(await hpResp.json());
+        const data = await hpResp.json();
+        savedHandPosesByModel.male_v2 = data;
+        applyHandPosesJson(data);
+      }
+      if (hpFemResp && hpFemResp.ok) {
+        savedHandPosesByModel.female_3d_v2 = await hpFemResp.json();
+      }
+      if (hpCelResp && hpCelResp.ok) {
+        savedHandPosesByModel.male_cel_v2 = await hpCelResp.json();
+      }
+      if (hpFemCelResp && hpFemCelResp.ok) {
+        savedHandPosesByModel.female_cel_v2 = await hpFemCelResp.json();
       }
     } catch {
       // Optional hand_poses.json

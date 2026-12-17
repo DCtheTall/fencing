@@ -49,6 +49,7 @@ struct VertexOut {
   @location(2) uv: vec2<f32>,
   @location(3) localX: f32,
   @location(4) localR: f32,
+  @location(5) guardFwd: vec3<f32>,
 };
 
 fn quatRotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
@@ -131,6 +132,12 @@ fn vs_main(v: VertexIn) -> VertexOut {
   out.uv = v.uv;
   out.localX = v.position.x;
   out.localR = length(v.position.yz);
+  let rawGuardFwd = select(
+    vec3<f32>(1.0, 0.0, 0.0),
+    quatRotate(jointTransforms[0].qReal, vec3<f32>(1.0, 0.0, 0.0)),
+    obj.flags.x > 0.5,
+  );
+  out.guardFwd = normalize((obj.model * vec4<f32>(rawGuardFwd, 0.0)).xyz);
   return out;
 }
 
@@ -297,7 +304,12 @@ fn shade3d(in: VertexOut) -> vec4<f32> {
   var finalCol = col;
   if (guardChrome > 0.001) {
     let rDir = reflect(-v, n);
-    let envRefl = textureSampleLevel(envCubeTex, envCubeSampler, rDir, 0.0).rgb;
+    let gFwd = normalize(in.guardFwd);
+    // Only reflect the forward hemisphere in front of the guard (mask out rays & back-faces behind it)
+    let forwardHemisphere =
+      smoothstep(-0.05, 0.35, dot(rDir, gFwd)) *
+      smoothstep(-0.10, 0.25, dot(n, gFwd));
+    let envRefl = textureSampleLevel(envCubeTex, envCubeSampler, rDir, 0.0).rgb * forwardHemisphere;
     let ndv = max(dot(n, v), 0.0);
     // Subtle brushed-steel Fresnel (~50% reflection opacity so the silver-grey guard shows through)
     let guardFresnel = mix(0.36, 0.62, pow(1.0 - ndv, 3.8));
@@ -310,9 +322,9 @@ fn shade3d(in: VertexOut) -> vec4<f32> {
       pow(max(dot(n, hFillG), 0.0), 110.0) * 0.55 +
       pow(max(dot(n, hRimG), 0.0), 96.0) * 0.45;
     let metalTint = mix(vec3<f32>(0.90, 0.93, 0.98), clamp(albedo * 1.15, vec3<f32>(0.55), vec3<f32>(1.0)), 0.60);
-    let envLifted = envRefl * 1.15 + vec3<f32>(0.04, 0.05, 0.07) * (0.45 + 0.55 * max(rDir.y, 0.0));
+    let envLifted = envRefl * 1.15 + vec3<f32>(0.04, 0.05, 0.07) * (0.45 + 0.55 * max(rDir.y, 0.0)) * forwardHemisphere;
     let shinyGuard =
-      diffuse * 0.62 +
+      diffuse * mix(0.88, 0.62, forwardHemisphere) +
       envLifted * metalTint * guardFresnel * 0.72 * mix(0.75, 1.0, overhead) +
       vec3<f32>(1.0, 0.99, 0.97) * chromeSpec * mix(0.55, 1.0, overhead) +
       touchBounce * 1.4 +

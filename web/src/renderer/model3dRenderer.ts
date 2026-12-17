@@ -1915,6 +1915,8 @@ export class Model3DRenderer {
         this.createDrawSlot(this.customAlbedoTex, specTex),
         this.createDrawSlot(this.customAlbedoTex, specTex),
       ];
+    } else {
+      this.customTextureSlots = null;
     }
   }
 
@@ -1943,32 +1945,56 @@ export class Model3DRenderer {
     this.customFencerSlots = null;
   }
 
-  public overrideFencerTexture(bitmap: ImageBitmap): void {
-    const texture = this.device.createTexture({
-      size: { width: bitmap.width, height: bitmap.height },
-      format: "rgba8unorm-srgb",
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
-    });
-    this.device.queue.copyExternalImageToTexture({ source: bitmap }, { texture }, [bitmap.width, bitmap.height]);
-    this.customAlbedoTex = texture;
-    this.rebuildCustomSlots();
+  private cachedAlbedoTexMap = new WeakMap<ImageBitmap, GPUTexture>();
+  private cachedSpecularTexMap = new WeakMap<ImageBitmap, GPUTexture>();
+
+  public overrideFencerTexture(bitmap: ImageBitmap | null): void {
+    if (!bitmap) {
+      if (this.customAlbedoTex !== null) {
+        this.customAlbedoTex = null;
+        this.rebuildCustomSlots();
+      }
+      return;
+    }
+    let texture = this.cachedAlbedoTexMap.get(bitmap);
+    if (!texture) {
+      texture = this.device.createTexture({
+        size: { width: bitmap.width, height: bitmap.height },
+        format: "rgba8unorm-srgb",
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+      });
+      this.device.queue.copyExternalImageToTexture({ source: bitmap }, { texture }, [bitmap.width, bitmap.height]);
+      this.cachedAlbedoTexMap.set(bitmap, texture);
+    }
+    if (this.customAlbedoTex !== texture) {
+      this.customAlbedoTex = texture;
+      this.rebuildCustomSlots();
+    }
   }
 
   public setFencerSpecularTexture(bitmap: ImageBitmap | null): void {
     if (!bitmap) {
-      this.customSpecularTex = null;
-      this.rebuildCustomSlots();
+      if (this.customSpecularTex !== null) {
+        this.customSpecularTex = null;
+        this.rebuildCustomSlots();
+      }
       return;
     }
-    // Linear rgba8unorm (alpha = 255 -> shader detects hasSpecMap = true)
-    const texture = this.device.createTexture({
-      size: { width: bitmap.width, height: bitmap.height },
-      format: "rgba8unorm",
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
-    });
-    this.device.queue.copyExternalImageToTexture({ source: bitmap }, { texture }, [bitmap.width, bitmap.height]);
-    this.customSpecularTex = texture;
-    this.rebuildCustomSlots();
+    let texture = this.cachedSpecularTexMap.get(bitmap);
+    if (!texture) {
+      // Linear rgba8unorm (alpha = 255 -> shader detects hasSpecMap = true)
+      texture = this.device.createTexture({
+        size: { width: bitmap.width, height: bitmap.height },
+        format: "rgba8unorm",
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+      });
+      this.device.queue.copyExternalImageToTexture({ source: bitmap }, { texture }, [bitmap.width, bitmap.height]);
+      this.cachedSpecularTexMap.set(bitmap, texture);
+    }
+    if (this.customSpecularTex !== texture) {
+      this.customSpecularTex = texture;
+      this.rebuildCustomSlots();
+    }
   }
 
   public setSpecularMapEnabled(enabled: boolean): void {
@@ -3276,9 +3302,11 @@ export class Model3DRenderer {
       let gz = 0;
       for (const { pose } of poses) {
         const g = pose.bladeNodes.length > 0 ? pose.bladeNodes[0] : pose.bladeStart;
-        gx += g[0];
-        gy += g[1];
-        gz += g[2];
+        // Offset probe 14 cm in front of the guard along bladeDir so the fencer's own hand/arm behind
+        // the guard never occludes forward-facing reflections
+        gx += g[0] + pose.bladeDir[0] * 0.14;
+        gy += g[1] + pose.bladeDir[1] * 0.14;
+        gz += g[2] + pose.bladeDir[2] * 0.14;
       }
       if (poses.length > 0) {
         this.lastCubeGuardCenter = [gx / poses.length, gy / poses.length, gz / poses.length];
