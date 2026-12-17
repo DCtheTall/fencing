@@ -1840,8 +1840,8 @@ export class Model3DRenderer {
     if (this.maleFencerAsset && this.animeMaleFencerAsset) return Promise.resolve();
     if (!this.maleLoadPromise) {
       this.maleLoadPromise = Promise.all([
-        loadGlb("/models/v2/fencer_male_3d_v2.glb?v=14"),
-        loadGlb("/models/v2/fencer_male_cel_v2.glb?v=5"),
+        loadGlb("/models/v2/fencer_male_3d_v2.glb?v=18"),
+        loadGlb("/models/v2/fencer_male_cel_v2.glb?v=9"),
         this.loadImageTexture("/models/v2/fencer_male_3d_v2_albedo_foil.jpg?v=1"),
         this.loadImageTexture("/models/v2/fencer_male_3d_v2_albedo_sabre.jpg?v=1"),
         this.loadLinearImageTexture("/models/v2/fencer_male_3d_v2_spec_epee.jpg?v=1"),
@@ -2282,8 +2282,8 @@ export class Model3DRenderer {
       femCelHandPoses,
       backdropTex,
     ] = await Promise.all([
-      loadGlb("/models/v2/fencer_female_3d_v2.glb?v=4"),
-      loadGlb("/models/v2/fencer_female_cel_v2.glb?v=5"),
+      loadGlb("/models/v2/fencer_female_3d_v2.glb?v=8"),
+      loadGlb("/models/v2/fencer_female_cel_v2.glb?v=9"),
       loadGlb("/models/v2/weapon_epee_v2.glb?v=1"),
       loadGlb("/models/v2/weapon_epee_french_v2.glb?v=1"),
       loadGlb("/models/v2/weapon_foil_red_v2.glb?v=1"),

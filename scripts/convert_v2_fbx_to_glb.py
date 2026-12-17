@@ -285,71 +285,62 @@ def main():
                 fixed_head_verts += 1
                 continue
             wp = mw2 @ v.co
-            if wp.z < 1.455:
+            if wp.z < 1.410:
                 continue
             # The mask/head/bib is strictly within |x| <= 0.112m on all 4 v2 models,
             # while shoulder caps reach z = 1.515m at |x| >= 0.13m. Never touch shoulder/arm weights!
             shoulder_zone = 1.0 - smoothstep(1.535, 1.560, wp.z)
-            lat_fade = 1.0 - shoulder_zone * smoothstep(0.108, 0.128, abs(wp.x))
+            lat_fade = 1.0 - shoulder_zone * smoothstep(0.095, 0.125, abs(wp.x))
             if lat_fade <= 0.005:
                 continue
 
-            # Front protruding mask chin (y <= -0.065) vs side bib (y ~ -0.02..0.005) vs rear collar (y >= 0.04)
-            is_front = smoothstep(-0.030, -0.065, wp.y)
-            is_rear = smoothstep(0.005, 0.040, wp.y)
-            # Front mask chin reaches 100% rigid Head by z=1.488m (below the lowest metal mask rim on all 4 models);
-            # side bib reaches 100% Head by z=1.515m; rear neck reaches 100% Head only above collar at z=1.575m.
-            z_lo_side = 1.480 * (1.0 - is_front) + 1.455 * is_front
-            z_hi_side = 1.515 * (1.0 - is_front) + 1.488 * is_front
-            z_lo = z_lo_side * (1.0 - is_rear) + 1.545 * is_rear
-            z_hi = z_hi_side * (1.0 - is_rear) + 1.575 * is_rear
-            w_head = smoothstep(z_lo, z_hi, wp.z) * lat_fade
+            # Two-stage continuous twist: Spine2 (0 deg) -> Neck (45 deg) -> Head (82 deg)
+            # Spreads the full en-garde head turn smoothly across collar+lower bib while keeping
+            # the entire ear-flap & upper bib flat and un-pinched!
+            is_front = smoothstep(-0.025, -0.065, wp.y)
+            is_rear = smoothstep(0.035, 0.095, wp.y)
+            # Bottom of twist (100% Spine2 -> Neck begins):
+            z_bot = (1.415 * (1.0 - is_front) + 1.410 * is_front) * (1.0 - is_rear) + 1.435 * is_rear
+            # Midpoint of twist (100% Neck = 45 deg, zero Spine2 above here, zero Head below here):
+            z_mid = (1.460 * (1.0 - is_front) + 1.448 * is_front) * (1.0 - is_rear) + 1.495 * is_rear
+            # Top of twist (100% rigid Head = 82 deg): keeps entire ear-flap flat with no sharp corner!
+            z_top = (1.500 * (1.0 - is_front) + 1.482 * is_front) * (1.0 - is_rear) + 1.535 * is_rear
 
-            if w_head >= 0.995:
+            if wp.z >= z_top and lat_fade >= 0.995:
                 for gid in [g.group for g in v.groups]:
                     mesh_obj.vertex_groups[gid].remove([v.index])
                 vg_head.add([v.index], 1.0, "REPLACE")
                 fixed_head_verts += 1
-            elif is_rear > 0.5 and wp.z < 1.545:
-                # Smooth rear-collar blend: Spine2 -> Neck only (zero Head twist, zero sharp shoulder spike!)
-                w_neck_target = smoothstep(1.460, 1.530, wp.z) * 0.72 * lat_fade
-                w_spine_target = (1.0 - w_neck_target) * lat_fade
-                # Preserve shoulder/arm weights on outer edge when lat_fade < 1
-                existing = [
-                    (mesh_obj.vertex_groups[g.group], float(g.weight))
-                    for g in v.groups
-                    if g.group != vg_head.index and g.weight > 1e-4
-                ]
-                for gid in [g.group for g in v.groups]:
-                    mesh_obj.vertex_groups[gid].remove([v.index])
-                rem = 1.0 - lat_fade
-                ex_sum = sum(w for _, w in existing)
-                if rem > 0.005 and ex_sum > 1e-5:
-                    for vg, w in existing:
-                        vg.add([v.index], (w / ex_sum) * rem, "ADD")
-                if w_neck_target > 0.005:
-                    vg_neck.add([v.index], w_neck_target, "ADD")
-                if w_spine_target > 0.005:
-                    vg_spine2.add([v.index], w_spine_target, "ADD")
-                fixed_head_verts += 1
-            elif w_head > 0.01:
-                existing = [
-                    (mesh_obj.vertex_groups[g.group], float(g.weight))
-                    for g in v.groups
-                    if g.group != vg_head.index and g.weight > 1e-4
-                ]
-                rem = 1.0 - w_head
-                ex_sum = sum(w for _, w in existing)
-                for gid in [g.group for g in v.groups]:
-                    mesh_obj.vertex_groups[gid].remove([v.index])
-                vg_head.add([v.index], w_head, "REPLACE")
-                if ex_sum > 1e-5:
-                    for vg, w in existing:
-                        nw = (w / ex_sum) * rem
-                        if nw > 0.005:
-                            vg.add([v.index], nw, "REPLACE")
+            else:
+                if wp.z <= z_mid:
+                    t_lo = smoothstep(z_bot, z_mid, wp.z)
+                    w_spine_val = (1.0 - t_lo) * lat_fade
+                    w_neck_val = t_lo * lat_fade
+                    w_head_val = 0.0
                 else:
-                    vg_neck.add([v.index], rem, "REPLACE")
+                    t_hi = smoothstep(z_mid, z_top, wp.z)
+                    w_spine_val = 0.0
+                    w_neck_val = (1.0 - t_hi) * lat_fade
+                    w_head_val = t_hi * lat_fade
+
+                existing = [
+                    (mesh_obj.vertex_groups[g.group], float(g.weight))
+                    for g in v.groups
+                    if g.group != vg_head.index and g.weight > 1e-4
+                ]
+                for gid in [g.group for g in v.groups]:
+                    mesh_obj.vertex_groups[gid].remove([v.index])
+                rem_outer = 1.0 - lat_fade
+                ex_sum = sum(w for _, w in existing)
+                if rem_outer > 0.005 and ex_sum > 1e-5:
+                    for vg, w in existing:
+                        vg.add([v.index], (w / ex_sum) * rem_outer, "ADD")
+                if w_head_val > 0.005:
+                    vg_head.add([v.index], w_head_val, "ADD")
+                if w_neck_val > 0.005:
+                    vg_neck.add([v.index], w_neck_val, "ADD")
+                if w_spine_val > 0.005:
+                    vg_spine2.add([v.index], w_spine_val, "ADD")
                 fixed_head_verts += 1
         print(f"Unified mask+bib & smoothed rear-collar weights across {fixed_head_verts} vertices")
 
