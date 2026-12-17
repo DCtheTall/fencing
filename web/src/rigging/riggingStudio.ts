@@ -150,8 +150,8 @@ export async function launchRiggingStudio(
       const px = (e.clientX - rect.left) * dpr;
       const py = (e.clientY - rect.top) * dpr;
       const hitRadius = 18 * dpr;
-      // Check Wrist handle first (Sword Hand only)
-      if (handEditSide === "Right" && screenWristHandle) {
+      // Check Wrist handle first (Sword Hand or Off Hand)
+      if (screenWristHandle) {
         const dw = Math.hypot(screenWristHandle.x - px, screenWristHandle.y - py);
         if (dw <= hitRadius * 1.2) {
           dragMode = "wrist";
@@ -199,6 +199,22 @@ export async function launchRiggingStudio(
     lastX = e.clientX;
     lastY = e.clientY;
     if (dragMode === "wrist") {
+      if (handEditSide === "Left") {
+        // Off-hand wrist diamond: Drag = Pitch / Yaw, Shift+Drag = Roll
+        if (e.shiftKey) {
+          offHandRotDeg[2] = Math.max(-180, Math.min(180, offHandRotDeg[2] + dx * 0.65));
+        } else {
+          offHandRotDeg[0] = Math.max(-85, Math.min(85, offHandRotDeg[0] + dy * 0.45));
+          offHandRotDeg[1] = Math.max(-75, Math.min(75, offHandRotDeg[1] + dx * 0.45));
+        }
+        syncGripSliders();
+        model3d.setOffHandRotOverride([
+          offHandRotDeg[0] * DEG2RAD,
+          offHandRotDeg[1] * DEG2RAD,
+          offHandRotDeg[2] * DEG2RAD,
+        ]);
+        return;
+      }
       if (e.shiftKey) {
         // Shift+Drag rotates wrist Pitch / Yaw relative to stationary weapon
         const rot = gripRotDegs[weaponOption];
@@ -352,6 +368,7 @@ export async function launchRiggingStudio(
     foil: [0, 0, 0],
     sabre: [0, 0, 0],
   };
+  const offHandRotDeg: [number, number, number] = [0, 0, 0];
 
   function getWeaponBase(): "epee" | "foil" | "sabre" {
     if (weaponOption === "foil") return "foil";
@@ -403,6 +420,11 @@ export async function launchRiggingStudio(
     model3d.setGripOffsetOverride(gripOffsets[weaponOption]);
     const gr = gripRotDegs[weaponOption];
     model3d.setGripRotOverride([gr[0] * DEG2RAD, gr[1] * DEG2RAD, gr[2] * DEG2RAD]);
+    model3d.setOffHandRotOverride([
+      offHandRotDeg[0] * DEG2RAD,
+      offHandRotDeg[1] * DEG2RAD,
+      offHandRotDeg[2] * DEG2RAD,
+    ]);
     model3d.setHandPoseOverrides(getActiveHandPoseMap());
   }
 
@@ -551,7 +573,7 @@ export async function launchRiggingStudio(
           </div>
           <div id="rig-hand-editor-body" style="display:none;flex-direction:column;gap:6px;">
             <div style="font-size:10px;color:#93c5fd;line-height:1.35;">
-              <strong>White Diamond (Wrist):</strong> Drag to slide wrist on stationary weapon (<strong>Shift+Drag</strong> = rotate wrist).<br/>
+              <strong>White Diamond (Wrist):</strong> Sword Hand: Drag = slide, <strong>Shift+Drag</strong> = rotate. Off Hand: Drag = pitch/yaw, <strong>Shift+Drag</strong> = roll.<br/>
               <strong>Colored Dots (Fingers):</strong> Drag <strong>Up/Down = Curl</strong>, <strong>Left/Right = Splay</strong>, <strong>Shift+Drag = Roll</strong>.
             </div>
             <div class="rig-row">
@@ -695,7 +717,7 @@ export async function launchRiggingStudio(
 
   function syncGripSliders(): void {
     const [fx, uy, lz] = gripOffsets[weaponOption];
-    const [rp, ry, rr] = gripRotDegs[weaponOption];
+    const [rp, ry, rr] = handEditSide === "Left" ? offHandRotDeg : gripRotDegs[weaponOption];
     fwdSlider.value = fx.toFixed(3);
     upSlider.value = uy.toFixed(3);
     latSlider.value = lz.toFixed(3);
@@ -717,11 +739,17 @@ export async function launchRiggingStudio(
       parseFloat(upSlider.value),
       parseFloat(latSlider.value),
     ];
-    gripRotDegs[weaponOption] = [
-      parseFloat(wPitchSlider.value),
-      parseFloat(wYawSlider.value),
-      parseFloat(wRollSlider.value),
-    ];
+    if (handEditSide === "Left") {
+      offHandRotDeg[0] = parseFloat(wPitchSlider.value);
+      offHandRotDeg[1] = parseFloat(wYawSlider.value);
+      offHandRotDeg[2] = parseFloat(wRollSlider.value);
+    } else {
+      gripRotDegs[weaponOption] = [
+        parseFloat(wPitchSlider.value),
+        parseFloat(wYawSlider.value),
+        parseFloat(wRollSlider.value),
+      ];
+    }
     syncGripSliders();
     applyRendererConfig();
   };
@@ -733,6 +761,15 @@ export async function launchRiggingStudio(
   wRollSlider.addEventListener("input", onGripSliderInput);
 
   document.getElementById("rig-grip-reset")!.addEventListener("click", () => {
+    if (handEditSide === "Left") {
+      offHandRotDeg[0] = 0;
+      offHandRotDeg[1] = 0;
+      offHandRotDeg[2] = 0;
+      syncGripSliders();
+      applyRendererConfig();
+      showToast("Reset Off Hand (L) wrist rotation to default");
+      return;
+    }
     const def = model3d.getDefaultGripOffset(getWeaponBase(), weaponOption === "epee_french");
     gripOffsets[weaponOption] = [def[0], def[1], def[2]];
     gripRotDegs[weaponOption] = [0, 0, 0];
@@ -805,8 +842,11 @@ export async function launchRiggingStudio(
       b.classList.toggle("active", b.dataset.handSide === handEditSide);
     });
     selectedFingerJoint = `mixamorig:${handEditSide}HandIndex1`;
+    syncGripSliders();
     syncFingerSliders();
-    if (handEditMode) {
+    if (!handEditMode) {
+      setHandEditMode(true);
+    } else {
       applyCameraPreset(handEditSide === "Right" ? "sword_hand" : "off_hand", model3d.getLastRigSnapshot());
     }
   });
@@ -917,6 +957,12 @@ export async function launchRiggingStudio(
       }
       fillStore(gripFingerPoses[opt], entry.fingers);
     }
+    if (Array.isArray(data?.off_hand?.wristRotDeg)) {
+      const r = data.off_hand.wristRotDeg;
+      offHandRotDeg[0] = Number(r[0]) || 0;
+      offHandRotDeg[1] = Number(r[1]) || 0;
+      offHandRotDeg[2] = Number(r[2]) || 0;
+    }
     fillStore(offHandFingerPose, data?.off_hand?.fingers);
     syncGripSliders();
     syncFingerSliders();
@@ -936,7 +982,10 @@ export async function launchRiggingStudio(
         foil_pistol: { palmToGuardOffset: gripOffsets.foil, gripRotDeg: gripRotDegs.foil, fingers: serializeFingerStore(gripFingerPoses.foil) },
         sabre_grip: { palmToGuardOffset: gripOffsets.sabre, gripRotDeg: gripRotDegs.sabre, fingers: serializeFingerStore(gripFingerPoses.sabre) },
       },
-      off_hand: { fingers: serializeFingerStore(offHandFingerPose) },
+      off_hand: {
+        wristRotDeg: [...offHandRotDeg],
+        fingers: serializeFingerStore(offHandFingerPose),
+      },
     };
     const json = JSON.stringify(payload, null, 2);
     const blob = new Blob([json], { type: "application/json" });
@@ -1506,29 +1555,27 @@ export async function launchRiggingStudio(
     screenFingerHandles = [];
     if (handEditMode) {
       const prefix = `mixamorig:${handEditSide}Hand`;
-      // Draw draggable Wrist Anchor diamond on Sword Hand (slides/rotates hand on stationary weapon!)
-      if (handEditSide === "Right") {
-        const wristJ = snap.joints.find((x) => x.name === "mixamorig:RightHand");
-        if (wristJ) {
-          const wpt = projectPoint(wristJ.livePos, viewProj, w, h);
-          if (wpt) {
-            screenWristHandle = { x: wpt[0], y: wpt[1] };
-            const r = (dragMode === "wrist" ? 10.5 : 8.5) * dpr;
-            overlayCtx.fillStyle = dragMode === "wrist" ? "#38bdf8" : "#ffffff";
-            overlayCtx.strokeStyle = "#0284c7";
-            overlayCtx.lineWidth = 2.4 * dpr;
-            overlayCtx.beginPath();
-            overlayCtx.moveTo(wpt[0], wpt[1] - r);
-            overlayCtx.lineTo(wpt[0] + r, wpt[1]);
-            overlayCtx.lineTo(wpt[0], wpt[1] + r);
-            overlayCtx.lineTo(wpt[0] - r, wpt[1]);
-            overlayCtx.closePath();
-            overlayCtx.fill();
-            overlayCtx.stroke();
-            overlayCtx.font = `bold ${10 * dpr}px ui-monospace, monospace`;
-            overlayCtx.fillStyle = "#e0f2fe";
-            overlayCtx.fillText("WRIST", wpt[0] + 12 * dpr, wpt[1] + 4 * dpr);
-          }
+      // Draw draggable Wrist Anchor diamond on the active hand (Sword Hand slides/rotates; Off Hand rotates!)
+      const wristJ = snap.joints.find((x) => x.name === prefix);
+      if (wristJ) {
+        const wpt = projectPoint(wristJ.livePos, viewProj, w, h);
+        if (wpt) {
+          screenWristHandle = { x: wpt[0], y: wpt[1] };
+          const r = (dragMode === "wrist" ? 10.5 : 8.5) * dpr;
+          overlayCtx.fillStyle = dragMode === "wrist" ? "#38bdf8" : "#ffffff";
+          overlayCtx.strokeStyle = "#0284c7";
+          overlayCtx.lineWidth = 2.4 * dpr;
+          overlayCtx.beginPath();
+          overlayCtx.moveTo(wpt[0], wpt[1] - r);
+          overlayCtx.lineTo(wpt[0] + r, wpt[1]);
+          overlayCtx.lineTo(wpt[0], wpt[1] + r);
+          overlayCtx.lineTo(wpt[0] - r, wpt[1]);
+          overlayCtx.closePath();
+          overlayCtx.fill();
+          overlayCtx.stroke();
+          overlayCtx.font = `bold ${10 * dpr}px ui-monospace, monospace`;
+          overlayCtx.fillStyle = "#e0f2fe";
+          overlayCtx.fillText(handEditSide === "Left" ? "OFF WRIST" : "WRIST", wpt[0] + 12 * dpr, wpt[1] + 4 * dpr);
         }
       }
       overlayCtx.lineWidth = 2.0 * dpr;

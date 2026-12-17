@@ -1,6 +1,6 @@
 {
   "schema_version": "2.0.0",
-  "exported_at": "2026-12-17T03:56:08.245Z",
+  "exported_at": "2026-12-17T11:53:11.805Z",
   "model_variant": "male_v2",
   "grips": {
     "epee_pistol": {
@@ -361,6 +361,87 @@
     }
   },
   "off_hand": {
-    "fingers": {}
+    "wristRotDeg": [
+      0,
+      0,
+      0
+    ],
+    "fingers": {
+      "mixamorig:LeftHandIndex1": {
+        "curlDeg": 39,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandMiddle1": {
+        "curlDeg": 45,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandRing1": {
+        "curlDeg": 48,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandPinky1": {
+        "curlDeg": 58,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandThumb1": {
+        "curlDeg": 0,
+        "splayDeg": -15,
+        "rollDeg": 18
+      },
+      "mixamorig:LeftHandThumb2": {
+        "curlDeg": -8,
+        "splayDeg": 14,
+        "rollDeg": -27
+      },
+      "mixamorig:LeftHandThumb3": {
+        "curlDeg": -32,
+        "splayDeg": 26,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandPinky2": {
+        "curlDeg": 23,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandRing2": {
+        "curlDeg": 28,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandMiddle2": {
+        "curlDeg": 29,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandIndex2": {
+        "curlDeg": 34,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandIndex3": {
+        "curlDeg": 39,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandMiddle3": {
+        "curlDeg": 35,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandRing3": {
+        "curlDeg": 44,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandPinky3": {
+        "curlDeg": 40,
+        "splayDeg": 0,
+        "rollDeg": 0
+      }
+    }
   }
 }

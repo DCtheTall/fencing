@@ -1198,6 +1198,7 @@ export class Model3DRenderer {
   private weightHeatmapJoint: number | null = null;
   private gripOffsetOverride: Vec3 | null = null;
   private gripRotOverride: Vec3 | null = null;
+  private offHandRotOverride: Vec3 | null = null;
   private handPoseOverrides: HandPoseOverrides | null = null;
   private customFencerAsset: GpuGlbAsset | null = null;
   private customFencerSlots: [DrawSlot, DrawSlot] | null = null;
@@ -1860,6 +1861,10 @@ export class Model3DRenderer {
 
   public setGripRotOverride(rotRad: [number, number, number] | null): void {
     this.gripRotOverride = rotRad ? [rotRad[0], rotRad[1], rotRad[2]] : null;
+  }
+
+  public setOffHandRotOverride(rotRad: [number, number, number] | null): void {
+    this.offHandRotOverride = rotRad ? [rotRad[0], rotRad[1], rotRad[2]] : null;
   }
 
   public setHandPoseOverrides(overrides: HandPoseOverrides | null): void {
@@ -2611,7 +2616,13 @@ export class Model3DRenderer {
     // across-the-palm parallel to across the chest) so the wrist has ~0 deg twist in en-garde.
     // In rest pose (glTF Y-up): left fingers = +X, left palm normal = -Y, thumb/index = +Z.
     const lHandRest = makeBasis([1, 0, 0], [0, -1, 0]);
-    const lHandLive = makeBasis(lForeLiveDir, torsoFwd);
+    let lHandLive: [Vec3, Vec3, Vec3] = makeBasis(lForeLiveDir, torsoFwd);
+    if (this.offHandRotOverride) {
+      const [oPitch, oYaw, oRoll] = this.offHandRotOverride;
+      lHandLive = rotB(lHandLive, lHandLive[2], oPitch); // Flex/extend across thumb-pinky axis
+      lHandLive = rotB(lHandLive, lHandLive[1], oYaw);   // Radial/ulnar deviation across palm normal
+      lHandLive = rotB(lHandLive, lHandLive[0], oRoll);  // Pronation/supination along forearm axis
+    }
 
     const lForeLivePos = add(lArmLivePos, scale(lUpperLiveDir, dist(lArmRestPos, lForeRestPos) * bodyScale));
     const lHandLivePos = add(lForeLivePos, scale(lForeLiveDir, dist(lForeRestPos, lHandRestPos) * bodyScale));
