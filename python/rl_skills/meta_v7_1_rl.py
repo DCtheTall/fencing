@@ -318,6 +318,12 @@ def run_meta_live_validation(
 
 
 def train_meta(args: argparse.Namespace) -> None:
+    is_v12 = bool(getattr(args, "v12", False))
+    if is_v12:
+        args.v11_4 = True
+        args.pfsp_league = True
+        import fencing_sdk.skills.tactical_v5 as _tv5
+        _tv5._ENABLE_V12_ADAPTERS = True
     is_v11_4 = bool(getattr(args, "v11_4", False))
     is_v11_3 = bool(getattr(args, "v11_3", False)) or is_v11_4
     is_v11_2 = bool(getattr(args, "v11_2", False)) or is_v11_3
@@ -383,6 +389,7 @@ def train_meta(args: argparse.Namespace) -> None:
     slot_p1_arch = np.zeros(N, dtype=np.int64)
     slot_p2_arch = np.zeros(N, dtype=np.int64)
     slot_same_handed = np.ones(N, dtype=bool)
+    slot_p2_lh = np.zeros(N, dtype=bool)
     slot_is_5t = np.zeros(N, dtype=bool)
     slot_p1_lo_feats = np.zeros((N, 10), dtype=np.float32)
     slot_p2_lo_feats = np.zeros((N, 10), dtype=np.float32)
@@ -456,6 +463,7 @@ def train_meta(args: argparse.Namespace) -> None:
             slot_p1_arch[cursor:hi] = a1
             slot_p2_arch[cursor:hi] = a2
             slot_same_handed[cursor:hi] = same_h
+            slot_p2_lh[cursor:hi] = p2_left
             slot_is_5t[cursor:hi] = (b_lim <= 5)
             slot_p1_lo_feats[cursor:hi] = encode_loadout_features(lo1, same_h)
             slot_p2_lo_feats[cursor:hi] = encode_loadout_features(lo2, same_h)
@@ -467,6 +475,13 @@ def train_meta(args: argparse.Namespace) -> None:
     slot_opp_kind = np.zeros(N, dtype=np.int64)
     slot_opp_fixed_mode = np.full(N, neutral_mode, dtype=np.int64)
     active_modes_list = [m for m in range(num_modes) if m != neutral_mode]
+    v12_adv_bots: dict[int, object] = {}
+    v12_cross_classes: list[type] = []
+    if is_v12:
+        from rl_skills.tactics_v5_common import AdversarialBotPool, _load_v12_cross_weapon_pools, _make_v12_visitor
+        _v12_nat, _v12_oa, _v12_ob = _load_v12_cross_weapon_pools(weapon)
+        # For Foil, pair Epee->Foil visitors with Native v11.4 Foil anchors (dropping off-target-heavy Sabre->Foil cuts)
+        v12_cross_classes = (_v12_oa + _v12_nat) if weapon == Weapon.FOIL else (_v12_oa + _v12_ob)
     for i in range(N):
         r = i % 20
         if args.pfsp_league:
@@ -475,6 +490,10 @@ def train_meta(args: argparse.Namespace) -> None:
             elif is_v11_4 and slot_p2_arch[i] == 0:
                 # v11.4: Guaranteed per-archetype 1.93m Lefty PIL_SNIPER (slot 0) + DIST_BIND (slot 1) = 11.1% total
                 slot_opp_kind[i] = 3 if (i % 2 == 0) else 4
+            elif is_v12 and r < 4:
+                # v12: ~18% LIVE v11.4 Cross-Weapon Adapted Visitors (cycling all 18 bots from the other 2 weapons)
+                slot_opp_kind[i] = 5
+                v12_adv_bots[i] = _make_v12_visitor(v12_cross_classes[len(v12_adv_bots) % len(v12_cross_classes)], weapon, bool(slot_p2_lh[i]))
             elif r < 5:
                 slot_opp_kind[i] = 0
             elif r < 9:
@@ -490,6 +509,19 @@ def train_meta(args: argparse.Namespace) -> None:
                 slot_opp_fixed_mode[i] = int(active_modes_list[int(rng.integers(0, len(active_modes_list)))])
             else:
                 slot_opp_kind[i] = 2
+
+    use_persp = bool(getattr(args, "perspective_2d", False)) or is_v11
+    v12_adv_pool = (
+        AdversarialBotPool(
+            v12_adv_bots,
+            seed=args.seed + 777,
+            visual_delay_ticks=getattr(args, "visual_delay", 0) * 4,
+            tactile_delay_ticks=getattr(args, "tactile_delay", 0) * 4,
+            perspective_2d=use_persp,
+        )
+        if v12_adv_bots
+        else None
+    )
 
     # Precompute archetype style-mode lookup [num_archs, num_modes] for gated style bonus
     arch_style_mask = np.zeros((num_archs, num_modes), dtype=bool)
@@ -757,6 +789,8 @@ def train_meta(args: argparse.Namespace) -> None:
                 for _sub in range(dec_every):
                     act1_6d = exec_p1.step_15hz(p1_perc, p1_prev_perc, slot_same_handed)
                     act2_6d = exec_p2.step_15hz(p2_perc, p2_prev_perc, slot_same_handed)
+                    if v12_adv_pool is not None:
+                        v12_adv_pool.step_15hz(obs_p2, act2_6d)
                     prev_p1[:] = obs_p1
                     prev_p2[:] = obs_p2
                     p1_prev_perc[:] = p1_perc
@@ -944,6 +978,8 @@ def train_meta(args: argparse.Namespace) -> None:
                     tac_cache_p2[1][done_t, :] = 0.0
                     exec_p1.reset_mask(bout_end_now)
                     exec_p2.reset_mask(bout_end_now)
+                    if v12_adv_pool is not None:
+                        v12_adv_pool.reset_slots(np.flatnonzero(bout_end_now), rng)
                     tracker_p1.reset_bout(bout_end_now)
                     if tracker_p1_priv is not None:
                         tracker_p1_priv.reset_bout(bout_end_now)
@@ -1141,6 +1177,7 @@ def main() -> None:
     p.add_argument("--v11_2", action="store_true", help="Use v11.2 Human-Hardened Patient Line-Sniper Meta + faster 5t adaptation + Epee anti-double")
     p.add_argument("--v11_3", action="store_true", help="Use v11.3 Epee tactical patience (8.0s Tier-2, quick-loss <2.5s pen, score-aware double-touch)")
     p.add_argument("--v11_4", action="store_true", help="Use v11.4 Tall Point-in-Line + Distance-Bind precision drills (10%% from frozen-neutral, 0%% PFSP stolen) across all 3 weapons")
+    p.add_argument("--v12", action="store_true", help="Use v12 Cross-Meta League: ~18%% LIVE v11.4 adapted cross-weapon visitors from the other 2 weapons inside non-PFSP slots")
     p.add_argument("--sniper-opp", action="store_true", help="v11.2+: 15%% Tall Patient Line-Sniper opponent slots")
     p.add_argument("--rand-builds", action="store_true", help="v11.1+: ~15%% skewed/suboptimal opponent heights & stat builds")
     p.add_argument("--snapshot-pool", type=int, default=6, help="PFSP Meta snapshot ring size (12 for v11.1)")

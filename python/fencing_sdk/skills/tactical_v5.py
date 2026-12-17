@@ -130,8 +130,30 @@ V114_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v11_4_league_sabre" / "t
 V114_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_4_league_epee" / "meta_v7_1_epee_policy.ts.pt"
 V114_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_4_league_foil" / "meta_v7_1_foil_policy.ts.pt"
 V114_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v11_4_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
+V12_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v12_league_epee" / "tactics_v6_epee_policy.ts.pt"
+V12_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v12_league_foil" / "tactics_v6_foil_policy.ts.pt"
+V12_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v12_league_sabre" / "tactics_v6_sabre_policy.ts.pt"
+V12_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v12_league_epee" / "meta_v7_1_epee_policy.ts.pt"
+V12_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v12_league_foil" / "meta_v7_1_foil_policy.ts.pt"
+V12_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v12_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
 _FORCE_CKPT_OVERRIDE: Path | str | None = None
 _FORCE_META_CKPT_OVERRIDE: Path | str | None = None
+_V12_ADAPTER_DIR = _REPO_ROOT / "checkpoints" / "v12_adapters"
+_V12_ADAPTER_OVERRIDE: dict[tuple[str, str], Path | str | None] = {}
+_ENABLE_V12_ADAPTERS: bool = False
+
+
+def get_v12_adapter_path(src_weapon: str, dst_weapon: str) -> Path | None:
+    if src_weapon == dst_weapon:
+        return None
+    key = (src_weapon, dst_weapon)
+    if key in _V12_ADAPTER_OVERRIDE:
+        p = _V12_ADAPTER_OVERRIDE[key]
+        return Path(p) if p is not None else None
+    if not _ENABLE_V12_ADAPTERS:
+        return None
+    cand = _V12_ADAPTER_DIR / f"{src_weapon}_to_{dst_weapon}" / "adapter.ts.pt"
+    return cand if cand.exists() else None
 
 
 class _BoutMetaRuntime:
@@ -368,6 +390,8 @@ class TacticalSkillV5(Skill):
         self._obs_dim = self._in_dim - (29 + self._num_skills)
         self._options = self._meta["skills"][self.local_skill_id]["options"]
         self._model = _load_ts_model(str(self._ckpt_path))
+        adapter_p = get_v12_adapter_path(self.weapon.value, self.loadout.weapon.value)
+        self._adapter = _load_ts_model(str(adapter_p)) if adapter_p is not None else None
         self._is_tx = self._meta.get("arch") == "transformer"
         if self._is_tx:
             self._tx_layers = int(self._meta.get("n_layers", 2))
@@ -525,6 +549,8 @@ class TacticalSkillV5(Skill):
                         raw, self.local_skill_id, obs.same_handed, self._rng, deterministic=(self.temperature <= 1e-4)
                     )
                     logits = (logits + torch.from_numpy(bias_np).unsqueeze(0)) / max(meta_temp, 0.25)
+                if self._adapter is not None:
+                    logits = logits + self._adapter(torch.from_numpy(x_tac))
                 new_opt = self._sample_option(logits)
                 if new_opt != self._cur_opt_idx:
                     self._cur_opt_idx = new_opt

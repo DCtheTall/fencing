@@ -803,6 +803,30 @@ def _load_adversarial_bot_classes(weapon: Weapon) -> tuple[list[type], list[type
     return [S45O, S45P, S45B, S45S], [S33O, S33P, S33B, S33S]
 
 
+def _load_v12_cross_weapon_pools(weapon: Weapon) -> tuple[list[type], list[type], list[type]]:
+    """Lazy-import all 27 v11.4 bots grouped as (native_9, other_weapon_a_9, other_weapon_b_9) for v12 Cross-Meta League."""
+    from bots.epee_v11_4 import ALL_EPEE_V114_BOTS
+    from bots.foil_v11_4 import ALL_FOIL_V114_BOTS
+    from bots.sabre_v11_4 import ALL_SABRE_V114_BOTS
+
+    by_w = {
+        Weapon.EPEE: list(ALL_EPEE_V114_BOTS),
+        Weapon.FOIL: list(ALL_FOIL_V114_BOTS),
+        Weapon.SABRE: list(ALL_SABRE_V114_BOTS),
+    }
+    others = [w for w in (Weapon.EPEE, Weapon.FOIL, Weapon.SABRE) if w != weapon]
+    return by_w[weapon], by_w[others[0]], by_w[others[1]]
+
+
+def _make_v12_visitor(bot_cls: type, target_weapon: Weapon, opp_lh: bool) -> object:
+    """Instantiate a v11.4 bot configured to fence in `target_weapon` (activating v12 cross-weapon adapters if cross-weapon)."""
+    from dataclasses import replace as dc_replace
+
+    bot = bot_cls()
+    bot.loadout = dc_replace(bot.loadout, weapon=target_weapon, left_handed=opp_lh)
+    return bot
+
+
 class AdversarialBotPool:
     """Runs real frozen v4.5 and v3.3 FencerAgent bots at exact 60-Hz / 15-aps cadence inside the 15-Hz training loop."""
 
@@ -932,8 +956,14 @@ def train_weapon_tactics(
     parser.add_argument("--sniper-opp", action="store_true", help="v11.2+: 15%% tall patient line-sniper opponent slots + Epee anti-double shaping")
     parser.add_argument("--v11_3", action="store_true", help="v11.3 Epee tactical patience: no speed bonus + unprotected-rush penalty (-0.25)")
     parser.add_argument("--v11_4", action="store_true", help="v11.4 Point-in-Line & Distance-Bind tall precision drills (10%% inside stress-drill bucket) + RoW-safe anti-walk-in penalty")
+    parser.add_argument("--v12", action="store_true", help="v12 Cross-Meta League: replaces legacy v4.5/v5.2/v8 slots with 20%% v11.4 adapted cross-weapon visitors + 5%% v11.4 native anchor")
     parser.add_argument("--pred-coef", type=float, default=0.0, help="v10.1+: auxiliary predictive world-model MSE loss weight (e.g. 0.15)")
     args = parser.parse_args()
+    if getattr(args, "v12", False):
+        args.v11_4 = True
+        args.league = True
+        import fencing_sdk.skills.tactical_v5 as _tv5
+        _tv5._ENABLE_V12_ADAPTERS = True
     if getattr(args, "v9_1", False):
         args.v9 = True
     is_tx = args.arch == "transformer"
@@ -974,12 +1004,17 @@ def train_weapon_tactics(
     v44_classes = []
     v52_classes = []
     v8_anchor_classes = []
+    v12_native_classes: list[type] = []
+    v12_other_a_classes: list[type] = []
+    v12_other_b_classes: list[type] = []
     if args.league:
         from rl_skills.tactics_v5_2_league import PFSPTracker, StyleBonusTracker, load_v44_bot_classes, load_v52_bot_classes, load_v8_anchor_bot_classes, load_v82_anchor_bot_classes, run_fast_live_validation
         v44_classes = load_v44_bot_classes(weapon)
         if v6_mode:
             v52_classes = load_v52_bot_classes(weapon)
             v8_anchor_classes = load_v82_anchor_bot_classes(weapon) if getattr(args, "v9", False) else load_v8_anchor_bot_classes(weapon)
+        if getattr(args, "v12", False):
+            v12_native_classes, v12_other_a_classes, v12_other_b_classes = _load_v12_cross_weapon_pools(weapon)
     adv_bots_by_slot: dict[int, object] = {}
 
     # Collect all archetype loadouts for opponent pool variety (4, 6, or 8 archetypes)
@@ -1085,6 +1120,16 @@ def train_weapon_tactics(
                             slot_opp_mode[slot_i] = 1
                         elif r < 12:  # 15% stochastic self-play (T=0.6)
                             slot_opp_mode[slot_i] = 5
+                        elif getattr(args, "v12", False) and r < 14:  # 10% LIVE v11.4 Cross-Weapon Adapted Visitors (Weapon A, all 9 Olympians)
+                            slot_opp_mode[slot_i] = 3
+                            adv_bots_by_slot[slot_i] = _make_v12_visitor(v12_other_a_classes[(slot_i // 2) % len(v12_other_a_classes)], weapon, opp_lh)
+                        elif getattr(args, "v12", False) and r < 16:  # 10% LIVE v11.4 Visitors (Weapon B for Epee/Sabre; Native v11.4 anchor for Foil to avoid Sabre cut off-target noise)
+                            slot_opp_mode[slot_i] = 6
+                            _pool_b = v12_native_classes if weapon == Weapon.FOIL else v12_other_b_classes
+                            adv_bots_by_slot[slot_i] = _make_v12_visitor(_pool_b[(slot_i // 2) % len(_pool_b)], weapon, opp_lh)
+                        elif getattr(args, "v12", False) and r < 17:  # 5% LIVE v11.4 Native Champion Anchor (all 9 native bots)
+                            slot_opp_mode[slot_i] = 4
+                            adv_bots_by_slot[slot_i] = _make_v12_visitor(v12_native_classes[slot_i % len(v12_native_classes)], weapon, opp_lh)
                         elif r < 14:  # 10% LIVE v5.2 (v6) or v4.5 (v5)
                             slot_opp_mode[slot_i] = 3
                             adv_bots_by_slot[slot_i] = (v52_classes if v6_mode else v45_classes)[opp_arch_idx](left_handed=opp_lh)
