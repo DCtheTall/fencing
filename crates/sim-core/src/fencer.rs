@@ -648,6 +648,9 @@ pub struct FencerState {
     /// Toggle for lateral defensive/momentum leaps (`FootworkCmd::Leap`, 2 cm max lift, landing momentum + CoM penalty).
     /// Defaults to `true` for new matches; set `false` for bit-exact prior replays.
     pub leaps_enabled: bool,
+    /// Toggle for elevated flèche stamina cost (`0.090`) and tuned leap cost (`0.025`) under persistent stamina.
+    /// Defaults to `true` for new matches; set `false` for bit-exact v12 replays (`0.048` flèche, `0.030` leap).
+    pub high_fleche_cost: bool,
     /// Continuous directional footwork momentum in `[-1.0, +1.0]` (`+1.0` forward march, `-1.0` retreat).
     pub footwork_momentum: f64,
     /// Previous tick's footwork command (used for rising-edge reprise detection).
@@ -1034,6 +1037,7 @@ impl FencerState {
             infighting_smooth_enabled: true,
             persistent_stamina: true,
             leaps_enabled: true,
+            high_fleche_cost: true,
             footwork_momentum: 0.0,
             prev_footwork_cmd: FootworkCmd::Idle,
             footwork: FootworkState::EnGarde,
@@ -2448,7 +2452,11 @@ impl FencerState {
             return true;
         }
         if cmd == FootworkCmd::Fleche {
-            let fleche_cost = if self.persistent_stamina { 0.048 } else { 0.095 };
+            let fleche_cost = if self.persistent_stamina {
+                if self.high_fleche_cost { 0.090 } else { 0.048 }
+            } else {
+                0.095
+            };
             self.leg_stamina = (self.leg_stamina - fleche_cost * burn_mult).max(0.0);
             self.footwork = FootworkState::Fleche {
                 timer: 0.0,
@@ -2515,7 +2523,11 @@ impl FencerState {
             let speed_mult = self.footwork_speed_mult().max(min_floor);
             let duration = clamp((0.19 / speed_mult) * pow_det(hs, 0.65), 0.12, 0.30);
             let leap_speed = 4.15 * speed_mult * pow_det(hs, 0.35) * stage_mult * mom_factor;
-            let leap_cost = if self.persistent_stamina { 0.030 } else { 0.060 };
+            let leap_cost = if self.persistent_stamina {
+                if self.high_fleche_cost { 0.025 } else { 0.030 }
+            } else {
+                0.060
+            };
             self.leg_stamina = (self.leg_stamina - leap_cost * burn_mult).max(0.0);
             self.footwork = FootworkState::LeapAir {
                 dir,

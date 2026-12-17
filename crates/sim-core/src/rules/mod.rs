@@ -21,6 +21,9 @@ pub struct BoutConfig {
     pub sabre_lockout_secs: f64,
     /// FIE sudden-death priority tie-breaker duration in seconds (default 60.0 s = 1:00; 0.0 disables).
     pub priority_duration_secs: f64,
+    /// Higher flèche stamina cost (0.090) & slightly lower leap cost (0.025) under persistent stamina.
+    /// Defaults to `true` for new bouts; `false` preserves v12 costs (0.048 flèche, 0.030 leap).
+    pub high_fleche_cost: bool,
 }
 
 impl Default for BoutConfig {
@@ -32,6 +35,7 @@ impl Default for BoutConfig {
             foil_lockout_secs: 0.300,
             sabre_lockout_secs: 0.170,
             priority_duration_secs: 60.0,
+            high_fleche_cost: true,
         }
     }
 }

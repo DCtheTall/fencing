@@ -3940,4 +3940,40 @@ mod tests {
             "downward_buckle_enabled=false must preserve legacy upward hit buckle, got {legacy_pitch:.4}"
         );
     }
+
+    #[test]
+    fn high_fleche_cost_flag_adjusts_fleche_and_leap_stamina() {
+        let idle = InputState::default();
+        let fleche = InputState {
+            footwork: FootworkCmd::Fleche,
+            ..InputState::default()
+        };
+        let leap = InputState {
+            footwork: FootworkCmd::Leap,
+            ..InputState::default()
+        };
+
+        let measure_drop = |high_cost: bool, cmd: InputState| -> f64 {
+            let mut m = MatchState::new(Weapon::Epee, 9701);
+            m.set_persistent_stamina(true);
+            m.set_high_fleche_cost(high_cost);
+            let before = m.fencers[0].leg_stamina;
+            m.step(cmd, idle);
+            before - m.fencers[0].leg_stamina
+        };
+
+        let fleche_new = measure_drop(true, fleche);
+        let fleche_old = measure_drop(false, fleche);
+        assert!(
+            (fleche_new - fleche_old - (0.090 - 0.048)).abs() < 1e-4,
+            "Expected high_fleche_cost flèche delta ~0.042, got new={fleche_new:.5} old={fleche_old:.5}"
+        );
+
+        let leap_new = measure_drop(true, leap);
+        let leap_old = measure_drop(false, leap);
+        assert!(
+            (leap_old - leap_new - (0.030 - 0.025)).abs() < 1e-4,
+            "Expected high_fleche_cost leap savings ~0.005, got new={leap_new:.5} old={leap_old:.5}"
+        );
+    }
 }

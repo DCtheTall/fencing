@@ -127,6 +127,7 @@ def run_match(
     persistent_stamina: bool = True,
     leaps_enabled: bool = True,
     downward_buckle_enabled: bool = True,
+    high_fleche_cost: bool = True,
 ) -> BoutTelemetry:
     """Runs a deterministic 1v1 bout between two `FencerAgent`s and optionally saves `.replay.json`."""
     if agent1.loadout.weapon != agent2.loadout.weapon:
@@ -149,6 +150,7 @@ def run_match(
         persistent_stamina=persistent_stamina,
         leaps_enabled=leaps_enabled,
         downward_buckle_enabled=downward_buckle_enabled,
+        high_fleche_cost=high_fleche_cost,
     )
     obs = env.reset()
     agent1.reset(seed=seed, side=0)
@@ -205,6 +207,7 @@ def run_round_robin(
     persistent_stamina: bool = True,
     leaps_enabled: bool = True,
     downward_buckle_enabled: bool = True,
+    high_fleche_cost: bool = True,
 ) -> list[BoutTelemetry]:
     """Runs a full round-robin pool among `agents` (useful for benchmarking the 12 archetypal bots)."""
     results: list[BoutTelemetry] = []
@@ -226,6 +229,7 @@ def run_round_robin(
                     persistent_stamina=persistent_stamina,
                     leaps_enabled=leaps_enabled,
                     downward_buckle_enabled=downward_buckle_enabled,
+                    high_fleche_cost=high_fleche_cost,
                 )
             )
             match_idx += 1

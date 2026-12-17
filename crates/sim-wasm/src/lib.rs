@@ -169,6 +169,9 @@ struct ReplayFileJson {
     /// Downward coaxial buckle default on straight hits (omitted in prior replays -> `false`).
     #[serde(default, alias = "downward_buckle_enabled", skip_serializing_if = "Option::is_none")]
     downward_buckle_enabled: Option<bool>,
+    /// Elevated flèche stamina cost (0.090) & tuned leap cost (0.025) (omitted in pre-v13 replays -> `false`).
+    #[serde(default, alias = "high_fleche_cost", skip_serializing_if = "Option::is_none")]
+    high_fleche_cost: Option<bool>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -288,6 +291,11 @@ impl WasmMatch {
         self.state.set_downward_buckle_enabled(enabled);
     }
 
+    /// Enables or disables elevated flèche stamina cost (`0.090`) and tuned leap cost (`0.025`).
+    pub fn set_high_fleche_cost(&mut self, enabled: bool) {
+        self.state.set_high_fleche_cost(enabled);
+    }
+
     /// Sets the desired stance depth for fencer `idx` (`0 = Standard`, `1 = Deep`, `2 = High`, `3 = Duck`).
     pub fn set_desired_stance(&mut self, idx: usize, stance: u8) {
         if idx < 2 {
@@ -374,7 +382,7 @@ impl WasmMatch {
         self.state.bout_config = BoutConfig {
             score_limit,
             bout_duration_secs: dur,
-            ..BoutConfig::default()
+            ..self.state.bout_config
         };
         self.reset(seed);
     }
@@ -695,6 +703,7 @@ impl WasmMatch {
             persistent_stamina: Some(self.state.persistent_stamina),
             leaps_enabled: Some(self.state.leaps_enabled),
             downward_buckle_enabled: Some(self.state.downward_buckle_enabled),
+            high_fleche_cost: Some(self.state.high_fleche_cost),
             final_hash: format!("{:016x}", self.replay.final_hash),
             scores: self.state.scores,
             frames,
@@ -730,6 +739,8 @@ impl WasmMatch {
         sim_state.set_leaps_enabled(file.leaps_enabled.unwrap_or(false));
         // Prior replays lacking `downwardBuckleEnabled` replay bit-identically with upward buckle fallback
         sim_state.set_downward_buckle_enabled(file.downward_buckle_enabled.unwrap_or(false));
+        // Prior replays lacking `highFlecheCost` replay bit-identically with v12 flèche/leap costs
+        sim_state.set_high_fleche_cost(file.high_fleche_cost.unwrap_or(false));
         if file.p1_left_handed {
             sim_state.set_handedness(0, true);
         }
@@ -777,7 +788,7 @@ impl WasmMatch {
             } else {
                 180.0
             },
-            ..BoutConfig::default()
+            ..sim_state.bout_config
         };
         sim_state.bout_clock_secs = sim_state.bout_config.bout_duration_secs;
 

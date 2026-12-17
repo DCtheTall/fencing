@@ -149,6 +149,8 @@ struct ReplayFileJson {
     leaps_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     downward_buckle_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    high_fleche_cost: Option<bool>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -185,6 +187,7 @@ pub struct ParallelFencingEnv {
     persistent_stamina: bool,
     leaps_enabled: bool,
     downward_buckle_enabled: bool,
+    high_fleche_cost: bool,
 }
 
 #[pymethods]
@@ -222,7 +225,8 @@ impl ParallelFencingEnv {
         infighting_enabled = true,
         persistent_stamina = true,
         leaps_enabled = true,
-        downward_buckle_enabled = true
+        downward_buckle_enabled = true,
+        high_fleche_cost = true
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -258,6 +262,7 @@ impl ParallelFencingEnv {
         persistent_stamina: bool,
         leaps_enabled: bool,
         downward_buckle_enabled: bool,
+        high_fleche_cost: bool,
     ) -> PyResult<Self> {
         if num_envs == 0 {
             return Err(PyValueError::new_err("num_envs must be >= 1"));
@@ -316,6 +321,7 @@ impl ParallelFencingEnv {
             st.set_persistent_stamina(persistent_stamina);
             st.set_leaps_enabled(leaps_enabled);
             st.set_downward_buckle_enabled(downward_buckle_enabled);
+            st.set_high_fleche_cost(high_fleche_cost);
             if p1_left_handed {
                 st.set_handedness(0, true);
             }
@@ -394,6 +400,7 @@ impl ParallelFencingEnv {
             persistent_stamina,
             leaps_enabled,
             downward_buckle_enabled,
+            high_fleche_cost,
         })
     }
 
@@ -432,6 +439,7 @@ impl ParallelFencingEnv {
         let persistent_stamina = self.persistent_stamina;
         let leaps_enabled = self.leaps_enabled;
         let downward_buckle_enabled = self.downward_buckle_enabled;
+        let high_fleche_cost = self.high_fleche_cost;
 
         py.detach(|| {
             self.slots
@@ -450,6 +458,7 @@ impl ParallelFencingEnv {
             st.set_persistent_stamina(persistent_stamina);
             st.set_leaps_enabled(leaps_enabled);
             st.set_downward_buckle_enabled(downward_buckle_enabled);
+            st.set_high_fleche_cost(high_fleche_cost);
                     if handedness[0] {
                         st.set_handedness(0, true);
                     }
@@ -556,6 +565,7 @@ impl ParallelFencingEnv {
         let persistent_stamina = self.persistent_stamina;
         let leaps_enabled = self.leaps_enabled;
         let downward_buckle_enabled = self.downward_buckle_enabled;
+        let high_fleche_cost = self.high_fleche_cost;
 
         py.detach(|| {
             self.slots
@@ -637,6 +647,7 @@ impl ParallelFencingEnv {
             st.set_persistent_stamina(persistent_stamina);
             st.set_leaps_enabled(leaps_enabled);
             st.set_downward_buckle_enabled(downward_buckle_enabled);
+            st.set_high_fleche_cost(high_fleche_cost);
                             if handedness[0] {
                                 st.set_handedness(0, true);
                             }
@@ -896,6 +907,7 @@ impl ParallelFencingEnv {
             persistent_stamina: Some(slot.state.persistent_stamina),
             leaps_enabled: Some(slot.state.leaps_enabled),
             downward_buckle_enabled: Some(slot.state.downward_buckle_enabled),
+            high_fleche_cost: Some(slot.state.high_fleche_cost),
             final_hash: format!("{:016x}", slot.replay.final_hash),
             scores: slot.state.scores,
             frames: slot

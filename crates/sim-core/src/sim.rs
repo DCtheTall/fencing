@@ -231,6 +231,9 @@ pub struct MatchState {
     /// Downward coaxial buckle default (`-Vec3::Y`) on straight scoring hits (preserving active flick bend).
     /// Defaults to `true` for new matches; prior replays omitting this field load with `false`.
     pub downward_buckle_enabled: bool,
+    /// Elevated flèche stamina cost (`0.090`) and tuned leap cost (`0.025`) under persistent stamina.
+    /// Defaults to `true` for new matches; prior replays omitting this field load with `false`.
+    pub high_fleche_cost: bool,
 }
 
 /// FIE Article t.22.5 compliant halt-resume half-separation (`1.75 m` -> `3.50 m` center-to-center),
@@ -266,6 +269,8 @@ impl MatchState {
         blade_params.segments = clamp_blade_segments(blade_params.segments);
         let mut f0 = FencerState::with_blade_segments(1.0, -EN_GARDE_X, blade_params.segments);
         let mut f1 = FencerState::with_blade_segments(-1.0, EN_GARDE_X, blade_params.segments);
+        f0.high_fleche_cost = bout_config.high_fleche_cost;
+        f1.high_fleche_cost = bout_config.high_fleche_cost;
         if weapon == Weapon::Sabre {
             f0.set_sabre_en_garde();
             f1.set_sabre_en_garde();
@@ -306,6 +311,7 @@ impl MatchState {
             persistent_stamina: true,
             leaps_enabled: true,
             downward_buckle_enabled: true,
+            high_fleche_cost: bout_config.high_fleche_cost,
         }
     }
 
@@ -349,6 +355,15 @@ impl MatchState {
     /// Enables or disables downward coaxial buckle default on straight hits (`false` preserves prior replays).
     pub fn set_downward_buckle_enabled(&mut self, enabled: bool) {
         self.downward_buckle_enabled = enabled;
+    }
+
+    /// Enables or disables elevated flèche stamina cost (`0.090`) and tuned leap cost (`0.025`) under persistent stamina.
+    pub fn set_high_fleche_cost(&mut self, enabled: bool) {
+        self.high_fleche_cost = enabled;
+        self.bout_config.high_fleche_cost = enabled;
+        for f in &mut self.fencers {
+            f.high_fleche_cost = enabled;
+        }
     }
 
     /// Enables or disables v7 footwork momentum, balestra hop-lunges, and reprise chains.
@@ -455,6 +470,7 @@ impl MatchState {
         let persistent_stamina = self.persistent_stamina;
         let leaps_enabled = self.leaps_enabled;
         let downward_buckle_enabled = self.downward_buckle_enabled;
+        let high_fleche_cost = self.high_fleche_cost;
         *self = Self::with_params(
             weapon,
             seed,
@@ -472,6 +488,7 @@ impl MatchState {
         self.set_persistent_stamina(persistent_stamina);
         self.set_leaps_enabled(leaps_enabled);
         self.set_downward_buckle_enabled(downward_buckle_enabled);
+        self.set_high_fleche_cost(high_fleche_cost);
         for i in 0..2 {
             if handedness[i] < 0.0 {
                 self.set_handedness(i, true);
@@ -553,6 +570,7 @@ impl MatchState {
             self.fencers[idx].infighting_smooth_enabled = self.infighting_smooth_enabled;
             self.fencers[idx].persistent_stamina = self.persistent_stamina;
             self.fencers[idx].leaps_enabled = self.leaps_enabled;
+            self.fencers[idx].high_fleche_cost = self.high_fleche_cost;
             if (self.fencer_heights[idx] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[idx].set_height_m(self.fencer_heights[idx]);
             }
@@ -598,6 +616,7 @@ impl MatchState {
             self.fencers[i].infighting_smooth_enabled = self.infighting_smooth_enabled;
             self.fencers[i].persistent_stamina = self.persistent_stamina;
             self.fencers[i].leaps_enabled = self.leaps_enabled;
+            self.fencers[i].high_fleche_cost = self.high_fleche_cost;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }
@@ -650,6 +669,7 @@ impl MatchState {
             self.fencers[i].infighting_smooth_enabled = self.infighting_smooth_enabled;
             self.fencers[i].persistent_stamina = self.persistent_stamina;
             self.fencers[i].leaps_enabled = self.leaps_enabled;
+            self.fencers[i].high_fleche_cost = self.high_fleche_cost;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }
@@ -696,6 +716,7 @@ impl MatchState {
             self.fencers[i].infighting_smooth_enabled = self.infighting_smooth_enabled;
             self.fencers[i].persistent_stamina = self.persistent_stamina;
             self.fencers[i].leaps_enabled = self.leaps_enabled;
+            self.fencers[i].high_fleche_cost = self.high_fleche_cost;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }
