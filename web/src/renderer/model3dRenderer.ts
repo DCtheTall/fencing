@@ -7,6 +7,7 @@ import arenaFloorShaderCode from "./shaders/arenaFloor.wgsl?raw";
 import arenaPropsShaderCode from "./shaders/arenaProps.wgsl?raw";
 import arenaBackdropShaderCode from "./shaders/arenaBackdrop.wgsl?raw";
 import cubeBlurShaderCode from "./shaders/cubeBlur.wgsl?raw";
+import planarBlurShaderCode from "./shaders/planarBlur.wgsl?raw";
 import { buildArenaPropsMesh, buildBackdropCylinderMesh } from "./arenaGeometry";
 import { type DynamicPointLight } from "./bladeTrailRenderer";
 import { loadGlb, type ParsedGlbMesh } from "./glbLoader";
@@ -17,6 +18,8 @@ const OBJ_UNIFORM_BYTES = 112; // model (64) + tint (16) + flags (16) + shoeTint
 const CAMERA_UNIFORM_BYTES = 576; // viewProj(64) + lightViewProj(64) + eyePos(16) + p1Light(16) + p2Light(16) + envParams(16) + dynLightPos[12](192) + dynLightCol[12](192)
 const SHADOW_MAP_SIZE = 1024;
 const GUARD_CUBE_SIZE = 32; // Very-low-res reflective cube camera for weapon guards (32x32x6 + 5px Gaussian blur)
+const PISTE_REFL_W = 160;   // Low-res planar reflection target for the metallic piste (+ 9px separable blur)
+const PISTE_REFL_H = 90;
 
 /** Standard WebGPU cubemap face bases (+X, -X, +Y, -Y, +Z, -Z): right = cross(fwd, up). */
 const GUARD_CUBE_FACES: ReadonlyArray<{ fwd: Vec3; right: Vec3; up: Vec3 }> = [
@@ -1130,6 +1133,19 @@ export class Model3DRenderer {
   private guardCubeCameraScratch = new Float32Array(CAMERA_UNIFORM_BYTES / 4);
   private lastCubeGuardCenter: Vec3 = [0, 1.15, 0];
   private lastShadowFencers: Array<{ asset: GpuGlbAsset; slot: DrawSlot; useCelNormals: boolean }> = [];
+  private lastShadowWeapons: Array<{ asset: GpuGlbAsset; slot: DrawSlot }> = [];
+
+  // Low-resolution (160x90) planar reflection camera + 9px separable Gaussian blur for the piste
+  private pisteReflRawTex: GPUTexture;
+  private pisteReflTempTex: GPUTexture;
+  private pisteReflBlurTex: GPUTexture;
+  private pisteReflDepthTex: GPUTexture;
+  private pisteReflCameraBuffer: GPUBuffer;
+  private pisteReflCameraBindGroup: GPUBindGroup;
+  private pisteReflBlurPipeline: GPURenderPipeline;
+  private pisteReflBlurHBindGroup: GPUBindGroup;
+  private pisteReflBlurVBindGroup: GPUBindGroup;
+  private pisteReflCameraScratch = new Float32Array(CAMERA_UNIFORM_BYTES / 4);
   private cameraScratch = new Float32Array(CAMERA_UNIFORM_BYTES / 4);
   private objBindGroupLayout: GPUBindGroupLayout;
   private sampler: GPUSampler;
@@ -1286,6 +1302,32 @@ export class Model3DRenderer {
     const guardCubeBlurView = this.guardCubeBlurTex.createView({ dimension: "cube" });
     const guardCubeRawView = this.guardCubeRawTex.createView({ dimension: "cube" });
 
+    this.pisteReflRawTex = device.createTexture({
+      size: { width: PISTE_REFL_W, height: PISTE_REFL_H },
+      format,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.pisteReflTempTex = device.createTexture({
+      size: { width: PISTE_REFL_W, height: PISTE_REFL_H },
+      format,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.pisteReflBlurTex = device.createTexture({
+      size: { width: PISTE_REFL_W, height: PISTE_REFL_H },
+      format,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.pisteReflDepthTex = device.createTexture({
+      size: { width: PISTE_REFL_W, height: PISTE_REFL_H },
+      format: "depth24plus",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    this.pisteReflCameraBuffer = device.createBuffer({
+      size: CAMERA_UNIFORM_BYTES,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    const pisteReflBlurView = this.pisteReflBlurTex.createView();
+
     const cameraBindGroupLayout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
@@ -1293,6 +1335,7 @@ export class Model3DRenderer {
         { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "comparison" } },
         { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "cube" } },
         { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
+        { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
       ],
     });
     this.cameraBindGroup = device.createBindGroup({
@@ -1303,6 +1346,18 @@ export class Model3DRenderer {
         { binding: 2, resource: this.shadowSampler },
         { binding: 3, resource: guardCubeBlurView },
         { binding: 4, resource: this.guardCubeSampler },
+        { binding: 5, resource: pisteReflBlurView },
+      ],
+    });
+    this.pisteReflCameraBindGroup = device.createBindGroup({
+      layout: cameraBindGroupLayout,
+      entries: [
+        { binding: 0, resource: { buffer: this.pisteReflCameraBuffer } },
+        { binding: 1, resource: this.shadowTex.createView() },
+        { binding: 2, resource: this.shadowSampler },
+        { binding: 3, resource: guardCubeBlurView },
+        { binding: 4, resource: this.guardCubeSampler },
+        { binding: 5, resource: pisteReflBlurView },
       ],
     });
 
@@ -1322,10 +1377,47 @@ export class Model3DRenderer {
             { binding: 2, resource: this.shadowSampler },
             { binding: 3, resource: guardCubeBlurView },
             { binding: 4, resource: this.guardCubeSampler },
+            { binding: 5, resource: pisteReflBlurView },
           ],
         }),
       );
     }
+
+    // 9px separable Gaussian blur pipeline for the piste planar reflection (H + V passes)
+    const planarBlurLayout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
+      ],
+    });
+    const planarBlurShader = device.createShaderModule({ code: planarBlurShaderCode });
+    this.pisteReflBlurPipeline = device.createRenderPipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [planarBlurLayout] }),
+      vertex: { module: planarBlurShader, entryPoint: "vs_main" },
+      fragment: { module: planarBlurShader, entryPoint: "fs_main", targets: [{ format }] },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+    });
+    const blurHBuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const blurVBuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(blurHBuf, 0, new Float32Array([1.0 / PISTE_REFL_W, 0, 0, 0]).buffer as ArrayBuffer);
+    device.queue.writeBuffer(blurVBuf, 0, new Float32Array([0, 1.0 / PISTE_REFL_H, 0, 0]).buffer as ArrayBuffer);
+    this.pisteReflBlurHBindGroup = device.createBindGroup({
+      layout: planarBlurLayout,
+      entries: [
+        { binding: 0, resource: this.pisteReflRawTex.createView() },
+        { binding: 1, resource: this.guardCubeSampler },
+        { binding: 2, resource: { buffer: blurHBuf } },
+      ],
+    });
+    this.pisteReflBlurVBindGroup = device.createBindGroup({
+      layout: planarBlurLayout,
+      entries: [
+        { binding: 0, resource: this.pisteReflTempTex.createView() },
+        { binding: 1, resource: this.guardCubeSampler },
+        { binding: 2, resource: { buffer: blurVBuf } },
+      ],
+    });
 
     // 5px Gaussian blur convolution pipeline (rawCubeTex -> blurCubeTex)
     const cubeBlurLayout = device.createBindGroupLayout({
@@ -3076,6 +3168,7 @@ export class Model3DRenderer {
       this.maleSabreFencerSlots !== null;
     if (pipeline === this.shadowPipeline) {
       this.lastShadowFencers = [];
+      this.lastShadowWeapons = [];
       let gx = 0;
       let gy = 0;
       let gz = 0;
@@ -3244,6 +3337,9 @@ export class Model3DRenderer {
 
       pass.setBindGroup(1, slot.bindGroup);
       pass.drawIndexed(wa.indexCount);
+      if (pipeline === this.shadowPipeline) {
+        this.lastShadowWeapons.push({ asset: wa, slot });
+      }
     }
   }
 
@@ -3275,6 +3371,125 @@ export class Model3DRenderer {
     );
     shadowPass.end();
     this.renderGuardEnvCube(encoder);
+    this.renderPistePlanarReflection(encoder, viewProj);
+  }
+
+  /**
+   * Renders a low-resolution (160x90) planar reflection mirrored across the piste plane (Y = 0.0 m)
+   * capturing the fencers, weapons, LEDs, and arena hall, followed by an exact 9px separable
+   * Gaussian blur (`pisteReflBlurTex`).
+   */
+  private renderPistePlanarReflection(encoder: GPUCommandEncoder, viewProj: Float32Array): void {
+    if (!this.ready) return;
+    this.pisteReflCameraScratch.set(this.cameraScratch);
+    // Mirror the world across Y = 0 by negating column 1 of viewProj and eyePos.y
+    for (let i = 0; i < 16; i++) {
+      this.pisteReflCameraScratch[i] = viewProj[i];
+    }
+    this.pisteReflCameraScratch[4] = -viewProj[4];
+    this.pisteReflCameraScratch[5] = -viewProj[5];
+    this.pisteReflCameraScratch[6] = -viewProj[6];
+    this.pisteReflCameraScratch[7] = -viewProj[7];
+    this.pisteReflCameraScratch[33] = -this.pisteReflCameraScratch[33];
+    this.device.queue.writeBuffer(
+      this.pisteReflCameraBuffer,
+      0,
+      this.pisteReflCameraScratch.buffer as ArrayBuffer,
+      0,
+      CAMERA_UNIFORM_BYTES,
+    );
+
+    const clearCol = this.overheadLightEnabled
+      ? { r: 0.04, g: 0.06, b: 0.11, a: 1.0 }
+      : { r: 0.01, g: 0.02, b: 0.04, a: 1.0 };
+
+    // Pass 1: Render mirrored scene into `pisteReflRawTex`
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: this.pisteReflRawTex.createView(),
+          clearValue: clearCol,
+          loadOp: "clear",
+          storeOp: "store",
+        },
+      ],
+      depthStencilAttachment: {
+        view: this.pisteReflDepthTex.createView(),
+        depthClearValue: 1.0,
+        depthLoadOp: "clear",
+        depthStoreOp: "discard",
+      },
+    });
+
+    if (this.backdropBindGroup) {
+      pass.setPipeline(this.backdropPipeline);
+      pass.setBindGroup(0, this.pisteReflCameraBindGroup);
+      pass.setBindGroup(1, this.backdropBindGroup);
+      pass.setVertexBuffer(0, this.backdropBuffer);
+      pass.draw(this.backdropVertCount);
+    }
+    pass.setPipeline(this.arenaPropsPipeline);
+    pass.setBindGroup(0, this.pisteReflCameraBindGroup);
+    pass.setVertexBuffer(0, this.arenaPropsBuffer);
+    pass.draw(this.arenaPropsVertCount);
+
+    if (this.lastShadowFencers.length > 0 || this.lastShadowWeapons.length > 0) {
+      pass.setPipeline(this.pipeline);
+      pass.setBindGroup(0, this.pisteReflCameraBindGroup);
+      for (const item of this.lastShadowFencers) {
+        pass.setVertexBuffer(0, item.asset.posBuffer);
+        pass.setVertexBuffer(1, item.useCelNormals ? item.asset.celNormBuffer : item.asset.normBuffer);
+        pass.setVertexBuffer(2, item.asset.uvBuffer);
+        pass.setVertexBuffer(3, item.asset.jointBuffer);
+        pass.setVertexBuffer(4, item.asset.weightBuffer);
+        pass.setIndexBuffer(item.asset.indexBuffer, "uint32");
+        pass.setBindGroup(1, item.slot.bindGroup);
+        pass.drawIndexed(item.asset.indexCount);
+      }
+      for (const item of this.lastShadowWeapons) {
+        pass.setVertexBuffer(0, item.asset.posBuffer);
+        pass.setVertexBuffer(1, item.asset.normBuffer);
+        pass.setVertexBuffer(2, item.asset.uvBuffer);
+        pass.setVertexBuffer(3, item.asset.jointBuffer);
+        pass.setVertexBuffer(4, item.asset.weightBuffer);
+        pass.setIndexBuffer(item.asset.indexBuffer, "uint32");
+        pass.setBindGroup(1, item.slot.bindGroup);
+        pass.drawIndexed(item.asset.indexCount);
+      }
+    }
+    pass.end();
+
+    // Pass 2: 9px Horizontal Gaussian Blur (`pisteReflRawTex` -> `pisteReflTempTex`)
+    const blurH = encoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: this.pisteReflTempTex.createView(),
+          loadOp: "clear",
+          clearValue: { r: 0, g: 0, b: 0, a: 1 },
+          storeOp: "store",
+        },
+      ],
+    });
+    blurH.setPipeline(this.pisteReflBlurPipeline);
+    blurH.setBindGroup(0, this.pisteReflBlurHBindGroup);
+    blurH.draw(3);
+    blurH.end();
+
+    // Pass 3: 9px Vertical Gaussian Blur (`pisteReflTempTex` -> `pisteReflBlurTex`)
+    const blurV = encoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: this.pisteReflBlurTex.createView(),
+          loadOp: "clear",
+          clearValue: { r: 0, g: 0, b: 0, a: 1 },
+          storeOp: "store",
+        },
+      ],
+    });
+    blurV.setPipeline(this.pisteReflBlurPipeline);
+    blurV.setBindGroup(0, this.pisteReflBlurVBindGroup);
+    blurV.draw(3);
+    blurV.end();
   }
 
   /**

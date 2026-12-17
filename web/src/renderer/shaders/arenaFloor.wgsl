@@ -12,6 +12,9 @@ struct CameraUniform {
 @group(0) @binding(0) var<uniform> camera: CameraUniform;
 @group(0) @binding(1) var shadowMap: texture_depth_2d;
 @group(0) @binding(2) var shadowSampler: sampler_comparison;
+@group(0) @binding(3) var envCubeTex: texture_cube<f32>;
+@group(0) @binding(4) var envCubeSampler: sampler;
+@group(0) @binding(5) var pisteReflTex: texture_2d<f32>;
 
 struct VertexOut {
   @builtin(position) clipPos: vec4<f32>,
@@ -244,6 +247,13 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
   pisteCol = pisteCol * pisteShade + vec3<f32>(0.96, 0.98, 1.0) * anisoSpec * mix(0.32, 1.0, overhead) + underPisteGlow + backPisteGlow + dynFloorLight * 0.70;
   pisteCol += camera.p1Light.rgb * camera.p1Light.a * leftApron * 0.07;
   pisteCol += camera.p2Light.rgb * camera.p2Light.a * rightApron * 0.07;
+
+  // 25%-opacity 9px-blurred planar reflection of the fencers, weapons & arena on the brushed piste
+  let clipP = camera.viewProj * vec4<f32>(in.worldPos, 1.0);
+  let ndcP = clipP.xy / max(clipP.w, 1e-4);
+  let reflUv = clamp(vec2<f32>(ndcP.x * 0.5 + 0.5, 0.5 - ndcP.y * 0.5), vec2<f32>(0.0), vec2<f32>(1.0));
+  let pistePlanarRefl = textureSampleLevel(pisteReflTex, envCubeSampler, reflUv, 0.0).rgb;
+  pisteCol = mix(pisteCol, pistePlanarRefl, 0.25);
 
   let finalCol = mix(apronCol * mix(0.25, 1.0, overhead) + dynFloorLight * 0.35, pisteCol, inPiste);
   return vec4<f32>(clamp(finalCol, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
