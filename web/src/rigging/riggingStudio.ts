@@ -1436,7 +1436,7 @@ export async function launchRiggingStudio(
       sabreSpec,
     ] = await Promise.all([
       loadGlb("/models/v2/fencer_male_3d_v2.glb?v=18"),
-      loadGlb("/models/v2/fencer_female_3d_v2.glb?v=8").catch(() => null),
+      loadGlb("/models/v2/fencer_female_3d_v2.glb?v=9").catch(() => null),
       loadGlb("/models/v2/fencer_male_cel_v2.glb?v=9").catch(() => null),
       loadGlb("/models/v2/fencer_female_cel_v2.glb?v=9").catch(() => null),
       loadGlb("/models/v2/weapon_epee_v2.glb?v=1").catch(() => null),

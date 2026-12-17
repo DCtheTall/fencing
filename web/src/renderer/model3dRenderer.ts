@@ -2282,7 +2282,7 @@ export class Model3DRenderer {
       femCelHandPoses,
       backdropTex,
     ] = await Promise.all([
-      loadGlb("/models/v2/fencer_female_3d_v2.glb?v=8"),
+      loadGlb("/models/v2/fencer_female_3d_v2.glb?v=9"),
       loadGlb("/models/v2/fencer_female_cel_v2.glb?v=9"),
       loadGlb("/models/v2/weapon_epee_v2.glb?v=1"),
       loadGlb("/models/v2/weapon_epee_french_v2.glb?v=1"),

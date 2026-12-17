@@ -458,6 +458,36 @@ def main():
             vg_rf = mesh_obj.vertex_groups["mixamorig:RightForeArm"].index
             rim_verts = list({v for e in wrist_rim_edges for v in e.verts})
             rim_center_w = sum((mesh_obj.matrix_world @ v.co for v in rim_verts), Vector()) / len(rim_verts)
+            # Unify RightHand -> RightForeArm weights across BOTH the hand island and the overlapping
+            # glove cuff shell around the wrist joint so they deform together smoothly without scissoring!
+            finger_vgs = {
+                g.index for g in mesh_obj.vertex_groups
+                if "RightHandThumb" in g.name or "RightHandIndex" in g.name
+                or "RightHandMiddle" in g.name or "RightHandRing" in g.name
+                or "RightHandPinky" in g.name
+            }
+            for v in bm_w.verts:
+                wp = mesh_obj.matrix_world @ v.co
+                if (wp - rh_head).length > 0.065:
+                    continue
+                ax = (wp - rh_head).dot(forearm_axis)
+                if -0.024 <= ax <= 0.015:
+                    dv_h = v[deform_layer]
+                    # Preserve any finger bone weights (e.g. thumb base) and blend the remaining wrist weight smoothly
+                    f_weights = {gid: float(dv_h[gid]) for gid in list(dv_h.keys()) if gid in finger_vgs and dv_h[gid] > 1e-4}
+                    f_sum = sum(f_weights.values())
+                    rem = max(0.0, 1.0 - f_sum)
+                    t_blend = max(0.0, min(1.0, (ax + 0.024) / 0.036))
+                    t_blend = t_blend * t_blend * (3.0 - 2.0 * t_blend)
+                    w_rf_v = rem * t_blend
+                    w_rh_v = rem * (1.0 - t_blend)
+                    dv_h.clear()
+                    for gid, fw in f_weights.items():
+                        dv_h[gid] = fw
+                    if w_rh_v > 0.005:
+                        dv_h[vg_rh] = w_rh_v
+                    if w_rf_v > 0.005:
+                        dv_h[vg_rf] = w_rf_v
             sample_uv = None
             for e in wrist_rim_edges:
                 if e.link_faces and uv_layer_w:
@@ -466,7 +496,7 @@ def main():
             new_faces = []
             cur_edges = wrist_rim_edges
             last_ring_verts = []
-            for dist_in, rad_scale, w_rh, w_rf in [(0.014, 0.90, 0.55, 0.45), (0.032, 0.72, 0.15, 0.85)]:
+            for dist_in, rad_scale, w_rh, w_rf in [(0.010, 0.68, 0.20, 0.80), (0.022, 0.42, 0.0, 1.0)]:
                 res = bmesh.ops.extrude_edge_only(bm_w, edges=cur_edges)
                 new_verts = [el for el in res["geom"] if isinstance(el, bmesh.types.BMVert)]
                 new_edges = [el for el in res["geom"] if isinstance(el, bmesh.types.BMEdge) and all(v in new_verts for v in el.verts)]
