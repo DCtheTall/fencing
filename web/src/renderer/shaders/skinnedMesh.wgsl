@@ -215,16 +215,26 @@ fn shade3d(in: VertexOut) -> vec4<f32> {
   var specRimBoost = vec3<f32>(0.0);
   if (hasSpecMap) {
     let gloss = smoothstep(0.16, 0.88, specMap);
-    let mappedShininess = mix(14.0, 96.0, gloss);
-    let specGain = (specMap * specMap * 1.55 + specMap * 0.18) * smoothstep(0.08, 0.22, specMap);
+    // Isolate woven silver metallic lamé on 3D fencers (excludes weapons, shoes, dark mask wire, and matte white cotton)
+    let fencerLuma = dot(albedo, vec3<f32>(0.299, 0.587, 0.114));
+    let isLameCloth =
+      step(obj.flags.z, 0.5) *
+      smoothstep(0.20, 0.30, in.worldPos.y) *
+      smoothstep(0.22, 0.34, fencerLuma) *
+      smoothstep(0.32, 0.55, specMap);
+    let baseShininess = mix(14.0, 96.0, gloss);
+    // Broader, more diffused metallic-weave highlight on lamé at 60% specular opacity
+    let mappedShininess = mix(baseShininess, mix(10.0, 26.0, gloss), isLameCloth);
+    let lameOpacity = mix(1.0, 0.60, isLameCloth);
+    let specGain = (specMap * specMap * 1.55 + specMap * 0.18) * smoothstep(0.08, 0.22, specMap) * lameOpacity;
     let specKey = pow(max(dot(n, hKey), 0.0), mappedShininess) * shadow;
     let hFill = normalize(fillDir + v);
-    let specFill = pow(max(dot(n, hFill), 0.0), mix(22.0, 72.0, gloss)) * 0.16 * gloss;
+    let specFill = pow(max(dot(n, hFill), 0.0), mix(mix(22.0, 72.0, gloss), mix(10.0, 24.0, gloss), isLameCloth)) * 0.16 * gloss;
     let hRim = normalize(rimDir + v);
-    let specRim = pow(max(dot(n, hRim), 0.0), mix(32.0, 84.0, gloss)) * 0.12 * gloss;
+    let specRim = pow(max(dot(n, hRim), 0.0), mix(mix(32.0, 84.0, gloss), mix(12.0, 28.0, gloss), isLameCloth)) * 0.12 * gloss;
     spec = (specKey + specFill + specRim) * specGain * mix(0.40, 1.0, overhead);
     // Tight, subtle metallic Fresnel edge sheen on wire-mesh mask, rivets, and lamé
-    let metalFresnel = pow(1.0 - max(dot(n, v), 0.0), 4.5) * gloss * 0.08 * mix(0.45, 1.0, overhead);
+    let metalFresnel = pow(1.0 - max(dot(n, v), 0.0), 4.5) * gloss * 0.08 * lameOpacity * mix(0.45, 1.0, overhead);
     specRimBoost = vec3<f32>(0.78, 0.86, 1.0) * metalFresnel;
   } else {
     let shininess = mix(24.0, 72.0, obj.flags.z);
