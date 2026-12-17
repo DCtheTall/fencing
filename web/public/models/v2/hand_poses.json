@@ -1,13 +1,13 @@
 {
   "schema_version": "2.0.0",
-  "exported_at": "2026-12-15T00:35:41.101Z",
+  "exported_at": "2026-12-17T01:22:37.605Z",
   "model_variant": "male_v2",
   "grips": {
     "epee_pistol": {
       "palmToGuardOffset": [
-        0.055471079764169824,
-        0.035722897063743674,
-        -0.01663169246490374
+        0.05193251826656191,
+        0.03991719783238342,
+        -0.01051436386095051
       ],
       "gripRotDeg": [
         0,
@@ -15,57 +15,273 @@
         0
       ],
       "fingers": {
-        "mixamorig:RightHandThumb1": { "curlDeg": 24, "splayDeg": -11.5, "rollDeg": 0 },
-        "mixamorig:RightHandThumb2": { "curlDeg": 6.6, "splayDeg": 6.3, "rollDeg": 0 },
-        "mixamorig:RightHandThumb3": { "curlDeg": -36.3, "splayDeg": -48.7, "rollDeg": 0 },
-        "mixamorig:RightHandIndex1": { "curlDeg": 21.6, "splayDeg": -16.7, "rollDeg": 0 },
-        "mixamorig:RightHandIndex2": { "curlDeg": -3.7, "splayDeg": -48.7, "rollDeg": 0 },
-        "mixamorig:RightHandIndex3": { "curlDeg": -1.3, "splayDeg": 5.7, "rollDeg": 0 },
-        "mixamorig:RightHandMiddle1": { "curlDeg": 67.2, "splayDeg": -32.4, "rollDeg": 0 },
-        "mixamorig:RightHandMiddle2": { "curlDeg": 51, "splayDeg": -3, "rollDeg": 3 },
-        "mixamorig:RightHandMiddle3": { "curlDeg": 40.7, "splayDeg": -33.2, "rollDeg": 0 },
-        "mixamorig:RightHandRing1": { "curlDeg": 88.3, "splayDeg": -10.5, "rollDeg": 0 },
-        "mixamorig:RightHandRing2": { "curlDeg": 47.1, "splayDeg": -2.9, "rollDeg": 0 },
-        "mixamorig:RightHandRing3": { "curlDeg": 83.5, "splayDeg": -30.5, "rollDeg": 0 },
-        "mixamorig:RightHandPinky1": { "curlDeg": 112.3, "splayDeg": 3.9, "rollDeg": 0 },
-        "mixamorig:RightHandPinky2": { "curlDeg": 41.1, "splayDeg": 17.8, "rollDeg": 0 },
-        "mixamorig:RightHandPinky3": { "curlDeg": 86.7, "splayDeg": -25.5, "rollDeg": 18 }
+        "mixamorig:RightHandThumb1": {
+          "curlDeg": 24,
+          "splayDeg": -11.5,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandThumb2": {
+          "curlDeg": 6.6,
+          "splayDeg": 6.3,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandThumb3": {
+          "curlDeg": -36.3,
+          "splayDeg": -48.7,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandIndex1": {
+          "curlDeg": 24.7,
+          "splayDeg": -42.9,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandIndex2": {
+          "curlDeg": 10.3,
+          "splayDeg": -12.2,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandIndex3": {
+          "curlDeg": 2.2,
+          "splayDeg": -48.7,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandMiddle1": {
+          "curlDeg": 67.2,
+          "splayDeg": -32.4,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandMiddle2": {
+          "curlDeg": 51,
+          "splayDeg": -3,
+          "rollDeg": 3
+        },
+        "mixamorig:RightHandMiddle3": {
+          "curlDeg": 40.7,
+          "splayDeg": -33.2,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandRing1": {
+          "curlDeg": 88.3,
+          "splayDeg": -10.5,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandRing2": {
+          "curlDeg": 47.1,
+          "splayDeg": -2.9,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandRing3": {
+          "curlDeg": 49,
+          "splayDeg": 8,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandPinky1": {
+          "curlDeg": 120.3,
+          "splayDeg": 20.2,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandPinky2": {
+          "curlDeg": -16.9,
+          "splayDeg": -23.1,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandPinky3": {
+          "curlDeg": 69.6,
+          "splayDeg": -14,
+          "rollDeg": 18
+        }
       }
     },
     "epee_french": {
-      "palmToGuardOffset": [0.088, 0.008, 0.024],
-      "gripRotDeg": [0, 0, 0],
+      "palmToGuardOffset": [
+        0.104,
+        0.037,
+        -0.019
+      ],
+      "gripRotDeg": [
+        15,
+        0,
+        0
+      ],
       "fingers": {}
     },
     "foil_pistol": {
       "palmToGuardOffset": [
-        0.038441005523011045,
-        0.03267041262204442,
-        0.007201509727944128
+        0.05359083746348063,
+        0.034157412373364136,
+        -0.004585915405632149
       ],
-      "gripRotDeg": [0, 0, 0],
+      "gripRotDeg": [
+        0,
+        0,
+        0
+      ],
       "fingers": {
-        "mixamorig:RightHandThumb1": { "curlDeg": 24, "splayDeg": -11.5, "rollDeg": 0 },
-        "mixamorig:RightHandThumb2": { "curlDeg": 6.6, "splayDeg": 6.3, "rollDeg": 0 },
-        "mixamorig:RightHandThumb3": { "curlDeg": -36.3, "splayDeg": -48.7, "rollDeg": 0 },
-        "mixamorig:RightHandIndex1": { "curlDeg": 21.6, "splayDeg": -16.7, "rollDeg": 0 },
-        "mixamorig:RightHandIndex2": { "curlDeg": -3.7, "splayDeg": -48.7, "rollDeg": 0 },
-        "mixamorig:RightHandIndex3": { "curlDeg": -1.3, "splayDeg": 5.7, "rollDeg": 0 },
-        "mixamorig:RightHandMiddle1": { "curlDeg": 67.2, "splayDeg": -32.4, "rollDeg": 0 },
-        "mixamorig:RightHandMiddle2": { "curlDeg": 51, "splayDeg": -3, "rollDeg": 3 },
-        "mixamorig:RightHandMiddle3": { "curlDeg": 40.7, "splayDeg": -33.2, "rollDeg": 0 },
-        "mixamorig:RightHandRing1": { "curlDeg": 88.3, "splayDeg": -10.5, "rollDeg": 0 },
-        "mixamorig:RightHandRing2": { "curlDeg": 47.1, "splayDeg": -2.9, "rollDeg": 0 },
-        "mixamorig:RightHandRing3": { "curlDeg": 83.5, "splayDeg": -30.5, "rollDeg": 0 },
-        "mixamorig:RightHandPinky1": { "curlDeg": 112.3, "splayDeg": 3.9, "rollDeg": 0 },
-        "mixamorig:RightHandPinky2": { "curlDeg": 41.1, "splayDeg": 17.8, "rollDeg": 0 },
-        "mixamorig:RightHandPinky3": { "curlDeg": 86.7, "splayDeg": -25.5, "rollDeg": 18 }
+        "mixamorig:RightHandThumb1": {
+          "curlDeg": 24,
+          "splayDeg": -11.5,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandThumb2": {
+          "curlDeg": 6.6,
+          "splayDeg": 6.3,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandThumb3": {
+          "curlDeg": -36.3,
+          "splayDeg": -48.7,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandIndex1": {
+          "curlDeg": 44,
+          "splayDeg": -27,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandIndex2": {
+          "curlDeg": 19,
+          "splayDeg": -10,
+          "rollDeg": 6
+        },
+        "mixamorig:RightHandIndex3": {
+          "curlDeg": 23,
+          "splayDeg": -19,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandMiddle1": {
+          "curlDeg": 67.2,
+          "splayDeg": -32.4,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandMiddle2": {
+          "curlDeg": 51,
+          "splayDeg": -2.9,
+          "rollDeg": 3
+        },
+        "mixamorig:RightHandMiddle3": {
+          "curlDeg": 40.7,
+          "splayDeg": -33.2,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandRing1": {
+          "curlDeg": 88.3,
+          "splayDeg": -10.5,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandRing2": {
+          "curlDeg": 47.1,
+          "splayDeg": -2.9,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandRing3": {
+          "curlDeg": 54,
+          "splayDeg": -30,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandPinky1": {
+          "curlDeg": 112.3,
+          "splayDeg": 3.9,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandPinky2": {
+          "curlDeg": 45.1,
+          "splayDeg": 7,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandPinky3": {
+          "curlDeg": 21,
+          "splayDeg": -15,
+          "rollDeg": 18
+        }
       }
     },
     "sabre_grip": {
-      "palmToGuardOffset": [0.072, 0.008, 0.026],
-      "gripRotDeg": [0, 0, 0],
-      "fingers": {}
+      "palmToGuardOffset": [
+        0.122,
+        0.001,
+        -0.007
+      ],
+      "gripRotDeg": [
+        4,
+        1,
+        0
+      ],
+      "fingers": {
+        "mixamorig:RightHandThumb3": {
+          "curlDeg": 34.3,
+          "splayDeg": -12.9,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandThumb2": {
+          "curlDeg": 31.9,
+          "splayDeg": -15.5,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandRing1": {
+          "curlDeg": 107,
+          "splayDeg": 16,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandIndex1": {
+          "curlDeg": 62,
+          "splayDeg": -9,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandIndex2": {
+          "curlDeg": 74,
+          "splayDeg": 0,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandIndex3": {
+          "curlDeg": 55,
+          "splayDeg": 0,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandMiddle1": {
+          "curlDeg": 82,
+          "splayDeg": 0,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandMiddle3": {
+          "curlDeg": 1,
+          "splayDeg": 0,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandThumb1": {
+          "curlDeg": 17.6,
+          "splayDeg": 18.9,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandMiddle2": {
+          "curlDeg": 66,
+          "splayDeg": 0,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandRing2": {
+          "curlDeg": 26,
+          "splayDeg": 0,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandRing3": {
+          "curlDeg": 25,
+          "splayDeg": 0,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandPinky1": {
+          "curlDeg": 91,
+          "splayDeg": 4,
+          "rollDeg": 29
+        },
+        "mixamorig:RightHandPinky2": {
+          "curlDeg": 26,
+          "splayDeg": 2,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandPinky3": {
+          "curlDeg": 15,
+          "splayDeg": 0,
+          "rollDeg": 0
+        }
+      }
     }
   },
   "off_hand": {

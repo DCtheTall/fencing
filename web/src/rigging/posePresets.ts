@@ -378,7 +378,47 @@ function getStanceSpec(opts: PoseBuildOptions): StanceSpec {
       };
 
     case "wrist_rom_sweep": {
-      // Smoothly sweep wrist across pronation/supination, ulnar/radial, flex/ext, and overhead Quinte
+      if (weapon === "sabre") {
+        // Authentic Sabre line-change & cut drill:
+        // Tierce (3) -> Quarte (4) -> Quinte (5) -> Head Cut -> Flank Cut -> Seconde (2) -> Prime (1) -> Tierce (3)
+        const keys: Array<{ wrist: Vec3; pole: Vec3; blade: Vec3 }> = [
+          // 0: Tierce (3) / En Garde (high outside)
+          { wrist: [0.36, -0.08, 0.08], pole: [-0.20, -0.85, 0.45], blade: [0.70, 0.68, 0.18] },
+          // 1: Quarte (4) (high inside)
+          { wrist: [0.30, -0.06, -0.18], pole: [-0.15, -0.92, 0.30], blade: [0.80, 0.56, -0.22] },
+          // 2: Quinte (5) (overhead head guard)
+          { wrist: [0.26, 0.30, 0.04], pole: [0.32, -0.15, 0.88], blade: [0.18, 0.14, -0.97] },
+          // 3: Head Cut (full forward extension)
+          { wrist: [0.54, 0.06, 0.02], pole: [-0.10, -0.75, 0.45], blade: [0.96, 0.24, -0.06] },
+          // 4: Flank Cut (outside horizontal cut)
+          { wrist: [0.50, -0.02, 0.12], pole: [-0.15, -0.70, 0.60], blade: [0.84, 0.18, -0.50] },
+          // 5: Seconde (2) (low outside parry, elbow lifted slightly to keep wrist natural)
+          { wrist: [0.36, -0.16, 0.12], pole: [-0.20, -0.20, 0.85], blade: [0.82, -0.52, 0.22] },
+          // 6: Prime (1) (low inside parry, high elbow)
+          { wrist: [0.24, 0.08, -0.18], pole: [-0.30, 0.60, 0.70], blade: [0.64, -0.74, -0.22] },
+        ];
+        const segDur = 1.25;
+        const n = keys.length;
+        const cyc = ((timeSec / segDur) % n + n) % n;
+        const i0 = Math.floor(cyc);
+        const i1 = (i0 + 1) % n;
+        const u = cyc - i0;
+        const s = u * u * (3 - 2 * u);
+        const lerp3 = (a: Vec3, b: Vec3, f: number): Vec3 => [
+          a[0] + (b[0] - a[0]) * f,
+          a[1] + (b[1] - a[1]) * f,
+          a[2] + (b[2] - a[2]) * f,
+        ];
+        const k0 = keys[i0];
+        const k1 = keys[i1];
+        return {
+          ...base,
+          swordWristOffset: lerp3(k0.wrist, k1.wrist, s),
+          swordElbowPole: norm(lerp3(k0.pole, k1.pole, s), [-0.2, -0.85, 0.45]),
+          bladeDir: norm(lerp3(k0.blade, k1.blade, s), [0.7, 0.68, 0.18]),
+        };
+      }
+      // Point weapons (Épée / Foil): continuous pronation/supination, ulnar/radial, flex/ext, and overhead Quinte
       const t = timeSec * 1.15;
       const elev = Math.sin(t * 0.7) * 0.26; // reaches overhead Quinte at peak
       const lat = Math.cos(t * 1.0) * 0.20;

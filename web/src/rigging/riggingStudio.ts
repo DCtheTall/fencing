@@ -202,8 +202,9 @@ export async function launchRiggingStudio(
       if (e.shiftKey) {
         // Shift+Drag rotates wrist Pitch / Yaw relative to stationary weapon
         const rot = gripRotDegs[weaponOption];
-        rot[0] = Math.max(-60, Math.min(60, rot[0] + dy * 0.45));
-        rot[1] = Math.max(-60, Math.min(60, rot[1] + dx * 0.45));
+        rot[0] = Math.max(-75, Math.min(75, rot[0] + dy * 0.45));
+        rot[1] = Math.max(-75, Math.min(75, rot[1] + dx * 0.45));
+        syncGripSliders();
         model3d.setGripRotOverride([rot[0] * DEG2RAD, rot[1] * DEG2RAD, rot[2] * DEG2RAD]);
       } else {
         // Drag translates wrist/hand smoothly in camera screen plane while weapon stays stationary
@@ -285,6 +286,15 @@ export async function launchRiggingStudio(
   let modelVariant: ModelVariant = "male_v2";
   let uploadedModelVariant: ModelVariant | null = null;
   let maleV2Parsed: ParsedGlbMesh | null = null;
+  let useV2Weapons = true;
+  let foilTapeColor: "red" | "green" = "red";
+  let v2Weapons: {
+    epee: { parsed: ParsedGlbMesh; spec: ImageBitmap | null } | null;
+    epee_french: { parsed: ParsedGlbMesh; spec: ImageBitmap | null } | null;
+    foil_red: { parsed: ParsedGlbMesh; spec: ImageBitmap | null } | null;
+    foil_green: { parsed: ParsedGlbMesh; spec: ImageBitmap | null } | null;
+    sabre: { parsed: ParsedGlbMesh; spec: ImageBitmap | null } | null;
+  } = { epee: null, epee_french: null, foil_red: null, foil_green: null, sabre: null };
   let weaponOption: WeaponOption = "epee_pistol";
   let renderStyle: RenderStyleMode = "model3d";
   let posePreset: PosePresetId = "en_garde";
@@ -349,6 +359,26 @@ export async function launchRiggingStudio(
     return "epee";
   }
 
+  function syncWeaponModels(): void {
+    if (!useV2Weapons) {
+      model3d.restoreDefaultWeapons();
+      return;
+    }
+    if (v2Weapons.epee) {
+      model3d.overrideWeaponGlb("epee", v2Weapons.epee.parsed, v2Weapons.epee.spec, true);
+    }
+    if (v2Weapons.epee_french) {
+      model3d.overrideWeaponGlb("epee_french", v2Weapons.epee_french.parsed, v2Weapons.epee_french.spec, true);
+    }
+    const activeFoil = foilTapeColor === "green" ? v2Weapons.foil_green : v2Weapons.foil_red;
+    if (activeFoil) {
+      model3d.overrideWeaponGlb("foil", activeFoil.parsed, activeFoil.spec, true);
+    }
+    if (v2Weapons.sabre) {
+      model3d.overrideWeaponGlb("sabre", v2Weapons.sabre.parsed, v2Weapons.sabre.spec, true);
+    }
+  }
+
   function applyRendererConfig(): void {
     const baseWeapon = getWeaponBase();
     const isFrench = weaponOption === "epee_french";
@@ -357,6 +387,7 @@ export async function launchRiggingStudio(
     model3d.setRestPoseMode(posePreset === "t_pose");
     model3d.overheadLightEnabled = overheadLight;
     model3d.setSpecularMapEnabled(specularMapEnabled);
+    syncWeaponModels();
     if (!customGlbLabel && uploadedModelVariant !== modelVariant) {
       uploadedModelVariant = modelVariant;
       if (modelVariant === "male_v2" && maleV2Parsed) {
@@ -425,6 +456,10 @@ export async function launchRiggingStudio(
             <button class="rig-btn" data-weapon="epee_french">Épée French</button>
             <button class="rig-btn" data-weapon="foil">Foil Pistol</button>
             <button class="rig-btn" data-weapon="sabre">Sabre</button>
+          </div>
+          <div class="rig-btn-grid" style="margin-top:6px;">
+            <button class="rig-btn active" id="rig-v2-weapons-btn">v2 Weapons</button>
+            <button class="rig-btn" id="rig-foil-tape-btn">Foil Tape: Red</button>
           </div>
         </div>
 
@@ -555,7 +590,7 @@ export async function launchRiggingStudio(
               <span>fwdBx (Guard Forward)</span>
               <span class="rig-slider-val" id="rig-fwd-val">0.055 m</span>
             </div>
-            <input class="rig-slider" id="rig-fwd-slider" type="range" min="0.000" max="0.160" step="0.001" value="0.055" />
+            <input class="rig-slider" id="rig-fwd-slider" type="range" min="0.000" max="0.210" step="0.001" value="0.055" />
           </div>
           <div class="rig-slider-row">
             <div class="rig-slider-header">
@@ -570,6 +605,27 @@ export async function launchRiggingStudio(
               <span class="rig-slider-val" id="rig-lat-val">-0.013 m</span>
             </div>
             <input class="rig-slider" id="rig-lat-slider" type="range" min="-0.060" max="0.060" step="0.001" value="-0.013" />
+          </div>
+          <div class="rig-slider-row">
+            <div class="rig-slider-header">
+              <span>Wrist Pitch (Up/Down)</span>
+              <span class="rig-slider-val" id="rig-wpitch-val">0°</span>
+            </div>
+            <input class="rig-slider" id="rig-wpitch-slider" type="range" min="-75" max="75" step="1" value="0" />
+          </div>
+          <div class="rig-slider-row">
+            <div class="rig-slider-header">
+              <span>Wrist Yaw (Left/Right)</span>
+              <span class="rig-slider-val" id="rig-wyaw-val">0°</span>
+            </div>
+            <input class="rig-slider" id="rig-wyaw-slider" type="range" min="-75" max="75" step="1" value="0" />
+          </div>
+          <div class="rig-slider-row">
+            <div class="rig-slider-header">
+              <span>Wrist Roll (Pronation)</span>
+              <span class="rig-slider-val" id="rig-wroll-val">0°</span>
+            </div>
+            <input class="rig-slider" id="rig-wroll-slider" type="range" min="-180" max="180" step="1" value="0" />
           </div>
           <button class="rig-btn accent" id="rig-export-json-btn">Export hand_poses.json</button>
         </div>
@@ -627,18 +683,31 @@ export async function launchRiggingStudio(
   const fwdSlider = document.getElementById("rig-fwd-slider") as HTMLInputElement;
   const upSlider = document.getElementById("rig-up-slider") as HTMLInputElement;
   const latSlider = document.getElementById("rig-lat-slider") as HTMLInputElement;
+  const wPitchSlider = document.getElementById("rig-wpitch-slider") as HTMLInputElement;
+  const wYawSlider = document.getElementById("rig-wyaw-slider") as HTMLInputElement;
+  const wRollSlider = document.getElementById("rig-wroll-slider") as HTMLInputElement;
   const fwdVal = document.getElementById("rig-fwd-val")!;
   const upVal = document.getElementById("rig-up-val")!;
   const latVal = document.getElementById("rig-lat-val")!;
+  const wPitchVal = document.getElementById("rig-wpitch-val")!;
+  const wYawVal = document.getElementById("rig-wyaw-val")!;
+  const wRollVal = document.getElementById("rig-wroll-val")!;
 
   function syncGripSliders(): void {
     const [fx, uy, lz] = gripOffsets[weaponOption];
+    const [rp, ry, rr] = gripRotDegs[weaponOption];
     fwdSlider.value = fx.toFixed(3);
     upSlider.value = uy.toFixed(3);
     latSlider.value = lz.toFixed(3);
+    wPitchSlider.value = String(Math.round(rp));
+    wYawSlider.value = String(Math.round(ry));
+    wRollSlider.value = String(Math.round(rr));
     fwdVal.textContent = `${fx.toFixed(3)} m (${Math.round(fx * 1000)} mm)`;
     upVal.textContent = `${uy.toFixed(3)} m (${Math.round(uy * 1000)} mm)`;
     latVal.textContent = `${lz.toFixed(3)} m (${Math.round(lz * 1000)} mm)`;
+    wPitchVal.textContent = `${Math.round(rp)}°`;
+    wYawVal.textContent = `${Math.round(ry)}°`;
+    wRollVal.textContent = `${Math.round(rr)}°`;
   }
   syncGripSliders();
 
@@ -648,12 +717,20 @@ export async function launchRiggingStudio(
       parseFloat(upSlider.value),
       parseFloat(latSlider.value),
     ];
+    gripRotDegs[weaponOption] = [
+      parseFloat(wPitchSlider.value),
+      parseFloat(wYawSlider.value),
+      parseFloat(wRollSlider.value),
+    ];
     syncGripSliders();
     applyRendererConfig();
   };
   fwdSlider.addEventListener("input", onGripSliderInput);
   upSlider.addEventListener("input", onGripSliderInput);
   latSlider.addEventListener("input", onGripSliderInput);
+  wPitchSlider.addEventListener("input", onGripSliderInput);
+  wYawSlider.addEventListener("input", onGripSliderInput);
+  wRollSlider.addEventListener("input", onGripSliderInput);
 
   document.getElementById("rig-grip-reset")!.addEventListener("click", () => {
     const def = model3d.getDefaultGripOffset(getWeaponBase(), weaponOption === "epee_french");
@@ -1198,11 +1275,65 @@ export async function launchRiggingStudio(
     showToast("Cleared custom GLB/texture overrides");
   });
 
+  // Wire v2 Weapons toggle + Foil Red/Green tape toggle
+  document.getElementById("rig-v2-weapons-btn")?.addEventListener("click", (e) => {
+    useV2Weapons = !useV2Weapons;
+    const btn = e.currentTarget as HTMLButtonElement;
+    btn.classList.toggle("active", useV2Weapons);
+    btn.textContent = useV2Weapons ? "v2 Weapons" : "v1 Weapons";
+    applyRendererConfig();
+    showToast(useV2Weapons ? "Switched to v2 modular weapons" : "Switched to v1 reference weapons");
+  });
+  document.getElementById("rig-foil-tape-btn")?.addEventListener("click", (e) => {
+    foilTapeColor = foilTapeColor === "red" ? "green" : "red";
+    const btn = e.currentTarget as HTMLButtonElement;
+    btn.textContent = foilTapeColor === "red" ? "Foil Tape: Red" : "Foil Tape: Green";
+    applyRendererConfig();
+    showToast(`Foil tip tape: Olympic ${foilTapeColor === "red" ? "Red" : "Green"}`);
+  });
+
   // Load initial v1 + v2 assets + saved hand_poses.json
-  showToast("Loading 3D fencer & weapon assets (including Male 3D v2)...");
+  showToast("Loading 3D fencer & v2 weapon assets...");
   await model3d.loadAssets();
+  const loadSpecBitmap = async (url: string): Promise<ImageBitmap | null> => {
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) return null;
+      return await createImageBitmap(await resp.blob());
+    } catch {
+      return null;
+    }
+  };
   try {
-    maleV2Parsed = await loadGlb("/models/v2/fencer_male_3d_v2.glb?v=10");
+    const [
+      mV2,
+      epeeV2,
+      epeeFrenchV2,
+      foilRedV2,
+      foilGreenV2,
+      sabreV2,
+      epeeSpec,
+      epeeFrenchSpec,
+      foilSpec,
+      sabreSpec,
+    ] = await Promise.all([
+      loadGlb("/models/v2/fencer_male_3d_v2.glb?v=10"),
+      loadGlb("/models/v2/weapon_epee_v2.glb?v=1").catch(() => null),
+      loadGlb("/models/v2/weapon_epee_french_v2.glb?v=1").catch(() => null),
+      loadGlb("/models/v2/weapon_foil_red_v2.glb?v=1").catch(() => null),
+      loadGlb("/models/v2/weapon_foil_green_v2.glb?v=1").catch(() => null),
+      loadGlb("/models/v2/weapon_sabre_v2.glb?v=1").catch(() => null),
+      loadSpecBitmap("/models/v2/weapon_epee_v2_spec.jpg?v=1"),
+      loadSpecBitmap("/models/v2/weapon_epee_french_v2_spec.jpg?v=1"),
+      loadSpecBitmap("/models/v2/weapon_foil_v2_spec.jpg?v=1"),
+      loadSpecBitmap("/models/v2/weapon_sabre_v2_spec.jpg?v=1"),
+    ]);
+    maleV2Parsed = mV2;
+    if (epeeV2) v2Weapons.epee = { parsed: epeeV2, spec: epeeSpec };
+    if (epeeFrenchV2) v2Weapons.epee_french = { parsed: epeeFrenchV2, spec: epeeFrenchSpec };
+    if (foilRedV2) v2Weapons.foil_red = { parsed: foilRedV2, spec: foilSpec };
+    if (foilGreenV2) v2Weapons.foil_green = { parsed: foilGreenV2, spec: foilSpec };
+    if (sabreV2) v2Weapons.sabre = { parsed: sabreV2, spec: sabreSpec };
     try {
       const specResp = await fetch("/models/v2/fencer_male_3d_v2_spec_epee.jpg?v=1");
       if (specResp.ok) {
@@ -1222,7 +1353,7 @@ export async function launchRiggingStudio(
     } catch {
       // Optional hand_poses.json
     }
-    showToast("Loaded Male 3D v2 + Specular Map + hand_poses.json!");
+    showToast("Loaded Male 3D v2 + all 5 v2 Weapons + Specular Maps!");
   } catch (err) {
     console.warn("[RiggingStudio] Could not load Male 3D v2:", err);
     modelVariant = "female";

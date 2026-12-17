@@ -1146,6 +1146,16 @@ export class Model3DRenderer {
     ParsedGlbMesh,
     { asset: GpuGlbAsset; slots: [DrawSlot, DrawSlot] }
   >();
+  private uploadedWeaponCache = new WeakMap<
+    ParsedGlbMesh,
+    { asset: GpuGlbAsset; specTex?: GPUTexture }
+  >();
+  private defaultWeaponsBackup: {
+    epee: { asset: GpuGlbAsset; slots: [DrawSlot, DrawSlot] };
+    epee_french: { asset: GpuGlbAsset; slots: [DrawSlot, DrawSlot] };
+    foil: { asset: GpuGlbAsset; slots: [DrawSlot, DrawSlot] };
+    sabre: { asset: GpuGlbAsset; slots: [DrawSlot, DrawSlot] };
+  } | null = null;
   private lastRigSnapshot: RigSnapshot | null = null;
 
   private celColorTex: GPUTexture | null = null;
@@ -1714,28 +1724,84 @@ export class Model3DRenderer {
   public overrideWeaponGlb(
     weaponKey: "epee" | "epee_french" | "foil" | "sabre",
     parsed: ParsedGlbMesh,
+    specularBitmap?: ImageBitmap | null,
+    skipStraighten = false,
   ): void {
-    const cutoff = weaponKey === "foil" ? 0.088 : weaponKey === "sabre" ? 0.056 : 0.078;
-    straightenWeaponBlade(parsed.positions, cutoff);
-    const asset = this.uploadGlb(parsed);
+    // Snapshot original v1 weapon assets once so callers can toggle back cleanly
+    if (
+      !this.defaultWeaponsBackup &&
+      this.epeeAsset && this.epeeSlots &&
+      this.epeeFrenchAsset && this.epeeFrenchSlots &&
+      this.foilAsset && this.foilSlots &&
+      this.sabreAsset && this.sabreSlots
+    ) {
+      this.defaultWeaponsBackup = {
+        epee: { asset: this.epeeAsset, slots: this.epeeSlots },
+        epee_french: { asset: this.epeeFrenchAsset, slots: this.epeeFrenchSlots },
+        foil: { asset: this.foilAsset, slots: this.foilSlots },
+        sabre: { asset: this.sabreAsset, slots: this.sabreSlots },
+      };
+    }
+
+    let cached = this.uploadedWeaponCache.get(parsed);
+    if (!cached) {
+      if (!skipStraighten) {
+        const cutoff = weaponKey === "foil" ? 0.088 : weaponKey === "sabre" ? 0.056 : 0.078;
+        straightenWeaponBlade(parsed.positions, cutoff);
+      }
+      const asset = this.uploadGlb(parsed);
+      let specTex: GPUTexture | undefined;
+      if (specularBitmap && specularBitmap.width > 0 && specularBitmap.height > 0) {
+        specTex = this.device.createTexture({
+          size: { width: specularBitmap.width, height: specularBitmap.height },
+          format: "rgba8unorm",
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+        });
+        this.device.queue.copyExternalImageToTexture(
+          { source: specularBitmap },
+          { texture: specTex },
+          [specularBitmap.width, specularBitmap.height],
+        );
+      }
+      cached = { asset, specTex };
+      this.uploadedWeaponCache.set(parsed, cached);
+    }
+
+    const activeSpec = this.specularMapEnabled ? cached.specTex : undefined;
     const slots: [DrawSlot, DrawSlot] = [
-      this.createDrawSlot(asset.texture),
-      this.createDrawSlot(asset.texture),
+      this.createDrawSlot(cached.asset.texture, activeSpec),
+      this.createDrawSlot(cached.asset.texture, activeSpec),
     ];
     this.skinnedBladeSegCounts[weaponKey] = -1;
     if (weaponKey === "epee") {
-      this.epeeAsset = asset;
+      this.epeeAsset = cached.asset;
       this.epeeSlots = slots;
     } else if (weaponKey === "epee_french") {
-      this.epeeFrenchAsset = asset;
+      this.epeeFrenchAsset = cached.asset;
       this.epeeFrenchSlots = slots;
     } else if (weaponKey === "foil") {
-      this.foilAsset = asset;
+      this.foilAsset = cached.asset;
       this.foilSlots = slots;
     } else {
-      this.sabreAsset = asset;
+      this.sabreAsset = cached.asset;
       this.sabreSlots = slots;
     }
+  }
+
+  public restoreDefaultWeapons(): void {
+    if (!this.defaultWeaponsBackup) return;
+    this.epeeAsset = this.defaultWeaponsBackup.epee.asset;
+    this.epeeSlots = this.defaultWeaponsBackup.epee.slots;
+    this.epeeFrenchAsset = this.defaultWeaponsBackup.epee_french.asset;
+    this.epeeFrenchSlots = this.defaultWeaponsBackup.epee_french.slots;
+    this.foilAsset = this.defaultWeaponsBackup.foil.asset;
+    this.foilSlots = this.defaultWeaponsBackup.foil.slots;
+    this.sabreAsset = this.defaultWeaponsBackup.sabre.asset;
+    this.sabreSlots = this.defaultWeaponsBackup.sabre.slots;
+    this.skinnedBladeSegCounts.epee = -1;
+    this.skinnedBladeSegCounts.epee_french = -1;
+    this.skinnedBladeSegCounts.foil = -1;
+    this.skinnedBladeSegCounts.sabre = -1;
   }
 
   public clearCustomOverrides(): void {
@@ -2202,21 +2268,25 @@ export class Model3DRenderer {
     const [wbx, wby, wbz] = makeBasis(pose.bladeDir, weaponRollHint);
 
     // Optional studio wrist rotation offset relative to the stationary weapon (pitch, yaw, roll in rad)
-    let rHandLive: [Vec3, Vec3, Vec3] = rHandLiveBase;
-    if (this.gripRotOverride) {
+    const applyGripRot = (b: [Vec3, Vec3, Vec3]): [Vec3, Vec3, Vec3] => {
+      if (!this.gripRotOverride) return b;
       const [gPitch, gYaw, gRoll] = this.gripRotOverride;
-      const rotB = (b: [Vec3, Vec3, Vec3], axis: Vec3, ang: number): [Vec3, Vec3, Vec3] =>
+      const rotB = (m: [Vec3, Vec3, Vec3], axis: Vec3, ang: number): [Vec3, Vec3, Vec3] =>
         Math.abs(ang) < 1e-5
-          ? b
+          ? m
           : [
-              norm(rotateVecAroundAxis(b[0], axis, ang), b[0]),
-              norm(rotateVecAroundAxis(b[1], axis, ang), b[1]),
-              norm(rotateVecAroundAxis(b[2], axis, ang), b[2]),
+              norm(rotateVecAroundAxis(m[0], axis, ang), m[0]),
+              norm(rotateVecAroundAxis(m[1], axis, ang), m[1]),
+              norm(rotateVecAroundAxis(m[2], axis, ang), m[2]),
             ];
-      rHandLive = rotB(rHandLive, rHandLive[1], gPitch);
-      rHandLive = rotB(rHandLive, rHandLive[2], gYaw);
-      rHandLive = rotB(rHandLive, rHandLive[0], gRoll);
-    }
+      let outB = rotB(b, b[1], gPitch);
+      outB = rotB(outB, outB[2], gYaw);
+      outB = rotB(outB, outB[0], gRoll);
+      return outB;
+    };
+    const rHandLive: [Vec3, Vec3, Vec3] = applyGripRot(rHandLiveBase);
+    // Sabre blade-locked hand frame (`[-wby, wbx, wbz]` + studio `gripRotDeg`) so fingers follow the blade
+    const rSabreFingerBasis: [Vec3, Vec3, Vec3] = applyGripRot([scale(wby, -1), wbx, wbz]);
 
     let fwdBx = 0.055;
     let upBy = 0.020;
@@ -2422,14 +2492,33 @@ export class Model3DRenderer {
     }
 
     if (this.handPoseOverrides) {
-      // On pistol-grip weapons (Épée / Foil), allow the fingers at the knuckles to subtly follow
-      // the weapon handle (`wbx`) when the wrist reaches its biological ROM clamp so fingers stay
-      // naturally seated on the orthopedic grip throughout extreme Wrist ROM sweeps!
+      // Keep sculpted fingers tightly locked to the weapon orientation pivoted around `palmTarget`:
+      // - Pistol-grip (Épée / Foil): swing `rHandLive` onto `wbx` (blade axis)
+      // - Sabre: lock directly to `rSabreFingerBasis` (`[-wby, wbx, wbz]` + `gripRotDeg`)
       const isPistol = (this.activeWeapon === "epee" || this.activeWeapon === "foil") && !useFrench;
-      const rFingerLiveBasis: [Vec3, Vec3, Vec3] = isPistol
-        ? swingBasis(rHandLive, rHandLive[0], wbx, 0.78, 0.52)
-        : rHandLive;
-      this.applyFingerFK(asset, "Right", rHandRestPos, rHandRest, rHandLivePos, rFingerLiveBasis, bodyScale, out);
+      const isSabre = this.activeWeapon === "sabre";
+      const rFingerLiveBasis: [Vec3, Vec3, Vec3] = isSabre
+        ? rSabreFingerBasis
+        : isPistol
+          ? swingBasis(rHandLive, rHandLive[0], wbx, 0.96, 1.05)
+          : rHandLive;
+      const rFingerRootLivePos: Vec3 =
+        isSabre || isPistol
+          ? add(
+              sub(palmTarget, scale(rFingerLiveBasis[0], 0.073 * bodyScale)),
+              scale(rFingerLiveBasis[2], 0.015 * bodyScale),
+            )
+          : rHandLivePos;
+      this.applyFingerFK(
+        asset,
+        "Right",
+        rHandRestPos,
+        rHandRest,
+        rFingerRootLivePos,
+        rFingerLiveBasis,
+        bodyScale,
+        out,
+      );
       this.applyFingerFK(asset, "Left", lHandRestPos, lHandRest, lHandLivePos, lHandLive, bodyScale, out);
     }
 
