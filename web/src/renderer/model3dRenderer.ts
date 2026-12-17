@@ -1199,7 +1199,12 @@ export class Model3DRenderer {
   private gripOffsetOverride: Vec3 | null = null;
   private gripRotOverride: Vec3 | null = null;
   private offHandRotOverride: Vec3 | null = null;
+  private offHandLungeRotOverride: Vec3 | null = null;
   private handPoseOverrides: HandPoseOverrides | null = null;
+  private offHandLungeOverrides: HandPoseOverrides | null = null;
+  private offHandLungeBlend: [number, number] = [0, 0];
+  private offHandLungePrevMs: [number, number] = [0, 0];
+  private fingerIdleMotionEnabled = true;
   private customFencerAsset: GpuGlbAsset | null = null;
   private customFencerSlots: [DrawSlot, DrawSlot] | null = null;
   private customAlbedoTex: GPUTexture | null = null;
@@ -1871,6 +1876,20 @@ export class Model3DRenderer {
     this.handPoseOverrides = overrides;
   }
 
+  public setOffHandLungeOverrides(
+    overrides: HandPoseOverrides | null,
+    rotRad?: [number, number, number] | null,
+  ): void {
+    this.offHandLungeOverrides = overrides;
+    if (rotRad !== undefined) {
+      this.offHandLungeRotOverride = rotRad ? [rotRad[0], rotRad[1], rotRad[2]] : null;
+    }
+  }
+
+  public setFingerIdleMotionEnabled(enabled: boolean): void {
+    this.fingerIdleMotionEnabled = enabled;
+  }
+
   public getDefaultGripOffset(
     weapon: "epee" | "foil" | "sabre",
     frenchGrip = false,
@@ -2341,7 +2360,7 @@ export class Model3DRenderer {
         out[off + 8] = 1; out[off + 9] = 0; out[off + 10] = 0; out[off + 11] = 0;
         out[off + 12] = 0; out[off + 13] = 0; out[off + 14] = 0; out[off + 15] = bodyScale;
       }
-      if (this.handPoseOverrides) {
+      if (this.handPoseOverrides || (this.fingerIdleMotionEnabled && !this.restPoseMode)) {
         const rHandRestBasis = makeBasis([-1, 0, 0], restFwd);
         const lHandRestBasis = makeBasis([1, 0, 0], [0, -1, 0]);
         this.applyFingerFK(
@@ -2614,11 +2633,42 @@ export class Model3DRenderer {
 
     // Off-hand (LEFT hand): oriented parallel to the torso (palm facing same direction as chest `torsoFwd`,
     // across-the-palm parallel to across the chest) so the wrist has ~0 deg twist in en-garde.
+    // Smoothly blend between neutral `off_hand` and dynamic `off_hand_lunge` during lunge & recovery!
+    const lArmStraight = smoothstep(0.45, 0.88, dot3(lUpperLiveDir, lForeLiveDir));
+    const stanceSpan = Math.hypot(
+      pose.frontAnkle[0] - pose.rearAnkle[0],
+      pose.frontAnkle[2] - pose.rearAnkle[2],
+    );
+    const wideStance = smoothstep(0.92 * bodyScale, 1.25 * bodyScale, stanceSpan);
+    const lungeTarget =
+      this.fingerIdleMotionEnabled && !this.restPoseMode
+        ? Math.max(
+            lArmStraight * smoothstep(0.78 * bodyScale, 1.05 * bodyScale, stanceSpan),
+            wideStance * 0.85,
+          )
+        : 0;
+    const nowLungeMs = performance.now();
+    const lungeDt =
+      this.offHandLungePrevMs[team] > 0
+        ? Math.min(0.05, Math.max(0.001, (nowLungeMs - this.offHandLungePrevMs[team]) * 0.001))
+        : 0;
+    this.offHandLungePrevMs[team] = nowLungeMs;
+    const lungeBlend =
+      lungeDt > 0
+        ? this.offHandLungeBlend[team] +
+          (lungeTarget - this.offHandLungeBlend[team]) * (1.0 - Math.exp(-lungeDt / 0.095))
+        : lungeTarget;
+    this.offHandLungeBlend[team] = lungeBlend;
+
     // In rest pose (glTF Y-up): left fingers = +X, left palm normal = -Y, thumb/index = +Z.
     const lHandRest = makeBasis([1, 0, 0], [0, -1, 0]);
     let lHandLive: [Vec3, Vec3, Vec3] = makeBasis(lForeLiveDir, torsoFwd);
-    if (this.offHandRotOverride) {
-      const [oPitch, oYaw, oRoll] = this.offHandRotOverride;
+    if (this.offHandRotOverride || (this.offHandLungeRotOverride && lungeBlend > 0.001)) {
+      const baseR: Vec3 = this.offHandRotOverride ?? [0, 0, 0];
+      const lungeR: Vec3 = this.offHandLungeRotOverride ?? baseR;
+      const oPitch = baseR[0] + (lungeR[0] - baseR[0]) * lungeBlend;
+      const oYaw = baseR[1] + (lungeR[1] - baseR[1]) * lungeBlend;
+      const oRoll = baseR[2] + (lungeR[2] - baseR[2]) * lungeBlend;
       lHandLive = rotB(lHandLive, lHandLive[2], oPitch); // Flex/extend across thumb-pinky axis
       lHandLive = rotB(lHandLive, lHandLive[1], oYaw);   // Radial/ulnar deviation across palm normal
       lHandLive = rotB(lHandLive, lHandLive[0], oRoll);  // Pronation/supination along forearm axis
@@ -2735,7 +2785,7 @@ export class Model3DRenderer {
       }
     }
 
-    if (this.handPoseOverrides) {
+    if (this.handPoseOverrides || (this.fingerIdleMotionEnabled && !this.restPoseMode)) {
       // Keep sculpted fingers tightly locked to the weapon handle pivoted around `palmTarget`:
       // - Pistol-grip (Épée / Foil): swing `rHandLive` onto `wbx` (blade axis)
       // - French grip (Épée French): lock directly to `rFrenchFingerBasis` (`-0.52 rad` ulnar + `gripRotDeg`)
@@ -2765,8 +2815,9 @@ export class Model3DRenderer {
         rFingerLiveBasis,
         bodyScale,
         out,
+        team,
       );
-      this.applyFingerFK(asset, "Left", lHandRestPos, lHandRest, lHandLivePos, lHandLive, bodyScale, out);
+      this.applyFingerFK(asset, "Left", lHandRestPos, lHandRest, lHandLivePos, lHandLive, bodyScale, out, team);
     }
 
     // Exact live world position of the gloved palm center (7.3 cm past wrist, 1.5 cm into palm in rest pose)
@@ -2801,9 +2852,13 @@ export class Model3DRenderer {
     handLiveBasis: [Vec3, Vec3, Vec3],
     bodyScale: number,
     out: Float32Array,
+    team: 0 | 1 = 0,
   ): void {
     const overrides = this.handPoseOverrides;
-    if (!overrides) return;
+    const useOffIdle = side === "Left" && this.fingerIdleMotionEnabled && !this.restPoseMode;
+    if (!overrides && !useOffIdle) return;
+
+    const idleTime = useOffIdle ? performance.now() * 0.001 + team * 3.7 : 0;
 
     const rotateBasis = (
       b: [Vec3, Vec3, Vec3],
@@ -2819,13 +2874,18 @@ export class Model3DRenderer {
     };
 
     const fingers = ["Thumb", "Index", "Middle", "Ring", "Pinky"] as const;
-    for (const finger of fingers) {
-      let hasAny = false;
-      for (let seg = 1; seg <= 4; seg++) {
-        const a = overrides[`mixamorig:${side}Hand${finger}${seg}`];
-        if (a && (Math.abs(a.curl) > 1e-4 || Math.abs(a.splay) > 1e-4 || Math.abs(a.roll) > 1e-4)) {
-          hasAny = true;
-          break;
+    // Slight per-finger expressiveness (ring & pinky breathe slightly more than thumb/index)
+    const idleCurlAmp = [0.032, 0.042, 0.056, 0.068, 0.078];
+    for (let fIdx = 0; fIdx < fingers.length; fIdx++) {
+      const finger = fingers[fIdx];
+      let hasAny = useOffIdle;
+      if (!hasAny && overrides) {
+        for (let seg = 1; seg <= 4; seg++) {
+          const a = overrides[`mixamorig:${side}Hand${finger}${seg}`];
+          if (a && (Math.abs(a.curl) > 1e-4 || Math.abs(a.splay) > 1e-4 || Math.abs(a.roll) > 1e-4)) {
+            hasAny = true;
+            break;
+          }
         }
       }
       if (!hasAny) continue;
@@ -2849,9 +2909,40 @@ export class Model3DRenderer {
           bodyScale,
         );
 
-        const ang = overrides[bName];
+        const ang = overrides ? overrides[bName] : undefined;
+        let curl = ang ? ang.curl : 0;
+        let splay = ang ? ang.splay : 0;
+        let roll = ang ? ang.roll : 0;
+        // Smoothly interpolate off-hand fingers into the dynamic lunge hand pose during lunge & recovery
+        const lungeW = side === "Left" && this.offHandLungeOverrides ? this.offHandLungeBlend[team] : 0;
+        if (lungeW > 0.001 && this.offHandLungeOverrides) {
+          const lAng = this.offHandLungeOverrides[bName];
+          const lCurl = lAng ? lAng.curl : 0;
+          const lSplay = lAng ? lAng.splay : 0;
+          const lRoll = lAng ? lAng.roll : 0;
+          curl += (lCurl - curl) * lungeW;
+          splay += (lSplay - splay) * lungeW;
+          roll += (lRoll - roll) * lungeW;
+        }
+        if (useOffIdle && seg <= 3) {
+          // Subtle non-repeating multi-harmonic organic finger micro-motion during footwork
+          const phase = fIdx * 1.17 + seg * 0.42 + team * 2.3;
+          const wave =
+            0.55 * Math.sin(idleTime * 1.35 + phase) +
+            0.30 * Math.sin(idleTime * 2.18 + phase * 1.7 + 1.1) +
+            0.15 * Math.sin(idleTime * 3.68 + phase * 2.3 + 2.4);
+          const segScale = seg === 1 ? 1.0 : seg === 2 ? 0.82 : 0.55;
+          curl += wave * idleCurlAmp[fIdx] * segScale;
+          if (seg === 1) {
+            const splayWave =
+              0.65 * Math.sin(idleTime * 0.92 + fIdx * 1.63 + team * 1.9) +
+              0.35 * Math.sin(idleTime * 1.74 + fIdx * 0.85);
+            splay += splayWave * 0.022;
+          }
+        }
+
         let jLiveBasis: [Vec3, Vec3, Vec3] = pLiveBasis;
-        if (ang) {
+        if (Math.abs(curl) > 1e-5 || Math.abs(splay) > 1e-5 || Math.abs(roll) > 1e-5) {
           // RightHand basis: b[0]=distal(-X), b[1]=radial(+Z), b[2]=dorsal(+Y)
           // LeftHand basis:  b[0]=distal(+X), b[1]=palmar(-Y), b[2]=ulnar(-Z)
           const distalAxis = jLiveBasis[0];
@@ -2865,9 +2956,9 @@ export class Model3DRenderer {
                 : jLiveBasis[2];
           const splayAxis = side === "Right" ? jLiveBasis[2] : scale(jLiveBasis[1], -1);
 
-          jLiveBasis = rotateBasis(jLiveBasis, splayAxis, ang.splay);
-          jLiveBasis = rotateBasis(jLiveBasis, curlAxis, ang.curl);
-          jLiveBasis = rotateBasis(jLiveBasis, distalAxis, ang.roll);
+          jLiveBasis = rotateBasis(jLiveBasis, splayAxis, splay);
+          jLiveBasis = rotateBasis(jLiveBasis, curlAxis, curl);
+          jLiveBasis = rotateBasis(jLiveBasis, distalAxis, roll);
         }
 
         writeFrameDeltaDQ(

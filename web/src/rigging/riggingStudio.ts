@@ -344,6 +344,8 @@ export async function launchRiggingStudio(
     sabre: {},
   };
   const offHandFingerPose: HandPoseOverrides = {};
+  const offHandLungeFingerPose: HandPoseOverrides = {};
+  const offHandLungeRotDeg: [number, number, number] = [0, 0, 0];
 
   function getActiveHandPoseMap(): HandPoseOverrides {
     return { ...gripFingerPoses[weaponOption], ...offHandFingerPose };
@@ -426,6 +428,11 @@ export async function launchRiggingStudio(
       offHandRotDeg[2] * DEG2RAD,
     ]);
     model3d.setHandPoseOverrides(getActiveHandPoseMap());
+    model3d.setOffHandLungeOverrides(offHandLungeFingerPose, [
+      offHandLungeRotDeg[0] * DEG2RAD,
+      offHandLungeRotDeg[1] * DEG2RAD,
+      offHandLungeRotDeg[2] * DEG2RAD,
+    ]);
   }
 
   // Toast helper
@@ -822,6 +829,7 @@ export async function launchRiggingStudio(
 
   function setHandEditMode(enabled: boolean): void {
     handEditMode = enabled;
+    model3d.setFingerIdleMotionEnabled(!enabled);
     handEditToggleBtn.textContent = enabled ? "ON" : "OFF";
     handEditToggleBtn.classList.toggle("active", enabled);
     handEditTopBtn.classList.toggle("active", enabled);
@@ -964,13 +972,20 @@ export async function launchRiggingStudio(
       offHandRotDeg[2] = Number(r[2]) || 0;
     }
     fillStore(offHandFingerPose, data?.off_hand?.fingers);
+    if (Array.isArray(data?.off_hand_lunge?.wristRotDeg)) {
+      const r = data.off_hand_lunge.wristRotDeg;
+      offHandLungeRotDeg[0] = Number(r[0]) || 0;
+      offHandLungeRotDeg[1] = Number(r[1]) || 0;
+      offHandLungeRotDeg[2] = Number(r[2]) || 0;
+    }
+    fillStore(offHandLungeFingerPose, data?.off_hand_lunge?.fingers);
     syncGripSliders();
     syncFingerSliders();
     applyRendererConfig();
     return true;
   }
 
-  // Export hand_poses.json (preserves ALL 4 weapon grips + off-hand!)
+  // Export hand_poses.json (preserves ALL 4 weapon grips + off-hand + lunge off-hand!)
   document.getElementById("rig-export-json-btn")!.addEventListener("click", async () => {
     const payload = {
       schema_version: "2.0.0",
@@ -985,6 +1000,10 @@ export async function launchRiggingStudio(
       off_hand: {
         wristRotDeg: [...offHandRotDeg],
         fingers: serializeFingerStore(offHandFingerPose),
+      },
+      off_hand_lunge: {
+        wristRotDeg: [...offHandLungeRotDeg],
+        fingers: serializeFingerStore(offHandLungeFingerPose),
       },
     };
     const json = JSON.stringify(payload, null, 2);

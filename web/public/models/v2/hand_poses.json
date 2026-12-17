@@ -443,5 +443,89 @@
         "rollDeg": 0
       }
     }
+  },
+  "off_hand_lunge": {
+    "wristRotDeg": [
+      0,
+      0,
+      0
+    ],
+    "fingers": {
+      "mixamorig:LeftHandIndex1": {
+        "curlDeg": -14,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandMiddle1": {
+        "curlDeg": -20,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandRing1": {
+        "curlDeg": -19,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandPinky1": {
+        "curlDeg": -14,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandThumb1": {
+        "curlDeg": 0,
+        "splayDeg": -15,
+        "rollDeg": 18
+      },
+      "mixamorig:LeftHandThumb2": {
+        "curlDeg": -8,
+        "splayDeg": 2,
+        "rollDeg": -27
+      },
+      "mixamorig:LeftHandThumb3": {
+        "curlDeg": -27,
+        "splayDeg": 22,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandPinky2": {
+        "curlDeg": 2,
+        "splayDeg": -1,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandRing2": {
+        "curlDeg": 9,
+        "splayDeg": 6,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandMiddle2": {
+        "curlDeg": 8,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandIndex2": {
+        "curlDeg": 7,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandIndex3": {
+        "curlDeg": 17,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandMiddle3": {
+        "curlDeg": 22,
+        "splayDeg": 0,
+        "rollDeg": 0
+      },
+      "mixamorig:LeftHandRing3": {
+        "curlDeg": 23,
+        "splayDeg": 10,
+        "rollDeg": -16
+      },
+      "mixamorig:LeftHandPinky3": {
+        "curlDeg": 14,
+        "splayDeg": 0,
+        "rollDeg": 0
+      }
+    }
   }
 }
