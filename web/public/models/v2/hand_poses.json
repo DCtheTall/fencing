@@ -1,6 +1,6 @@
 {
   "schema_version": "2.0.0",
-  "exported_at": "2026-12-17T01:22:37.605Z",
+  "exported_at": "2026-12-17T03:56:08.245Z",
   "model_variant": "male_v2",
   "grips": {
     "epee_pistol": {
@@ -94,16 +94,92 @@
     },
     "epee_french": {
       "palmToGuardOffset": [
-        0.104,
-        0.037,
-        -0.019
+        0.07836762260564734,
+        0.015471977166982358,
+        -0.021984060623816488
       ],
       "gripRotDeg": [
-        15,
-        0,
-        0
+        41,
+        -45,
+        28
       ],
-      "fingers": {}
+      "fingers": {
+        "mixamorig:RightHandThumb1": {
+          "curlDeg": 37,
+          "splayDeg": 26,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandThumb2": {
+          "curlDeg": 34,
+          "splayDeg": -4,
+          "rollDeg": -44
+        },
+        "mixamorig:RightHandThumb3": {
+          "curlDeg": 65,
+          "splayDeg": 11,
+          "rollDeg": -90
+        },
+        "mixamorig:RightHandIndex1": {
+          "curlDeg": 104,
+          "splayDeg": 4,
+          "rollDeg": -3
+        },
+        "mixamorig:RightHandIndex2": {
+          "curlDeg": 18,
+          "splayDeg": -16,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandIndex3": {
+          "curlDeg": 63,
+          "splayDeg": 0,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandMiddle1": {
+          "curlDeg": 116,
+          "splayDeg": 0,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandMiddle2": {
+          "curlDeg": -2,
+          "splayDeg": 0,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandMiddle3": {
+          "curlDeg": 46,
+          "splayDeg": 0,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandRing1": {
+          "curlDeg": 108,
+          "splayDeg": 4,
+          "rollDeg": 4
+        },
+        "mixamorig:RightHandRing2": {
+          "curlDeg": 25,
+          "splayDeg": 0,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandRing3": {
+          "curlDeg": 2,
+          "splayDeg": 0,
+          "rollDeg": 0
+        },
+        "mixamorig:RightHandPinky1": {
+          "curlDeg": 105,
+          "splayDeg": 8,
+          "rollDeg": 21
+        },
+        "mixamorig:RightHandPinky2": {
+          "curlDeg": 12,
+          "splayDeg": 0,
+          "rollDeg": -1
+        },
+        "mixamorig:RightHandPinky3": {
+          "curlDeg": -3.9,
+          "splayDeg": -0.2,
+          "rollDeg": 0
+        }
+      }
     },
     "foil_pistol": {
       "palmToGuardOffset": [

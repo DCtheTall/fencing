@@ -394,8 +394,12 @@ function getStanceSpec(opts: PoseBuildOptions): StanceSpec {
           { wrist: [0.50, -0.02, 0.12], pole: [-0.15, -0.70, 0.60], blade: [0.84, 0.18, -0.50] },
           // 5: Seconde (2) (low outside parry, elbow lifted slightly to keep wrist natural)
           { wrist: [0.36, -0.16, 0.12], pole: [-0.20, -0.20, 0.85], blade: [0.82, -0.52, 0.22] },
-          // 6: Prime (1) (low inside parry, high elbow)
+          // 6: Prime (1) (low inside parry, high elbow, pronated — fingers facing down)
           { wrist: [0.24, 0.08, -0.18], pole: [-0.30, 0.60, 0.70], blade: [0.64, -0.74, -0.22] },
+          // 7: Smooth pronated recovery (keeps fingers facing down as elbow drops, avoiding wrist twist)
+          { wrist: [0.34, -0.06, -0.06], pole: [-0.20, -0.65, 0.65], blade: [0.88, -0.28, -0.36] },
+          // 8: Sixte (6) (smoothly unrolls to neutral high-outside before looping back to Tierce 3)
+          { wrist: [0.38, -0.08, 0.06], pole: [-0.20, -0.85, 0.45], blade: [0.92, 0.32, 0.18] },
         ];
         const segDur = 1.25;
         const n = keys.length;

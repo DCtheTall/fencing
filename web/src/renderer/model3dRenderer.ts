@@ -2408,25 +2408,26 @@ export class Model3DRenderer {
     const [wbx, wby, wbz] = makeBasis(pose.bladeDir, weaponRollHint);
 
     // Optional studio wrist rotation offset relative to the stationary weapon (pitch, yaw, roll in rad)
+    const rotB = (m: [Vec3, Vec3, Vec3], axis: Vec3, ang: number): [Vec3, Vec3, Vec3] =>
+      Math.abs(ang) < 1e-5
+        ? m
+        : [
+            norm(rotateVecAroundAxis(m[0], axis, ang), m[0]),
+            norm(rotateVecAroundAxis(m[1], axis, ang), m[1]),
+            norm(rotateVecAroundAxis(m[2], axis, ang), m[2]),
+          ];
     const applyGripRot = (b: [Vec3, Vec3, Vec3]): [Vec3, Vec3, Vec3] => {
       if (!this.gripRotOverride) return b;
       const [gPitch, gYaw, gRoll] = this.gripRotOverride;
-      const rotB = (m: [Vec3, Vec3, Vec3], axis: Vec3, ang: number): [Vec3, Vec3, Vec3] =>
-        Math.abs(ang) < 1e-5
-          ? m
-          : [
-              norm(rotateVecAroundAxis(m[0], axis, ang), m[0]),
-              norm(rotateVecAroundAxis(m[1], axis, ang), m[1]),
-              norm(rotateVecAroundAxis(m[2], axis, ang), m[2]),
-            ];
       let outB = rotB(b, b[1], gPitch);
       outB = rotB(outB, outB[2], gYaw);
       outB = rotB(outB, outB[0], gRoll);
       return outB;
     };
     const rHandLive: [Vec3, Vec3, Vec3] = applyGripRot(rHandLiveBase);
-    // Sabre blade-locked hand frame (`[-wby, wbx, wbz]` + studio `gripRotDeg`) so fingers follow the blade
+    // Weapon-locked finger frames (+ studio `gripRotDeg`) so sculpted fingers stay glued to the handle
     const rSabreFingerBasis: [Vec3, Vec3, Vec3] = applyGripRot([scale(wby, -1), wbx, wbz]);
+    const rFrenchFingerBasis: [Vec3, Vec3, Vec3] = applyGripRot(rotB([wbx, wby, wbz], wbz, -0.52));
 
     let fwdBx = 0.055;
     let upBy = 0.020;
@@ -2632,18 +2633,21 @@ export class Model3DRenderer {
     }
 
     if (this.handPoseOverrides) {
-      // Keep sculpted fingers tightly locked to the weapon orientation pivoted around `palmTarget`:
+      // Keep sculpted fingers tightly locked to the weapon handle pivoted around `palmTarget`:
       // - Pistol-grip (Épée / Foil): swing `rHandLive` onto `wbx` (blade axis)
+      // - French grip (Épée French): lock directly to `rFrenchFingerBasis` (`-0.52 rad` ulnar + `gripRotDeg`)
       // - Sabre: lock directly to `rSabreFingerBasis` (`[-wby, wbx, wbz]` + `gripRotDeg`)
       const isPistol = (this.activeWeapon === "epee" || this.activeWeapon === "foil") && !useFrench;
       const isSabre = this.activeWeapon === "sabre";
       const rFingerLiveBasis: [Vec3, Vec3, Vec3] = isSabre
         ? rSabreFingerBasis
-        : isPistol
-          ? swingBasis(rHandLive, rHandLive[0], wbx, 0.96, 1.05)
-          : rHandLive;
+        : useFrench
+          ? rFrenchFingerBasis
+          : isPistol
+            ? swingBasis(rHandLive, rHandLive[0], wbx, 0.96, 1.05)
+            : rHandLive;
       const rFingerRootLivePos: Vec3 =
-        isSabre || isPistol
+        isSabre || useFrench || isPistol
           ? add(
               sub(palmTarget, scale(rFingerLiveBasis[0], 0.073 * bodyScale)),
               scale(rFingerLiveBasis[2], 0.015 * bodyScale),
