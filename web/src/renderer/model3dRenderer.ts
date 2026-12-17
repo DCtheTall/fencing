@@ -6,6 +6,7 @@ import weightHeatmapShaderCode from "./shaders/weightHeatmap.wgsl?raw";
 import arenaFloorShaderCode from "./shaders/arenaFloor.wgsl?raw";
 import arenaPropsShaderCode from "./shaders/arenaProps.wgsl?raw";
 import arenaBackdropShaderCode from "./shaders/arenaBackdrop.wgsl?raw";
+import cubeBlurShaderCode from "./shaders/cubeBlur.wgsl?raw";
 import { buildArenaPropsMesh, buildBackdropCylinderMesh } from "./arenaGeometry";
 import { type DynamicPointLight } from "./bladeTrailRenderer";
 import { loadGlb, type ParsedGlbMesh } from "./glbLoader";
@@ -15,6 +16,40 @@ const MAX_DYN_LIGHTS = 12;
 const OBJ_UNIFORM_BYTES = 112; // model (64) + tint (16) + flags (16) + shoeTint (16)
 const CAMERA_UNIFORM_BYTES = 576; // viewProj(64) + lightViewProj(64) + eyePos(16) + p1Light(16) + p2Light(16) + envParams(16) + dynLightPos[12](192) + dynLightCol[12](192)
 const SHADOW_MAP_SIZE = 1024;
+const GUARD_CUBE_SIZE = 32; // Very-low-res reflective cube camera for weapon guards (32x32x6 + 5px Gaussian blur)
+
+/** Standard WebGPU cubemap face bases (+X, -X, +Y, -Y, +Z, -Z): right = cross(fwd, up). */
+const GUARD_CUBE_FACES: ReadonlyArray<{ fwd: Vec3; right: Vec3; up: Vec3 }> = [
+  { fwd: [ 1,  0,  0], right: [ 0,  0, -1], up: [ 0,  1,  0] }, // 0: +X
+  { fwd: [-1,  0,  0], right: [ 0,  0,  1], up: [ 0,  1,  0] }, // 1: -X
+  { fwd: [ 0,  1,  0], right: [ 1,  0,  0], up: [ 0,  0, -1] }, // 2: +Y
+  { fwd: [ 0, -1,  0], right: [ 1,  0,  0], up: [ 0,  0,  1] }, // 3: -Y
+  { fwd: [ 0,  0,  1], right: [ 1,  0,  0], up: [ 0,  1,  0] }, // 4: +Z
+  { fwd: [ 0,  0, -1], right: [-1,  0,  0], up: [ 0,  1,  0] }, // 5: -Z
+];
+
+/** Writes a column-major 90-deg FOV WebGPU [0, 1] perspective ViewProj for one cubemap face. */
+function writeCubeFaceViewProj(
+  out: Float32Array,
+  eye: Vec3,
+  face: { fwd: Vec3; right: Vec3; up: Vec3 },
+  near = 0.08,
+  far = 65.0,
+): void {
+  const rx = face.right;
+  const ry = face.up;
+  const rz: Vec3 = [-face.fwd[0], -face.fwd[1], -face.fwd[2]];
+  const tx = -(rx[0] * eye[0] + rx[1] * eye[1] + rx[2] * eye[2]);
+  const ty = -(ry[0] * eye[0] + ry[1] * eye[1] + ry[2] * eye[2]);
+  const tz = -(rz[0] * eye[0] + rz[1] * eye[1] + rz[2] * eye[2]);
+  const a = far / (near - far);
+  const b = (far * near) / (near - far);
+
+  out[0]  = rx[0];      out[1]  = ry[0];      out[2]  = rz[0] * a;        out[3]  = -rz[0];
+  out[4]  = rx[1];      out[5]  = ry[1];      out[6]  = rz[1] * a;        out[7]  = -rz[1];
+  out[8]  = rx[2];      out[9]  = ry[2];      out[10] = rz[2] * a;        out[11] = -rz[2];
+  out[12] = tx;         out[13] = ty;         out[14] = tz * a + b;       out[15] = -tz;
+}
 
 export type FencerGender = "female" | "male";
 
@@ -1082,6 +1117,19 @@ export class Model3DRenderer {
   private shadowCameraBindGroup: GPUBindGroup;
   private shadowTex: GPUTexture;
   private shadowSampler: GPUSampler;
+
+  // Very-low-resolution (32x32x6) reflective cube camera + 5px Gaussian blur for weapon guards
+  private guardCubeRawTex: GPUTexture;
+  private guardCubeBlurTex: GPUTexture;
+  private guardCubeDepthTex: GPUTexture;
+  private guardCubeSampler: GPUSampler;
+  private guardCubeCameraBuffers: GPUBuffer[] = [];
+  private guardCubeCameraBindGroups: GPUBindGroup[] = [];
+  private guardCubeBlurPipeline: GPURenderPipeline;
+  private guardCubeBlurBindGroups: GPUBindGroup[] = [];
+  private guardCubeCameraScratch = new Float32Array(CAMERA_UNIFORM_BYTES / 4);
+  private lastCubeGuardCenter: Vec3 = [0, 1.15, 0];
+  private lastShadowFencers: Array<{ asset: GpuGlbAsset; slot: DrawSlot; useCelNormals: boolean }> = [];
   private cameraScratch = new Float32Array(CAMERA_UNIFORM_BYTES / 4);
   private objBindGroupLayout: GPUBindGroupLayout;
   private sampler: GPUSampler;
@@ -1212,11 +1260,39 @@ export class Model3DRenderer {
       entries: [{ binding: 0, resource: { buffer: this.cameraBuffer } }],
     });
 
+    this.guardCubeRawTex = device.createTexture({
+      size: { width: GUARD_CUBE_SIZE, height: GUARD_CUBE_SIZE, depthOrArrayLayers: 6 },
+      format,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.guardCubeBlurTex = device.createTexture({
+      size: { width: GUARD_CUBE_SIZE, height: GUARD_CUBE_SIZE, depthOrArrayLayers: 6 },
+      format,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.guardCubeDepthTex = device.createTexture({
+      size: { width: GUARD_CUBE_SIZE, height: GUARD_CUBE_SIZE },
+      format: "depth24plus",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    this.guardCubeSampler = device.createSampler({
+      magFilter: "linear",
+      minFilter: "linear",
+      addressModeU: "clamp-to-edge",
+      addressModeV: "clamp-to-edge",
+      addressModeW: "clamp-to-edge",
+    });
+
+    const guardCubeBlurView = this.guardCubeBlurTex.createView({ dimension: "cube" });
+    const guardCubeRawView = this.guardCubeRawTex.createView({ dimension: "cube" });
+
     const cameraBindGroupLayout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } },
         { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "comparison" } },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "cube" } },
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
       ],
     });
     this.cameraBindGroup = device.createBindGroup({
@@ -1225,8 +1301,72 @@ export class Model3DRenderer {
         { binding: 0, resource: { buffer: this.cameraBuffer } },
         { binding: 1, resource: this.shadowTex.createView() },
         { binding: 2, resource: this.shadowSampler },
+        { binding: 3, resource: guardCubeBlurView },
+        { binding: 4, resource: this.guardCubeSampler },
       ],
     });
+
+    // Per-face camera uniforms & bind groups for the 6-face reflective cube camera
+    for (let f = 0; f < 6; f++) {
+      const buf = device.createBuffer({
+        size: CAMERA_UNIFORM_BYTES,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      });
+      this.guardCubeCameraBuffers.push(buf);
+      this.guardCubeCameraBindGroups.push(
+        device.createBindGroup({
+          layout: cameraBindGroupLayout,
+          entries: [
+            { binding: 0, resource: { buffer: buf } },
+            { binding: 1, resource: this.shadowTex.createView() },
+            { binding: 2, resource: this.shadowSampler },
+            { binding: 3, resource: guardCubeBlurView },
+            { binding: 4, resource: this.guardCubeSampler },
+          ],
+        }),
+      );
+    }
+
+    // 5px Gaussian blur convolution pipeline (rawCubeTex -> blurCubeTex)
+    const cubeBlurLayout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "cube" } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
+      ],
+    });
+    const cubeBlurShader = device.createShaderModule({ code: cubeBlurShaderCode });
+    this.guardCubeBlurPipeline = device.createRenderPipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [cubeBlurLayout] }),
+      vertex: { module: cubeBlurShader, entryPoint: "vs_main" },
+      fragment: { module: cubeBlurShader, entryPoint: "fs_main", targets: [{ format }] },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+    });
+    const texelStep = 2.0 / GUARD_CUBE_SIZE;
+    for (let f = 0; f < 6; f++) {
+      const face = GUARD_CUBE_FACES[f];
+      const faceBuf = device.createBuffer({
+        size: 64,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      });
+      const faceData = new Float32Array([
+        face.fwd[0], face.fwd[1], face.fwd[2], 0,
+        face.right[0], face.right[1], face.right[2], 0,
+        face.up[0], face.up[1], face.up[2], 0,
+        texelStep, 0, 0, 0,
+      ]);
+      device.queue.writeBuffer(faceBuf, 0, faceData.buffer as ArrayBuffer);
+      this.guardCubeBlurBindGroups.push(
+        device.createBindGroup({
+          layout: cubeBlurLayout,
+          entries: [
+            { binding: 0, resource: guardCubeRawView },
+            { binding: 1, resource: this.guardCubeSampler },
+            { binding: 2, resource: { buffer: faceBuf } },
+          ],
+        }),
+      );
+    }
 
     this.defaultSpecularTex = device.createTexture({
       size: { width: 1, height: 1 },
@@ -2930,6 +3070,21 @@ export class Model3DRenderer {
       this.maleFencerSlots !== null &&
       this.maleFoilFencerSlots !== null &&
       this.maleSabreFencerSlots !== null;
+    if (pipeline === this.shadowPipeline) {
+      this.lastShadowFencers = [];
+      let gx = 0;
+      let gy = 0;
+      let gz = 0;
+      for (const { pose } of poses) {
+        const g = pose.bladeNodes.length > 0 ? pose.bladeNodes[0] : pose.bladeStart;
+        gx += g[0];
+        gy += g[1];
+        gz += g[2];
+      }
+      if (poses.length > 0) {
+        this.lastCubeGuardCenter = [gx / poses.length, gy / poses.length, gz / poses.length];
+      }
+    }
     const solvedHands: Array<{
       palmPos: Vec3;
       handBasis: [Vec3, Vec3, Vec3];
@@ -3011,6 +3166,9 @@ export class Model3DRenderer {
 
       pass.setBindGroup(1, slot.bindGroup);
       pass.drawIndexed(fa.indexCount);
+      if (pipeline === this.shadowPipeline) {
+        this.lastShadowFencers.push({ asset: fa, slot, useCelNormals });
+      }
     }
 
     if (this.restPoseMode) {
@@ -3112,6 +3270,113 @@ export class Model3DRenderer {
       useCelMode,
     );
     shadowPass.end();
+    this.renderGuardEnvCube(encoder);
+  }
+
+  /**
+   * Renders the very-low-resolution (32x32x6) reflective cube camera at the live weapon guard
+   * position (arena backdrop + floor/piste + props/LEDs + fencers, excluding weapons) and runs
+   * a seamless 5px Gaussian blur convolution into `guardCubeBlurTex`.
+   */
+  private renderGuardEnvCube(encoder: GPUCommandEncoder): void {
+    if (!this.ready) return;
+    const eye = this.lastCubeGuardCenter;
+    const clearCol = this.overheadLightEnabled
+      ? { r: 0.04, g: 0.06, b: 0.11, a: 1.0 }
+      : { r: 0.01, g: 0.02, b: 0.04, a: 1.0 };
+
+    // Pass 1: Render 6 faces of the scene into `guardCubeRawTex`
+    for (let f = 0; f < 6; f++) {
+      this.guardCubeCameraScratch.set(this.cameraScratch);
+      writeCubeFaceViewProj(this.guardCubeCameraScratch, eye, GUARD_CUBE_FACES[f]);
+      this.guardCubeCameraScratch[32] = eye[0];
+      this.guardCubeCameraScratch[33] = eye[1];
+      this.guardCubeCameraScratch[34] = eye[2];
+      this.guardCubeCameraScratch[35] = 1.0;
+      this.device.queue.writeBuffer(
+        this.guardCubeCameraBuffers[f],
+        0,
+        this.guardCubeCameraScratch.buffer as ArrayBuffer,
+        0,
+        CAMERA_UNIFORM_BYTES,
+      );
+
+      const faceBindGroup = this.guardCubeCameraBindGroups[f];
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [
+          {
+            view: this.guardCubeRawTex.createView({
+              dimension: "2d",
+              baseArrayLayer: f,
+              arrayLayerCount: 1,
+            }),
+            clearValue: clearCol,
+            loadOp: "clear",
+            storeOp: "store",
+          },
+        ],
+        depthStencilAttachment: {
+          view: this.guardCubeDepthTex.createView(),
+          depthClearValue: 1.0,
+          depthLoadOp: "clear",
+          depthStoreOp: "discard",
+        },
+      });
+
+      if (this.backdropBindGroup) {
+        pass.setPipeline(this.backdropPipeline);
+        pass.setBindGroup(0, faceBindGroup);
+        pass.setBindGroup(1, this.backdropBindGroup);
+        pass.setVertexBuffer(0, this.backdropBuffer);
+        pass.draw(this.backdropVertCount);
+      }
+      pass.setPipeline(this.floorPipeline);
+      pass.setBindGroup(0, faceBindGroup);
+      pass.draw(12);
+      pass.setPipeline(this.arenaPropsPipeline);
+      pass.setBindGroup(0, faceBindGroup);
+      pass.setVertexBuffer(0, this.arenaPropsBuffer);
+      pass.draw(this.arenaPropsVertCount);
+
+      // Reflect the fencers (reusing joint & object uniforms already uploaded in the shadow pass)
+      if (this.lastShadowFencers.length > 0) {
+        pass.setPipeline(this.pipeline);
+        pass.setBindGroup(0, faceBindGroup);
+        for (const item of this.lastShadowFencers) {
+          pass.setVertexBuffer(0, item.asset.posBuffer);
+          pass.setVertexBuffer(1, item.useCelNormals ? item.asset.celNormBuffer : item.asset.normBuffer);
+          pass.setVertexBuffer(2, item.asset.uvBuffer);
+          pass.setVertexBuffer(3, item.asset.jointBuffer);
+          pass.setVertexBuffer(4, item.asset.weightBuffer);
+          pass.setIndexBuffer(item.asset.indexBuffer, "uint32");
+          pass.setBindGroup(1, item.slot.bindGroup);
+          pass.drawIndexed(item.asset.indexCount);
+        }
+      }
+      pass.end();
+    }
+
+    // Pass 2: Seamless 5x5 Gaussian blur convolution (5px kernel) -> `guardCubeBlurTex`
+    for (let f = 0; f < 6; f++) {
+      const blurPass = encoder.beginRenderPass({
+        colorAttachments: [
+          {
+            view: this.guardCubeBlurTex.createView({
+              dimension: "2d",
+              baseArrayLayer: f,
+              arrayLayerCount: 1,
+            }),
+            loadOp: "clear",
+            clearValue: { r: 0, g: 0, b: 0, a: 1 },
+            storeOp: "store",
+          },
+        ],
+      });
+      blurPass.setPipeline(this.guardCubeBlurPipeline);
+      blurPass.setBindGroup(0, this.guardCubeBlurBindGroups[f]);
+      blurPass.draw(3);
+      blurPass.end();
+    }
   }
 
   public drawArenaFloor(pass: GPURenderPassEncoder): void {

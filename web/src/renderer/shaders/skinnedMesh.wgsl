@@ -26,6 +26,8 @@ struct JointTransform {
 @group(0) @binding(0) var<uniform> camera: CameraUniform;
 @group(0) @binding(1) var shadowMap: texture_depth_2d;
 @group(0) @binding(2) var shadowSampler: sampler_comparison;
+@group(0) @binding(3) var envCubeTex: texture_cube<f32>;
+@group(0) @binding(4) var envCubeSampler: sampler;
 @group(1) @binding(0) var<uniform> obj: ObjectUniform;
 @group(1) @binding(1) var<storage, read> jointTransforms: array<JointTransform>;
 @group(1) @binding(2) var baseColorTex: texture_2d<f32>;
@@ -279,8 +281,48 @@ fn shade3d(in: VertexOut) -> vec4<f32> {
   }
 
   let col = diffuse + vec3<f32>(1.0, 0.98, 0.96) * spec + specRimBoost + rimCol + touchBounce + underGlow + backBlueGlow + dynLightAcc;
+
+  // Very shiny polished-metal weapon guard reflections from the 5px-blurred low-res cube camera
+  // (isolates silver metallic bell/sabre guards via localX guard zone + high specular map; excludes
+  // matte rubber grips, matte blue interior pads, foil tape, and steel blades).
+  let inGuardZone =
+    smoothstep(-0.185, -0.155, in.localX) * (1.0 - smoothstep(0.058, 0.090, in.localX));
+  let maxRgb = max(albedo.r, max(albedo.g, albedo.b));
+  let minRgb = min(albedo.r, min(albedo.g, albedo.b));
+  let albedoLuma = dot(albedo, vec3<f32>(0.299, 0.587, 0.114));
+  let fallbackMetal = smoothstep(0.38, 0.54, albedoLuma) * (1.0 - smoothstep(0.08, 0.16, maxRgb - minRgb));
+  let guardMetal = select(fallbackMetal, smoothstep(0.45, 0.72, specMap), hasSpecMap);
+  let guardChrome = step(0.5, obj.flags.z) * inGuardZone * guardMetal;
+
+  var finalCol = col;
+  if (guardChrome > 0.001) {
+    let rDir = reflect(-v, n);
+    let envRefl = textureSampleLevel(envCubeTex, envCubeSampler, rDir, 0.0).rgb;
+    let ndv = max(dot(n, v), 0.0);
+    // Subtle brushed-steel Fresnel (~50% reflection opacity so the silver-grey guard shows through)
+    let guardFresnel = mix(0.36, 0.62, pow(1.0 - ndv, 3.8));
+    // Crisp high-gloss studio highlights from overhead key, fill, and arena rim lights
+    let hFillG = normalize(fillDir + v);
+    let hRimG = normalize(rimDir + v);
+    let chromeSpec =
+      pow(max(dot(n, hKey), 0.0), 180.0) * 2.0 * shadow +
+      pow(max(dot(n, hKey), 0.0), 42.0) * 0.36 * shadow +
+      pow(max(dot(n, hFillG), 0.0), 110.0) * 0.55 +
+      pow(max(dot(n, hRimG), 0.0), 96.0) * 0.45;
+    let metalTint = mix(vec3<f32>(0.90, 0.93, 0.98), clamp(albedo * 1.15, vec3<f32>(0.55), vec3<f32>(1.0)), 0.60);
+    let envLifted = envRefl * 1.15 + vec3<f32>(0.04, 0.05, 0.07) * (0.45 + 0.55 * max(rDir.y, 0.0));
+    let shinyGuard =
+      diffuse * 0.62 +
+      envLifted * metalTint * guardFresnel * 0.72 * mix(0.75, 1.0, overhead) +
+      vec3<f32>(1.0, 0.99, 0.97) * chromeSpec * mix(0.55, 1.0, overhead) +
+      touchBounce * 1.4 +
+      backBlueGlow * 1.2 +
+      dynLightAcc * 1.5;
+    finalCol = mix(col, shinyGuard, guardChrome);
+  }
+
   // Soft filmic tone clamp to keep white 800N uniforms crisp without blowing out
-  var mapped = col / (col + vec3<f32>(0.45)) * 1.38;
+  var mapped = finalCol / (finalCol + vec3<f32>(0.45)) * 1.38;
   var saberTag = 0.0;
   // Lightsaber Mode: self-luminous white-hot plasma core + saturated Red/Green blade aura
   // obj.shoeTint.a stores the per-weapon blade-start X cutoff past the bell guard; localR < 0.024 excludes guard rims
