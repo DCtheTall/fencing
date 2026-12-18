@@ -803,16 +803,21 @@ def _load_adversarial_bot_classes(weapon: Weapon) -> tuple[list[type], list[type
     return [S45O, S45P, S45B, S45S], [S33O, S33P, S33B, S33S]
 
 
-def _load_v12_cross_weapon_pools(weapon: Weapon) -> tuple[list[type], list[type], list[type]]:
-    """Lazy-import all 27 v11.4 bots grouped as (native_9, other_weapon_a_9, other_weapon_b_9) for v12 Cross-Meta League."""
-    from bots.epee_v11_4 import ALL_EPEE_V114_BOTS
-    from bots.foil_v11_4 import ALL_FOIL_V114_BOTS
-    from bots.sabre_v11_4 import ALL_SABRE_V114_BOTS
+def _load_v12_cross_weapon_pools(weapon: Weapon, use_v12_bots: bool = False) -> tuple[list[type], list[type], list[type]]:
+    """Lazy-import all 27 v11.4 (or v12) bots grouped as (native_9, other_weapon_a_9, other_weapon_b_9) for v12/v12.1 Cross-Meta League."""
+    if use_v12_bots:
+        from bots.epee_v12 import ALL_EPEE_V12_BOTS as _EB
+        from bots.foil_v12 import ALL_FOIL_V12_BOTS as _FB
+        from bots.sabre_v12 import ALL_SABRE_V12_BOTS as _SB
+    else:
+        from bots.epee_v11_4 import ALL_EPEE_V114_BOTS as _EB
+        from bots.foil_v11_4 import ALL_FOIL_V114_BOTS as _FB
+        from bots.sabre_v11_4 import ALL_SABRE_V114_BOTS as _SB
 
     by_w = {
-        Weapon.EPEE: list(ALL_EPEE_V114_BOTS),
-        Weapon.FOIL: list(ALL_FOIL_V114_BOTS),
-        Weapon.SABRE: list(ALL_SABRE_V114_BOTS),
+        Weapon.EPEE: list(_EB),
+        Weapon.FOIL: list(_FB),
+        Weapon.SABRE: list(_SB),
     }
     others = [w for w in (Weapon.EPEE, Weapon.FOIL, Weapon.SABRE) if w != weapon]
     return by_w[weapon], by_w[others[0]], by_w[others[1]]
@@ -957,8 +962,11 @@ def train_weapon_tactics(
     parser.add_argument("--v11_3", action="store_true", help="v11.3 Epee tactical patience: no speed bonus + unprotected-rush penalty (-0.25)")
     parser.add_argument("--v11_4", action="store_true", help="v11.4 Point-in-Line & Distance-Bind tall precision drills (10%% inside stress-drill bucket) + RoW-safe anti-walk-in penalty")
     parser.add_argument("--v12", action="store_true", help="v12 Cross-Meta League: replaces legacy v4.5/v5.2/v8 slots with 20%% v11.4 adapted cross-weapon visitors + 5%% v11.4 native anchor")
+    parser.add_argument("--v12_1", action="store_true", help="v12.1 Cross-Meta League: uses v12 bots as adapted cross-weapon visitors + native anchor under high_fleche_cost=True")
     parser.add_argument("--pred-coef", type=float, default=0.0, help="v10.1+: auxiliary predictive world-model MSE loss weight (e.g. 0.15)")
     args = parser.parse_args()
+    if getattr(args, "v12_1", False):
+        args.v12 = True
     if getattr(args, "v12", False):
         args.v11_4 = True
         args.league = True
@@ -1014,7 +1022,9 @@ def train_weapon_tactics(
             v52_classes = load_v52_bot_classes(weapon)
             v8_anchor_classes = load_v82_anchor_bot_classes(weapon) if getattr(args, "v9", False) else load_v8_anchor_bot_classes(weapon)
         if getattr(args, "v12", False):
-            v12_native_classes, v12_other_a_classes, v12_other_b_classes = _load_v12_cross_weapon_pools(weapon)
+            v12_native_classes, v12_other_a_classes, v12_other_b_classes = _load_v12_cross_weapon_pools(
+                weapon, use_v12_bots=bool(getattr(args, "v12_1", False))
+            )
     adv_bots_by_slot: dict[int, object] = {}
 
     # Collect all archetype loadouts for opponent pool variety (4, 6, or 8 archetypes)

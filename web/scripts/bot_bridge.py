@@ -16,28 +16,28 @@ from typing import Any
 import numpy as np
 
 
-# Active Olympic RL bot roster per weapon (27 fencers: v12 Cross-Meta League Épée, Foil & Sabre; 8 Modern Olympians + Nedo Nadi per weapon).
+# Active Olympic RL bot roster per weapon (27 fencers: v12.1 Flèche-Disciplined Épée & Foil + v12 Sabre; 8 Modern Olympians + Nedo Nadi per weapon).
 BOT_SPECS: list[dict[str, Any]] = [
-    # --- ÉPÉE (v12) ---
-    {"id": "v12:epee:KanoBot", "weapon": "epee", "gen": "v12", "module": "bots.epee_v12", "cls": "KanoBot", "label": "Koki Kano", "tag": "1.73m R · French Grip · Hand Sniper"},
-    {"id": "v12:epee:BorelBot", "weapon": "epee", "gen": "v12", "module": "bots.epee_v12", "cls": "BorelBot", "label": "Yannick Borel", "tag": "1.96m R · Power Prise-de-Fer"},
-    {"id": "v12:epee:LimardoBot", "weapon": "epee", "gen": "v12", "module": "bots.epee_v12", "cls": "LimardoBot", "label": "Rubén Limardo", "tag": "1.79m L · Counter-Attack Sniper"},
-    {"id": "v12:epee:CannoneBot", "weapon": "epee", "gen": "v12", "module": "bots.epee_v12", "cls": "CannoneBot", "label": "Romain Cannone", "tag": "1.80m R · Foot Picks & Flèche"},
-    {"id": "v12:epee:KongBot", "weapon": "epee", "gen": "v12", "module": "bots.epee_v12", "cls": "KongBot", "label": "Vivian Kong", "tag": "1.78m L · Distance & Blade Takes"},
-    {"id": "v12:epee:ParkBot", "weapon": "epee", "gen": "v12", "module": "bots.epee_v12", "cls": "ParkBot", "label": "Park Sang-young", "tag": "1.77m R · Tempo Breaks & 4-Binds"},
-    {"id": "v12:epee:MalloBot", "weapon": "epee", "gen": "v12", "module": "bots.epee_v12", "cls": "MalloBot", "label": "Auriane Mallo", "tag": "1.83m L · Versatile Picks & Foot"},
-    {"id": "v12:epee:SiklosiBot", "weapon": "epee", "gen": "v12", "module": "bots.epee_v12", "cls": "SiklosiBot", "label": "Gergely Siklósi", "tag": "1.94m R · High/Low Feints & Rushes"},
-    {"id": "v12:epee:NadiBot", "weapon": "epee", "gen": "v12", "module": "bots.epee_v12", "cls": "NadiBot", "label": "Nedo Nadi", "tag": "1.88m R · Classical Italian Spada"},
-    # --- FOIL (v12) ---
-    {"id": "v12:foil:FoconiBot", "weapon": "foil", "gen": "v12", "module": "bots.foil_v12", "cls": "FoconiBot", "label": "Alessio Foconi", "tag": "1.74m R · Counter-Parry & Flank"},
-    {"id": "v12:foil:CheungBot", "weapon": "foil", "gen": "v12", "module": "bots.foil_v12", "cls": "CheungBot", "label": "Cheung Ka Long", "tag": "1.93m L · Long-Reach Flicker"},
-    {"id": "v12:foil:KieferBot", "weapon": "foil", "gen": "v12", "module": "bots.foil_v12", "cls": "KieferBot", "label": "Lee Kiefer", "tag": "1.66m L · Flank & Infight Lockout"},
-    {"id": "v12:foil:ChoupenitchBot", "weapon": "foil", "gen": "v12", "module": "bots.foil_v12", "cls": "ChoupenitchBot", "label": "Alexander Choupenitch", "tag": "1.94m R · Long-Distance Absence"},
-    {"id": "v12:foil:BianchiBot", "weapon": "foil", "gen": "v12", "module": "bots.foil_v12", "cls": "BianchiBot", "label": "Guillaume Bianchi", "tag": "1.78m R · Broken-Time Infighter"},
-    {"id": "v12:foil:MassialasBot", "weapon": "foil", "gen": "v12", "module": "bots.foil_v12", "cls": "MassialasBot", "label": "Alexander Massialas", "tag": "1.89m R · Counter-Parry & Riposte"},
-    {"id": "v12:foil:ErrigoBot", "weapon": "foil", "gen": "v12", "module": "bots.foil_v12", "cls": "ErrigoBot", "label": "Arianna Errigo", "tag": "1.80m R · Tempo-Break Counters"},
-    {"id": "v12:foil:ShikineBot", "weapon": "foil", "gen": "v12", "module": "bots.foil_v12", "cls": "ShikineBot", "label": "Takahiro Shikine", "tag": "1.74m R · Agile Leap Tempo-Breaks"},
-    {"id": "v12:foil:NadiBot", "weapon": "foil", "gen": "v12", "module": "bots.foil_v12", "cls": "NadiBot", "label": "Nedo Nadi", "tag": "1.88m R · Classical Italian Fioretto"},
+    # --- ÉPÉE (v12.1) ---
+    {"id": "v12.1:epee:KanoBot", "weapon": "epee", "gen": "v12.1", "module": "bots.epee_v12_1", "cls": "KanoBot", "label": "Koki Kano", "tag": "1.73m R · French Grip · Hand Sniper"},
+    {"id": "v12.1:epee:BorelBot", "weapon": "epee", "gen": "v12.1", "module": "bots.epee_v12_1", "cls": "BorelBot", "label": "Yannick Borel", "tag": "1.96m R · Power Prise-de-Fer"},
+    {"id": "v12.1:epee:LimardoBot", "weapon": "epee", "gen": "v12.1", "module": "bots.epee_v12_1", "cls": "LimardoBot", "label": "Rubén Limardo", "tag": "1.79m L · Counter-Attack Sniper"},
+    {"id": "v12.1:epee:CannoneBot", "weapon": "epee", "gen": "v12.1", "module": "bots.epee_v12_1", "cls": "CannoneBot", "label": "Romain Cannone", "tag": "1.80m R · Foot Picks & Flèche"},
+    {"id": "v12.1:epee:KongBot", "weapon": "epee", "gen": "v12.1", "module": "bots.epee_v12_1", "cls": "KongBot", "label": "Vivian Kong", "tag": "1.78m L · Distance & Blade Takes"},
+    {"id": "v12.1:epee:ParkBot", "weapon": "epee", "gen": "v12.1", "module": "bots.epee_v12_1", "cls": "ParkBot", "label": "Park Sang-young", "tag": "1.77m R · Tempo Breaks & 4-Binds"},
+    {"id": "v12.1:epee:MalloBot", "weapon": "epee", "gen": "v12.1", "module": "bots.epee_v12_1", "cls": "MalloBot", "label": "Auriane Mallo", "tag": "1.83m L · Versatile Picks & Foot"},
+    {"id": "v12.1:epee:SiklosiBot", "weapon": "epee", "gen": "v12.1", "module": "bots.epee_v12_1", "cls": "SiklosiBot", "label": "Gergely Siklósi", "tag": "1.94m R · High/Low Feints & Rushes"},
+    {"id": "v12.1:epee:NadiBot", "weapon": "epee", "gen": "v12.1", "module": "bots.epee_v12_1", "cls": "NadiBot", "label": "Nedo Nadi", "tag": "1.88m R · Classical Italian Spada"},
+    # --- FOIL (v12.1) ---
+    {"id": "v12.1:foil:FoconiBot", "weapon": "foil", "gen": "v12.1", "module": "bots.foil_v12_1", "cls": "FoconiBot", "label": "Alessio Foconi", "tag": "1.74m R · Counter-Parry & Flank"},
+    {"id": "v12.1:foil:CheungBot", "weapon": "foil", "gen": "v12.1", "module": "bots.foil_v12_1", "cls": "CheungBot", "label": "Cheung Ka Long", "tag": "1.93m L · Long-Reach Flicker"},
+    {"id": "v12.1:foil:KieferBot", "weapon": "foil", "gen": "v12.1", "module": "bots.foil_v12_1", "cls": "KieferBot", "label": "Lee Kiefer", "tag": "1.66m L · Flank & Infight Lockout"},
+    {"id": "v12.1:foil:ChoupenitchBot", "weapon": "foil", "gen": "v12.1", "module": "bots.foil_v12_1", "cls": "ChoupenitchBot", "label": "Alexander Choupenitch", "tag": "1.94m R · Long-Distance Absence"},
+    {"id": "v12.1:foil:BianchiBot", "weapon": "foil", "gen": "v12.1", "module": "bots.foil_v12_1", "cls": "BianchiBot", "label": "Guillaume Bianchi", "tag": "1.78m R · Broken-Time Infighter"},
+    {"id": "v12.1:foil:MassialasBot", "weapon": "foil", "gen": "v12.1", "module": "bots.foil_v12_1", "cls": "MassialasBot", "label": "Alexander Massialas", "tag": "1.89m R · Counter-Parry & Riposte"},
+    {"id": "v12.1:foil:ErrigoBot", "weapon": "foil", "gen": "v12.1", "module": "bots.foil_v12_1", "cls": "ErrigoBot", "label": "Arianna Errigo", "tag": "1.80m R · Tempo-Break Counters"},
+    {"id": "v12.1:foil:ShikineBot", "weapon": "foil", "gen": "v12.1", "module": "bots.foil_v12_1", "cls": "ShikineBot", "label": "Takahiro Shikine", "tag": "1.74m R · Agile Leap Tempo-Breaks"},
+    {"id": "v12.1:foil:NadiBot", "weapon": "foil", "gen": "v12.1", "module": "bots.foil_v12_1", "cls": "NadiBot", "label": "Nedo Nadi", "tag": "1.88m R · Classical Italian Fioretto"},
     # --- SABRE (v12) ---
     {"id": "v12:sabre:OhBot", "weapon": "sabre", "gen": "v12", "module": "bots.sabre_v12", "cls": "OhBot", "label": "Oh Sanguk", "tag": "1.92m R · Box Blitz & Tempo March"},
     {"id": "v12:sabre:SzilagyiBot", "weapon": "sabre", "gen": "v12", "module": "bots.sabre_v12", "cls": "SzilagyiBot", "label": "Áron Szilágyi", "tag": "1.80m R · Parry-Riposte & Pull-Short"},

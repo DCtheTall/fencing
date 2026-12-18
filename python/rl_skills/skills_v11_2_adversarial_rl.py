@@ -395,6 +395,8 @@ def compute_side_rewards(
     goals: np.ndarray,
     tr: SideTracker,
     slot_max: np.ndarray | None = None,
+    prev_stamina: np.ndarray | None = None,
+    fleche_discipline: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Computes physically-gated rewards & success flags for one side (P1 or P2)."""
     N = len(obs)
@@ -436,6 +438,13 @@ def compute_side_rewards(
     rew -= np.where(my_stamina < 0.25, 0.008, 0.0)
     rew -= np.where(rear_wall < 0.85, 0.015, 0.0)
     rew -= np.where(is_foil & sim_done & (~scored) & (~got_hit) & (~timeout), 0.25, 0.0)
+    if fleche_discipline:
+        is_fleche_skill = (slot_grp == GRP_A) & (slot_sid == 3)
+        if prev_stamina is not None:
+            stam_burn = np.maximum(0.0, prev_stamina - my_stamina)
+            rew -= np.where(~is_fleche_skill, 0.30 * stam_burn, 0.0)
+        fw_cmd = np.round(act[:, 0]).astype(np.int64)
+        rew -= np.where((~is_fleche_skill) & (fw_cmd == 5), 0.05, 0.0)
 
     # --- Group A gates ---
     ma = slot_grp == GRP_A
@@ -814,6 +823,7 @@ def main() -> None:
     parser.add_argument("--out-dir", type=str, default=str(REPO_ROOT / "checkpoints" / "skills_v11_2_adversarial"))
     parser.add_argument("--resume", action="store_true", help="Resume Phase 1.5 from --resume-from (or --out-dir)/*/latest.pt")
     parser.add_argument("--resume-from", type=str, default="", help="Optional source checkpoint dir when --resume is set")
+    parser.add_argument("--fleche-discipline", action="store_true", help="v12.1: persistent_stamina + high_fleche_cost=True + stamina-burn & non-fleche FLECHE tax")
     parser.add_argument("--allow-fresh", action="store_true", help="Allow starting without Stage 1 checkpoints (smoke tests)")
     args = parser.parse_args()
 
@@ -945,6 +955,8 @@ def main() -> None:
             p2_rest_arc_cm=a2,
             p1_height_m=h1,
             p2_height_m=h2,
+            persistent_stamina=bool(getattr(args, "fleche_discipline", False)),
+            high_fleche_cost=bool(getattr(args, "fleche_discipline", False)),
         )
         buckets.append((offset, offset + n_slots, w, env))
         plist = weapon_pairs[w]
@@ -1115,8 +1127,14 @@ def main() -> None:
 
             step_count += 1
             timeout = step_count >= slot_max
-            r1, s1 = compute_side_rewards(obs_p1, act1, rew_raw1, sim_done, timeout, step_count, p1_grp, p1_sid, slot_weapon, g_p1, tr1, slot_max=slot_max)
-            r2, s2 = compute_side_rewards(obs_p2, act2, rew_raw2, sim_done, timeout, step_count, p2_grp, p2_sid, slot_weapon, g_p2, tr2, slot_max=slot_max)
+            r1, s1 = compute_side_rewards(
+                obs_p1, act1, rew_raw1, sim_done, timeout, step_count, p1_grp, p1_sid, slot_weapon, g_p1, tr1,
+                slot_max=slot_max, prev_stamina=prev_raw_p1[:, 53], fleche_discipline=bool(getattr(args, "fleche_discipline", False)),
+            )
+            r2, s2 = compute_side_rewards(
+                obs_p2, act2, rew_raw2, sim_done, timeout, step_count, p2_grp, p2_sid, slot_weapon, g_p2, tr2,
+                slot_max=slot_max, prev_stamina=prev_raw_p2[:, 53], fleche_discipline=bool(getattr(args, "fleche_discipline", False)),
+            )
 
             dones = sim_done | (rew_raw1 > 0.5) | (rew_raw1 < -0.5) | timeout
             buf1_rew[t], buf1_done[t] = r1, dones
