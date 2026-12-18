@@ -129,7 +129,7 @@ def run_de(
     by_name = {c.name: c for c in bots}
     seeds = [by_name[n] for n in seed_order[:9]]
     s1, s2, s3, s4, s5, s6, s7, s8, s9 = seeds
-    out_dir = os.path.join(_PY_ROOT, "..", "replays", "v12", weapon)
+    out_dir = os.path.join(_PY_ROOT, "..", "replays", "v12_1", weapon)
     if save_replays:
         os.makedirs(out_dir, exist_ok=True)
 
@@ -138,7 +138,7 @@ def run_de(
         b = _apply_height_mode(b_cls(), height_mode)
         h_tag = ("L" if a.loadout.left_handed else "R") + "v" + ("L" if b.loadout.left_handed else "R")
         rpath = (
-            os.path.join(out_dir, f"DE_V114_{tag_file}_{a.name}_{a.loadout.height_m:.2f}m_vs_{b.name}_{b.loadout.height_m:.2f}m_{h_tag}_s{seed}.replay.json")
+            os.path.join(out_dir, f"DE_V121_{tag_file}_{a.name}_{a.loadout.height_m:.2f}m_vs_{b.name}_{b.loadout.height_m:.2f}m_{h_tag}_s{seed}.replay.json")
             if save_replays
             else None
         )
@@ -224,7 +224,7 @@ def main() -> None:
     p.add_argument("--weapons", nargs="+", default=["epee", "foil", "sabre"], choices=["epee", "foil", "sabre"])
     p.add_argument("--group-stage", action="store_true", help="Run 15-touch 9-fencer group stage (36 bouts/weapon)")
     p.add_argument("--poule-5", action="store_true", help="Run 5-touch 9-fencer FIE poule group stage")
-    p.add_argument("--rr-15", action="store_true", help="Run separate 15-touch 9-fencer round-robin saved to replays/v12_rr15/")
+    p.add_argument("--rr-15", action="store_true", help="Run separate 15-touch 9-fencer round-robin saved to replays/v12_1_rr15/")
     p.add_argument("--score-limit", type=int, default=15, help="Score limit for --compare mirrors (5 or 15)")
     p.add_argument("--de", action="store_true", help="Run 9-fencer FIE DE bracket (Play-In + 3 rounds, 9 bouts/weapon)")
     p.add_argument("--save-replays", action="store_true")
