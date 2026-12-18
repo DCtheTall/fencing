@@ -3980,11 +3980,18 @@ mod tests {
 
     #[test]
     fn sticky_tip_anchors_on_point_hit_and_releases_on_pullaway_or_lateral_slip() {
-        use crate::sim::{STICKY_TIP_MAX_LAT_JACKET_M, STICKY_TIP_MAX_LAT_MASK_M};
+        use crate::sim::sticky_tip_lateral_tolerance;
 
+        let jacket_slow = sticky_tip_lateral_tolerance(TargetZone::Torso, 0.5);
+        let jacket_fast = sticky_tip_lateral_tolerance(TargetZone::Torso, 3.0);
+        let mask_fast = sticky_tip_lateral_tolerance(TargetZone::Mask, 3.0);
         assert!(
-            STICKY_TIP_MAX_LAT_MASK_M < STICKY_TIP_MAX_LAT_JACKET_M * 0.5,
-            "Hard mask lateral release threshold must be significantly smaller than padded jacket"
+            jacket_fast > jacket_slow + 0.08,
+            "Soft jacket strain tolerance must scale up with impact lateral velocity (slow={jacket_slow:.3}, fast={jacket_fast:.3})"
+        );
+        assert!(
+            mask_fast < jacket_fast * 0.45,
+            "Hard mask lateral release threshold ({mask_fast:.3}) must stay significantly smaller than padded jacket ({jacket_fast:.3})"
         );
 
         let lunge = InputState::new(

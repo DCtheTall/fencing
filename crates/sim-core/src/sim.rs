@@ -171,12 +171,40 @@ pub struct TipAnchor {
     pub surface_offset: Vec3,
     pub outward_normal: Vec3,
     pub zone: TargetZone,
+    /// Lateral tip velocity relative to target at impact (m/s), scaling jacket compression strain tolerance.
+    pub impact_v_lat: f64,
 }
 
-/// Lateral handle-aim shear threshold (m) before a pinned point slips off a
-/// padded 800N jacket (`Torso`/`Arm`/`Leg`) vs. a hard steel wire-mesh `Mask`.
-pub const STICKY_TIP_MAX_LAT_JACKET_M: f64 = 0.20;
-pub const STICKY_TIP_MAX_LAT_MASK_M: f64 = 0.080;
+/// Lateral handle-aim shear strain tolerance parameters (m) for sticky point-weapon anchoring.
+/// On soft padded 800N jackets (`Torso`/`Arm`/`Leg`), strain tolerance scales proportionally
+/// with initial impact lateral velocity (`base + gain * impact_v_lat`, clamped to `max`),
+/// simulating dynamic jacket dimple compression; the hard steel `Mask` has a much smaller baseline & gain.
+pub const STICKY_TIP_BASE_LAT_JACKET_M: f64 = 0.11;
+pub const STICKY_TIP_VLAT_GAIN_JACKET: f64 = 0.055;
+pub const STICKY_TIP_MAX_LAT_JACKET_M: f64 = 0.36;
+
+pub const STICKY_TIP_BASE_LAT_MASK_M: f64 = 0.045;
+pub const STICKY_TIP_VLAT_GAIN_MASK: f64 = 0.012;
+pub const STICKY_TIP_MAX_LAT_MASK_M: f64 = 0.10;
+
+/// Computes the lateral shear release threshold (m) for an anchored point-weapon tip.
+#[inline]
+pub fn sticky_tip_lateral_tolerance(zone: TargetZone, impact_v_lat: f64) -> f64 {
+    let v = impact_v_lat.max(0.0);
+    if zone == TargetZone::Mask {
+        clamp(
+            STICKY_TIP_BASE_LAT_MASK_M + STICKY_TIP_VLAT_GAIN_MASK * v,
+            STICKY_TIP_BASE_LAT_MASK_M,
+            STICKY_TIP_MAX_LAT_MASK_M,
+        )
+    } else {
+        clamp(
+            STICKY_TIP_BASE_LAT_JACKET_M + STICKY_TIP_VLAT_GAIN_JACKET * v,
+            STICKY_TIP_BASE_LAT_JACKET_M,
+            STICKY_TIP_MAX_LAT_JACKET_M,
+        )
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MatchState {
@@ -1376,6 +1404,7 @@ impl MatchState {
                         surface_offset: hit.surface_offset,
                         outward_normal: hit.outward_normal,
                         zone: hit.zone,
+                        impact_v_lat: hit.impact_v_lat,
                     });
                     just_anchored[0] = true;
                 }
@@ -1413,6 +1442,7 @@ impl MatchState {
                         surface_offset: hit.surface_offset,
                         outward_normal: hit.outward_normal,
                         zone: hit.zone,
+                        impact_v_lat: hit.impact_v_lat,
                     });
                     just_anchored[1] = true;
                 }
@@ -1461,11 +1491,7 @@ impl MatchState {
                         let aim_delta = aim_tip - anchor_pos;
                         let lat_shear = (aim_delta - n_out.scale(aim_delta.dot(n_out))).length();
 
-                        let max_lat = if anchor.zone == TargetZone::Mask {
-                            STICKY_TIP_MAX_LAT_MASK_M
-                        } else {
-                            STICKY_TIP_MAX_LAT_JACKET_M
-                        };
+                        let max_lat = sticky_tip_lateral_tolerance(anchor.zone, anchor.impact_v_lat);
                         let coaxial_release = wrist_dist > BLADE_LEN + 0.015
                             || (pull_vel > 0.35 && wrist_dist > BLADE_LEN - 0.12);
                         let lateral_release = lat_shear > max_lat;
@@ -1884,6 +1910,7 @@ impl MatchState {
                 h.write_f64(a.outward_normal.y);
                 h.write_f64(a.outward_normal.z);
                 h.write_u8(a.zone as u8);
+                h.write_f64(a.impact_v_lat);
             }
         }
         h.finish()

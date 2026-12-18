@@ -263,6 +263,8 @@ pub struct TipHit {
     pub surface_offset: Vec3,
     /// Outward surface normal on the opponent's body (points FROM body toward attacker).
     pub outward_normal: Vec3,
+    /// Lateral tip speed relative to the target at impact (m/s), used to scale soft-jacket strain tolerance.
+    pub impact_v_lat: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1264,6 +1266,7 @@ pub fn detect_tip_hit_with_force(
                     u_b: hit.u_b,
                     surface_offset: hit.point_a - cap_center,
                     outward_normal,
+                    impact_v_lat: v_lateral,
                 };
                 if best_hit
                     .map(|prev| candidate.intensity > prev.intensity)
@@ -1363,6 +1366,7 @@ pub fn detect_sabre_cut(
                         u_b: hit.u_b,
                         surface_offset: outward_normal.scale(cap.radius),
                         outward_normal,
+                        impact_v_lat: 0.0,
                     };
                     if best_hit
                         .map(|prev| candidate.intensity > prev.intensity)
