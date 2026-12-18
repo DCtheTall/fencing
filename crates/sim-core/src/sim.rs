@@ -5,15 +5,15 @@ use crate::blade::{
     MAX_FIE_REST_ARC_CM,
 };
 use crate::collision::{
-    detect_sabre_cut, detect_tip_hit_with_force, resolve_blade_body_collisions_ex,
-    resolve_blade_collisions_with_guard, resolve_body_collision,
+    detect_sabre_cut, detect_tip_hit_with_force, fencer_body_capsules,
+    resolve_blade_body_collisions_ex, resolve_blade_collisions_with_guard, resolve_body_collision,
     resolve_sabre_finger_guard_collisions, resolve_self_forearm_collision,
     sabre_finger_guard_segment_handed, tip_blocked_by_bell_guard, EventKind, SimEvent, TargetZone,
     BELL_GUARD_DEPTH, FIE_EPEE_MIN_TIP_FORCE_N, FIE_FOIL_MIN_TIP_FORCE_N,
     SABRE_FINGER_GUARD_RADIUS,
 };
 use crate::fencer::{
-    BalanceParams, BoneInstance, FencerState, FencerStats, FormParams, PrismVertex,
+    BalanceParams, BoneInstance, FencerState, FencerStats, FormParams, PrismVertex, BLADE_LEN,
     DEFAULT_FENCER_HEIGHT_M, EN_GARDE_REAR_OFFSET, EN_GARDE_X, PISTE_HALF_LENGTH,
 };
 use crate::input::{FootworkCmd, InputState};
@@ -161,6 +161,23 @@ pub struct RowTransitionEvent {
 }
 
 /// Self-contained, zero-DOM deterministic simulation state.
+/// Sticky point-weapon tip anchor on an opponent body capsule (`TargetZone`).
+/// Keeps the scoring/contacting tip seated in the jacket/mask dimple until either coaxial
+/// force pulls it away opposite the contact direction or lateral force exceeds the zone threshold.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TipAnchor {
+    pub cap_idx: usize,
+    pub u_b: f64,
+    pub surface_offset: Vec3,
+    pub outward_normal: Vec3,
+    pub zone: TargetZone,
+}
+
+/// Lateral handle-aim shear threshold (m) before a pinned point slips off a
+/// padded 800N jacket (`Torso`/`Arm`/`Leg`) vs. a hard steel wire-mesh `Mask`.
+pub const STICKY_TIP_MAX_LAT_JACKET_M: f64 = 0.20;
+pub const STICKY_TIP_MAX_LAT_MASK_M: f64 = 0.080;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct MatchState {
     pub seed: u64,
@@ -234,6 +251,12 @@ pub struct MatchState {
     /// Elevated flèche stamina cost (`0.090`) and tuned leap cost (`0.025`) under persistent stamina.
     /// Defaults to `true` for new matches; prior replays omitting this field load with `false`.
     pub high_fleche_cost: bool,
+    /// Sticky point-weapon tip anchoring on body touches (releases on coaxial pull-away or lateral slip;
+    /// smaller lateral threshold on the harder mask than padded jacket).
+    /// Defaults to `true` for new matches; prior replays omitting this field load with `false`.
+    pub sticky_tip_enabled: bool,
+    /// Active sticky tip anchors for `[P1, P2]` (point weapons only).
+    pub tip_anchors: [Option<TipAnchor>; 2],
 }
 
 /// FIE Article t.22.5 compliant halt-resume half-separation (`1.75 m` -> `3.50 m` center-to-center),
@@ -312,6 +335,8 @@ impl MatchState {
             leaps_enabled: true,
             downward_buckle_enabled: true,
             high_fleche_cost: bout_config.high_fleche_cost,
+            sticky_tip_enabled: true,
+            tip_anchors: [None, None],
         }
     }
 
@@ -363,6 +388,14 @@ impl MatchState {
         self.bout_config.high_fleche_cost = enabled;
         for f in &mut self.fencers {
             f.high_fleche_cost = enabled;
+        }
+    }
+
+    /// Enables or disables sticky point-weapon tip anchoring (`false` preserves bit-exact prior replays).
+    pub fn set_sticky_tip_enabled(&mut self, enabled: bool) {
+        self.sticky_tip_enabled = enabled;
+        if !enabled {
+            self.tip_anchors = [None, None];
         }
     }
 
@@ -471,6 +504,7 @@ impl MatchState {
         let leaps_enabled = self.leaps_enabled;
         let downward_buckle_enabled = self.downward_buckle_enabled;
         let high_fleche_cost = self.high_fleche_cost;
+        let sticky_tip_enabled = self.sticky_tip_enabled;
         *self = Self::with_params(
             weapon,
             seed,
@@ -489,6 +523,7 @@ impl MatchState {
         self.set_leaps_enabled(leaps_enabled);
         self.set_downward_buckle_enabled(downward_buckle_enabled);
         self.set_high_fleche_cost(high_fleche_cost);
+        self.set_sticky_tip_enabled(sticky_tip_enabled);
         for i in 0..2 {
             if handedness[i] < 0.0 {
                 self.set_handedness(i, true);
@@ -578,6 +613,7 @@ impl MatchState {
             self.in_corps_a_corps = false;
             self.scoring_lights = [false, false];
             self.off_target_lights = [false, false];
+            self.tip_anchors = [None, None];
             self.foil_row.reset();
             self.phase = MatchPhase::Fence;
         }
@@ -635,6 +671,7 @@ impl MatchState {
         self.in_corps_a_corps = false;
         self.scoring_lights = [false, false];
         self.off_target_lights = [false, false];
+        self.tip_anchors = [None, None];
         self.foil_row.reset();
         self.phase = MatchPhase::Fence;
     }
@@ -688,6 +725,7 @@ impl MatchState {
         self.in_corps_a_corps = false;
         self.scoring_lights = [false, false];
         self.off_target_lights = [false, false];
+        self.tip_anchors = [None, None];
         self.foil_row.reset();
         self.phase = MatchPhase::Fence;
     }
@@ -727,6 +765,7 @@ impl MatchState {
         self.in_corps_a_corps = false;
         self.scoring_lights = [false, false];
         self.off_target_lights = [false, false];
+        self.tip_anchors = [None, None];
         self.scores = [0, 0];
         self.bout_clock_secs = self.bout_config.bout_duration_secs;
         self.foil_row.reset();
@@ -1314,6 +1353,8 @@ impl MatchState {
             } else {
                 Vec3::Y
             };
+            let sticky_point_weapon = self.sticky_tip_enabled && self.weapon != Weapon::Sabre;
+            let mut just_anchored = [false; 2];
             if let Some(hit) = p1_tip_hit {
                 // Coaxial body reaction buckles the scoring blade cleanly on impact
                 let tip_seg = self.fencers[0].blade.segments.saturating_sub(1);
@@ -1328,6 +1369,16 @@ impl MatchState {
                     .blade
                     .rebuild_nodes(f0_facing, f0_wrist + arm_def);
                 self.fencers[0].pose.blade_tip = self.fencers[0].blade.tip();
+                if sticky_point_weapon && self.tip_anchors[0].is_none() {
+                    self.tip_anchors[0] = Some(TipAnchor {
+                        cap_idx: hit.cap_idx,
+                        u_b: hit.u_b,
+                        surface_offset: hit.surface_offset,
+                        outward_normal: hit.outward_normal,
+                        zone: hit.zone,
+                    });
+                    just_anchored[0] = true;
+                }
 
                 let ev = SimEvent {
                     tick: self.tick,
@@ -1355,6 +1406,16 @@ impl MatchState {
                     .blade
                     .rebuild_nodes(f1_facing, f1_wrist + arm_def);
                 self.fencers[1].pose.blade_tip = self.fencers[1].blade.tip();
+                if sticky_point_weapon && self.tip_anchors[1].is_none() {
+                    self.tip_anchors[1] = Some(TipAnchor {
+                        cap_idx: hit.cap_idx,
+                        u_b: hit.u_b,
+                        surface_offset: hit.surface_offset,
+                        outward_normal: hit.outward_normal,
+                        zone: hit.zone,
+                    });
+                    just_anchored[1] = true;
+                }
 
                 let ev = SimEvent {
                     tick: self.tick,
@@ -1367,6 +1428,56 @@ impl MatchState {
                 best_event = Some(ev);
                 if p2_hit_ev.map(|prev| ev.intensity > prev.intensity).unwrap_or(true) {
                     p2_hit_ev = Some(ev);
+                }
+            }
+
+            // 3.25. Sticky point-weapon tip anchoring: keep seated tip pinned on the opponent's
+            // body capsule until coaxial pull-away opposite contact direction or lateral handle-aim
+            // shear exceeds the zone threshold (smaller on hard wire-mesh Mask than padded jacket).
+            if sticky_point_weapon {
+                for attacker_idx in 0..2 {
+                    if let Some(anchor) = self.tip_anchors[attacker_idx] {
+                        let def_idx = 1 - attacker_idx;
+                        let def_caps = fencer_body_capsules(
+                            &self.fencers[def_idx].prev_pose,
+                            &self.fencers[def_idx].pose,
+                        );
+                        let cap = def_caps[anchor.cap_idx.min(def_caps.len() - 1)];
+                        let center_curr = cap.curr_a.lerp(cap.curr_b, anchor.u_b);
+                        let center_prev = cap.prev_a.lerp(cap.prev_b, anchor.u_b);
+                        let anchor_pos = center_curr + anchor.surface_offset;
+                        let anchor_vel = (center_curr - center_prev).scale(1.0 / SUBSTEP_DT);
+
+                        let att = &mut self.fencers[attacker_idx];
+                        let facing = att.facing;
+                        let wrist_pos = att.pose.sword_wrist + att.blade.arm_deflection;
+                        let n_out = anchor.outward_normal;
+                        let wrist_dist = (anchor_pos - wrist_pos).length();
+                        let pull_vel = (att.blade.prev_wrist_vel - anchor_vel).dot(n_out);
+
+                        // Measure lateral shear from where the handle aims vs. the pinned contact point
+                        let aim_dir = att.blade.root_dir(facing);
+                        let aim_tip = wrist_pos + aim_dir.scale(wrist_dist.min(BLADE_LEN));
+                        let aim_delta = aim_tip - anchor_pos;
+                        let lat_shear = (aim_delta - n_out.scale(aim_delta.dot(n_out))).length();
+
+                        let max_lat = if anchor.zone == TargetZone::Mask {
+                            STICKY_TIP_MAX_LAT_MASK_M
+                        } else {
+                            STICKY_TIP_MAX_LAT_JACKET_M
+                        };
+                        let coaxial_release = wrist_dist > BLADE_LEN + 0.015
+                            || (pull_vel > 0.35 && wrist_dist > BLADE_LEN - 0.12);
+                        let lateral_release = lat_shear > max_lat;
+
+                        if !just_anchored[attacker_idx] && (coaxial_release || lateral_release) {
+                            self.tip_anchors[attacker_idx] = None;
+                        } else {
+                            att.blade
+                                .pin_tip_to(facing, wrist_pos, anchor_pos, buckle_normal);
+                            att.pose.blade_tip = att.blade.tip();
+                        }
+                    }
                 }
             }
 
@@ -1512,53 +1623,60 @@ impl MatchState {
                 _ => {}
             }
 
-            // 4. Swept blade-side vs. opponent padded body capsules
+            // 4. Swept blade-side vs. opponent padded body capsules (skip when tip is sticky-anchored
+            // so jacket deflection does not fight the seated point anchor)
             let infighting_enabled = self.infighting_enabled;
+            let p1_anchored = self.tip_anchors[0].is_some();
+            let p2_anchored = self.tip_anchors[1].is_some();
             let (left, right) = self.fencers.split_at_mut(1);
             let f0 = &mut left[0];
             let f1 = &mut right[0];
-            if let Some(ev) = resolve_blade_body_collisions_ex(
-                self.tick,
-                SUBSTEP_DT,
-                f0.facing,
-                f0.pose.sword_wrist,
-                &mut f0.blade,
-                &f1.prev_pose,
-                &f1.pose,
-                true,
-                infighting_enabled,
-            ) {
-                f0.pose.blade_tip = f0.blade.tip();
-                if body_deflect_ev.map(|prev| ev.intensity > prev.intensity).unwrap_or(true) {
-                    body_deflect_ev = Some(ev);
-                }
-                if best_event
-                    .map(|prev| ev.intensity > prev.intensity)
-                    .unwrap_or(true)
-                {
-                    best_event = Some(ev);
+            if !p1_anchored {
+                if let Some(ev) = resolve_blade_body_collisions_ex(
+                    self.tick,
+                    SUBSTEP_DT,
+                    f0.facing,
+                    f0.pose.sword_wrist,
+                    &mut f0.blade,
+                    &f1.prev_pose,
+                    &f1.pose,
+                    true,
+                    infighting_enabled,
+                ) {
+                    f0.pose.blade_tip = f0.blade.tip();
+                    if body_deflect_ev.map(|prev| ev.intensity > prev.intensity).unwrap_or(true) {
+                        body_deflect_ev = Some(ev);
+                    }
+                    if best_event
+                        .map(|prev| ev.intensity > prev.intensity)
+                        .unwrap_or(true)
+                    {
+                        best_event = Some(ev);
+                    }
                 }
             }
-            if let Some(ev) = resolve_blade_body_collisions_ex(
-                self.tick,
-                SUBSTEP_DT,
-                f1.facing,
-                f1.pose.sword_wrist,
-                &mut f1.blade,
-                &f0.prev_pose,
-                &f0.pose,
-                false,
-                infighting_enabled,
-            ) {
-                f1.pose.blade_tip = f1.blade.tip();
-                if body_deflect_ev.map(|prev| ev.intensity > prev.intensity).unwrap_or(true) {
-                    body_deflect_ev = Some(ev);
-                }
-                if best_event
-                    .map(|prev| ev.intensity > prev.intensity)
-                    .unwrap_or(true)
-                {
-                    best_event = Some(ev);
+            if !p2_anchored {
+                if let Some(ev) = resolve_blade_body_collisions_ex(
+                    self.tick,
+                    SUBSTEP_DT,
+                    f1.facing,
+                    f1.pose.sword_wrist,
+                    &mut f1.blade,
+                    &f0.prev_pose,
+                    &f0.pose,
+                    false,
+                    infighting_enabled,
+                ) {
+                    f1.pose.blade_tip = f1.blade.tip();
+                    if body_deflect_ev.map(|prev| ev.intensity > prev.intensity).unwrap_or(true) {
+                        body_deflect_ev = Some(ev);
+                    }
+                    if best_event
+                        .map(|prev| ev.intensity > prev.intensity)
+                        .unwrap_or(true)
+                    {
+                        best_event = Some(ev);
+                    }
                 }
             }
 
@@ -1753,6 +1871,20 @@ impl MatchState {
         if self.handedness[0] < 0.0 || self.handedness[1] < 0.0 {
             h.write_u8(u8::from(self.handedness[0] < 0.0));
             h.write_u8(u8::from(self.handedness[1] < 0.0));
+        }
+        for (i, anchor) in self.tip_anchors.iter().enumerate() {
+            if let Some(a) = anchor {
+                h.write_u8((i + 1) as u8);
+                h.write_u8(a.cap_idx as u8);
+                h.write_f64(a.u_b);
+                h.write_f64(a.surface_offset.x);
+                h.write_f64(a.surface_offset.y);
+                h.write_f64(a.surface_offset.z);
+                h.write_f64(a.outward_normal.x);
+                h.write_f64(a.outward_normal.y);
+                h.write_f64(a.outward_normal.z);
+                h.write_u8(a.zone as u8);
+            }
         }
         h.finish()
     }

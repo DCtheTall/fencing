@@ -29,6 +29,7 @@ def _make_sim_env(
     leaps_enabled: bool = True,
     downward_buckle_enabled: bool = True,
     high_fleche_cost: bool = True,
+    sticky_tip_enabled: bool = True,
 ) -> sim_py.ParallelFencingEnv:
     kwargs: dict[str, Any] = dict(
         num_envs=num_envs,
@@ -66,6 +67,7 @@ def _make_sim_env(
             leaps_enabled=leaps_enabled,
             downward_buckle_enabled=downward_buckle_enabled,
             high_fleche_cost=high_fleche_cost,
+            sticky_tip_enabled=sticky_tip_enabled,
         )
     except TypeError:
         return sim_py.ParallelFencingEnv(**kwargs)
@@ -98,6 +100,7 @@ class FencingRLVecEnv:
         leaps_enabled: bool = True,
         downward_buckle_enabled: bool = True,
         high_fleche_cost: bool = True,
+        sticky_tip_enabled: bool = True,
     ) -> None:
         self.num_envs = num_envs
         self.loadout = loadout if loadout is not None else Loadout()
@@ -126,6 +129,7 @@ class FencingRLVecEnv:
             leaps_enabled=leaps_enabled,
             downward_buckle_enabled=downward_buckle_enabled,
             high_fleche_cost=high_fleche_cost,
+            sticky_tip_enabled=sticky_tip_enabled,
         )
         self._last_obs = np.zeros((num_envs, 2, OBS_DIM), dtype=np.float32)
 

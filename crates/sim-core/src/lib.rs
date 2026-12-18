@@ -3902,6 +3902,7 @@ mod tests {
         let run_straight_hit = |downward: bool| -> f64 {
             let mut m = MatchState::with_blade_segments(Weapon::Epee, 9601, 8);
             m.set_downward_buckle_enabled(downward);
+            m.set_sticky_tip_enabled(false);
             m.place_fencer(0, -1.05);
             m.place_fencer(1, 1.05);
             let lunge = InputState::new(
@@ -3975,5 +3976,129 @@ mod tests {
             (leap_old - leap_new - (0.030 - 0.025)).abs() < 1e-4,
             "Expected high_fleche_cost leap savings ~0.005, got new={leap_new:.5} old={leap_old:.5}"
         );
+    }
+
+    #[test]
+    fn sticky_tip_anchors_on_point_hit_and_releases_on_pullaway_or_lateral_slip() {
+        use crate::sim::{STICKY_TIP_MAX_LAT_JACKET_M, STICKY_TIP_MAX_LAT_MASK_M};
+
+        assert!(
+            STICKY_TIP_MAX_LAT_MASK_M < STICKY_TIP_MAX_LAT_JACKET_M * 0.5,
+            "Hard mask lateral release threshold must be significantly smaller than padded jacket"
+        );
+
+        let lunge = InputState::new(
+            FootworkCmd::Lunge,
+            ArmCmd::Extend,
+            GuardLine::Sixte,
+            0.0,
+            -0.35,
+        );
+        let idle = InputState::new(
+            FootworkCmd::Idle,
+            ArmCmd::Retract,
+            GuardLine::Octave,
+            -0.4,
+            0.5,
+        );
+
+        // 1. Foil chest touch latches sticky tip anchor and holds tip near contact point during lockout
+        let mut m = MatchState::with_blade_segments(Weapon::Foil, 9801, 8);
+        m.place_fencer(0, -1.05);
+        m.place_fencer(1, 1.05);
+        let mut anchored = false;
+        for _ in 0..60 {
+            m.step(lunge, idle);
+            if m.tip_anchors[0].is_some() {
+                anchored = true;
+                break;
+            }
+        }
+        assert!(anchored, "Expected Foil point touch to latch sticky tip anchor");
+        let anchor = m.tip_anchors[0].unwrap();
+        let def_caps = fencer_body_capsules(&m.fencers[1].prev_pose, &m.fencers[1].pose);
+        let cap = def_caps[anchor.cap_idx];
+        let anchor_pos = cap.curr_a.lerp(cap.curr_b, anchor.u_b) + anchor.surface_offset;
+        let tip_err = (m.fencers[0].blade.tip() - anchor_pos).length();
+        assert!(
+            tip_err < 0.04,
+            "Sticky tip should stay seated near anchor point on impact, got err={tip_err:.4} m"
+        );
+
+        // 2. Retreating + retracting pulls coaxially away opposite contact direction and releases anchor
+        let pull_away = InputState::new(
+            FootworkCmd::Retreat,
+            ArmCmd::Retract,
+            GuardLine::Sixte,
+            0.0,
+            0.0,
+        );
+        let mut released_coax = false;
+        for _ in 0..16 {
+            m.step(pull_away, idle);
+            if m.tip_anchors[0].is_none() {
+                released_coax = true;
+                break;
+            }
+        }
+        assert!(
+            released_coax,
+            "Coaxial pull-away (retreat + retract) must release sticky tip anchor"
+        );
+
+        // 3. Mask vs Jacket lateral slip: same lateral sweep slips off Mask sooner than padded Jacket
+        let mut m_jacket = MatchState::with_blade_segments(Weapon::Foil, 9802, 8);
+        m_jacket.place_fencer(0, -1.05);
+        m_jacket.place_fencer(1, 1.05);
+        for _ in 0..60 {
+            m_jacket.step(lunge, idle);
+            if m_jacket.tip_anchors[0].is_some() {
+                break;
+            }
+        }
+        let mut m_mask = m_jacket.clone();
+        if let Some(ref mut a) = m_mask.tip_anchors[0] {
+            a.zone = TargetZone::Mask;
+        }
+        let hard_lateral = InputState::new(
+            FootworkCmd::Idle,
+            ArmCmd::Extend,
+            GuardLine::Quarte,
+            0.35,
+            0.95,
+        );
+        let mut jacket_hold_ticks = 0u32;
+        let mut mask_hold_ticks = 0u32;
+        for _ in 0..14 {
+            if m_jacket.tip_anchors[0].is_some() {
+                m_jacket.step(hard_lateral, idle);
+                if m_jacket.tip_anchors[0].is_some() {
+                    jacket_hold_ticks += 1;
+                }
+            }
+            if m_mask.tip_anchors[0].is_some() {
+                m_mask.step(hard_lateral, idle);
+                if m_mask.tip_anchors[0].is_some() {
+                    mask_hold_ticks += 1;
+                }
+            }
+        }
+        assert!(
+            mask_hold_ticks <= jacket_hold_ticks,
+            "Mask anchor ({mask_hold_ticks} ticks) must release no later than padded jacket ({jacket_hold_ticks} ticks)"
+        );
+
+        // 4. Backward-compatibility gate: sticky_tip_enabled=false never creates anchors
+        let mut leg = MatchState::with_blade_segments(Weapon::Foil, 9801, 8);
+        leg.set_sticky_tip_enabled(false);
+        leg.place_fencer(0, -1.05);
+        leg.place_fencer(1, 1.05);
+        for _ in 0..60 {
+            leg.step(lunge, idle);
+            assert!(
+                leg.tip_anchors[0].is_none() && leg.tip_anchors[1].is_none(),
+                "sticky_tip_enabled=false must never latch tip anchors"
+            );
+        }
     }
 }

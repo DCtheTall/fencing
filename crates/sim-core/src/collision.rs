@@ -255,6 +255,14 @@ pub struct TipHit {
     pub zone: TargetZone,
     pub pos: Vec3,
     pub intensity: f64,
+    /// Opponent body capsule index (`0..10` from `fencer_body_capsules`).
+    pub cap_idx: usize,
+    /// Parametric coordinate `[0, 1]` along the opponent body capsule centerline.
+    pub u_b: f64,
+    /// Vector from the capsule centerline at `u_b` to the contact surface point.
+    pub surface_offset: Vec3,
+    /// Outward surface normal on the opponent's body (points FROM body toward attacker).
+    pub outward_normal: Vec3,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1192,7 +1200,7 @@ pub fn detect_tip_hit_with_force(
     let tip_r = 0.014;
     let mut best_hit: Option<TipHit> = None;
 
-    for cap in &capsules {
+    for (cap_idx, cap) in capsules.iter().enumerate() {
         let r_sum = tip_r + cap.radius;
         if let Some(hit) = swept_segment_capsule_ccd(
             attacker_blade.prev_nodes[tip_seg],
@@ -1246,10 +1254,16 @@ pub fn detect_tip_hit_with_force(
                 }
 
                 let intensity = v_axial.max(0.5) + hit.penetration * 40.0;
+                let cap_center = cap.curr_a.lerp(cap.curr_b, hit.u_b);
+                let outward_normal = (-hit.normal).normalize_or(Vec3::X);
                 let candidate = TipHit {
                     zone: cap.zone,
                     pos: hit.point_a,
                     intensity,
+                    cap_idx,
+                    u_b: hit.u_b,
+                    surface_offset: hit.point_a - cap_center,
+                    outward_normal,
                 };
                 if best_hit
                     .map(|prev| candidate.intensity > prev.intensity)
@@ -1340,10 +1354,15 @@ pub fn detect_sabre_cut(
                 let firm_cut = hit.penetration >= 0.012 && v_normal >= 0.45;
                 if dynamic_cut || firm_cut {
                     let intensity = v_normal.max(0.6) + hit.penetration * 35.0;
+                    let outward_normal = (-hit.normal).normalize_or(Vec3::X);
                     let candidate = TipHit {
                         zone: cap.zone,
                         pos: hit.point_a,
                         intensity,
+                        cap_idx: 0,
+                        u_b: hit.u_b,
+                        surface_offset: outward_normal.scale(cap.radius),
+                        outward_normal,
                     };
                     if best_hit
                         .map(|prev| candidate.intensity > prev.intensity)

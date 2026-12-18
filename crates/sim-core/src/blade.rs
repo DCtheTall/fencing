@@ -1076,6 +1076,131 @@ impl BladeState {
         self.total_bend_angle = (sum_pitch * sum_pitch + sum_yaw * sum_yaw).sqrt();
     }
 
+    /// Gently relaxes `bend_pitch` / `bend_yaw` over 6 lightweight iterations so the elastic blade's
+    /// tip (`nodes[N]`) stays pinned on `target_pos` (simulating a sticky point-weapon tip seated
+    /// in the opponent's jacket/mask dimple) while bowing cleanly into an Euler C-curve when compressed.
+    pub fn pin_tip_to(
+        &mut self,
+        facing: f64,
+        wrist_pos: Vec3,
+        target_pos: Vec3,
+        buckle_normal: Vec3,
+    ) {
+        let n = self.segments;
+        if n == 0 {
+            return;
+        }
+        let right = Vec3::new(0.0, 0.0, facing * self.handedness);
+        let dummy = BladeParams::default();
+
+        let mut cur_pitch_sum = 0.0;
+        for i in 0..n {
+            cur_pitch_sum += self.bend_pitch[i];
+        }
+        let pitch_sign = if cur_pitch_sum < -0.03 {
+            -1.0
+        } else if cur_pitch_sum > 0.03 {
+            1.0
+        } else if buckle_normal.y < -0.08 {
+            -1.0
+        } else {
+            1.0
+        };
+
+        let inv_n = 1.0 / (n as f64);
+        let half_n = ((n / 2).max(1)) as f64;
+        for iter in 0..6 {
+            let tip = self.tip();
+            let err = target_pos - tip;
+            if err.length() < 0.003 && iter > 0 {
+                break;
+            }
+            let cur_chord = (tip - wrist_pos).length();
+            let tgt_chord = (target_pos - wrist_pos).length();
+            let chord_excess = (cur_chord - tgt_chord).max(0.0);
+            let chord_short = (tgt_chord - cur_chord).max(0.0);
+            let relax_scale = if chord_short > 0.004 {
+                clamp(1.0 - chord_short * 2.5, 0.78, 0.97)
+            } else {
+                1.0
+            };
+
+            let err_p = err.dot(Vec3::Y);
+            let err_y = err.dot(right);
+            // Proportional Euler C-arch step when compressed: proximal half bows in `pitch_sign`,
+            // distal half counter-curves so the tip lands cleanly on `target_pos`.
+            let bow_step = if chord_excess > 0.004 {
+                pitch_sign * clamp((2.0 * chord_excess / BLADE_LEN).sqrt() * 0.16, 0.0, 0.14)
+            } else {
+                0.0
+            };
+
+            let mut max_bend = 0.0_f64;
+            let mut sum_pitch = 0.0_f64;
+            let mut sum_yaw = 0.0_f64;
+            for i in 0..n {
+                let hg = self.hinge(i, &dummy);
+                let lever = (tip - self.nodes[i]).length().max(0.18);
+                let dp_err = clamp(err_p / lever, -0.30, 0.30) * inv_n * 1.15;
+                let dy_err = clamp(err_y / lever, -0.30, 0.30) * inv_n * 1.15;
+                let bow_i = if 2 * i < n {
+                    bow_step / half_n
+                } else {
+                    -bow_step / half_n
+                };
+                self.bend_pitch[i] = clamp(
+                    self.bend_pitch[i] * relax_scale + dp_err + bow_i,
+                    -hg.max_bend,
+                    hg.max_bend,
+                );
+                self.bend_yaw[i] = clamp(
+                    self.bend_yaw[i] * relax_scale + dy_err,
+                    -hg.max_bend,
+                    hg.max_bend,
+                );
+                let mag = (self.bend_pitch[i] * self.bend_pitch[i]
+                    + self.bend_yaw[i] * self.bend_yaw[i])
+                    .sqrt();
+                if mag > max_bend {
+                    max_bend = mag;
+                }
+                sum_pitch += self.bend_pitch[i];
+                sum_yaw += self.bend_yaw[i];
+            }
+            self.max_bend_angle = max_bend;
+            self.total_bend_angle = (sum_pitch * sum_pitch + sum_yaw * sum_yaw).sqrt();
+            self.rebuild_nodes(facing, wrist_pos);
+        }
+
+        // If blade elastic bend capacity is saturated under deep lunge compression, allow slight
+        // wrist/elbow compliance (`arm_deflection`) so the seated tip stays glued on `target_pos`.
+        let residual = target_pos - self.tip();
+        let res_len = residual.length();
+        if res_len > 0.004 {
+            let max_shift = 0.09_f64;
+            let shift = if res_len > max_shift {
+                residual.scale(max_shift / res_len)
+            } else {
+                residual
+            };
+            let old_def = self.arm_deflection;
+            let new_def = old_def + shift;
+            let def_len = new_def.length();
+            self.arm_deflection = if def_len > 0.14 {
+                new_def.scale(0.14 / def_len)
+            } else {
+                new_def
+            };
+            self.rebuild_nodes(facing, wrist_pos + (self.arm_deflection - old_def));
+        }
+
+        // Jacket/mask contact friction damps tip vibration while anchored
+        for i in 0..n {
+            self.bend_vel_pitch[i] *= 0.68;
+            self.bend_vel_yaw[i] *= 0.68;
+        }
+    }
+
     /// Unit direction of the blade root (handle/guard axis) in world space.
     #[inline]
     pub fn root_dir(&self, facing: f64) -> Vec3 {

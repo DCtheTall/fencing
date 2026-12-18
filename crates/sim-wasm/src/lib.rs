@@ -172,6 +172,9 @@ struct ReplayFileJson {
     /// Elevated flèche stamina cost (0.090) & tuned leap cost (0.025) (omitted in pre-v13 replays -> `false`).
     #[serde(default, alias = "high_fleche_cost", skip_serializing_if = "Option::is_none")]
     high_fleche_cost: Option<bool>,
+    /// Sticky point-weapon tip anchoring on body touches (omitted in prior replays -> `false`).
+    #[serde(default, alias = "sticky_tip_enabled", skip_serializing_if = "Option::is_none")]
+    sticky_tip_enabled: Option<bool>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -294,6 +297,11 @@ impl WasmMatch {
     /// Enables or disables elevated flèche stamina cost (`0.090`) and tuned leap cost (`0.025`).
     pub fn set_high_fleche_cost(&mut self, enabled: bool) {
         self.state.set_high_fleche_cost(enabled);
+    }
+
+    /// Enables or disables sticky point-weapon tip anchoring on body touches.
+    pub fn set_sticky_tip_enabled(&mut self, enabled: bool) {
+        self.state.set_sticky_tip_enabled(enabled);
     }
 
     /// Sets the desired stance depth for fencer `idx` (`0 = Standard`, `1 = Deep`, `2 = High`, `3 = Duck`).
@@ -704,6 +712,7 @@ impl WasmMatch {
             leaps_enabled: Some(self.state.leaps_enabled),
             downward_buckle_enabled: Some(self.state.downward_buckle_enabled),
             high_fleche_cost: Some(self.state.high_fleche_cost),
+            sticky_tip_enabled: Some(self.state.sticky_tip_enabled),
             final_hash: format!("{:016x}", self.replay.final_hash),
             scores: self.state.scores,
             frames,
@@ -741,6 +750,8 @@ impl WasmMatch {
         sim_state.set_downward_buckle_enabled(file.downward_buckle_enabled.unwrap_or(false));
         // Prior replays lacking `highFlecheCost` replay bit-identically with v12 flèche/leap costs
         sim_state.set_high_fleche_cost(file.high_fleche_cost.unwrap_or(false));
+        // Prior replays lacking `stickyTipEnabled` replay bit-identically without sticky tip anchoring
+        sim_state.set_sticky_tip_enabled(file.sticky_tip_enabled.unwrap_or(false));
         if file.p1_left_handed {
             sim_state.set_handedness(0, true);
         }
