@@ -957,6 +957,7 @@ def main() -> None:
             p2_height_m=h2,
             persistent_stamina=bool(getattr(args, "fleche_discipline", False)),
             high_fleche_cost=bool(getattr(args, "fleche_discipline", False)),
+            footwork_v2_enabled=bool(getattr(args, "fleche_discipline", False)),
         )
         buckets.append((offset, offset + n_slots, w, env))
         plist = weapon_pairs[w]
