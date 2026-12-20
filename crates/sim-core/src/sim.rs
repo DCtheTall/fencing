@@ -283,6 +283,10 @@ pub struct MatchState {
     /// smaller lateral threshold on the harder mask than padded jacket).
     /// Defaults to `true` for new matches; prior replays omitting this field load with `false`.
     pub sticky_tip_enabled: bool,
+    /// Footwork v2 toggle: flèche 200 ms forward-lean windup + post-flèche defensive/cooldown penalty,
+    /// variable-commitment check-balestra, and forward-leap broken-time balestra hop chaining.
+    /// Defaults to `true` for new matches; prior replays omitting this field load with `false`.
+    pub footwork_v2_enabled: bool,
     /// Active sticky tip anchors for `[P1, P2]` (point weapons only).
     pub tip_anchors: [Option<TipAnchor>; 2],
 }
@@ -364,6 +368,7 @@ impl MatchState {
             downward_buckle_enabled: true,
             high_fleche_cost: bout_config.high_fleche_cost,
             sticky_tip_enabled: true,
+            footwork_v2_enabled: true,
             tip_anchors: [None, None],
         }
     }
@@ -424,6 +429,18 @@ impl MatchState {
         self.sticky_tip_enabled = enabled;
         if !enabled {
             self.tip_anchors = [None, None];
+        }
+    }
+
+    /// Enables or disables footwork v2 (`false` preserves bit-exact prior replays).
+    pub fn set_footwork_v2_enabled(&mut self, enabled: bool) {
+        self.footwork_v2_enabled = enabled;
+        for f in &mut self.fencers {
+            f.footwork_v2_enabled = enabled;
+            if !enabled {
+                f.fleche_recovery_timer = 0.0;
+                f.balestra_hop_window = 0.0;
+            }
         }
     }
 
@@ -533,6 +550,7 @@ impl MatchState {
         let downward_buckle_enabled = self.downward_buckle_enabled;
         let high_fleche_cost = self.high_fleche_cost;
         let sticky_tip_enabled = self.sticky_tip_enabled;
+        let footwork_v2_enabled = self.footwork_v2_enabled;
         *self = Self::with_params(
             weapon,
             seed,
@@ -552,6 +570,7 @@ impl MatchState {
         self.set_downward_buckle_enabled(downward_buckle_enabled);
         self.set_high_fleche_cost(high_fleche_cost);
         self.set_sticky_tip_enabled(sticky_tip_enabled);
+        self.set_footwork_v2_enabled(footwork_v2_enabled);
         for i in 0..2 {
             if handedness[i] < 0.0 {
                 self.set_handedness(i, true);
@@ -634,6 +653,7 @@ impl MatchState {
             self.fencers[idx].persistent_stamina = self.persistent_stamina;
             self.fencers[idx].leaps_enabled = self.leaps_enabled;
             self.fencers[idx].high_fleche_cost = self.high_fleche_cost;
+            self.fencers[idx].footwork_v2_enabled = self.footwork_v2_enabled;
             if (self.fencer_heights[idx] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[idx].set_height_m(self.fencer_heights[idx]);
             }
@@ -681,6 +701,7 @@ impl MatchState {
             self.fencers[i].persistent_stamina = self.persistent_stamina;
             self.fencers[i].leaps_enabled = self.leaps_enabled;
             self.fencers[i].high_fleche_cost = self.high_fleche_cost;
+            self.fencers[i].footwork_v2_enabled = self.footwork_v2_enabled;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }
@@ -735,6 +756,7 @@ impl MatchState {
             self.fencers[i].persistent_stamina = self.persistent_stamina;
             self.fencers[i].leaps_enabled = self.leaps_enabled;
             self.fencers[i].high_fleche_cost = self.high_fleche_cost;
+            self.fencers[i].footwork_v2_enabled = self.footwork_v2_enabled;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }
@@ -783,6 +805,7 @@ impl MatchState {
             self.fencers[i].persistent_stamina = self.persistent_stamina;
             self.fencers[i].leaps_enabled = self.leaps_enabled;
             self.fencers[i].high_fleche_cost = self.high_fleche_cost;
+            self.fencers[i].footwork_v2_enabled = self.footwork_v2_enabled;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
             }

@@ -153,6 +153,8 @@ struct ReplayFileJson {
     high_fleche_cost: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sticky_tip_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    footwork_v2_enabled: Option<bool>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -191,6 +193,7 @@ pub struct ParallelFencingEnv {
     downward_buckle_enabled: bool,
     high_fleche_cost: bool,
     sticky_tip_enabled: bool,
+    footwork_v2_enabled: bool,
 }
 
 #[pymethods]
@@ -230,7 +233,8 @@ impl ParallelFencingEnv {
         leaps_enabled = true,
         downward_buckle_enabled = true,
         high_fleche_cost = true,
-        sticky_tip_enabled = true
+        sticky_tip_enabled = true,
+        footwork_v2_enabled = true
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -268,6 +272,7 @@ impl ParallelFencingEnv {
         downward_buckle_enabled: bool,
         high_fleche_cost: bool,
         sticky_tip_enabled: bool,
+        footwork_v2_enabled: bool,
     ) -> PyResult<Self> {
         if num_envs == 0 {
             return Err(PyValueError::new_err("num_envs must be >= 1"));
@@ -328,6 +333,7 @@ impl ParallelFencingEnv {
             st.set_downward_buckle_enabled(downward_buckle_enabled);
             st.set_high_fleche_cost(high_fleche_cost);
             st.set_sticky_tip_enabled(sticky_tip_enabled);
+            st.set_footwork_v2_enabled(footwork_v2_enabled);
             if p1_left_handed {
                 st.set_handedness(0, true);
             }
@@ -408,6 +414,7 @@ impl ParallelFencingEnv {
             downward_buckle_enabled,
             high_fleche_cost,
             sticky_tip_enabled,
+            footwork_v2_enabled,
         })
     }
 
@@ -448,6 +455,7 @@ impl ParallelFencingEnv {
         let downward_buckle_enabled = self.downward_buckle_enabled;
         let high_fleche_cost = self.high_fleche_cost;
         let sticky_tip_enabled = self.sticky_tip_enabled;
+        let footwork_v2_enabled = self.footwork_v2_enabled;
 
         py.detach(|| {
             self.slots
@@ -468,6 +476,7 @@ impl ParallelFencingEnv {
             st.set_downward_buckle_enabled(downward_buckle_enabled);
             st.set_high_fleche_cost(high_fleche_cost);
             st.set_sticky_tip_enabled(sticky_tip_enabled);
+            st.set_footwork_v2_enabled(footwork_v2_enabled);
                     if handedness[0] {
                         st.set_handedness(0, true);
                     }
@@ -576,6 +585,7 @@ impl ParallelFencingEnv {
         let downward_buckle_enabled = self.downward_buckle_enabled;
         let high_fleche_cost = self.high_fleche_cost;
         let sticky_tip_enabled = self.sticky_tip_enabled;
+        let footwork_v2_enabled = self.footwork_v2_enabled;
 
         py.detach(|| {
             self.slots
@@ -659,6 +669,7 @@ impl ParallelFencingEnv {
             st.set_downward_buckle_enabled(downward_buckle_enabled);
             st.set_high_fleche_cost(high_fleche_cost);
             st.set_sticky_tip_enabled(sticky_tip_enabled);
+            st.set_footwork_v2_enabled(footwork_v2_enabled);
                             if handedness[0] {
                                 st.set_handedness(0, true);
                             }
@@ -920,6 +931,7 @@ impl ParallelFencingEnv {
             downward_buckle_enabled: Some(slot.state.downward_buckle_enabled),
             high_fleche_cost: Some(slot.state.high_fleche_cost),
             sticky_tip_enabled: Some(slot.state.sticky_tip_enabled),
+            footwork_v2_enabled: Some(slot.state.footwork_v2_enabled),
             final_hash: format!("{:016x}", slot.replay.final_hash),
             scores: slot.state.scores,
             frames: slot

@@ -175,6 +175,9 @@ struct ReplayFileJson {
     /// Sticky point-weapon tip anchoring on body touches (omitted in prior replays -> `false`).
     #[serde(default, alias = "sticky_tip_enabled", skip_serializing_if = "Option::is_none")]
     sticky_tip_enabled: Option<bool>,
+    /// Footwork v2: flèche windup + post-flèche recovery penalty, variable check-balestra, forward-leap hop chaining (omitted in prior replays -> `false`).
+    #[serde(default, alias = "footwork_v2_enabled", skip_serializing_if = "Option::is_none")]
+    footwork_v2_enabled: Option<bool>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -302,6 +305,11 @@ impl WasmMatch {
     /// Enables or disables sticky point-weapon tip anchoring on body touches.
     pub fn set_sticky_tip_enabled(&mut self, enabled: bool) {
         self.state.set_sticky_tip_enabled(enabled);
+    }
+
+    /// Enables or disables footwork v2 (flèche windup/penalty, variable check-balestra, forward-leap hop chaining).
+    pub fn set_footwork_v2_enabled(&mut self, enabled: bool) {
+        self.state.set_footwork_v2_enabled(enabled);
     }
 
     /// Sets the desired stance depth for fencer `idx` (`0 = Standard`, `1 = Deep`, `2 = High`, `3 = Duck`).
@@ -713,6 +721,7 @@ impl WasmMatch {
             downward_buckle_enabled: Some(self.state.downward_buckle_enabled),
             high_fleche_cost: Some(self.state.high_fleche_cost),
             sticky_tip_enabled: Some(self.state.sticky_tip_enabled),
+            footwork_v2_enabled: Some(self.state.footwork_v2_enabled),
             final_hash: format!("{:016x}", self.replay.final_hash),
             scores: self.state.scores,
             frames,
@@ -752,6 +761,8 @@ impl WasmMatch {
         sim_state.set_high_fleche_cost(file.high_fleche_cost.unwrap_or(false));
         // Prior replays lacking `stickyTipEnabled` replay bit-identically without sticky tip anchoring
         sim_state.set_sticky_tip_enabled(file.sticky_tip_enabled.unwrap_or(false));
+        // Prior replays lacking `footworkV2Enabled` replay bit-identically with legacy flèche/balestra/leap
+        sim_state.set_footwork_v2_enabled(file.footwork_v2_enabled.unwrap_or(false));
         if file.p1_left_handed {
             sim_state.set_handedness(0, true);
         }

@@ -651,6 +651,14 @@ pub struct FencerState {
     /// Toggle for elevated flèche stamina cost (`0.090`) and tuned leap cost (`0.025`) under persistent stamina.
     /// Defaults to `true` for new matches; set `false` for bit-exact v12 replays (`0.048` flèche, `0.030` leap).
     pub high_fleche_cost: bool,
+    /// Toggle for footwork v2: flèche 200 ms forward-lean windup + post-flèche defensive/cooldown penalty,
+    /// variable-commitment check-balestra, and forward-leap broken-time balestra hop chaining.
+    /// Defaults to `true` for new matches; set `false` for bit-exact prior replays.
+    pub footwork_v2_enabled: bool,
+    /// Remaining post-flèche (or mid-flèche parried) defensive/wrist recovery penalty timer (seconds).
+    pub fleche_recovery_timer: f64,
+    /// Remaining broken-time balestra hop window (seconds) after a forward leap or check-balestra.
+    pub balestra_hop_window: f64,
     /// Continuous directional footwork momentum in `[-1.0, +1.0]` (`+1.0` forward march, `-1.0` retreat).
     pub footwork_momentum: f64,
     /// Previous tick's footwork command (used for rising-edge reprise detection).
@@ -1038,6 +1046,9 @@ impl FencerState {
             persistent_stamina: true,
             leaps_enabled: true,
             high_fleche_cost: true,
+            footwork_v2_enabled: true,
+            fleche_recovery_timer: 0.0,
+            balestra_hop_window: 0.0,
             footwork_momentum: 0.0,
             prev_footwork_cmd: FootworkCmd::Idle,
             footwork: FootworkState::EnGarde,
@@ -1130,6 +1141,8 @@ impl FencerState {
         is_sabre: bool,
     ) {
         self.action_cooldown = (self.action_cooldown - dt).max(0.0);
+        self.fleche_recovery_timer = (self.fleche_recovery_timer - dt).max(0.0);
+        self.balestra_hop_window = (self.balestra_hop_window - dt).max(0.0);
         self.stance_cooldown = (self.stance_cooldown - dt).max(0.0);
         if self.stance_cooldown <= 0.0 {
             self.stance_change_dir = 0;
@@ -1620,10 +1633,25 @@ impl FencerState {
                 target_yaw = lerp(1.02, 1.10, d_smooth);
 
                 let still_holding = input.footwork == FootworkCmd::Lunge;
+                let check_balestra_abort =
+                    self.footwork_v2_enabled && balestra && !still_holding && elapsed >= 0.055 && p < 0.40;
                 let finished_drive =
                     (elapsed >= MIN_LUNGE_HOLD_SECS && !still_holding) || elapsed >= max_dur;
 
-                if finished_drive {
+                if check_balestra_abort {
+                    // Short check-balestra: crisp hop-stop into EnGarde without committing to
+                    // LungeHold, preserving forward momentum & a brief hop window to draw a
+                    // parry/counter or fire a second-intention lunge/retreat.
+                    self.footwork = FootworkState::EnGarde;
+                    self.root_vx = 0.0;
+                    self.front_foot_lift = 0.0;
+                    self.rear_foot_lift = 0.0;
+                    self.action_cooldown = 0.06;
+                    if self.momentum_enabled {
+                        self.footwork_momentum = self.footwork_momentum.max(0.55);
+                    }
+                    self.balestra_hop_window = 0.20;
+                } else if finished_drive {
                     self.footwork = FootworkState::LungeHold {
                         hold_time: 0.0,
                         depth,
@@ -1832,45 +1860,132 @@ impl FencerState {
                 mut stride_phase,
             } => {
                 timer += dt;
-                let dur = params.fleche_duration.max(0.18);
-                let p = clamp(timer / dur, 0.0, 1.0);
+                let burst_dur = params.fleche_duration.max(0.18);
+                if self.footwork_v2_enabled {
+                    const FLECHE_WINDUP_SECS: f64 = 0.200;
+                    const FLECHE_RECOVERY_SECS: f64 = 0.45;
+                    const FLECHE_V2_COOLDOWN_SECS: f64 = 0.58;
+                    let dur = burst_dur + FLECHE_WINDUP_SECS;
 
-                let speed_env = if p < 0.75 {
-                    1.0
+                    if timer < FLECHE_WINDUP_SECS {
+                        // 200 ms forward-lean telegraph before explosive crossover burst.
+                        let u_w = clamp(timer / FLECHE_WINDUP_SECS, 0.0, 1.0);
+                        let speed_env = lerp(0.15, 0.45, smoothstep(u_w));
+                        let fleche_carry = if self.momentum_enabled {
+                            1.0 + 0.08 * self.footwork_momentum.max(0.0)
+                        } else {
+                            1.0
+                        };
+                        self.root_vx =
+                            self.facing * params.fleche_speed * fleche_carry * speed_env;
+                        self.root_x = clamp_piste_x(self.root_x + self.root_vx * dt);
+                        self.front_foot_x =
+                            clamp_piste_x(self.root_x + self.facing * (0.24 * hs));
+                        self.rear_foot_x =
+                            clamp_piste_x(self.root_x - self.facing * (0.34 * hs));
+                        self.front_foot_lift = 0.0;
+                        self.rear_foot_lift = 0.05 * hs * u_w;
+                        target_hip_y = (base_hip_y - 0.07 * hs * u_w).max(0.50 * hs);
+                        target_lean = lerp(base_lean, 0.52, u_w);
+                        target_yaw = lerp(1.02, 0.78, u_w);
+                    } else {
+                        let p_burst = clamp((timer - FLECHE_WINDUP_SECS) / burst_dur, 0.0, 1.0);
+                        let speed_env = if p_burst < 0.78 {
+                            1.0
+                        } else {
+                            lerp(1.0, 0.25, (p_burst - 0.78) / 0.22)
+                        };
+                        let fleche_carry = if self.momentum_enabled {
+                            let accel = self.momentum_accel_rate();
+                            self.approach_momentum(1.0, 2.2 * accel, dt);
+                            1.0 + 0.08 * self.footwork_momentum.max(0.0)
+                        } else {
+                            1.0
+                        };
+                        self.root_vx =
+                            self.facing * params.fleche_speed * fleche_carry * speed_env;
+                        self.root_x = clamp_piste_x(self.root_x + self.root_vx * dt);
+
+                        stride_phase += dt * 4.8;
+                        let (s_wave, c_wave) = sin_cos_det(stride_phase * core::f64::consts::TAU);
+                        self.front_foot_x =
+                            clamp_piste_x(self.root_x + self.facing * (0.42 * hs * s_wave));
+                        self.rear_foot_x =
+                            clamp_piste_x(self.root_x - self.facing * (0.42 * hs * s_wave));
+                        self.front_foot_lift = (0.11 * hs * c_wave).max(0.0);
+                        self.rear_foot_lift = (0.11 * hs * (-c_wave)).max(0.0);
+
+                        target_hip_y = lerp(
+                            0.84 * hs,
+                            0.78 * hs,
+                            smoothstep((p_burst * 3.0).min(1.0)),
+                        );
+                        target_lean = 0.42;
+                        target_yaw = 0.72;
+                    }
+
+                    // Getting parried/beaten mid-flèche immediately triggers the defensive recovery penalty.
+                    if self.blade.bind_loss > 0.25 {
+                        self.fleche_recovery_timer =
+                            self.fleche_recovery_timer.max(FLECHE_RECOVERY_SECS);
+                    }
+
+                    if timer >= dur {
+                        self.footwork = FootworkState::EnGarde;
+                        self.front_foot_lift = 0.0;
+                        self.rear_foot_lift = 0.0;
+                        self.action_cooldown = FLECHE_V2_COOLDOWN_SECS;
+                        self.fleche_recovery_timer =
+                            self.fleche_recovery_timer.max(FLECHE_RECOVERY_SECS);
+                    } else {
+                        self.footwork = FootworkState::Fleche {
+                            timer,
+                            stride_phase,
+                        };
+                    }
                 } else {
-                    lerp(1.0, 0.25, (p - 0.75) / 0.25)
-                };
-                let fleche_carry = if self.momentum_enabled {
-                    let accel = self.momentum_accel_rate();
-                    self.approach_momentum(1.0, 2.2 * accel, dt);
-                    1.0 + 0.08 * self.footwork_momentum.max(0.0)
-                } else {
-                    1.0
-                };
-                self.root_vx = self.facing * params.fleche_speed * fleche_carry * speed_env;
-                self.root_x = clamp_piste_x(self.root_x + self.root_vx * dt);
+                    let dur = burst_dur;
+                    let p = clamp(timer / dur, 0.0, 1.0);
 
-                stride_phase += dt * 4.8;
-                let (s_wave, c_wave) = sin_cos_det(stride_phase * core::f64::consts::TAU);
-                self.front_foot_x = clamp_piste_x(self.root_x + self.facing * (0.42 * hs * s_wave));
-                self.rear_foot_x = clamp_piste_x(self.root_x - self.facing * (0.42 * hs * s_wave));
-                self.front_foot_lift = (0.11 * hs * c_wave).max(0.0);
-                self.rear_foot_lift = (0.11 * hs * (-c_wave)).max(0.0);
-
-                target_hip_y = lerp(0.84 * hs, 0.78 * hs, smoothstep((p * 3.0).min(1.0)));
-                target_lean = 0.38;
-                target_yaw = 0.72;
-
-                if timer >= dur {
-                    self.footwork = FootworkState::EnGarde;
-                    self.front_foot_lift = 0.0;
-                    self.rear_foot_lift = 0.0;
-                    self.action_cooldown = 0.28;
-                } else {
-                    self.footwork = FootworkState::Fleche {
-                        timer,
-                        stride_phase,
+                    let speed_env = if p < 0.75 {
+                        1.0
+                    } else {
+                        lerp(1.0, 0.25, (p - 0.75) / 0.25)
                     };
+                    let fleche_carry = if self.momentum_enabled {
+                        let accel = self.momentum_accel_rate();
+                        self.approach_momentum(1.0, 2.2 * accel, dt);
+                        1.0 + 0.08 * self.footwork_momentum.max(0.0)
+                    } else {
+                        1.0
+                    };
+                    self.root_vx = self.facing * params.fleche_speed * fleche_carry * speed_env;
+                    self.root_x = clamp_piste_x(self.root_x + self.root_vx * dt);
+
+                    stride_phase += dt * 4.8;
+                    let (s_wave, c_wave) = sin_cos_det(stride_phase * core::f64::consts::TAU);
+                    self.front_foot_x =
+                        clamp_piste_x(self.root_x + self.facing * (0.42 * hs * s_wave));
+                    self.rear_foot_x =
+                        clamp_piste_x(self.root_x - self.facing * (0.42 * hs * s_wave));
+                    self.front_foot_lift = (0.11 * hs * c_wave).max(0.0);
+                    self.rear_foot_lift = (0.11 * hs * (-c_wave)).max(0.0);
+
+                    target_hip_y = lerp(0.84 * hs, 0.78 * hs, smoothstep((p * 3.0).min(1.0)));
+                    target_lean = 0.38;
+                    target_yaw = 0.72;
+
+                    if timer >= dur {
+                        self.footwork = FootworkState::EnGarde;
+                        self.front_foot_lift = 0.0;
+                        self.rear_foot_lift = 0.0;
+                        self.action_cooldown = 0.28;
+                    } else {
+                        self.footwork = FootworkState::Fleche {
+                            timer,
+                            stride_phase,
+                        };
+                    }
                 }
             }
             FootworkState::LeapAir {
@@ -1940,6 +2055,12 @@ impl FencerState {
                     self.front_foot_lift = 0.0;
                     self.rear_foot_lift = 0.0;
                     self.action_cooldown = 0.18;
+                    if self.footwork_v2_enabled && dir > 0.0 {
+                        // Forward leap acts as a balestra hop: keeps 0.18 s cooldown against
+                        // Leap/Fleche spam while opening a 0.24 s broken-time window that lets
+                        // Lunge bypass action_cooldown (and normal steps/retreats stay free).
+                        self.balestra_hop_window = 0.24;
+                    }
                     self.last_step_dir = dir;
                     self.reversal_window = REVERSAL_MEMORY_SECS;
                     if self.momentum_enabled {
@@ -2349,6 +2470,11 @@ impl FencerState {
         let penalty = smoothstep(excess) * clamp(balance_params.max_penalty, 0.0, 0.7);
         self.lunge_mult = 1.0 - penalty;
         self.parry_mult = 1.0 - penalty;
+        if self.footwork_v2_enabled && self.fleche_recovery_timer > 0.0 {
+            let rec_u = clamp(self.fleche_recovery_timer / 0.45, 0.0, 1.0);
+            self.parry_mult *= 1.0 - 0.38 * rec_u;
+            self.lunge_mult *= 1.0 - 0.25 * rec_u;
+        }
         self.precision_jitter = smoothstep(excess) * 0.12;
     }
 
@@ -2425,14 +2551,20 @@ impl FencerState {
     }
 
     fn try_start_explosive(&mut self, cmd: FootworkCmd) -> bool {
-        if self.action_cooldown > 0.0 {
+        let balestra_lunge_bypass =
+            cmd == FootworkCmd::Lunge && self.footwork_v2_enabled && self.balestra_hop_window > 0.0;
+        if self.action_cooldown > 0.0 && !balestra_lunge_bypass {
             return false;
         }
         let burn_mult = self.stats.stamina_burn_mult() * pow_det(self.height_scale(), 0.75);
         if cmd == FootworkCmd::Lunge {
-            let is_balestra = self.momentum_enabled
+            let is_balestra = (self.momentum_enabled
                 && (self.footwork_momentum >= 0.35
-                    || matches!(self.footwork, FootworkState::StepReach { dir, .. } if dir > 0.0));
+                    || matches!(self.footwork, FootworkState::StepReach { dir, .. } if dir > 0.0)))
+                || (self.footwork_v2_enabled && self.balestra_hop_window > 0.0);
+            if self.footwork_v2_enabled {
+                self.balestra_hop_window = 0.0;
+            }
             let base_cost = if self.persistent_stamina {
                 if is_balestra { 0.032 } else { 0.024 }
             } else if is_balestra {
@@ -3088,6 +3220,12 @@ impl FencerState {
             h.write_f64(self.prime_infight_blend);
             h.write_f64(self.quinte_infight_blend);
             h.write_f64(self.duck_septime_blend);
+        }
+        if self.fleche_recovery_timer > 0.0 {
+            h.write_f64(self.fleche_recovery_timer);
+        }
+        if self.balestra_hop_window > 0.0 {
+            h.write_f64(self.balestra_hop_window);
         }
         h.write_f64(self.anim_time);
         h.write_f64(self.hip_y_spring.yd);

@@ -4108,4 +4108,183 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn footwork_v2_fleche_windup_recovery_and_variable_balestra() {
+        let idle = InputState::default();
+        let fleche_cmd = InputState::new(
+            FootworkCmd::Fleche,
+            ArmCmd::Extend,
+            GuardLine::Sixte,
+            0.0,
+            0.0,
+        );
+        let adv_cmd = InputState::new(
+            FootworkCmd::Advance,
+            ArmCmd::Neutral,
+            GuardLine::Sixte,
+            0.0,
+            0.0,
+        );
+        let lunge_cmd = InputState::new(
+            FootworkCmd::Lunge,
+            ArmCmd::Extend,
+            GuardLine::Sixte,
+            0.0,
+            0.0,
+        );
+        let leap_cmd = InputState::new(
+            FootworkCmd::Leap,
+            ArmCmd::Neutral,
+            GuardLine::Sixte,
+            0.0,
+            0.0,
+        );
+
+        // 1. Flèche windup telegraph, longer cooldown, and post-flèche defensive penalty vs legacy
+        let mut m_v2 = MatchState::new(Weapon::Epee, 9901);
+        m_v2.place_fencer(0, -4.5);
+        m_v2.place_fencer(1, 4.5);
+        let mut m_leg = MatchState::new(Weapon::Epee, 9901);
+        m_leg.set_footwork_v2_enabled(false);
+        m_leg.place_fencer(0, -4.5);
+        m_leg.place_fencer(1, 4.5);
+
+        // Step 3 ticks (~50 ms): v2 should still be in windup (slower than legacy instant full speed)
+        for _ in 0..3 {
+            m_v2.step(fleche_cmd, idle);
+            m_leg.step(fleche_cmd, idle);
+        }
+        assert!(
+            m_v2.fencers[0].root_vx < m_leg.fencers[0].root_vx * 0.55,
+            "v2 flèche windup must telegraph with lower initial speed (v2={:.2}, leg={:.2})",
+            m_v2.fencers[0].root_vx,
+            m_leg.fencers[0].root_vx
+        );
+
+        // Step through full flèche completion (~48 ticks = 0.80 s)
+        let mut v2_post_cooldown = 0.0;
+        let mut v2_post_parry_mult = 1.0;
+        let mut v2_post_rec_timer = 0.0;
+        let mut leg_post_cooldown = 0.0;
+        for _ in 0..48 {
+            let v2_was_fleche = matches!(m_v2.fencers[0].footwork, FootworkState::Fleche { .. });
+            let leg_was_fleche = matches!(m_leg.fencers[0].footwork, FootworkState::Fleche { .. });
+            m_v2.step(idle, idle);
+            m_leg.step(idle, idle);
+            if v2_was_fleche && matches!(m_v2.fencers[0].footwork, FootworkState::EnGarde) {
+                v2_post_cooldown = m_v2.fencers[0].action_cooldown;
+                v2_post_parry_mult = m_v2.fencers[0].parry_mult;
+                v2_post_rec_timer = m_v2.fencers[0].fleche_recovery_timer;
+            }
+            if leg_was_fleche && matches!(m_leg.fencers[0].footwork, FootworkState::EnGarde) {
+                leg_post_cooldown = m_leg.fencers[0].action_cooldown;
+            }
+        }
+        assert!(
+            v2_post_cooldown > 0.50 && leg_post_cooldown < 0.32,
+            "v2 flèche must have longer cooldown (v2={v2_post_cooldown:.2}s, leg={leg_post_cooldown:.2}s)"
+        );
+        assert!(
+            v2_post_rec_timer > 0.35 && v2_post_parry_mult < 0.70,
+            "v2 post-flèche must apply defensive wrist/parry penalty (timer={v2_post_rec_timer:.2}s, parry_mult={v2_post_parry_mult:.2})"
+        );
+        assert_eq!(
+            m_leg.fencers[0].fleche_recovery_timer, 0.0,
+            "legacy flèche must not set fleche_recovery_timer"
+        );
+
+        // 2. Variable commitment check-balestra vs full held balestra-lunge
+        let mut m_check = MatchState::new(Weapon::Epee, 9902);
+        m_check.place_fencer(0, -4.0);
+        m_check.place_fencer(1, 4.0);
+        for _ in 0..14 {
+            m_check.step(adv_cmd, idle);
+        }
+        let mut m_full = m_check.clone();
+        // Tap Lunge for 3 ticks (50 ms) then release -> check-balestra aborts to EnGarde without LungeHold
+        for t in 0..12 {
+            let cmd = if t < 3 { lunge_cmd } else { idle };
+            m_check.step(cmd, idle);
+            assert!(
+                !matches!(m_check.fencers[0].footwork, FootworkState::LungeHold { .. }),
+                "short check-balestra must abort cleanly into EnGarde without LungeHold (tick {t})"
+            );
+        }
+        assert!(
+            matches!(m_check.fencers[0].footwork, FootworkState::EnGarde),
+            "check-balestra must land in EnGarde, got {:?}",
+            m_check.fencers[0].footwork
+        );
+        assert!(
+            m_check.fencers[0].balestra_hop_window > 0.0,
+            "check-balestra must open balestra_hop_window"
+        );
+        // Hold Lunge for 18 ticks -> commits to LungeHold
+        let mut reached_hold = false;
+        for _ in 0..18 {
+            m_full.step(lunge_cmd, idle);
+            if matches!(m_full.fencers[0].footwork, FootworkState::LungeHold { .. }) {
+                reached_hold = true;
+                break;
+            }
+        }
+        assert!(
+            reached_hold,
+            "held balestra-lunge must commit to full LungeHold"
+        );
+
+        // 3. Forward Leap acts as broken-time balestra hop (0.18 s anti-spam cooldown + hop window -> delayed balestra-lunge bypass)
+        let mut m_leap = MatchState::new(Weapon::Epee, 9903);
+        m_leap.place_fencer(0, -4.0);
+        m_leap.place_fencer(1, 4.0);
+        for _ in 0..14 {
+            m_leap.step(adv_cmd, idle);
+        }
+        m_leap.step(leap_cmd, idle);
+        assert!(
+            matches!(m_leap.fencers[0].footwork, FootworkState::LeapAir { dir, .. } if dir > 0.0),
+            "advancing leap must launch forward LeapAir"
+        );
+        // Wait for touchdown
+        let mut landed = false;
+        for _ in 0..30 {
+            m_leap.step(idle, idle);
+            if matches!(m_leap.fencers[0].footwork, FootworkState::EnGarde) {
+                landed = true;
+                break;
+            }
+        }
+        assert!(landed, "forward leap must land in EnGarde");
+        assert!(
+            m_leap.fencers[0].action_cooldown > 0.12,
+            "v2 forward leap must retain 0.18s cooldown to block Leap->Leap spam (got {:.3}s)",
+            m_leap.fencers[0].action_cooldown
+        );
+        assert!(
+            m_leap.fencers[0].balestra_hop_window > 0.15,
+            "v2 forward leap must open balestra_hop_window ({:.3}s)",
+            m_leap.fencers[0].balestra_hop_window
+        );
+        // Immediate back-to-back Leap must be blocked by action_cooldown
+        let mut m_leap_spam = m_leap.clone();
+        m_leap_spam.step(leap_cmd, idle);
+        assert!(
+            !matches!(m_leap_spam.fencers[0].footwork, FootworkState::LeapAir { .. }),
+            "back-to-back Leap->Leap must be blocked during landing cooldown"
+        );
+        // Broken-time pause (4 ticks = 67 ms idle) then fire delayed balestra-lunge bypassing cooldown!
+        for _ in 0..4 {
+            m_leap.step(idle, idle);
+        }
+        m_leap.step(lunge_cmd, idle);
+        assert!(
+            matches!(
+                m_leap.fencers[0].footwork,
+                FootworkState::LungeDrive { balestra: true, .. }
+            ),
+            "delayed lunge inside forward-leap balestra_hop_window must launch balestra LungeDrive, got {:?}",
+            m_leap.fencers[0].footwork
+        );
+    }
 }
