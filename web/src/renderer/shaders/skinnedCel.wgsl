@@ -11,9 +11,10 @@ struct CameraUniform {
 
 struct ObjectUniform {
   model: mat4x4<f32>,
-  tint: vec4<f32>,      // rgb = subtle team tint, a = specular hint
-  flags: vec4<f32>,     // x = useSkin, y = rimStrength, z = metallicHint, w = foilTapeTeam
-  shoeTint: vec4<f32>,  // rgb = archetype shoe tint color, a = blend strength (0 = disabled)
+  tint: vec4<f32>,        // rgb = subtle team tint, a = specular hint
+  flags: vec4<f32>,       // x = useSkin, y = rimStrength, z = metallicHint, w = foilTapeTeam
+  shoeTint: vec4<f32>,    // rgb = archetype shoe tint color, a = blend strength (0 = disabled)
+  clothMotion: vec4<f32>, // xyz = damped inertial cloth lag (m, <=4.5mm), w = fold ripple phase
 };
 
 struct JointTransform {
@@ -133,8 +134,25 @@ fn vs_main(v: VertexIn) -> VertexOut {
     }
   }
 
-  let worldPos4 = obj.model * skinnedPos;
+  var worldPos4 = obj.model * skinnedPos;
   let worldNorm = normalize((obj.model * vec4<f32>(skinnedNorm, 0.0)).xyz);
+
+  // Subtle inertial cloth oscillation (<= ~4.5mm) strictly on jacket/lamé/knickers
+  // (excludes shoes+socks y<=0.51, collar+neck+mask y>=1.44, glove+cuff & offhand |x|>=0.51)
+  if (obj.flags.x > 0.5 && obj.flags.z < 0.5) {
+    let clothMask = smoothstep(0.51, 0.62, v.position.y)
+                  * (1.0 - smoothstep(1.36, 1.44, v.position.y))
+                  * (1.0 - smoothstep(0.42, 0.51, abs(v.position.x)));
+    let motionMag = length(obj.clothMotion.xyz);
+    if (clothMask > 0.001 && motionMag > 1e-5) {
+      let waveA = sin(v.position.y * 22.0 + v.position.x * 14.0 - obj.clothMotion.w);
+      let waveB = cos(v.position.y * 34.0 - v.position.z * 18.0 + obj.clothMotion.w * 1.37);
+      let foldRipple = waveA * 0.65 + waveB * 0.35;
+      let lagDisp = obj.clothMotion.xyz * (0.50 + 0.50 * foldRipple);
+      let flutterAmp = min(motionMag * 0.45, 0.0020);
+      worldPos4 = vec4<f32>(worldPos4.xyz + (lagDisp + worldNorm * (foldRipple * flutterAmp)) * clothMask, 1.0);
+    }
+  }
 
   var out: VertexOut;
   out.clipPos = camera.viewProj * worldPos4;

@@ -14,7 +14,7 @@ import { loadGlb, type ParsedGlbMesh } from "./glbLoader";
 
 const MAX_JOINTS = 96;
 const MAX_DYN_LIGHTS = 12;
-const OBJ_UNIFORM_BYTES = 112; // model (64) + tint (16) + flags (16) + shoeTint (16)
+const OBJ_UNIFORM_BYTES = 128; // model (64) + tint (16) + flags (16) + shoeTint (16) + clothMotion (16)
 const CAMERA_UNIFORM_BYTES = 576; // viewProj(64) + lightViewProj(64) + eyePos(16) + p1Light(16) + p2Light(16) + envParams(16) + dynLightPos[12](192) + dynLightCol[12](192)
 const SHADOW_MAP_SIZE = 1024;
 const GUARD_CUBE_SIZE = 32; // Very-low-res reflective cube camera for weapon guards (32x32x6 + 5px Gaussian blur)
@@ -2071,6 +2071,115 @@ export class Model3DRenderer {
   private cachedAlbedoTexMap = new WeakMap<ImageBitmap, GPUTexture>();
   private cachedSpecularTexMap = new WeakMap<ImageBitmap, GPUTexture>();
 
+  // Per-fencer 2nd-order damped harmonic oscillator for subtle (2-4.5mm) jacket/lamé/knickers cloth inertia
+  private clothState: Array<{
+    initialized: boolean;
+    lastTimeMs: number;
+    prevPelvis: Vec3;
+    prevVel: Vec3;
+    disp: Vec3;
+    vel: Vec3;
+    phase: number;
+    speedEma: number;
+  }> = [0, 1].map(() => ({
+    initialized: false,
+    lastTimeMs: 0,
+    prevPelvis: [0, 0, 0],
+    prevVel: [0, 0, 0],
+    disp: [0, 0, 0],
+    vel: [0, 0, 0],
+    phase: 0,
+    speedEma: 0,
+  }));
+
+  private stepClothOscillator(team: 0 | 1, pelvis: Vec3): [number, number, number, number] {
+    const s = this.clothState[team];
+    const nowMs = performance.now();
+    if (!s.initialized) {
+      s.initialized = true;
+      s.lastTimeMs = nowMs;
+      s.prevPelvis = [pelvis[0], pelvis[1], pelvis[2]];
+      s.prevVel = [0, 0, 0];
+      s.disp = [0, 0, 0];
+      s.vel = [0, 0, 0];
+      s.speedEma = 0;
+      return [0, 0, 0, s.phase];
+    }
+    const rawDt = (nowMs - s.lastTimeMs) * 0.001;
+    // Avoid double-stepping when shadow pass + main pass render in the same frame
+    if (rawDt < 0.002) {
+      return [s.disp[0], s.disp[1], s.disp[2], s.phase];
+    }
+    s.lastTimeMs = nowMs;
+    if (rawDt > 0.25) {
+      s.prevPelvis = [pelvis[0], pelvis[1], pelvis[2]];
+      s.prevVel = [0, 0, 0];
+      s.disp = [0, 0, 0];
+      s.vel = [0, 0, 0];
+      s.speedEma = 0;
+      return [0, 0, 0, s.phase];
+    }
+    const dt = Math.min(rawDt, 0.04);
+    const dx = pelvis[0] - s.prevPelvis[0];
+    const dy = pelvis[1] - s.prevPelvis[1];
+    const dz = pelvis[2] - s.prevPelvis[2];
+    const stepDist = Math.hypot(dx, dy, dz);
+    s.prevPelvis = [pelvis[0], pelvis[1], pelvis[2]];
+    // Reset cleanly on bout reset / teleport
+    if (stepDist > 0.6) {
+      s.prevVel = [0, 0, 0];
+      s.disp = [0, 0, 0];
+      s.vel = [0, 0, 0];
+      s.speedEma = 0;
+      return [0, 0, 0, s.phase];
+    }
+    const ivx = dx / dt;
+    const ivy = dy / dt;
+    const ivz = dz / dt;
+    const vx = s.prevVel[0] * 0.55 + ivx * 0.45;
+    const vy = s.prevVel[1] * 0.55 + ivy * 0.45;
+    const vz = s.prevVel[2] * 0.55 + ivz * 0.45;
+    let ax = (vx - s.prevVel[0]) / dt;
+    let ay = (vy - s.prevVel[1]) / dt;
+    let az = (vz - s.prevVel[2]) / dt;
+    const accMag = Math.hypot(ax, ay, az);
+    if (accMag > 16.0) {
+      const sc = 16.0 / accMag;
+      ax *= sc;
+      ay *= sc;
+      az *= sc;
+    }
+    s.prevVel = [vx, vy, vz];
+    const spd = Math.hypot(vx, vy, vz);
+    s.speedEma = s.speedEma * 0.85 + spd * 0.15;
+
+    // Crisp 800N fabric spring-damper: omega = 17.5 rad/s, zeta ~= 0.39
+    const k = 306.25;
+    const c = 13.5;
+    // Trailing inertial lag from acceleration + gentle drag during fast footwork
+    const tx = -ax * 0.00042 - vx * 0.00055;
+    const ty = -ay * 0.00035 - vy * 0.00040;
+    const tz = -az * 0.00042 - vz * 0.00055;
+
+    s.vel[0] += ((tx - s.disp[0]) * k - s.vel[0] * c) * dt;
+    s.vel[1] += ((ty - s.disp[1]) * k - s.vel[1] * c) * dt;
+    s.vel[2] += ((tz - s.disp[2]) * k - s.vel[2] * c) * dt;
+    s.disp[0] += s.vel[0] * dt;
+    s.disp[1] += s.vel[1] * dt;
+    s.disp[2] += s.vel[2] * dt;
+
+    // Hard safety cap at 4.5 mm so oscillation stays strictly subtle
+    const dMag = Math.hypot(s.disp[0], s.disp[1], s.disp[2]);
+    if (dMag > 0.0045) {
+      const sc = 0.0045 / dMag;
+      s.disp[0] *= sc;
+      s.disp[1] *= sc;
+      s.disp[2] *= sc;
+    }
+    s.phase = (s.phase + dt * (4.5 + s.speedEma * 4.2)) % (Math.PI * 200.0);
+    return [s.disp[0], s.disp[1], s.disp[2], s.phase];
+  }
+
   public overrideFencerTexture(bitmap: ImageBitmap | null): void {
     if (!bitmap) {
       if (this.customAlbedoTex !== null) {
@@ -3606,6 +3715,13 @@ export class Model3DRenderer {
         u[25] = shoeCol[1];
         u[26] = shoeCol[2];
         u[27] = 0.48; // subtle shoe tint blend strength
+      }
+      if (!this.restPoseMode) {
+        const cm = this.stepClothOscillator(tIdx, pose.pelvis);
+        u[28] = cm[0];
+        u[29] = cm[1];
+        u[30] = cm[2];
+        u[31] = cm[3];
       }
       this.device.queue.writeBuffer(slot.objUniformBuffer, 0, u.buffer as ArrayBuffer, 0, OBJ_UNIFORM_BYTES);
 

@@ -9,6 +9,7 @@ struct ObjectUniform {
   tint: vec4<f32>,
   flags: vec4<f32>, // x = useSkin
   shoeTint: vec4<f32>,
+  clothMotion: vec4<f32>,
 };
 
 struct JointTransform {
@@ -94,6 +95,18 @@ fn vs_main(v: VertexIn) -> @builtin(position) vec4<f32> {
       skinnedPos = vec4<f32>(pos, 1.0);
     }
   }
-  let worldPos4 = obj.model * skinnedPos;
+  var worldPos4 = obj.model * skinnedPos;
+  if (obj.flags.x > 0.5 && obj.flags.z < 0.5) {
+    let clothMask = smoothstep(0.51, 0.62, v.position.y)
+                  * (1.0 - smoothstep(1.36, 1.44, v.position.y))
+                  * (1.0 - smoothstep(0.42, 0.51, abs(v.position.x)));
+    let motionMag = length(obj.clothMotion.xyz);
+    if (clothMask > 0.001 && motionMag > 1e-5) {
+      let waveA = sin(v.position.y * 22.0 + v.position.x * 14.0 - obj.clothMotion.w);
+      let waveB = cos(v.position.y * 34.0 - v.position.z * 18.0 + obj.clothMotion.w * 1.37);
+      let foldRipple = waveA * 0.65 + waveB * 0.35;
+      worldPos4 = vec4<f32>(worldPos4.xyz + obj.clothMotion.xyz * (0.50 + 0.50 * foldRipple) * clothMask, 1.0);
+    }
+  }
   return camera.lightViewProj * worldPos4;
 }
