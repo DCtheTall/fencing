@@ -29,6 +29,7 @@ def parse_args():
     p.add_argument("--no-side-gaskets", action="store_true")
     p.add_argument("--liner-inset", type=float, default=0.0080)
     p.add_argument("--front-bib-drop", type=float, default=0.0)
+    p.add_argument("--preserve-shoulder-weights", action="store_true")
     return p.parse_args(argv)
 
 
@@ -299,6 +300,10 @@ def main():
     vg_head = mesh_obj.vertex_groups.get("mixamorig:Head")
     vg_neck = mesh_obj.vertex_groups.get("mixamorig:Neck")
     vg_spine2 = mesh_obj.vertex_groups.get("mixamorig:Spine2")
+    shoulder_arm_gids = {
+        g.index for g in mesh_obj.vertex_groups
+        if any(tok in g.name for tok in ("Shoulder", "Arm"))
+    }
     if vg_head and vg_neck and vg_spine2:
         mw2 = mesh_obj.matrix_world
         fixed_head_verts = 0
@@ -316,7 +321,19 @@ def main():
             # The mask/head/bib is strictly within |x| <= 0.112m on all 4 v2 models,
             # while shoulder caps reach z = 1.515m at |x| >= 0.13m. Never touch shoulder/arm weights!
             shoulder_zone = 1.0 - smoothstep(1.535, 1.560, wp.z)
-            lat_fade = 1.0 - shoulder_zone * smoothstep(0.095, 0.125, abs(wp.x))
+            if args.preserve_shoulder_weights:
+                # Respect original Mixamo Shoulder/Arm AND rear-collar weights ONLY in the
+                # torso/shoulder plane (wp.y > -0.045, wp.z < 1.535) so narrower shoulders and
+                # the rear collar never get pulled by Head/Neck, while the protruding front mask
+                # chin & front bib (wp.y <= -0.045) remain 100% rigid with Head/bib twist!
+                orig_sh_w = sum(float(g.weight) for g in v.groups if g.group in shoulder_arm_gids)
+                in_torso_y = smoothstep(-0.055, -0.020, wp.y)
+                sh_keep = smoothstep(0.06, 0.35, orig_sh_w) * in_torso_y
+                rear_keep = smoothstep(-0.005, 0.030, wp.y)
+                lat_x_fade = smoothstep(0.075, 0.105, abs(wp.x)) * in_torso_y
+                lat_fade = 1.0 - shoulder_zone * max(sh_keep, rear_keep, lat_x_fade)
+            else:
+                lat_fade = 1.0 - shoulder_zone * smoothstep(0.095, 0.125, abs(wp.x))
             if lat_fade <= 0.005:
                 continue
 
@@ -369,9 +386,9 @@ def main():
                 fixed_head_verts += 1
         print(f"Unified mask+bib & smoothed rear-collar weights across {fixed_head_verts} vertices")
 
-        if args.front_bib_drop > 0.0:
+        if args.front_bib_drop > 0.0 or args.preserve_shoulder_weights:
             # 6-pass surface Laplacian weight smoothing across the bib/collar transition zone
-            # (1.385 <= z <= 1.520, |x| <= 0.115) so adjacent bib triangles never self-intersect!
+            # (1.385 <= z <= 1.535, |x| <= 0.115) so adjacent bib/collar triangles never pinch or self-intersect!
             adj = defaultdict(set)
             for edge in mesh_obj.data.edges:
                 v0, v1 = edge.vertices[0], edge.vertices[1]
