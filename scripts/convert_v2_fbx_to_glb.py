@@ -28,6 +28,7 @@ def parse_args():
     p.add_argument("--height", type=float, default=TARGET_HEIGHT_M)
     p.add_argument("--no-side-gaskets", action="store_true")
     p.add_argument("--liner-inset", type=float, default=0.0080)
+    p.add_argument("--front-bib-drop", type=float, default=0.0)
     return p.parse_args(argv)
 
 
@@ -267,7 +268,10 @@ def main():
     # - Rear jacket collar (y >= +0.015): stays smoothly blended between Spine2 & Neck (no Head pull on collar!)
     #   and only transitions to Head at the nape/hairline (z in [1.545m, 1.575m]), with smooth lateral falloff.
     def smoothstep(e0, e1, x):
-        t = max(0.0, min(1.0, (x - e0) / max(1e-6, e1 - e0)))
+        d = e1 - e0
+        if abs(d) < 1e-6:
+            return 0.0
+        t = max(0.0, min(1.0, (x - e0) / d))
         return t * t * (3.0 - 2.0 * t)
 
     vg_head = mesh_obj.vertex_groups.get("mixamorig:Head")
@@ -285,7 +289,7 @@ def main():
                 fixed_head_verts += 1
                 continue
             wp = mw2 @ v.co
-            if wp.z < 1.410:
+            if wp.z < 1.410 - args.front_bib_drop:
                 continue
             # The mask/head/bib is strictly within |x| <= 0.112m on all 4 v2 models,
             # while shoulder caps reach z = 1.515m at |x| >= 0.13m. Never touch shoulder/arm weights!
@@ -299,12 +303,17 @@ def main():
             # the entire ear-flap & upper bib flat and un-pinched!
             is_front = smoothstep(-0.025, -0.065, wp.y)
             is_rear = smoothstep(0.035, 0.095, wp.y)
+            # When --front-bib-drop > 0 (e.g. Male Cel v2 whose front bib overhangs down to z=1.415m),
+            # let the overhanging front bib (y < -0.060m) follow Head/Neck down to its hem so it
+            # never stays behind poking out past the turned mask bib.
+            overhang = smoothstep(-0.052, -0.074, wp.y) if args.front_bib_drop > 0.0 else 0.0
+            fdrop = args.front_bib_drop * max(is_front * 0.5, overhang)
             # Bottom of twist (100% Spine2 -> Neck begins):
-            z_bot = (1.415 * (1.0 - is_front) + 1.410 * is_front) * (1.0 - is_rear) + 1.435 * is_rear
+            z_bot = (1.415 * (1.0 - is_front) + (1.410 - fdrop) * is_front) * (1.0 - is_rear) + 1.435 * is_rear
             # Midpoint of twist (100% Neck = 45 deg, zero Spine2 above here, zero Head below here):
-            z_mid = (1.460 * (1.0 - is_front) + 1.448 * is_front) * (1.0 - is_rear) + 1.495 * is_rear
+            z_mid = (1.460 * (1.0 - is_front) + (1.448 - fdrop) * is_front) * (1.0 - is_rear) + 1.495 * is_rear
             # Top of twist (100% rigid Head = 82 deg): keeps entire ear-flap flat with no sharp corner!
-            z_top = (1.500 * (1.0 - is_front) + 1.482 * is_front) * (1.0 - is_rear) + 1.535 * is_rear
+            z_top = (1.500 * (1.0 - is_front) + (1.482 - fdrop) * is_front) * (1.0 - is_rear) + 1.535 * is_rear
 
             if wp.z >= z_top and lat_fade >= 0.995:
                 for gid in [g.group for g in v.groups]:
