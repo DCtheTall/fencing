@@ -198,9 +198,10 @@ fn fs_main(in: VertexOut) -> GBufferOut {
   let ndh = max(dot(n, halfVec), 0.0);
   let shadow = sampleCelSelfShadow(in.worldPos, n);
 
-  let contDiffuse = (ndl * 0.5 + 0.5) * mix(0.32, 1.0, shadow);
+  // Keep continuous lighting field (for 1px Laplacian ink lines) free of shadow-map texel staircases
+  let contDiffuse = ndl * 0.5 + 0.5;
   let contFill = max(dot(n, fillDir), 0.0) * 0.16;
-  let contSpec = pow(ndh, 28.0) * shadow * 0.35;
+  let contSpec = pow(ndh, 28.0) * 0.35;
   let contLight = clamp(contDiffuse + contFill + contSpec, 0.0, 1.0);
 
   // Cel shading: Lit + Two-Tone Shadows (mid-shadow & deep core shadow)
