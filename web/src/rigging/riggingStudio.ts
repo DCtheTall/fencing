@@ -1479,11 +1479,11 @@ export async function launchRiggingStudio(
         loadSpecBitmap("/models/v2/fencer_male_cel_v2_spec_foil.jpg?v=1"),
         loadSpecBitmap("/models/v2/fencer_female_cel_v2_spec_foil.jpg?v=1"),
         loadSpecBitmap("/models/v2/fencer_male_3d_v2_albedo_sabre.jpg?v=1"),
-        loadSpecBitmap("/models/v2/fencer_female_3d_v2_albedo_sabre.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_female_3d_v2_albedo_sabre.jpg?v=2"),
         loadSpecBitmap("/models/v2/fencer_male_cel_v2_albedo_sabre.jpg?v=2"),
         loadSpecBitmap("/models/v2/fencer_female_cel_v2_albedo_sabre.jpg?v=2"),
         loadSpecBitmap("/models/v2/fencer_male_3d_v2_spec_sabre.jpg?v=1"),
-        loadSpecBitmap("/models/v2/fencer_female_3d_v2_spec_sabre.jpg?v=1"),
+        loadSpecBitmap("/models/v2/fencer_female_3d_v2_spec_sabre.jpg?v=2"),
         loadSpecBitmap("/models/v2/fencer_male_cel_v2_spec_sabre.jpg?v=1"),
         loadSpecBitmap("/models/v2/fencer_female_cel_v2_spec_sabre.jpg?v=1"),
       ]);
