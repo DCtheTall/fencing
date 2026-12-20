@@ -303,17 +303,11 @@ def main():
             # the entire ear-flap & upper bib flat and un-pinched!
             is_front = smoothstep(-0.025, -0.065, wp.y)
             is_rear = smoothstep(0.035, 0.095, wp.y)
-            # When --front-bib-drop > 0 (e.g. Male Cel v2 whose front bib overhangs down to z=1.415m),
-            # let the overhanging front bib (y < -0.060m) follow Head/Neck down to its hem so it
-            # never stays behind poking out past the turned mask bib.
-            overhang = smoothstep(-0.052, -0.074, wp.y) if args.front_bib_drop > 0.0 else 0.0
-            fdrop = args.front_bib_drop * max(is_front * 0.5, overhang)
-            # Bottom of twist (100% Spine2 -> Neck begins):
-            z_bot = (1.415 * (1.0 - is_front) + (1.410 - fdrop) * is_front) * (1.0 - is_rear) + 1.435 * is_rear
-            # Midpoint of twist (100% Neck = 45 deg, zero Spine2 above here, zero Head below here):
-            z_mid = (1.460 * (1.0 - is_front) + (1.448 - fdrop) * is_front) * (1.0 - is_rear) + 1.495 * is_rear
-            # Top of twist (100% rigid Head = 82 deg): keeps entire ear-flap flat with no sharp corner!
-            z_top = (1.500 * (1.0 - is_front) + (1.482 - fdrop) * is_front) * (1.0 - is_rear) + 1.535 * is_rear
+            fdrop = args.front_bib_drop
+            # Keep front & side Z thresholds consistent (no steep Y-shear that causes bib self-intersection!)
+            z_bot = (1.415 - fdrop) * (1.0 - is_rear) + 1.435 * is_rear
+            z_mid = (1.460 - fdrop * 0.75) * (1.0 - is_rear) + 1.495 * is_rear
+            z_top = (1.500 - fdrop * 0.50) * (1.0 - is_rear) + 1.535 * is_rear
 
             if wp.z >= z_top and lat_fade >= 0.995:
                 for gid in [g.group for g in v.groups]:
@@ -352,6 +346,53 @@ def main():
                     vg_spine2.add([v.index], w_spine_val, "ADD")
                 fixed_head_verts += 1
         print(f"Unified mask+bib & smoothed rear-collar weights across {fixed_head_verts} vertices")
+
+        if args.front_bib_drop > 0.0:
+            # 6-pass surface Laplacian weight smoothing across the bib/collar transition zone
+            # (1.385 <= z <= 1.520, |x| <= 0.115) so adjacent bib triangles never self-intersect!
+            adj = defaultdict(set)
+            for edge in mesh_obj.data.edges:
+                v0, v1 = edge.vertices[0], edge.vertices[1]
+                if v0 < orig_vert_count and v1 < orig_vert_count:
+                    adj[v0].add(v1)
+                    adj[v1].add(v0)
+            smooth_vids = [
+                v.index for v in mesh_obj.data.vertices
+                if v.index < orig_vert_count
+                and 1.385 <= (mw2 @ v.co).z <= 1.520
+                and abs((mw2 @ v.co).x) <= 0.115
+            ]
+            # Snapshot weights for smooth_vids + their 1-ring neighbors
+            all_vids = set(smooth_vids)
+            for vi in smooth_vids:
+                all_vids.update(adj[vi])
+            w_map = {}
+            for vi in all_vids:
+                w_map[vi] = {g.group: float(g.weight) for g in mesh_obj.data.vertices[vi].groups if g.weight > 1e-4}
+            for _ in range(6):
+                nxt = {}
+                for vi in smooth_vids:
+                    nbrs = adj[vi]
+                    if not nbrs:
+                        continue
+                    acc = defaultdict(float)
+                    for gid, w in w_map[vi].items():
+                        acc[gid] += w * 0.50
+                    inv_n = 0.50 / len(nbrs)
+                    for nb in nbrs:
+                        for gid, w in w_map[nb].items():
+                            acc[gid] += w * inv_n
+                    tot = sum(acc.values())
+                    if tot > 1e-5:
+                        nxt[vi] = {gid: w / tot for gid, w in acc.items() if w / tot > 0.005}
+                w_map.update(nxt)
+            for vi in smooth_vids:
+                v = mesh_obj.data.vertices[vi]
+                for gid in [g.group for g in v.groups]:
+                    mesh_obj.vertex_groups[gid].remove([vi])
+                for gid, w in w_map[vi].items():
+                    mesh_obj.vertex_groups[gid].add([vi], w, "REPLACE")
+            print(f"Applied 6-pass Laplacian bib/collar weight smoothing across {len(smooth_vids)} vertices")
 
     # Calibrate Hips height (z=0.940m, matching v1/sim-core ~0.95m pelvis height) so posed stances
     # lift the shoe soles cleanly onto y=0.00m without sinking into the piste, and align Foot/Toe bones.

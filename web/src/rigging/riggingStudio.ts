@@ -1437,7 +1437,7 @@ export async function launchRiggingStudio(
     ] = await Promise.all([
       loadGlb("/models/v2/fencer_male_3d_v2.glb?v=18"),
       loadGlb("/models/v2/fencer_female_3d_v2.glb?v=9").catch(() => null),
-      loadGlb("/models/v2/fencer_male_cel_v2.glb?v=10").catch(() => null),
+      loadGlb("/models/v2/fencer_male_cel_v2.glb?v=11").catch(() => null),
       loadGlb("/models/v2/fencer_female_cel_v2.glb?v=9").catch(() => null),
       loadGlb("/models/v2/weapon_epee_v2.glb?v=1").catch(() => null),
       loadGlb("/models/v2/weapon_epee_french_v2.glb?v=1").catch(() => null),
