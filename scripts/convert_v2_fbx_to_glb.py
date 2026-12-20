@@ -157,6 +157,28 @@ def main():
                     if adj:
                         l[uv_layer_bm].uv = adj[0].copy()
         print(f"Filled {len(filled.get('faces', []))} pinhole faces in head/bib region")
+
+    # Fix any inverted exterior faces on the front mask bib (e.g. Tripo UV-island normal flips
+    # under the mask chin that create jagged cel-outline & shadow patches!)
+    bvh_check = BVHTree.FromBMesh(bm_inner)
+    flipped_bib = 0
+    for f in bm_inner.faces:
+        fc = mw_cur @ f.calc_center_median()
+        if 1.43 <= fc.z <= 1.56 and abs(fc.x) < 0.095 and fc.y < -0.035:
+            out_dir = Vector((fc.x, fc.y, 0.0))
+            if out_dir.length < 1e-4:
+                continue
+            out_dir.normalize()
+            fn_w = (mw_cur.to_3x3() @ f.normal).normalized()
+            if fn_w.dot(out_dir) < -0.05:
+                # Confirm this face is on the exterior (nothing blocking the outward ray)
+                hit_loc, _, _, _ = bvh_check.ray_cast(fc + out_dir * 0.002, out_dir, 0.15)
+                if hit_loc is None:
+                    f.normal_flip()
+                    f.smooth = True
+                    flipped_bib += 1
+    if flipped_bib > 0:
+        print(f"Flipped {flipped_bib} inverted exterior faces on front mask bib")
     bvh_orig = BVHTree.FromBMesh(bm_inner)
 
     # Create a smooth unit sphere inside the mask/bib cavity and conform each vertex strictly inside
