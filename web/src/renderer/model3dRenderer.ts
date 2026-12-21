@@ -14,7 +14,13 @@ import { loadGlb, type ParsedGlbMesh } from "./glbLoader";
 
 const MAX_JOINTS = 96;
 const MAX_DYN_LIGHTS = 12;
-const OBJ_UNIFORM_BYTES = 128; // model (64) + tint (16) + flags (16) + shoeTint (16) + clothMotion (16)
+import {
+  SHOE_COLORWAY_BY_ID,
+  resolveLegacyShoeRgbToColorway,
+  type ShoeColorwayId,
+} from "./shoeColorways";
+
+const OBJ_UNIFORM_BYTES = 144; // model (64) + tint (16) + flags (16) + shoeTint (16) + clothMotion (16) + shoeSecondary (16)
 const CAMERA_UNIFORM_BYTES = 576; // viewProj(64) + lightViewProj(64) + eyePos(16) + p1Light(16) + p2Light(16) + envParams(16) + dynLightPos[12](192) + dynLightCol[12](192)
 const SHADOW_MAP_SIZE = 1024;
 const GUARD_CUBE_SIZE = 32; // Very-low-res reflective cube camera for weapon guards (32x32x6 + 5px Gaussian blur)
@@ -551,6 +557,7 @@ function transformPointByFrameDelta(
 interface GpuGlbAsset {
   parsed: ParsedGlbMesh;
   posBuffer: GPUBuffer;
+  celPosBuffer?: GPUBuffer;
   normBuffer: GPUBuffer;
   celNormBuffer: GPUBuffer;
   uvBuffer: GPUBuffer;
@@ -839,6 +846,71 @@ function straightenWeaponBlade(positions: Float32Array, rigidGuardEndX: number):
     const blend = u * u * (3 - 2 * u);
     positions[v * 3 + 1] = y - offY * blend;
     positions[v * 3 + 2] = z - offZ * blend;
+  }
+}
+
+/**
+ * Scales a weapon GLB's blade cross-section (`Y` and `Z`) around its local centerline by
+ * `crossSectionScale` while leaving blade length (`X`), bell guard, and grip untouched.
+ */
+const POINT_BLADE_CROSS_SECTION_SCALE = 1.15;
+const CEL_EPEE_BLADE_CROSS_SECTION_SCALE = 1.20;
+const CEL_FOIL_BLADE_CROSS_SECTION_SCALE = 1.25;
+
+function thickenWeaponBlade(
+  positions: Float32Array,
+  rigidGuardEndX: number,
+  crossSectionScale: number,
+): void {
+  if (Math.abs(crossSectionScale - 1.0) < 1e-4) return;
+  const vertCount = positions.length / 3;
+  const bladeEnd = 0.88;
+  const bins = 24;
+  const span = Math.max(0.05, bladeEnd - rigidGuardEndX);
+  const sumY = new Float64Array(bins);
+  const sumZ = new Float64Array(bins);
+  const cnt = new Uint32Array(bins);
+
+  for (let v = 0; v < vertCount; v++) {
+    const x = positions[v * 3 + 0];
+    const y = positions[v * 3 + 1];
+    const z = positions[v * 3 + 2];
+    if (x <= rigidGuardEndX || Math.hypot(y, z) > 0.026) continue;
+    const b = Math.min(bins - 1, Math.max(0, Math.floor(((x - rigidGuardEndX) / span) * bins)));
+    sumY[b] += y;
+    sumZ[b] += z;
+    cnt[b]++;
+  }
+
+  const cy = new Float64Array(bins);
+  const cz = new Float64Array(bins);
+  for (let b = 0; b < bins; b++) {
+    if (cnt[b] > 0) {
+      cy[b] = sumY[b] / cnt[b];
+      cz[b] = sumZ[b] / cnt[b];
+    } else if (b > 0) {
+      cy[b] = cy[b - 1];
+      cz[b] = cz[b - 1];
+    }
+  }
+
+  const extra = crossSectionScale - 1.0;
+  for (let v = 0; v < vertCount; v++) {
+    const x = positions[v * 3 + 0];
+    const y = positions[v * 3 + 1];
+    const z = positions[v * 3 + 2];
+    if (x <= rigidGuardEndX || Math.hypot(y, z) > 0.026) continue;
+    const t = Math.min(bins - 1, Math.max(0, ((x - rigidGuardEndX) / span) * (bins - 1)));
+    const i0 = Math.floor(t);
+    const i1 = Math.min(bins - 1, i0 + 1);
+    const f = t - i0;
+    const cY = cy[i0] * (1 - f) + cy[i1] * f;
+    const cZ = cz[i0] * (1 - f) + cz[i1] * f;
+    // Smooth ramp from 1.0 at the bell guard to crossSectionScale over 3.5 cm so the guard join stays seamless
+    const u = Math.min(1, Math.max(0, (x - rigidGuardEndX) / 0.035));
+    const s = 1.0 + extra * (u * u * (3 - 2 * u));
+    positions[v * 3 + 1] = cY + (y - cY) * s;
+    positions[v * 3 + 2] = cZ + (z - cZ) * s;
   }
 }
 
@@ -1133,7 +1205,7 @@ export class Model3DRenderer {
   private guardCubeCameraScratch = new Float32Array(CAMERA_UNIFORM_BYTES / 4);
   private lastCubeGuardCenter: Vec3 = [0, 1.15, 0];
   private lastShadowFencers: Array<{ asset: GpuGlbAsset; slot: DrawSlot; useCelNormals: boolean }> = [];
-  private lastShadowWeapons: Array<{ asset: GpuGlbAsset; slot: DrawSlot }> = [];
+  private lastShadowWeapons: Array<{ asset: GpuGlbAsset; slot: DrawSlot; useCel: boolean }> = [];
 
   // Low-resolution (160x90) planar reflection camera + 9px separable Gaussian blur for the piste
   private pisteReflRawTex: GPUTexture;
@@ -1178,7 +1250,7 @@ export class Model3DRenderer {
   private sabreSlots: [DrawSlot, DrawSlot] | null = null;
   private activeWeapon: "epee" | "foil" | "sabre" = "epee";
   private frenchGrip: [boolean, boolean] = [false, false];
-  private shoeColors: [Vec3 | null, Vec3 | null] = [null, null];
+  private shoeColorways: [ShoeColorwayId, ShoeColorwayId] = ["classic_white", "classic_white"];
   private bodyScaleOverrides: [number | null, number | null] = [null, null];
   private skinnedBladeSegCounts: Record<"epee" | "epee_french" | "foil" | "sabre", number> = {
     epee: -1,
@@ -1236,6 +1308,7 @@ export class Model3DRenderer {
   private specularMapEnabled = true;
   private customTextureSlots: [DrawSlot, DrawSlot] | null = null;
   private defaultSpecularTex: GPUTexture;
+  private defaultCustomMapTex: GPUTexture;
   private uploadedFencerCache = new WeakMap<
     ParsedGlbMesh,
     { asset: GpuGlbAsset; slots: [DrawSlot, DrawSlot] }
@@ -1503,6 +1576,18 @@ export class Model3DRenderer {
       [1, 1],
     );
 
+    this.defaultCustomMapTex = device.createTexture({
+      size: { width: 1, height: 1 },
+      format: "rgba8unorm",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    device.queue.writeTexture(
+      { texture: this.defaultCustomMapTex },
+      new Uint8Array([0, 0, 0, 0]),
+      { bytesPerRow: 4 },
+      [1, 1],
+    );
+
     this.objBindGroupLayout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
@@ -1510,6 +1595,7 @@ export class Model3DRenderer {
         { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
         { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
         { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+        { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
       ],
     });
 
@@ -1852,6 +1938,8 @@ export class Model3DRenderer {
         this.loadLinearImageTexture("/models/v2/fencer_male_cel_v2_spec_epee.jpg?v=1"),
         this.loadLinearImageTexture("/models/v2/fencer_male_cel_v2_spec_foil.jpg?v=1"),
         this.loadLinearImageTexture("/models/v2/fencer_male_cel_v2_spec_sabre.jpg?v=1"),
+        this.loadLinearImageTexture("/models/v2/fencer_male_3d_v2_custom_map.png?v=2"),
+        this.loadLinearImageTexture("/models/v2/fencer_male_cel_v2_custom_map.png?v=2"),
         this.loadHandPosesJson("/models/v2/hand_poses.json?v=2"),
         this.loadHandPosesJson("/models/v2/hand_poses_male_cel_v2.json?v=2"),
       ])
@@ -1868,34 +1956,36 @@ export class Model3DRenderer {
           maleCelSpecEpee,
           maleCelSpecFoil,
           maleCelSpecSabre,
+          maleCustomMap,
+          maleCelCustomMap,
           male3dHandPoses,
           maleCelHandPoses,
         ]) => {
           this.maleFencerAsset = this.uploadGlb(maleParsed, 0);
           this.animeMaleFencerAsset = this.uploadGlb(maleCelParsed, 0);
           this.maleFencerSlots = [
-            this.createDrawSlot(this.maleFencerAsset.texture, maleSpecEpee),
-            this.createDrawSlot(this.maleFencerAsset.texture, maleSpecEpee),
+            this.createDrawSlot(this.maleFencerAsset.texture, maleSpecEpee, maleCustomMap),
+            this.createDrawSlot(this.maleFencerAsset.texture, maleSpecEpee, maleCustomMap),
           ];
           this.maleFoilFencerSlots = [
-            this.createDrawSlot(maleFoilTex, maleSpecFoil),
-            this.createDrawSlot(maleFoilTex, maleSpecFoil),
+            this.createDrawSlot(maleFoilTex, maleSpecFoil, maleCustomMap),
+            this.createDrawSlot(maleFoilTex, maleSpecFoil, maleCustomMap),
           ];
           this.maleSabreFencerSlots = [
-            this.createDrawSlot(maleSabreTex, maleSpecSabre),
-            this.createDrawSlot(maleSabreTex, maleSpecSabre),
+            this.createDrawSlot(maleSabreTex, maleSpecSabre, maleCustomMap),
+            this.createDrawSlot(maleSabreTex, maleSpecSabre, maleCustomMap),
           ];
           this.animeMaleFencerSlots = [
-            this.createDrawSlot(this.animeMaleFencerAsset.texture, maleCelSpecEpee),
-            this.createDrawSlot(this.animeMaleFencerAsset.texture, maleCelSpecEpee),
+            this.createDrawSlot(this.animeMaleFencerAsset.texture, maleCelSpecEpee, maleCelCustomMap),
+            this.createDrawSlot(this.animeMaleFencerAsset.texture, maleCelSpecEpee, maleCelCustomMap),
           ];
           this.animeMaleFoilFencerSlots = [
-            this.createDrawSlot(maleCelFoilTex, maleCelSpecFoil),
-            this.createDrawSlot(maleCelFoilTex, maleCelSpecFoil),
+            this.createDrawSlot(maleCelFoilTex, maleCelSpecFoil, maleCelCustomMap),
+            this.createDrawSlot(maleCelFoilTex, maleCelSpecFoil, maleCelCustomMap),
           ];
           this.animeMaleSabreFencerSlots = [
-            this.createDrawSlot(maleCelSabreTex, maleCelSpecSabre),
-            this.createDrawSlot(maleCelSabreTex, maleCelSpecSabre),
+            this.createDrawSlot(maleCelSabreTex, maleCelSpecSabre, maleCelCustomMap),
+            this.createDrawSlot(maleCelSabreTex, maleCelSpecSabre, maleCelCustomMap),
           ];
           if (male3dHandPoses) this.v2HandPoses.male_3d = male3dHandPoses;
           if (maleCelHandPoses) this.v2HandPoses.male_cel = maleCelHandPoses;
@@ -1940,8 +2030,12 @@ export class Model3DRenderer {
     this.bodyScaleOverrides[1] = p2Start > 0 ? readScale(p2Start) : null;
   }
 
+  public setShoeColorway(idx: 0 | 1, id: ShoeColorwayId): void {
+    this.shoeColorways[idx] = id;
+  }
+
   public setShoeColor(idx: 0 | 1, rgb: Vec3 | null): void {
-    this.shoeColors[idx] = rgb ? [rgb[0], rgb[1], rgb[2]] : null;
+    this.shoeColorways[idx] = resolveLegacyShoeRgbToColorway(rgb);
   }
 
   /**
@@ -2259,11 +2353,19 @@ export class Model3DRenderer {
 
     let cached = this.uploadedWeaponCache.get(parsed);
     if (!cached) {
+      const cutoff = weaponKey === "foil" ? 0.088 : weaponKey === "sabre" ? 0.056 : 0.078;
       if (!skipStraighten) {
-        const cutoff = weaponKey === "foil" ? 0.088 : weaponKey === "sabre" ? 0.056 : 0.078;
         straightenWeaponBlade(parsed.positions, cutoff);
       }
+      const rawPositions = weaponKey !== "sabre" ? new Float32Array(parsed.positions) : null;
+      if (weaponKey !== "sabre") {
+        thickenWeaponBlade(parsed.positions, cutoff, POINT_BLADE_CROSS_SECTION_SCALE);
+      }
       const asset = this.uploadGlb(parsed);
+      if (rawPositions) {
+        const celScale = weaponKey === "foil" ? CEL_FOIL_BLADE_CROSS_SECTION_SCALE : CEL_EPEE_BLADE_CROSS_SECTION_SCALE;
+        this.attachCelBladeBuffer(asset, rawPositions, cutoff, celScale);
+      }
       let specTex: GPUTexture | undefined;
       if (specularBitmap && specularBitmap.width > 0 && specularBitmap.height > 0) {
         specTex = this.device.createTexture({
@@ -2387,6 +2489,8 @@ export class Model3DRenderer {
       epeeFrenchSpecTex,
       foilSpecTex,
       sabreSpecTex,
+      femCustomMap,
+      animeCustomMap,
       fem3dHandPoses,
       femCelHandPoses,
       backdropTex,
@@ -2412,6 +2516,8 @@ export class Model3DRenderer {
       this.loadLinearImageTexture("/models/v2/weapon_epee_french_v2_spec.jpg?v=1"),
       this.loadLinearImageTexture("/models/v2/weapon_foil_v2_spec.jpg?v=1"),
       this.loadLinearImageTexture("/models/v2/weapon_sabre_v2_spec.jpg?v=1"),
+      this.loadLinearImageTexture("/models/v2/fencer_female_3d_v2_custom_map.png?v=2"),
+      this.loadLinearImageTexture("/models/v2/fencer_female_cel_v2_custom_map.png?v=3"),
       this.loadHandPosesJson("/models/v2/hand_poses_female_3d_v2.json?v=2"),
       this.loadHandPosesJson("/models/v2/hand_poses_female_cel_v2.json?v=6"),
       this.loadImageTexture("/textures/grand_palais_backdrop.jpg?v=1"),
@@ -2425,36 +2531,45 @@ export class Model3DRenderer {
     });
     this.fencerAsset = this.uploadGlb(fencerParsed, 0);
     this.animeFencerAsset = this.uploadGlb(animeParsed, 0);
+    const epeeRawPos = new Float32Array(epeeParsed.positions);
+    const epeeFrenchRawPos = new Float32Array(epeeFrenchParsed.positions);
+    const foilRedRawPos = new Float32Array(foilRedParsed.positions);
+    thickenWeaponBlade(epeeParsed.positions, 0.078, POINT_BLADE_CROSS_SECTION_SCALE);
+    thickenWeaponBlade(epeeFrenchParsed.positions, 0.078, POINT_BLADE_CROSS_SECTION_SCALE);
+    thickenWeaponBlade(foilRedParsed.positions, 0.088, POINT_BLADE_CROSS_SECTION_SCALE);
     this.epeeAsset = this.uploadGlb(epeeParsed);
     this.epeeFrenchAsset = this.uploadGlb(epeeFrenchParsed);
     this.foilAsset = this.uploadGlb(foilRedParsed);
     const foilGreenAsset = this.uploadGlb(foilGreenParsed);
+    this.attachCelBladeBuffer(this.epeeAsset, epeeRawPos, 0.078, CEL_EPEE_BLADE_CROSS_SECTION_SCALE);
+    this.attachCelBladeBuffer(this.epeeFrenchAsset, epeeFrenchRawPos, 0.078, CEL_EPEE_BLADE_CROSS_SECTION_SCALE);
+    this.attachCelBladeBuffer(this.foilAsset, foilRedRawPos, 0.088, CEL_FOIL_BLADE_CROSS_SECTION_SCALE);
     this.sabreAsset = this.uploadGlb(sabreParsed);
     if (fem3dHandPoses) this.v2HandPoses.female_3d = fem3dHandPoses;
     if (femCelHandPoses) this.v2HandPoses.female_cel = femCelHandPoses;
     this.fencerSlots = [
-      this.createDrawSlot(this.fencerAsset.texture, femSpecEpee),
-      this.createDrawSlot(this.fencerAsset.texture, femSpecEpee),
+      this.createDrawSlot(this.fencerAsset.texture, femSpecEpee, femCustomMap),
+      this.createDrawSlot(this.fencerAsset.texture, femSpecEpee, femCustomMap),
     ];
     this.foilFencerSlots = [
-      this.createDrawSlot(foilFencerTex, femSpecFoil),
-      this.createDrawSlot(foilFencerTex, femSpecFoil),
+      this.createDrawSlot(foilFencerTex, femSpecFoil, femCustomMap),
+      this.createDrawSlot(foilFencerTex, femSpecFoil, femCustomMap),
     ];
     this.sabreFencerSlots = [
-      this.createDrawSlot(sabreFencerTex, femSpecSabre),
-      this.createDrawSlot(sabreFencerTex, femSpecSabre),
+      this.createDrawSlot(sabreFencerTex, femSpecSabre, femCustomMap),
+      this.createDrawSlot(sabreFencerTex, femSpecSabre, femCustomMap),
     ];
     this.animeFencerSlots = [
-      this.createDrawSlot(this.animeFencerAsset.texture, animeSpecEpee),
-      this.createDrawSlot(this.animeFencerAsset.texture, animeSpecEpee),
+      this.createDrawSlot(this.animeFencerAsset.texture, animeSpecEpee, animeCustomMap),
+      this.createDrawSlot(this.animeFencerAsset.texture, animeSpecEpee, animeCustomMap),
     ];
     this.animeFoilFencerSlots = [
-      this.createDrawSlot(animeFoilTex, animeSpecFoil),
-      this.createDrawSlot(animeFoilTex, animeSpecFoil),
+      this.createDrawSlot(animeFoilTex, animeSpecFoil, animeCustomMap),
+      this.createDrawSlot(animeFoilTex, animeSpecFoil, animeCustomMap),
     ];
     this.animeSabreFencerSlots = [
-      this.createDrawSlot(animeSabreTex, animeSpecSabre),
-      this.createDrawSlot(animeSabreTex, animeSpecSabre),
+      this.createDrawSlot(animeSabreTex, animeSpecSabre, animeCustomMap),
+      this.createDrawSlot(animeSabreTex, animeSpecSabre, animeCustomMap),
     ];
     this.epeeSlots = [
       this.createDrawSlot(this.epeeAsset.texture, epeeSpecTex),
@@ -2476,6 +2591,23 @@ export class Model3DRenderer {
       await this.ensureMaleAssets();
     }
     this.ready = true;
+  }
+
+  private attachCelBladeBuffer(
+    asset: GpuGlbAsset,
+    rawPositions: Float32Array,
+    cutoff: number,
+    celScale: number,
+  ): void {
+    const celPositions = new Float32Array(rawPositions);
+    thickenWeaponBlade(celPositions, cutoff, celScale);
+    const byteLength = Math.ceil(celPositions.byteLength / 4) * 4;
+    const buf = this.device.createBuffer({
+      size: Math.max(4, byteLength),
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+    });
+    this.device.queue.writeBuffer(buf, 0, celPositions.buffer, celPositions.byteOffset, celPositions.byteLength);
+    asset.celPosBuffer = buf;
   }
 
   private uploadGlb(parsed: ParsedGlbMesh, celSmoothIterations = 0): GpuGlbAsset {
@@ -2551,7 +2683,11 @@ export class Model3DRenderer {
     };
   }
 
-  private createDrawSlot(texture: GPUTexture, specularTexture?: GPUTexture): DrawSlot {
+  private createDrawSlot(
+    texture: GPUTexture,
+    specularTexture?: GPUTexture,
+    customMapTexture?: GPUTexture,
+  ): DrawSlot {
     const objUniformBuffer = this.device.createBuffer({
       size: OBJ_UNIFORM_BYTES,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
@@ -2568,6 +2704,7 @@ export class Model3DRenderer {
         { binding: 2, resource: texture.createView() },
         { binding: 3, resource: this.sampler },
         { binding: 4, resource: (specularTexture ?? this.defaultSpecularTex).createView() },
+        { binding: 5, resource: (customMapTexture ?? this.defaultCustomMapTex).createView() },
       ],
     });
     const jointScratch = new Float32Array(MAX_JOINTS * 16);
@@ -3709,13 +3846,15 @@ export class Model3DRenderer {
       if (isHeatmapPass) {
         u[23] = this.weightHeatmapJoint !== null ? this.weightHeatmapJoint : -1.0;
       }
-      const shoeCol = this.shoeColors[team];
-      if (shoeCol) {
-        u[24] = shoeCol[0];
-        u[25] = shoeCol[1];
-        u[26] = shoeCol[2];
-        u[27] = 0.48; // subtle shoe tint blend strength
-      }
+      const shoeSpec = SHOE_COLORWAY_BY_ID[this.shoeColorways[tIdx]] ?? SHOE_COLORWAY_BY_ID.classic_white;
+      u[24] = shoeSpec.primary[0];
+      u[25] = shoeSpec.primary[1];
+      u[26] = shoeSpec.primary[2];
+      u[27] = shoeSpec.primaryMetallic ? 1.0 : 0.0;
+      u[32] = shoeSpec.secondary[0];
+      u[33] = shoeSpec.secondary[1];
+      u[34] = shoeSpec.secondary[2];
+      u[35] = shoeSpec.secondaryMetallic ? 1.0 : 0.0;
       if (!this.restPoseMode) {
         const cm = this.stepClothOscillator(tIdx, pose.pelvis);
         u[28] = cm[0];
@@ -3763,7 +3902,7 @@ export class Model3DRenderer {
       const segCount = Math.max(1, poses[idx].pose.bladeNodes.length - 1);
       this.ensureWeaponBladeWeights(weaponKey, wa, segCount);
 
-      pass.setVertexBuffer(0, wa.posBuffer);
+      pass.setVertexBuffer(0, useCelNormals && wa.celPosBuffer ? wa.celPosBuffer : wa.posBuffer);
       pass.setVertexBuffer(1, wa.normBuffer);
       pass.setVertexBuffer(2, wa.uvBuffer);
       pass.setVertexBuffer(3, wa.jointBuffer);
@@ -3802,7 +3941,7 @@ export class Model3DRenderer {
       pass.setBindGroup(1, slot.bindGroup);
       pass.drawIndexed(wa.indexCount);
       if (pipeline === this.shadowPipeline) {
-        this.lastShadowWeapons.push({ asset: wa, slot });
+        this.lastShadowWeapons.push({ asset: wa, slot, useCel: useCelNormals });
       }
     }
   }
@@ -3911,7 +4050,7 @@ export class Model3DRenderer {
         pass.drawIndexed(item.asset.indexCount);
       }
       for (const item of this.lastShadowWeapons) {
-        pass.setVertexBuffer(0, item.asset.posBuffer);
+        pass.setVertexBuffer(0, item.useCel && item.asset.celPosBuffer ? item.asset.celPosBuffer : item.asset.posBuffer);
         pass.setVertexBuffer(1, item.asset.normBuffer);
         pass.setVertexBuffer(2, item.asset.uvBuffer);
         pass.setVertexBuffer(3, item.asset.jointBuffer);
