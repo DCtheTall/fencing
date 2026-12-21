@@ -6,6 +6,7 @@ export interface TheatreVisualSettings {
   pixelArt: boolean;
   overheadLight: boolean;
   lightsaber: boolean;
+  lightningTrail: boolean;
   fencerGender: FencerGender;
   fencerGenders: [FencerGender, FencerGender];
 }
@@ -16,6 +17,7 @@ export interface TheatreVisualCallbacks {
   onPixelArtChange: (enabled: boolean) => void;
   onOverheadLightChange: (enabled: boolean) => void;
   onLightsaberChange: (enabled: boolean) => void;
+  onLightningTrailChange?: (enabled: boolean) => void;
 }
 
 export interface ReplayLibraryEntry {
@@ -78,6 +80,7 @@ export class ReplayTheatreBrowser {
   private chkPixelArt: HTMLInputElement;
   private chkLights: HTMLInputElement;
   private chkSaber: HTMLInputElement;
+  private chkLightning: HTMLInputElement;
 
   private versions: ReplayLibraryVersion[] = [];
   private selectedVersion = "";
@@ -150,6 +153,7 @@ export class ReplayTheatreBrowser {
             <label class="toggle-inline" style="color:#93e5ff"><input type="checkbox" id="theatre-chk-pixel" /> Pixel Art</label>
             <label class="toggle-inline"><input type="checkbox" id="theatre-chk-lights" checked /> Lights</label>
             <label class="toggle-inline" style="color:#ff9e9e"><input type="checkbox" id="theatre-chk-saber" /> Saber</label>
+            <label class="toggle-inline" style="color:#7dd3fc"><input type="checkbox" id="theatre-chk-lightning" /> Lightning</label>
           </div>
         </div>
         <div class="theatre-render-row">
@@ -187,6 +191,7 @@ export class ReplayTheatreBrowser {
     this.chkPixelArt = this.root.querySelector("#theatre-chk-pixel") as HTMLInputElement;
     this.chkLights = this.root.querySelector("#theatre-chk-lights") as HTMLInputElement;
     this.chkSaber = this.root.querySelector("#theatre-chk-saber") as HTMLInputElement;
+    this.chkLightning = this.root.querySelector("#theatre-chk-lightning") as HTMLInputElement;
 
     this.pillBtn.addEventListener("click", () => this.setDrawerOpen(true));
     this.root.querySelector("#btn-theatre-collapse")?.addEventListener("click", () => this.setDrawerOpen(false));
@@ -239,6 +244,9 @@ export class ReplayTheatreBrowser {
     this.chkSaber.addEventListener("change", () => {
       visualCb?.onLightsaberChange(this.chkSaber.checked);
     });
+    this.chkLightning.addEventListener("change", () => {
+      visualCb?.onLightningTrailChange?.(this.chkLightning.checked);
+    });
   }
 
   public syncVisualSettings(s: TheatreVisualSettings): void {
@@ -254,6 +262,7 @@ export class ReplayTheatreBrowser {
     this.chkPixelArt.checked = s.pixelArt;
     this.chkLights.checked = s.overheadLight;
     this.chkSaber.checked = s.lightsaber && !s.overheadLight;
+    this.chkLightning.checked = s.lightningTrail;
   }
 
   public setReplayAvailable(available: boolean): void {

@@ -242,6 +242,7 @@ export interface SandboxCallbacks {
   onDepthPrepassToggle: (enabled: boolean) => void;
   onOverheadLightToggle: (enabled: boolean) => void;
   onLightsaberModeToggle: (enabled: boolean) => void;
+  onLightningTrailToggle?: (enabled: boolean) => void;
   onPixelArtModeToggle: (enabled: boolean) => void;
   onFormTuningChange: (tuning: FormTuning) => void;
   onBladeTuningChange: (tuning: BladeTuning) => void;
@@ -281,6 +282,7 @@ export class FormSandboxUI {
   private chkOverheadLightEl: HTMLInputElement;
   private saberRowEl: HTMLElement;
   private chkLightsaberEl: HTMLInputElement;
+  private chkLightningEl: HTMLInputElement;
   private pixelArtRowEl: HTMLElement;
   private chkPixelArtEl: HTMLInputElement;
   private activeMode: SandboxMode = "playground";
@@ -596,6 +598,12 @@ export class FormSandboxUI {
             <label class="toggle-inline" style="text-transform:none;letter-spacing:0;color:#ff9e9e">
               <input type="checkbox" id="chk-lightsaber" />
               Lightsaber Mode
+            </label>
+          </div>
+          <div id="lightning-toggle-row" style="display:flex;justify-content:flex-end;margin:-2px 0 6px">
+            <label class="toggle-inline" style="text-transform:none;letter-spacing:0;color:#7dd3fc">
+              <input type="checkbox" id="chk-lightning" />
+              Lightning Trail
             </label>
           </div>
           <div id="pixelart-toggle-row" style="display:none;justify-content:flex-end;margin:-2px 0 6px">
@@ -937,12 +945,15 @@ export class FormSandboxUI {
     const chkOverheadLight = container.querySelector("#chk-overhead-light") as HTMLInputElement;
     const saberRow = container.querySelector("#lightsaber-toggle-row") as HTMLElement;
     const chkLightsaber = container.querySelector("#chk-lightsaber") as HTMLInputElement;
+    const chkLightning = container.querySelector("#chk-lightning") as HTMLInputElement;
     this.chkOverheadLightEl = chkOverheadLight;
     this.saberRowEl = saberRow;
     this.chkLightsaberEl = chkLightsaber;
+    this.chkLightningEl = chkLightning;
     const params = new URLSearchParams(window.location.search);
     const initLightsOff = params.get("lights") === "0";
     const initSaber = params.get("saber") === "1";
+    const initLightning = params.get("lightning") === "1";
     const initPixelArt = params.get("pixel") === "1";
     const initStyle = params.get("style") as WireframeStyle | null;
     if (initStyle) {
@@ -970,12 +981,17 @@ export class FormSandboxUI {
       chkLightsaber.checked = true;
       cb.onLightsaberModeToggle(true);
     }
+    if (initLightning) {
+      chkLightning.checked = true;
+      cb.onLightningTrailToggle?.(true);
+    }
     syncLightsaberVisibility();
     chkOverheadLight.addEventListener("change", () => {
       cb.onOverheadLightToggle(chkOverheadLight.checked);
       syncLightsaberVisibility();
     });
     chkLightsaber.addEventListener("change", () => cb.onLightsaberModeToggle(chkLightsaber.checked));
+    chkLightning.addEventListener("change", () => cb.onLightningTrailToggle?.(chkLightning.checked));
 
     // Build Balance & Posture Sliders
     this.buildSliders(
@@ -1422,6 +1438,7 @@ export class FormSandboxUI {
     pixelArt: boolean;
     overheadLight: boolean;
     lightsaber: boolean;
+    lightningTrail?: boolean;
   }): void {
     for (const btn of this.wireButtons) {
       btn.classList.toggle("active", btn.dataset.wire === s.style);
@@ -1431,6 +1448,9 @@ export class FormSandboxUI {
     this.chkOverheadLightEl.checked = s.overheadLight;
     this.saberRowEl.style.display = s.overheadLight ? "none" : "flex";
     this.chkLightsaberEl.checked = s.lightsaber;
+    if (s.lightningTrail !== undefined) {
+      this.chkLightningEl.checked = s.lightningTrail;
+    }
   }
 
   public updateHud(snap: HudSnapshot): void {

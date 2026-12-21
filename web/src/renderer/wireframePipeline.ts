@@ -164,6 +164,7 @@ export class WireframeRenderer {
   private pixelArtEnabled = false;
   private model3dOutline1px = false;
   private betweenTouches = false;
+  private lightningTrailEnabled = false;
   private smoothedBones = new Float32Array(MAX_BONES * 8);
   private smoothedBoneCount = 0;
   private pixelArtPipeline: GPURenderPipeline;
@@ -528,6 +529,10 @@ export class WireframeRenderer {
     this.model3d.lightsaberModeEnabled = enabled;
   }
 
+  public setLightningTrail(enabled: boolean): void {
+    this.lightningTrailEnabled = enabled;
+  }
+
   public setPixelArtMode(enabled: boolean): void {
     this.pixelArtEnabled = enabled;
   }
@@ -560,6 +565,7 @@ export class WireframeRenderer {
     pixelArt: boolean;
     overheadLight: boolean;
     lightsaber: boolean;
+    lightningTrail: boolean;
     fencerGender: FencerGender;
     fencerGenders: [FencerGender, FencerGender];
   } {
@@ -568,6 +574,7 @@ export class WireframeRenderer {
       pixelArt: this.pixelArtEnabled,
       overheadLight: this.model3d.overheadLightEnabled,
       lightsaber: this.model3d.lightsaberModeEnabled,
+      lightningTrail: this.lightningTrailEnabled,
       fencerGender: this.model3d.getFencerGender(),
       fencerGenders: this.model3d.getFencerGenders(),
     };
@@ -893,6 +900,7 @@ export class WireframeRenderer {
         clampedBones,
         use3dArena ? this.model3d.lastBladeTips : undefined,
         saberActive,
+        this.lightningTrailEnabled,
       );
     }
 

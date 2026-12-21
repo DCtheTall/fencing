@@ -16,10 +16,26 @@ interface TrailSample {
 const MAX_SAMPLES = 128;
 const SUBDIVISIONS = 4; // Catmull-Rom sub-segments per raw sample interval
 const MAX_TRAIL_AGE_MS = 1680;
+const LIGHTNING_TRAIL_AGE_MS = 1260; // 25% faster decay than standard light-painting
 const SABER_TRAIL_AGE_MS = 70; // Ultra-short (~4 frames) crisp directional lightsaber swing smear
 const FLOATS_PER_VERT = 9; // pos(3) + uv(2) + color(4)
-const MAX_TRIANGLES = 2 * MAX_SAMPLES * SUBDIVISIONS * 2;
+const MAX_CRACK_SEGMENTS_PER_TEAM = 220; // headroom for dense bridging arcs + forked tendrils
+const MAX_TRIANGLES = 2 * (MAX_SAMPLES * SUBDIVISIONS + MAX_CRACK_SEGMENTS_PER_TEAM) * 2;
 const MAX_VERTS = MAX_TRIANGLES * 3;
+
+/** Fast deterministic hash returning a pseudo-random value in [-1, +1]. */
+function hashSigned(seed: number): number {
+  let x = seed | 0;
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+  x = x ^ (x >>> 16);
+  return ((x >>> 0) / 0x100000000) * 2.0 - 1.0;
+}
+
+/** Fast deterministic hash returning a pseudo-random value in [0, 1]. */
+function hash01(seed: number): number {
+  return hashSigned(seed) * 0.5 + 0.5;
+}
 
 function catmullRom(p0: number, p1: number, p2: number, p3: number, t: number): number {
   const t2 = t * t;
@@ -99,6 +115,7 @@ export class BladeTrailRenderer {
   private smoothedSpeed: [number, number] = [0, 0];
   private lastSampleMs = 0;
   private lastSaberMode = false;
+  private lastLightningMode = false;
 
   constructor(
     device: GPUDevice,
@@ -176,7 +193,11 @@ export class BladeTrailRenderer {
         const frac = count === 1 ? 0 : k / (count - 1);
         const idx = Math.max(0, Math.min(n - 1, Math.round((n - 1) * (1.0 - frac * 0.78))));
         const s = buf[idx];
-        const ageLimit = this.lastSaberMode ? SABER_TRAIL_AGE_MS : MAX_TRAIL_AGE_MS;
+        const ageLimit = this.lastSaberMode
+          ? SABER_TRAIL_AGE_MS
+          : this.lastLightningMode
+            ? LIGHTNING_TRAIL_AGE_MS
+            : MAX_TRAIL_AGE_MS;
         const ageFrac = Math.min(1.0, Math.max(0.0, (nowMs - s.timeMs) / ageLimit));
         const life = 1.0 - ageFrac;
         const speedNorm = Math.min(1.0, Math.max(0.0, (s.speed - 0.12) / 2.2));
@@ -272,6 +293,7 @@ export class BladeTrailRenderer {
     boneCount: number,
     overrideTips?: [Vec3 | null, Vec3 | null],
     saberMode: boolean = false,
+    lightningMode: boolean = false,
   ): void {
     if (saberMode !== this.lastSaberMode) {
       this.trails[0].length = 0;
@@ -280,10 +302,15 @@ export class BladeTrailRenderer {
       this.lastSaberMode = saberMode;
     }
 
+    this.lastLightningMode = lightningMode && !saberMode;
     const nowMs = performance.now();
     const dtSec = this.lastSampleMs > 0 ? Math.min(0.05, Math.max(0.004, (nowMs - this.lastSampleMs) * 0.001)) : 1 / 60;
     this.lastSampleMs = nowMs;
-    const maxAgeMs = saberMode ? SABER_TRAIL_AGE_MS : MAX_TRAIL_AGE_MS;
+    const maxAgeMs = saberMode
+      ? SABER_TRAIL_AGE_MS
+      : lightningMode
+        ? LIGHTNING_TRAIL_AGE_MS
+        : MAX_TRAIL_AGE_MS;
 
     const [[rawP1Tip, rawP2Tip], [p1Base, p2Base]] = extractBladeTipsAndBases(bones, boneCount);
     const [p1Tip, p2Tip] = overrideTips ?? [rawP1Tip, rawP2Tip];
@@ -343,7 +370,10 @@ export class BladeTrailRenderer {
 
       const [cr, cg, cb] = teamColors[team];
 
-      // Build Catmull-Rom subdivided smooth curve points
+      const useLightning = lightningMode && !saberMode;
+      const flickerStep = Math.floor(nowMs / 105); // ~9.5 Hz slower, deliberate electric re-strike cadence
+
+      // Build smooth or jagged curve points
       const smoothPts: Array<{
         x: number;
         y: number;
@@ -353,17 +383,18 @@ export class BladeTrailRenderer {
         bz: number;
         speed: number;
         ageFrac: number;
+        sampleTag: number;
       }> = [];
       const n = buf.length;
+      const subSteps = useLightning ? 2 : SUBDIVISIONS;
       for (let i = 0; i < n - 1; i++) {
         const s0 = buf[Math.max(0, i - 1)];
         const s1 = buf[i];
         const s2 = buf[i + 1];
         const s3 = buf[Math.min(n - 1, i + 2)];
 
-        const steps = SUBDIVISIONS;
-        for (let k = 0; k < steps; k++) {
-          const t = k / SUBDIVISIONS;
+        for (let k = 0; k < subSteps; k++) {
+          const t = k / subSteps;
           const x = catmullRom(s0.x, s1.x, s2.x, s3.x, t);
           const y = catmullRom(s0.y, s1.y, s2.y, s3.y, t);
           const z = catmullRom(s0.z, s1.z, s2.z, s3.z, t);
@@ -373,7 +404,7 @@ export class BladeTrailRenderer {
           const speed = Math.max(0, catmullRom(s0.speed, s1.speed, s2.speed, s3.speed, t));
           const timeMs = s1.timeMs + (s2.timeMs - s1.timeMs) * t;
           const ageFrac = Math.min(1.0, Math.max(0.0, (nowMs - timeMs) / maxAgeMs));
-          smoothPts.push({ x, y, z, bx, by, bz, speed, ageFrac });
+          smoothPts.push({ x, y, z, bx, by, bz, speed, ageFrac, sampleTag: Math.floor(timeMs * 0.1) * 7 + k });
         }
       }
       // Append freshest tip point
@@ -387,10 +418,65 @@ export class BladeTrailRenderer {
         bz: last.bz,
         speed: last.speed,
         ageFrac: Math.min(1.0, Math.max(0.0, (nowMs - last.timeMs) / maxAgeMs)),
+        sampleTag: Math.floor(last.timeMs * 0.1) * 7,
       });
 
-      // Emit camera-facing ribbon triangles along the smooth curve
+      // In Lightning Mode, displace intermediate vertices with random planar jitter so the main
+      // path breaks into crisp jagged electric kinks while staying locked to the live blade tip.
       const m = smoothPts.length;
+      if (useLightning && m >= 3) {
+        for (let i = 1; i < m - 1; i++) {
+          const cur = smoothPts[i];
+          const prev = smoothPts[i - 1];
+          const next = smoothPts[i + 1];
+          let tx = next.x - prev.x;
+          let ty = next.y - prev.y;
+          let tz = next.z - prev.z;
+          const tl = Math.hypot(tx, ty, tz);
+          if (tl > 1e-6) {
+            tx /= tl;
+            ty /= tl;
+            tz /= tl;
+          } else {
+            tx = 1;
+            ty = 0;
+            tz = 0;
+          }
+          const vx = camX - cur.x;
+          const vy = camY - cur.y;
+          const vz = camZ - cur.z;
+          let sx = ty * vz - tz * vy;
+          let sy = tz * vx - tx * vz;
+          let sz = tx * vy - ty * vx;
+          const sl = Math.hypot(sx, sy, sz);
+          if (sl > 1e-6) {
+            sx /= sl;
+            sy /= sl;
+            sz /= sl;
+          } else {
+            sx = 0;
+            sy = 1;
+            sz = 0;
+          }
+          // Out-of-plane secondary axis for subtle 3D crackle depth
+          const nx = ty * sz - tz * sy;
+          const ny = tz * sx - tx * sz;
+          const nz = tx * sy - ty * sx;
+
+          const speedNorm = Math.min(1.0, Math.max(0.0, (cur.speed - 0.10) / 2.2));
+          const life = 1.0 - cur.ageFrac;
+          const tipLock = Math.min(1.0, (m - 1 - i) / 3.0);
+          const seed = cur.sampleTag * 37 + flickerStep * 131 + team * 997;
+          const jitterAmp = (0.015 + 0.028 * speedNorm) * tipLock * (0.45 + 0.55 * life);
+          const jSide = hashSigned(seed) * jitterAmp;
+          const jDepth = hashSigned(seed + 7919) * jitterAmp * 0.25;
+          cur.x += sx * jSide + nx * jDepth;
+          cur.y += sy * jSide + ny * jDepth;
+          cur.z += sz * jSide + nz * jDepth;
+        }
+      }
+
+      // Emit camera-facing ribbon triangles along the curve
       const leftPts: Array<{ x: number; y: number; z: number; a: number; life: number }> = [];
       const rightPts: Array<{ x: number; y: number; z: number; a: number; life: number }> = [];
 
@@ -456,8 +542,10 @@ export class BladeTrailRenderer {
           const tailFade = Math.min(1.0, life / 0.35);
           const smoothLife = tailFade * tailFade * (3.0 - 2.0 * tailFade);
           const alpha = Math.min(1.0, (0.38 + 0.62 * Math.pow(motionVis, 0.45)) * smoothLife * headTaper * 1.05);
-          // Uniform tubular filament + optical bloom envelope (slight flare on fast whips, crisp taper at tail)
-          const halfW = (0.017 + 0.007 * speedNorm) * (0.45 + 0.55 * Math.pow(life, 0.35));
+          // Uniform tubular filament + optical bloom envelope (30% thinner in Lightning Mode)
+          const baseW = useLightning ? 0.0091 : 0.017;
+          const speedW = useLightning ? 0.0056 : 0.007;
+          const halfW = (baseW + speedW * speedNorm) * (0.45 + 0.55 * Math.pow(life, 0.35));
           leftPts.push({ x: cur.x - sx * halfW, y: cur.y - sy * halfW, z: cur.z - sz * halfW, a: alpha, life });
           rightPts.push({ x: cur.x + sx * halfW, y: cur.y + sy * halfW, z: cur.z + sz * halfW, a: alpha, life });
         }
@@ -484,6 +572,186 @@ export class BladeTrailRenderer {
         pushVert(l0.x, l0.y, l0.z, uL, v0, cr, cg, cb, l0.a);
         pushVert(r1.x, r1.y, r1.z, uR, v1, cr, cg, cb, r1.a);
         pushVert(l1.x, l1.y, l1.z, uL, v1, cr, cg, cb, l1.a);
+      }
+
+      // Secondary thin electric cracks jumping between points along the trail + short forked tendrils
+      if (useLightning && m >= 8) {
+        const emitCrackPolyline = (
+          pts: Array<{ x: number; y: number; z: number; halfW: number; a: number; life: number }>,
+        ) => {
+          const pCount = pts.length;
+          if (pCount < 2) return;
+          const cLeft: Array<{ x: number; y: number; z: number; a: number; life: number }> = [];
+          const cRight: Array<{ x: number; y: number; z: number; a: number; life: number }> = [];
+          for (let j = 0; j < pCount; j++) {
+            const p = pts[j];
+            const pPrev = pts[Math.max(0, j - 1)];
+            const pNext = pts[Math.min(pCount - 1, j + 1)];
+            let tx = pNext.x - pPrev.x;
+            let ty = pNext.y - pPrev.y;
+            let tz = pNext.z - pPrev.z;
+            const tl = Math.hypot(tx, ty, tz);
+            if (tl > 1e-6) {
+              tx /= tl;
+              ty /= tl;
+              tz /= tl;
+            } else {
+              tx = 1;
+              ty = 0;
+              tz = 0;
+            }
+            const vx = camX - p.x;
+            const vy = camY - p.y;
+            const vz = camZ - p.z;
+            let sx = ty * vz - tz * vy;
+            let sy = tz * vx - tx * vz;
+            let sz = tx * vy - ty * vx;
+            const sl = Math.hypot(sx, sy, sz);
+            if (sl > 1e-6) {
+              sx /= sl;
+              sy /= sl;
+              sz /= sl;
+            } else {
+              sx = 0;
+              sy = 1;
+              sz = 0;
+            }
+            cLeft.push({ x: p.x - sx * p.halfW, y: p.y - sy * p.halfW, z: p.z - sz * p.halfW, a: p.a, life: p.life });
+            cRight.push({ x: p.x + sx * p.halfW, y: p.y + sy * p.halfW, z: p.z + sz * p.halfW, a: p.a, life: p.life });
+          }
+          for (let j = 0; j < pCount - 1; j++) {
+            const l0 = cLeft[j];
+            const r0 = cRight[j];
+            const l1 = cLeft[j + 1];
+            const r1 = cRight[j + 1];
+            const v0 = -Math.max(0.001, l0.life);
+            const v1 = -Math.max(0.001, l1.life);
+            pushVert(l0.x, l0.y, l0.z, -1.0, v0, cr, cg, cb, l0.a);
+            pushVert(r0.x, r0.y, r0.z, 1.0, v0, cr, cg, cb, r0.a);
+            pushVert(r1.x, r1.y, r1.z, 1.0, v1, cr, cg, cb, r1.a);
+            pushVert(l0.x, l0.y, l0.z, -1.0, v0, cr, cg, cb, l0.a);
+            pushVert(r1.x, r1.y, r1.z, 1.0, v1, cr, cg, cb, r1.a);
+            pushVert(l1.x, l1.y, l1.z, -1.0, v1, cr, cg, cb, l1.a);
+          }
+        };
+
+        // 1. Bridging cracks: dense small thin jagged electricity jumping along the trail
+        const bridgeSlots = 26;
+        for (let b = 0; b < bridgeSlots; b++) {
+          const bSeed = flickerStep * 257 + b * 67 + team * 4099;
+          if (hash01(bSeed) > 0.78) continue; // Organic flickering sparsity
+          const iA = Math.floor(hash01(bSeed + 11) * (m - 4));
+          const stride = 3 + Math.floor(hash01(bSeed + 23) * Math.min(12, Math.max(1, m - 1 - iA - 2)));
+          const iB = Math.min(m - 1, iA + stride);
+          const pA = smoothPts[iA];
+          const pB = smoothPts[iB];
+          const lifeMin = Math.min(1.0 - pA.ageFrac, 1.0 - pB.ageFrac);
+          if (lifeMin < 0.12) continue;
+
+          const dx = pB.x - pA.x;
+          const dy = pB.y - pA.y;
+          const dz = pB.z - pA.z;
+          const dist = Math.hypot(dx, dy, dz);
+          if (dist < 0.03 || dist > 0.48) continue;
+
+          // Camera-plane perpendicular to chord pA -> pB
+          const mx = 0.5 * (pA.x + pB.x);
+          const my = 0.5 * (pA.y + pB.y);
+          const mz = 0.5 * (pA.z + pB.z);
+          const vx = camX - mx;
+          const vy = camY - my;
+          const vz = camZ - mz;
+          let px = dy * vz - dz * vy;
+          let py = dz * vx - dx * vz;
+          let pz = dx * vy - dy * vx;
+          const pl = Math.hypot(px, py, pz);
+          if (pl > 1e-6) {
+            px /= pl;
+            py /= pl;
+            pz /= pl;
+          } else {
+            px = 0;
+            py = 1;
+            pz = 0;
+          }
+
+          const segs = 4;
+          const crackW = 0.0057 + 0.0036 * hash01(bSeed + 37);
+          const crackAlpha = (0.56 + 0.40 * hash01(bSeed + 53)) * Math.min(1.0, lifeMin / 0.35);
+          const arcPts: Array<{ x: number; y: number; z: number; halfW: number; a: number; life: number }> = [];
+          for (let s = 0; s <= segs; s++) {
+            const t = s / segs;
+            const env = Math.sin(t * Math.PI); // 0 at endpoints so arc welds cleanly to the bolt
+            const off = env * dist * 0.26 * hashSigned(bSeed + s * 97 + 101);
+            arcPts.push({
+              x: pA.x + dx * t + px * off,
+              y: pA.y + dy * t + py * off,
+              z: pA.z + dz * t + pz * off,
+              halfW: crackW * (0.72 + 0.28 * env),
+              a: crackAlpha,
+              life: lifeMin,
+            });
+          }
+          emitCrackPolyline(arcPts);
+        }
+
+        // 2. Short thin forked offshoot tendrils crackling off the main bolt
+        const forkSlots = 10;
+        for (let f = 0; f < forkSlots; f++) {
+          const fSeed = flickerStep * 313 + f * 89 + team * 6131;
+          if (hash01(fSeed) > 0.65) continue;
+          const idx = 2 + Math.floor(hash01(fSeed + 17) * (m - 4));
+          const anchor = smoothPts[idx];
+          const life = 1.0 - anchor.ageFrac;
+          if (life < 0.18) continue;
+
+          const prev = smoothPts[idx - 1];
+          const next = smoothPts[idx + 1];
+          let tx = next.x - prev.x;
+          let ty = next.y - prev.y;
+          let tz = next.z - prev.z;
+          const tl = Math.hypot(tx, ty, tz);
+          if (tl < 1e-5) continue;
+          tx /= tl;
+          ty /= tl;
+          tz /= tl;
+
+          const vx = camX - anchor.x;
+          const vy = camY - anchor.y;
+          const vz = camZ - anchor.z;
+          let sx = ty * vz - tz * vy;
+          let sy = tz * vx - tx * vz;
+          let sz = tx * vy - ty * vx;
+          const sl = Math.hypot(sx, sy, sz);
+          if (sl < 1e-5) continue;
+          sx /= sl;
+          sy /= sl;
+          sz /= sl;
+
+          const sideSign = hashSigned(fSeed + 29) >= 0 ? 1.0 : -1.0;
+          const branchLen = 0.045 + 0.085 * hash01(fSeed + 41);
+          const fwdBias = 0.35 * hashSigned(fSeed + 59);
+          const dx = (sx * sideSign + tx * fwdBias) * branchLen;
+          const dy = (sy * sideSign + ty * fwdBias) * branchLen;
+          const dz = (sz * sideSign + tz * fwdBias) * branchLen;
+          const baseAlpha = (0.52 + 0.38 * hash01(fSeed + 71)) * Math.min(1.0, life / 0.35);
+
+          const forkPts: Array<{ x: number; y: number; z: number; halfW: number; a: number; life: number }> = [];
+          const fSegs = 3;
+          for (let s = 0; s <= fSegs; s++) {
+            const t = s / fSegs;
+            const jag = t > 0 ? branchLen * 0.24 * hashSigned(fSeed + s * 103 + 13) : 0;
+            forkPts.push({
+              x: anchor.x + dx * t + tx * jag,
+              y: anchor.y + dy * t + ty * jag,
+              z: anchor.z + dz * t + tz * jag,
+              halfW: 0.0072 * (1.0 - 0.72 * t),
+              a: baseAlpha * (1.0 - 0.65 * t),
+              life,
+            });
+          }
+          emitCrackPolyline(forkPts);
+        }
       }
     }
 
