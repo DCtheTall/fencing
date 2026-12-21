@@ -1865,6 +1865,10 @@ impl FencerState {
                     const FLECHE_WINDUP_SECS: f64 = 0.200;
                     const FLECHE_RECOVERY_SECS: f64 = 0.45;
                     const FLECHE_V2_COOLDOWN_SECS: f64 = 0.58;
+                    // Sweet-spot 3.80 m/s peak burst (vs legacy 4.60 m/s) so balestra wins quick entry
+                    // while flèche still covers ~1.5–1.7 m over 0.44 s as a real Épée weapon.
+                    const FLECHE_V2_SPEED_SCALE: f64 = 3.8 / 4.6;
+                    let v2_fleche_speed = params.fleche_speed * FLECHE_V2_SPEED_SCALE;
                     let dur = burst_dur + FLECHE_WINDUP_SECS;
 
                     if timer < FLECHE_WINDUP_SECS {
@@ -1877,16 +1881,16 @@ impl FencerState {
                             1.0
                         };
                         self.root_vx =
-                            self.facing * params.fleche_speed * fleche_carry * speed_env;
+                            self.facing * v2_fleche_speed * fleche_carry * speed_env;
                         self.root_x = clamp_piste_x(self.root_x + self.root_vx * dt);
                         self.front_foot_x =
-                            clamp_piste_x(self.root_x + self.facing * (0.24 * hs));
+                            clamp_piste_x(self.root_x + self.facing * (0.18 * hs));
                         self.rear_foot_x =
-                            clamp_piste_x(self.root_x - self.facing * (0.34 * hs));
+                            clamp_piste_x(self.root_x - self.facing * (0.38 * hs));
                         self.front_foot_lift = 0.0;
                         self.rear_foot_lift = 0.05 * hs * u_w;
                         target_hip_y = (base_hip_y - 0.07 * hs * u_w).max(0.50 * hs);
-                        target_lean = lerp(base_lean, 0.52, u_w);
+                        target_lean = lerp(base_lean, 0.62, u_w);
                         target_yaw = lerp(1.02, 0.78, u_w);
                     } else {
                         let p_burst = clamp((timer - FLECHE_WINDUP_SECS) / burst_dur, 0.0, 1.0);
@@ -1903,24 +1907,26 @@ impl FencerState {
                             1.0
                         };
                         self.root_vx =
-                            self.facing * params.fleche_speed * fleche_carry * speed_env;
+                            self.facing * v2_fleche_speed * fleche_carry * speed_env;
                         self.root_x = clamp_piste_x(self.root_x + self.root_vx * dt);
 
-                        stride_phase += dt * 4.8;
+                        // 2–3 committed bounding strides (2.8 Hz cadence, 0.55 m span) with +20% forward CoM lead
+                        stride_phase += dt * 2.8;
                         let (s_wave, c_wave) = sin_cos_det(stride_phase * core::f64::consts::TAU);
+                        let com_lead = 0.08 * hs;
                         self.front_foot_x =
-                            clamp_piste_x(self.root_x + self.facing * (0.42 * hs * s_wave));
+                            clamp_piste_x(self.root_x + self.facing * (0.55 * hs * s_wave - com_lead));
                         self.rear_foot_x =
-                            clamp_piste_x(self.root_x - self.facing * (0.42 * hs * s_wave));
-                        self.front_foot_lift = (0.11 * hs * c_wave).max(0.0);
-                        self.rear_foot_lift = (0.11 * hs * (-c_wave)).max(0.0);
+                            clamp_piste_x(self.root_x + self.facing * (-0.55 * hs * s_wave - com_lead));
+                        self.front_foot_lift = (0.14 * hs * c_wave).max(0.0);
+                        self.rear_foot_lift = (0.14 * hs * (-c_wave)).max(0.0);
 
                         target_hip_y = lerp(
                             0.84 * hs,
                             0.78 * hs,
                             smoothstep((p_burst * 3.0).min(1.0)),
                         );
-                        target_lean = 0.42;
+                        target_lean = 0.50;
                         target_yaw = 0.72;
                     }
 
