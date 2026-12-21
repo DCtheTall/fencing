@@ -27,6 +27,8 @@ Options:
                          Toggle overhead arena lighting (default: --overhead)
   --lightsaber / --no-lightsaber
                          Toggle lightsaber mode; --lightsaber implies --no-overhead (default: --no-lightsaber)
+  --lightning            Enable electricity/lightning blade trail effect
+  --fire                 Enable fire/wind blade trail effect
   --pixel-art            Enable 2D pixel-art postprocess
   --width <px>           Video width in pixels (default: 854)
   --height <px>          Video height in pixels (default: 480)
@@ -65,6 +67,8 @@ function parseArgs(argv) {
     overhead: true,
     pixelArt: false,
     lightsaber: false,
+    lightning: false,
+    fire: false,
     chrome: null,
     rebuild: false,
     help: false,
@@ -87,7 +91,9 @@ function parseArgs(argv) {
       opts.overhead = false;
     } else if (a === "--no-lightsaber") {
       opts.lightsaber = false;
-    } else if (a === "--chrome") opts.chrome = argv[++i];
+    } else if (a === "--lightning") opts.lightning = true;
+    else if (a === "--fire") opts.fire = true;
+    else if (a === "--chrome") opts.chrome = argv[++i];
     else if (a === "--rebuild") opts.rebuild = true;
     else if (a.startsWith("-")) {
       console.error(`Unknown option: ${a}\n`);
@@ -253,6 +259,8 @@ async function main() {
     overhead: opts.overhead ? "1" : "0",
     pixelArt: opts.pixelArt ? "1" : "0",
     lightsaber: opts.lightsaber ? "1" : "0",
+    lightning: opts.lightning ? "1" : "0",
+    fire: opts.fire ? "1" : "0",
     baseName,
   });
   const targetUrl = `http://127.0.0.1:${port}/?${query.toString()}`;
