@@ -318,7 +318,8 @@ def run_meta_live_validation(
 
 
 def train_meta(args: argparse.Namespace) -> None:
-    is_v12_3 = bool(getattr(args, "v12_3", False))
+    is_v12_4 = bool(getattr(args, "v12_4", False))
+    is_v12_3 = bool(getattr(args, "v12_3", False)) or is_v12_4
     is_v12_2 = bool(getattr(args, "v12_2", False)) or is_v12_3
     is_v12_1 = bool(getattr(args, "v12_1", False)) or is_v12_2
     is_v12 = bool(getattr(args, "v12", False)) or is_v12_1
@@ -483,7 +484,7 @@ def train_meta(args: argparse.Namespace) -> None:
     if is_v12:
         from rl_skills.tactics_v5_common import AdversarialBotPool, _load_v12_cross_weapon_pools, _make_v12_visitor
         _v12_nat, _v12_oa, _v12_ob = _load_v12_cross_weapon_pools(
-            weapon, use_v12_bots=is_v12_1, use_v12_1_bots=is_v12_2, use_v12_2_bots=is_v12_3
+            weapon, use_v12_bots=is_v12_1, use_v12_1_bots=is_v12_2, use_v12_2_bots=is_v12_3, use_v12_3_bots=is_v12_4
         )
         # For Foil, pair Epee->Foil visitors with Native v11.4 Foil anchors (dropping off-target-heavy Sabre->Foil cuts)
         v12_cross_classes = (_v12_oa + _v12_nat) if weapon == Weapon.FOIL else (_v12_oa + _v12_ob)
@@ -1200,6 +1201,7 @@ def main() -> None:
     p.add_argument("--v12_1", action="store_true", help="Use v12.1 Cross-Meta League: ~18%% LIVE v12 adapted cross-weapon visitors under high_fleche_cost=True")
     p.add_argument("--v12_2", action="store_true", help="Use v12.2 Footwork-v2 Cross-Meta League: ~18%% LIVE v12.1 adapted cross-weapon visitors under footwork_v2_enabled=True")
     p.add_argument("--v12_3", action="store_true", help="Use v12.3 Footwork-v2 Polish: ~18%% LIVE v12.2 visitors + mid-flèche blade-taken (-0.05) & flèche-got-hit (-0.25) cues")
+    p.add_argument("--v12_4", action="store_true", help="Use v12.4 Slow-Flèche (3.8 m/s + 20%% CoM) Cross-Meta League: ~18%% LIVE v12.3 visitors + v12.3 flèche cues")
     p.add_argument("--sniper-opp", action="store_true", help="v11.2+: 15%% Tall Patient Line-Sniper opponent slots")
     p.add_argument("--rand-builds", action="store_true", help="v11.1+: ~15%% skewed/suboptimal opponent heights & stat builds")
     p.add_argument("--snapshot-pool", type=int, default=6, help="PFSP Meta snapshot ring size (12 for v11.1)")
