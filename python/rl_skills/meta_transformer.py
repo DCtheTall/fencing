@@ -351,6 +351,8 @@ class BoutMetaTransformer(nn.Module):
         seq_len: int = 64,
         gate_levels: tuple[float, ...] = GATE_LEVELS,
         asymmetric_critic: bool = False,
+        n_loops: int = 1,
+        loop_gate_init: float = 0.0,
     ) -> None:
         super().__init__()
         self.in_dim = in_dim
@@ -358,6 +360,7 @@ class BoutMetaTransformer(nn.Module):
         self.d_model = d_model
         self.hidden_dim = d_model
         self.n_layers = n_layers
+        self.n_loops = max(1, int(n_loops))
         self.n_heads = n_heads
         self.seq_len = seq_len
         self.asymmetric_critic = bool(asymmetric_critic)
@@ -373,6 +376,14 @@ class BoutMetaTransformer(nn.Module):
         self.blocks = nn.ModuleList(
             [CausalALiBiBlock(d_model=d_model, n_heads=n_heads, ffn_dim=2 * d_model, n_layers=n_layers) for _ in range(n_layers)]
         )
+        if self.n_loops > 1:
+            # v13.x Looped Transformer: loop-step embedding & residual gate (`loop_gate_init=0.0` for
+            # bit-exact warm-start, or e.g. `0.15` so Pass 2 immediately gets strong gradients).
+            self.loop_in_emb = nn.Parameter(torch.zeros(self.n_loops - 1, 1, d_model))
+            self.loop_out_gate = nn.Parameter(torch.full((self.n_loops - 1, 1, d_model), float(loop_gate_init)))
+        else:
+            self.register_parameter("loop_in_emb", None)
+            self.register_parameter("loop_out_gate", None)
         self.final_ln = nn.LayerNorm(d_model)
 
         self.head_mode = nn.Linear(d_model, num_modes)
@@ -407,8 +418,9 @@ class BoutMetaTransformer(nn.Module):
             self.critic_net = None
 
     def init_cache(self, batch_size: int, device: torch.device | str = "cpu") -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        k_cache = torch.zeros(self.n_layers, batch_size, self.seq_len, self.d_model, device=device)
-        v_cache = torch.zeros(self.n_layers, batch_size, self.seq_len, self.d_model, device=device)
+        cache_layers = self.n_layers * self.n_loops
+        k_cache = torch.zeros(cache_layers, batch_size, self.seq_len, self.d_model, device=device)
+        v_cache = torch.zeros(cache_layers, batch_size, self.seq_len, self.d_model, device=device)
         kv_mask = torch.zeros(batch_size, self.seq_len, device=device)
         return k_cache, v_cache, kv_mask
 
@@ -434,10 +446,19 @@ class BoutMetaTransformer(nn.Module):
         h = self.in_proj(x)
         new_ks = []
         new_vs = []
-        for idx, blk in enumerate(self.blocks):
-            h, nk, nv = blk.forward_step(h, k_cache[idx], v_cache[idx], new_mask)
-            new_ks.append(nk)
-            new_vs.append(nv)
+        c_idx = 0
+        for lp in range(self.n_loops):
+            h_prev = h
+            h_cur = h if lp == 0 else (h + self.loop_in_emb[lp - 1])
+            for blk in self.blocks:
+                h_cur, nk, nv = blk.forward_step(h_cur, k_cache[c_idx], v_cache[c_idx], new_mask)
+                new_ks.append(nk)
+                new_vs.append(nv)
+                c_idx += 1
+            if lp == 0:
+                h = h_cur
+            else:
+                h = h_prev + torch.tanh(self.loop_out_gate[lp - 1]) * (h_cur - h_prev)
 
         h = self.final_ln(h)
         logits = self.head_mode(h)
@@ -496,8 +517,15 @@ class BoutMetaTransformer(nn.Module):
         )
 
         h = self.in_proj(x_seq.transpose(0, 1))  # [B, T, D]
-        for blk in self.blocks:
-            h = blk.forward_seq(h, attn_mask)
+        for lp in range(self.n_loops):
+            h_prev = h
+            h_cur = h if lp == 0 else (h + self.loop_in_emb[lp - 1].unsqueeze(0))
+            for blk in self.blocks:
+                h_cur = blk.forward_seq(h_cur, attn_mask)
+            if lp == 0:
+                h = h_cur
+            else:
+                h = h_prev + torch.tanh(self.loop_out_gate[lp - 1].unsqueeze(0)) * (h_cur - h_prev)
         h = self.final_ln(h)  # [B, T, D]
 
         logits = self.head_mode(h).transpose(0, 1)  # [T, B, M]
@@ -571,6 +599,8 @@ def export_meta_checkpoint(
         "gate_levels": [float(x) for x in pol_cpu.gate_levels_t.tolist()],
         "d_model": int(pol_cpu.d_model),
         "n_layers": int(pol_cpu.n_layers),
+        "n_loops": int(pol_cpu.n_loops),
+        "cache_layers": int(pol_cpu.n_layers * pol_cpu.n_loops),
         "n_heads": int(pol_cpu.n_heads),
         "seq_len": int(pol_cpu.seq_len),
         "mode_logit_bias": np.asarray(mode_logit_bias, dtype=np.float32).tolist(),

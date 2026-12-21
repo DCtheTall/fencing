@@ -267,15 +267,56 @@ def run_meta_live_validation(
     out_dir: Path,
     blade_segments: int = 8,
     seg_decs: int | None = None,
+    val_vs_v12_4: bool = False,
+    tactics_ts_path: Path | None = None,
 ) -> tuple[float, float]:
-    """Runs 16 live 15-touch Olympic-height H2H bouts: v7.1 (candidate Meta) vs pure v7.0."""
+    """Runs live 15-touch Olympic H2H validation (v13: 18b vs v12.4; legacy: 16b vs v7.0)."""
     import fencing_sdk.skills.tactical_v5 as tv5
     from fencing_sdk.eval.arena import run_match
-    from bots.fie_tournament_v7 import V7_BY_WEAPON, _apply_height_mode
 
     ts_path, _ = export_meta_checkpoint(meta_pol, weapon_name, mode_bias_np, out_dir, filename_prefix="_val_tmp", quiet=True, seg_decs=seg_decs)
-    bots = V7_BY_WEAPON[weapon_name]
     w_idx = WEAPON_TO_IDX[weapon_name]
+
+    if val_vs_v12_4:
+        from bots.fie_tournament_v12_4 import V124_BY_WEAPON, _apply_height_mode
+        bots = V124_BY_WEAPON[weapon_name]
+        wins = losses = ts = tr = 0
+        for b_idx, cls in enumerate(bots):
+            for b_left, off in ((False, 0), (True, 50)):
+                tv5._BOUT_META_RUNTIMES.clear()
+                a = _apply_height_mode(cls(left_handed=False), "olympic")
+                b = _apply_height_mode(cls(left_handed=b_left), "olympic")
+                orig_decide = a.decide
+                def _wrap_cand(obs, _orig=orig_decide, _mp=str(ts_path), _tp=tactics_ts_path):
+                    p_m, p_t = tv5._FORCE_META_CKPT_OVERRIDE, tv5._FORCE_CKPT_OVERRIDE
+                    tv5._FORCE_META_CKPT_OVERRIDE = _mp
+                    if _tp is not None:
+                        tv5._FORCE_CKPT_OVERRIDE = _tp
+                    try:
+                        return _orig(obs)
+                    finally:
+                        tv5._FORCE_META_CKPT_OVERRIDE = p_m
+                        tv5._FORCE_CKPT_OVERRIDE = p_t
+                a.decide = _wrap_cand
+                res = run_match(
+                    a, b, seed=82000 + w_idx * 1000 + b_idx * 10 + off,
+                    score_limit=15, bout_duration_secs=360.0, max_ticks=24000,
+                    blade_segments=blade_segments, max_actions_per_sec=15,
+                    persistent_stamina=True, high_fleche_cost=True,
+                    footwork_v2_enabled=True, sticky_tip_enabled=True,
+                )
+                ts += res.score_p1
+                tr += res.score_p2
+                if res.score_p1 > res.score_p2:
+                    wins += 1
+                elif res.score_p2 > res.score_p1:
+                    losses += 1
+        tv5._BOUT_META_RUNTIMES.clear()
+        tot = max(wins + losses, 1)
+        return 100.0 * wins / tot, (ts - tr) / float(tot)
+
+    from bots.fie_tournament_v7 import V7_BY_WEAPON, _apply_height_mode
+    bots = V7_BY_WEAPON[weapon_name]
 
     def _wrap_meta(bot, mp: str):
         orig_decide = bot.decide
@@ -318,7 +359,8 @@ def run_meta_live_validation(
 
 
 def train_meta(args: argparse.Namespace) -> None:
-    is_v12_4 = bool(getattr(args, "v12_4", False))
+    is_v13 = bool(getattr(args, "v13", False))
+    is_v12_4 = bool(getattr(args, "v12_4", False)) or is_v13
     is_v12_3 = bool(getattr(args, "v12_3", False)) or is_v12_4
     is_v12_2 = bool(getattr(args, "v12_2", False)) or is_v12_3
     is_v12_1 = bool(getattr(args, "v12_1", False)) or is_v12_2
@@ -484,7 +526,7 @@ def train_meta(args: argparse.Namespace) -> None:
     if is_v12:
         from rl_skills.tactics_v5_common import AdversarialBotPool, _load_v12_cross_weapon_pools, _make_v12_visitor
         _v12_nat, _v12_oa, _v12_ob = _load_v12_cross_weapon_pools(
-            weapon, use_v12_bots=is_v12_1, use_v12_1_bots=is_v12_2, use_v12_2_bots=is_v12_3, use_v12_3_bots=is_v12_4
+            weapon, use_v12_bots=is_v12_1, use_v12_1_bots=is_v12_2, use_v12_2_bots=is_v12_3, use_v12_3_bots=is_v12_4, use_v12_4_bots=is_v13
         )
         # For Foil, pair Epee->Foil visitors with Native v11.4 Foil anchors (dropping off-target-heavy Sabre->Foil cuts)
         v12_cross_classes = (_v12_oa + _v12_nat) if weapon == Weapon.FOIL else (_v12_oa + _v12_ob)
@@ -551,8 +593,22 @@ def train_meta(args: argparse.Namespace) -> None:
         seq_len=args.seq_len,
         gate_levels=gate_levels,
         asymmetric_critic=use_asym,
+        n_loops=int(getattr(args, "n_loops", 1)),
+        loop_gate_init=float(getattr(args, "loop_gate_init", 0.0)),
     )
-    optimizer = torch.optim.Adam(meta_pol.parameters(), lr=args.lr, eps=1e-5)
+    loop_lr_mult = float(getattr(args, "loop_lr_mult", 20.0))
+    loop_params = [p for n, p in meta_pol.named_parameters() if n in ("loop_in_emb", "loop_out_gate")]
+    base_params = [p for n, p in meta_pol.named_parameters() if n not in ("loop_in_emb", "loop_out_gate")]
+    if loop_params and loop_lr_mult != 1.0:
+        optimizer = torch.optim.Adam(
+            [
+                {"params": base_params, "lr": args.lr, "lr_mult": 1.0},
+                {"params": loop_params, "lr": args.lr * loop_lr_mult, "lr_mult": loop_lr_mult},
+            ],
+            eps=1e-5,
+        )
+    else:
+        optimizer = torch.optim.Adam(meta_pol.parameters(), lr=args.lr, eps=1e-5)
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -672,7 +728,7 @@ def train_meta(args: argparse.Namespace) -> None:
         frac = (upd - 1) / max(args.updates - 1, 1)
         lr_now = args.min_lr + 0.5 * (args.lr - args.min_lr) * (1.0 + np.cos(np.pi * frac))
         for pg in optimizer.param_groups:
-            pg["lr"] = lr_now
+            pg["lr"] = lr_now * float(pg.get("lr_mult", 1.0))
         adapt_bonus_scale = 0.05 * max(0.0, 1.0 - frac / 0.75)
 
         meta_pol.cpu().eval()
@@ -1131,15 +1187,28 @@ def train_meta(args: argparse.Namespace) -> None:
             )
 
         if args.eval_interval > 0 and (upd % args.eval_interval == 0 or upd == args.updates):
+            _tac_ts = None
+            if is_v13 and args.tactics_ckpt:
+                _cand_ts = Path(args.tactics_ckpt).parent / f"tactics_v6_{weapon.value}_policy.ts.pt"
+                if _cand_ts.exists():
+                    _tac_ts = _cand_ts
             val_wr, val_ind = run_meta_live_validation(
-                meta_pol, weapon.value, mode_bias_np, out_dir, blade_segments=args.blade_segments, seg_decs=seg_decs
+                meta_pol, weapon.value, mode_bias_np, out_dir,
+                blade_segments=args.blade_segments, seg_decs=seg_decs,
+                val_vs_v12_4=is_v13, tactics_ts_path=_tac_ts,
             )
             is_best = (val_wr, val_ind) > best_val_score
             if is_best:
                 best_val_score = (val_wr, val_ind)
                 export_meta_checkpoint(meta_pol, weapon.value, mode_bias_np, out_dir, filename_prefix="best", quiet=True, seg_decs=seg_decs)
             tag_b = " ** NEW BEST -> best_policy.ts.pt **" if is_best else ""
-            print(f"  >> VAL [META-{weapon.value.upper()} u={upd:4d}] vs v7.0 (16b 15t Oly): WR={val_wr:5.1f}% Ind={val_ind:+.2f}/b{tag_b}")
+            val_lbl = "v12.4 (18b 15t Oly)" if is_v13 else "v7.0 (16b 15t Oly)"
+            lg_str = ""
+            if meta_pol.n_loops > 1 and meta_pol.loop_out_gate is not None:
+                lg_mean = float(torch.tanh(meta_pol.loop_out_gate).abs().mean().item())
+                le_norm = float(meta_pol.loop_in_emb.norm().item()) if meta_pol.loop_in_emb is not None else 0.0
+                lg_str = f" | loopGate={lg_mean:.3f} loopEmb={le_norm:.3f}"
+            print(f"  >> VAL [META-{weapon.value.upper()} u={upd:4d}] vs {val_lbl}: WR={val_wr:5.1f}% Ind={val_ind:+.2f}/b{lg_str}{tag_b}")
 
         if upd % args.save_interval == 0 or upd == args.updates:
             torch.save(
@@ -1165,6 +1234,9 @@ def main() -> None:
     p.add_argument("--updates", type=int, default=400)
     p.add_argument("--d-model", type=int, default=128)
     p.add_argument("--n-layers", type=int, default=2)
+    p.add_argument("--n-loops", type=int, default=1, help="v13.0: weight-tied depth loops in BoutMetaTransformer (2 = 4 effective layers)")
+    p.add_argument("--loop-gate-init", type=float, default=0.0, help="v13.1: initial value for loop_out_gate (0.0=identity, 0.15=open Pass-2 gate)")
+    p.add_argument("--loop-lr-mult", type=float, default=20.0, help="v13.0: LR multiplier for loop_out_gate & loop_in_emb param group (e.g. 20x -> 1e-3)")
     p.add_argument("--n-heads", type=int, default=4)
     p.add_argument("--seq-len", type=int, default=64)
     p.add_argument("--lr", type=float, default=6e-4)
@@ -1202,6 +1274,7 @@ def main() -> None:
     p.add_argument("--v12_2", action="store_true", help="Use v12.2 Footwork-v2 Cross-Meta League: ~18%% LIVE v12.1 adapted cross-weapon visitors under footwork_v2_enabled=True")
     p.add_argument("--v12_3", action="store_true", help="Use v12.3 Footwork-v2 Polish: ~18%% LIVE v12.2 visitors + mid-flèche blade-taken (-0.05) & flèche-got-hit (-0.25) cues")
     p.add_argument("--v12_4", action="store_true", help="Use v12.4 Slow-Flèche (3.8 m/s + 20%% CoM) Cross-Meta League: ~18%% LIVE v12.3 visitors + v12.3 flèche cues")
+    p.add_argument("--v13", action="store_true", help="Use v13.0 Modern League: v12.4 visitors + 18-bout v12.4 live validation")
     p.add_argument("--sniper-opp", action="store_true", help="v11.2+: 15%% Tall Patient Line-Sniper opponent slots")
     p.add_argument("--rand-builds", action="store_true", help="v11.1+: ~15%% skewed/suboptimal opponent heights & stat builds")
     p.add_argument("--snapshot-pool", type=int, default=6, help="PFSP Meta snapshot ring size (12 for v11.1)")

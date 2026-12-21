@@ -809,9 +809,14 @@ def _load_v12_cross_weapon_pools(
     use_v12_1_bots: bool = False,
     use_v12_2_bots: bool = False,
     use_v12_3_bots: bool = False,
+    use_v12_4_bots: bool = False,
 ) -> tuple[list[type], list[type], list[type]]:
-    """Lazy-import all 27 v11.4 / v12 / v12.1 / v12.2 / v12.3 bots grouped as (native_9, other_weapon_a_9, other_weapon_b_9)."""
-    if use_v12_3_bots:
+    """Lazy-import all 27 v11.4..v12.4 bots grouped as (native_9, other_weapon_a_9, other_weapon_b_9)."""
+    if use_v12_4_bots:
+        from bots.epee_v12_4 import ALL_EPEE_V124_BOTS as _EB
+        from bots.foil_v12_4 import ALL_FOIL_V124_BOTS as _FB
+        from bots.sabre_v12_4 import ALL_SABRE_V124_BOTS as _SB
+    elif use_v12_3_bots:
         from bots.epee_v12_3 import ALL_EPEE_V123_BOTS as _EB
         from bots.foil_v12_3 import ALL_FOIL_V123_BOTS as _FB
         from bots.sabre_v12_3 import ALL_SABRE_V123_BOTS as _SB
@@ -984,8 +989,11 @@ def train_weapon_tactics(
     parser.add_argument("--v12_2", action="store_true", help="v12.2 Footwork-v2 Cross-Meta League: uses v12.1 bots as adapted cross-weapon visitors + native anchor under footwork_v2_enabled=True")
     parser.add_argument("--v12_3", action="store_true", help="v12.3 Footwork-v2 Polish: uses v12.2 visitors + mid-flèche blade-taken (-0.05) & flèche-got-hit (-0.25) shaping")
     parser.add_argument("--v12_4", action="store_true", help="v12.4 Slow-Flèche (3.8 m/s + 20%% CoM) Cross-Meta League: uses v12.3 visitors + v12.3 flèche shaping")
+    parser.add_argument("--v13", action="store_true", help="v13.0 Modern League: uses v12.4 visitors + 18-bout v12.4 live validation (replaces legacy v4.4/v4.5/v5.2 val)")
     parser.add_argument("--pred-coef", type=float, default=0.0, help="v10.1+: auxiliary predictive world-model MSE loss weight (e.g. 0.15)")
     args = parser.parse_args()
+    if getattr(args, "v13", False):
+        args.v12_4 = True
     if getattr(args, "v12_4", False):
         args.v12_3 = True
     if getattr(args, "v12_3", False):
@@ -1055,6 +1063,7 @@ def train_weapon_tactics(
                 use_v12_1_bots=bool(getattr(args, "v12_2", False)),
                 use_v12_2_bots=bool(getattr(args, "v12_3", False)),
                 use_v12_3_bots=bool(getattr(args, "v12_4", False)),
+                use_v12_4_bots=bool(getattr(args, "v13", False)),
             )
     adv_bots_by_slot: dict[int, object] = {}
 
@@ -1825,17 +1834,23 @@ def train_weapon_tactics(
         )
         if args.league and (upd % args.eval_interval == 0 or upd == args.updates):
             _exp = lambda pol, wn, sks, od, **kw: export_tactical_checkpoint(pol, wn, sks, od, **exp_kw, **kw)
+            use_v13_val = bool(getattr(args, "v13", False))
             val_wr, val_ind = run_fast_live_validation(
                 policy.cpu(), weapon.value, skills, out_dir, _exp,
                 blade_segments=args.blade_segments, v6_mode=v6_mode,
+                val_vs_v12_4=use_v13_val,
             )
             is_best = (val_wr, val_ind) > best_val_score
             if is_best:
                 best_val_score = (val_wr, val_ind)
                 export_tactical_checkpoint(policy.cpu(), weapon.value, skills, out_dir, quiet=True, filename_prefix="best", **exp_kw)
+                torch.save(
+                    {"update": upd, "policy": policy.cpu().state_dict(), "best_val_score": best_val_score},
+                    out_dir / "best.pt",
+                )
             tag_b = " ** NEW BEST -> best_policy.ts.pt **" if is_best else ""
-            val_lbl = "v5.2+v4.5+v4.4" if v6_mode else "v4.5+v4.4+v3.3"
-            print(f"  >> VAL [{weapon.value.upper()} u={upd:4d}] vs({val_lbl} 24b): WR={val_wr:5.1f}% Ind={val_ind:+.2f}/b{tag_b}")
+            val_lbl = "v12.4 18b" if use_v13_val else ("v5.2+v4.5+v4.4 24b" if v6_mode else "v4.5+v4.4+v3.3 24b")
+            print(f"  >> VAL [{weapon.value.upper()} u={upd:4d}] vs({val_lbl}): WR={val_wr:5.1f}% Ind={val_ind:+.2f}/b{tag_b}")
 
         if upd % args.save_interval == 0 or upd == args.updates:
             torch.save(

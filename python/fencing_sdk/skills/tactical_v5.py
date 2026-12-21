@@ -160,6 +160,12 @@ V124_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v12_4_league_sabre" / "t
 V124_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v12_4_league_epee" / "meta_v7_1_epee_policy.ts.pt"
 V124_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v12_4_league_foil" / "meta_v7_1_foil_policy.ts.pt"
 V124_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v12_4_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
+V131_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v13_1_league_epee" / "tactics_v6_epee_policy.ts.pt"
+V131_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v13_1_league_foil" / "tactics_v6_foil_policy.ts.pt"
+V131_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v13_1_league_sabre" / "tactics_v6_sabre_policy.ts.pt"
+V131_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v13_1_league_epee" / "meta_v7_1_epee_policy.ts.pt"
+V131_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v13_1_league_foil" / "meta_v7_1_foil_policy.ts.pt"
+V131_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v13_1_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
 _FORCE_CKPT_OVERRIDE: Path | str | None = None
 _FORCE_META_CKPT_OVERRIDE: Path | str | None = None
 _V12_ADAPTER_DIR = _REPO_ROOT / "checkpoints" / "v12_adapters"
@@ -192,7 +198,7 @@ class _BoutMetaRuntime:
         self.seg_decs_limit = int(self.meta.get("seg_decs", 15 if is_sabre else 10))  # ~2.0s default; ~1.0s in v10.2
         self.meta_sample_temp: float = 0.45 if (self.seg_decs_limit <= 8 and is_sabre) else 0.0  # v10.2 decoupled sharp Meta sampling for Sabre when Tier-2 temp=0
         self.step_dt = (4 * (2 if is_sabre else 3)) / 60.0
-        self.n_layers = int(self.meta.get("n_layers", 2))
+        self.n_layers = int(self.meta.get("cache_layers", self.meta.get("n_layers", 2)))
         self.seq_len = int(self.meta.get("seq_len", 64))
         self.d_model = int(self.meta.get("d_model", 128))
         self.bias_table = np.asarray(self.meta["mode_logit_bias"], dtype=np.float32)  # [S, 5, 10]

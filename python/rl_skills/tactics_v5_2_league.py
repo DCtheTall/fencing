@@ -472,9 +472,44 @@ def run_fast_live_validation(
     export_fn,
     blade_segments: int = 16,
     v6_mode: bool = False,
+    val_vs_v12_4: bool = False,
 ) -> tuple[float, float]:
-    """Runs a 24-bout 10-touch live validation vs prior bot generations (4 archetypes x RvR/RvL) to pick best_policy."""
+    """Runs live validation bouts to pick best_policy (v13: 18b 10-touch Olympic vs v12.4; legacy: 24b vs v5.2/v4.5/v4.4)."""
     import fencing_sdk.skills.tactical_v5 as tv5
+    if val_vs_v12_4:
+        from bots.fie_tournament_v12_4 import V124_BY_WEAPON, _apply_height_mode
+        tmp = Path(tempfile.mkdtemp(prefix=f"v13_val_{weapon_name}_"))
+        export_fn(policy, weapon_name, skills, tmp, quiet=True)
+        ts_path = tmp / f"tactics_v6_{weapon_name}_policy.ts.pt"
+        bots = V124_BY_WEAPON[weapon_name]
+        wins = total = ind_sum = 0
+        for b_i, cls in enumerate(bots):
+            for b_lh, off in ((False, 0), (True, 50)):
+                a = _apply_height_mode(cls(left_handed=False), "olympic")
+                b = _apply_height_mode(cls(left_handed=b_lh), "olympic")
+                orig_a = a.decide
+                def _wrap_a(obs, _orig=orig_a, _ts=ts_path):
+                    p_ck = tv5._FORCE_CKPT_OVERRIDE
+                    tv5._FORCE_CKPT_OVERRIDE = _ts
+                    try:
+                        return _orig(obs)
+                    finally:
+                        tv5._FORCE_CKPT_OVERRIDE = p_ck
+                a.decide = _wrap_a
+                tv5._BOUT_META_RUNTIMES.clear()
+                res = run_match(
+                    a, b, seed=16900 + b_i * 10 + off,
+                    score_limit=10, bout_duration_secs=180.0, max_ticks=12000,
+                    blade_segments=blade_segments, max_actions_per_sec=15,
+                    persistent_stamina=True, high_fleche_cost=True,
+                    footwork_v2_enabled=True, sticky_tip_enabled=True,
+                )
+                if res.score_p1 > res.score_p2:
+                    wins += 1
+                ind_sum += (res.score_p1 - res.score_p2)
+                total += 1
+        return 100.0 * wins / max(total, 1), ind_sum / max(total, 1)
+
     from bots.fie_tournament_v5 import V5_BY_WEAPON
     from bots.sabre_v5_2 import ALL_SABRE_V2_BOTS as SABRE_V52_BOTS
     from bots.fie_tournament_v4_5 import V45_BY_WEAPON
