@@ -17,6 +17,7 @@ const MAX_SAMPLES = 128;
 const SUBDIVISIONS = 4; // Catmull-Rom sub-segments per raw sample interval
 const MAX_TRAIL_AGE_MS = 1680;
 const LIGHTNING_TRAIL_AGE_MS = 1260; // 25% faster decay than standard light-painting
+const FIRE_TRAIL_AGE_MS = 620; // Fluid sweeping fire ribbon that dissolves into wisps & embers
 const SABER_TRAIL_AGE_MS = 70; // Ultra-short (~4 frames) crisp directional lightsaber swing smear
 const FLOATS_PER_VERT = 9; // pos(3) + uv(2) + color(4)
 const MAX_CRACK_SEGMENTS_PER_TEAM = 220; // headroom for dense bridging arcs + forked tendrils
@@ -116,6 +117,7 @@ export class BladeTrailRenderer {
   private lastSampleMs = 0;
   private lastSaberMode = false;
   private lastLightningMode = false;
+  private lastFireMode = false;
 
   constructor(
     device: GPUDevice,
@@ -175,10 +177,15 @@ export class BladeTrailRenderer {
    */
   public getSparseLights(perTeam: number = 4): DynamicPointLight[] {
     const nowMs = performance.now();
-    const teamColors: [Vec3, Vec3] = [
-      [1.0, 0.18, 0.16], // P1 (Left) Red
-      [0.14, 0.96, 0.50], // P2 (Right) Green
-    ];
+    const teamColors: [Vec3, Vec3] = this.lastFireMode
+      ? [
+          [1.0, 0.36, 0.08], // P1 (Left) Warm crimson-orange fire light
+          [0.16, 0.98, 0.36], // P2 (Right) Emerald wildfire light
+        ]
+      : [
+          [1.0, 0.18, 0.16], // P1 (Left) Red
+          [0.14, 0.96, 0.50], // P2 (Right) Green
+        ];
     const lights: DynamicPointLight[] = [];
 
     for (let team = 0; team < 2; team++) {
@@ -195,9 +202,11 @@ export class BladeTrailRenderer {
         const s = buf[idx];
         const ageLimit = this.lastSaberMode
           ? SABER_TRAIL_AGE_MS
-          : this.lastLightningMode
-            ? LIGHTNING_TRAIL_AGE_MS
-            : MAX_TRAIL_AGE_MS;
+          : this.lastFireMode
+            ? FIRE_TRAIL_AGE_MS
+            : this.lastLightningMode
+              ? LIGHTNING_TRAIL_AGE_MS
+              : MAX_TRAIL_AGE_MS;
         const ageFrac = Math.min(1.0, Math.max(0.0, (nowMs - s.timeMs) / ageLimit));
         const life = 1.0 - ageFrac;
         const speedNorm = Math.min(1.0, Math.max(0.0, (s.speed - 0.12) / 2.2));
@@ -294,23 +303,30 @@ export class BladeTrailRenderer {
     overrideTips?: [Vec3 | null, Vec3 | null],
     saberMode: boolean = false,
     lightningMode: boolean = false,
+    fireMode: boolean = false,
+    celMode: boolean = false,
   ): void {
-    if (saberMode !== this.lastSaberMode) {
+    const activeFire = fireMode && !saberMode;
+    const activeLightning = lightningMode && !saberMode && !activeFire;
+    if (saberMode !== this.lastSaberMode || activeFire !== this.lastFireMode) {
       this.trails[0].length = 0;
       this.trails[1].length = 0;
       this.smoothedSpeed = [0, 0];
       this.lastSaberMode = saberMode;
+      this.lastFireMode = activeFire;
     }
 
-    this.lastLightningMode = lightningMode && !saberMode;
+    this.lastLightningMode = activeLightning;
     const nowMs = performance.now();
     const dtSec = this.lastSampleMs > 0 ? Math.min(0.05, Math.max(0.004, (nowMs - this.lastSampleMs) * 0.001)) : 1 / 60;
     this.lastSampleMs = nowMs;
     const maxAgeMs = saberMode
       ? SABER_TRAIL_AGE_MS
-      : lightningMode
-        ? LIGHTNING_TRAIL_AGE_MS
-        : MAX_TRAIL_AGE_MS;
+      : activeFire
+        ? FIRE_TRAIL_AGE_MS
+        : activeLightning
+          ? LIGHTNING_TRAIL_AGE_MS
+          : MAX_TRAIL_AGE_MS;
 
     const [[rawP1Tip, rawP2Tip], [p1Base, p2Base]] = extractBladeTipsAndBases(bones, boneCount);
     const [p1Tip, p2Tip] = overrideTips ?? [rawP1Tip, rawP2Tip];
@@ -370,8 +386,10 @@ export class BladeTrailRenderer {
 
       const [cr, cg, cb] = teamColors[team];
 
-      const useLightning = lightningMode && !saberMode;
+      const useFire = activeFire;
+      const useLightning = activeLightning;
       const flickerStep = Math.floor(nowMs / 105); // ~9.5 Hz slower, deliberate electric re-strike cadence
+      const fireAnimClock = ((nowMs * 0.001) % 1000.0) * 0.025; // packed into color.b in Fire Mode
 
       // Build smooth or jagged curve points
       const smoothPts: Array<{
@@ -535,6 +553,26 @@ export class BladeTrailRenderer {
           const innerZ = cur.z + (cur.bz - cur.z) * bladeSpan;
           leftPts.push({ x: cur.x, y: cur.y, z: cur.z, a: alpha, life });
           rightPts.push({ x: innerX, y: innerY, z: innerZ, a: alpha, life });
+        } else if (useFire) {
+          // 2D ribbon laid down in the blade's exact 3D orientation (slightly past tip -> down blade toward guard),
+          // with gentle upward thermal buoyancy on older flame wisps.
+          const fireMotion = Math.min(1.0, Math.max(0.0, (cur.speed - 0.08) / 1.35));
+          const alpha = Math.min(1.0, (0.28 + 0.72 * Math.pow(fireMotion, 0.50)) * headTaper * 1.05);
+          const bladeSpan = 0.34 + 0.26 * speedNorm * (0.35 + 0.65 * life);
+          const riseY = cur.ageFrac * 0.14;
+          // Extend flame slightly past the blade tip (~3 cm) so the tip itself looks engulfed in fire
+          const bdx = cur.x - cur.bx;
+          const bdy = cur.y - cur.by;
+          const bdz = cur.z - cur.bz;
+          const tipExt = 0.032 * (0.35 + 0.65 * life);
+          const outerX = cur.x + bdx * tipExt;
+          const outerY = cur.y + bdy * tipExt + riseY;
+          const outerZ = cur.z + bdz * tipExt;
+          const innerX = cur.x + (cur.bx - cur.x) * bladeSpan;
+          const innerY = cur.y + (cur.by - cur.y) * bladeSpan + riseY * 0.45;
+          const innerZ = cur.z + (cur.bz - cur.z) * bladeSpan;
+          leftPts.push({ x: outerX, y: outerY, z: outerZ, a: alpha, life });
+          rightPts.push({ x: innerX, y: innerY, z: innerZ, a: alpha, life });
         } else {
           // Photographic light-painting: continuous, unbroken incandescent filament with subtle
           // dwell-exposure boost (remains vivid around slow disengages/loops) and smooth tail fade.
@@ -551,27 +589,66 @@ export class BladeTrailRenderer {
         }
       }
 
-      for (let i = 0; i < m - 1; i++) {
+      // In Fire Mode, diffuse one extra leading strip slightly past the front of the moving blade
+      // so flames visibly wrap around and ahead of the steel instead of clipping abruptly at the blade edge.
+      if (useFire && m >= 2) {
+        const headCur = smoothPts[m - 1];
+        const headPrev = smoothPts[m - 2];
+        let tx = headCur.x - headPrev.x;
+        let ty = headCur.y - headPrev.y;
+        let tz = headCur.z - headPrev.z;
+        const tl = Math.hypot(tx, ty, tz);
+        if (tl > 1e-5) {
+          tx /= tl;
+          ty /= tl;
+          tz /= tl;
+          const headSpeedNorm = Math.min(1.0, Math.max(0.0, (headCur.speed - 0.15) / 2.4));
+          const leadDist = 0.028 + 0.032 * headSpeedNorm; // ~2.8–6.0 cm forward flame diffusion
+          const lHead = leftPts[m - 1];
+          const rHead = rightPts[m - 1];
+          leftPts.push({
+            x: lHead.x + tx * leadDist,
+            y: lHead.y + ty * leadDist + 0.012,
+            z: lHead.z + tz * leadDist,
+            a: lHead.a * 0.08,
+            life: 0.72,
+          });
+          rightPts.push({
+            x: rHead.x + tx * (leadDist * 0.78),
+            y: rHead.y + ty * (leadDist * 0.78) + 0.008,
+            z: rHead.z + tz * (leadDist * 0.78),
+            a: rHead.a * 0.08,
+            life: 0.72,
+          });
+        }
+      }
+
+      const emitCount = leftPts.length;
+      for (let i = 0; i < emitCount - 1; i++) {
         const l0 = leftPts[i];
         const r0 = rightPts[i];
         const l1 = leftPts[i + 1];
         const r1 = rightPts[i + 1];
         if (l0.a < 0.004 && l1.a < 0.004) continue;
 
-        const uL = saberMode ? 0.0 : -1.0;
-        const uR = saberMode ? 1.0 : 1.0;
-        // Normal mode encodes -life in uv.y (< 0) so shader distinguishes light-painting from saber wedge
-        const v0 = saberMode ? l0.life : -Math.max(0.001, l0.life);
-        const v1 = saberMode ? l1.life : -Math.max(0.001, l1.life);
+        const uL = saberMode || useFire ? 0.0 : -1.0;
+        const uR = 1.0;
+        // Normal/Lightning: uv.y = -life (< 0); Saber: [0, 1]; 3D Fire: [2, 3]; Cel Demon-Slayer Fire: [4, 5]
+        const fireBase = celMode ? 4.0 : 2.0;
+        const v0 = saberMode ? l0.life : useFire ? fireBase + l0.life : -Math.max(0.001, l0.life);
+        const v1 = saberMode ? l1.life : useFire ? fireBase + l1.life : -Math.max(0.001, l1.life);
+        const outR = useFire ? (team === 0 ? 1.0 : 0.0) : cr;
+        const outG = useFire ? (team === 0 ? 0.0 : 1.0) : cg;
+        const outB = useFire ? fireAnimClock : cb;
 
         // Triangle 1: l0 -> r0 -> r1
-        pushVert(l0.x, l0.y, l0.z, uL, v0, cr, cg, cb, l0.a);
-        pushVert(r0.x, r0.y, r0.z, uR, v0, cr, cg, cb, r0.a);
-        pushVert(r1.x, r1.y, r1.z, uR, v1, cr, cg, cb, r1.a);
+        pushVert(l0.x, l0.y, l0.z, uL, v0, outR, outG, outB, l0.a);
+        pushVert(r0.x, r0.y, r0.z, uR, v0, outR, outG, outB, r0.a);
+        pushVert(r1.x, r1.y, r1.z, uR, v1, outR, outG, outB, r1.a);
         // Triangle 2: l0 -> r1 -> l1
-        pushVert(l0.x, l0.y, l0.z, uL, v0, cr, cg, cb, l0.a);
-        pushVert(r1.x, r1.y, r1.z, uR, v1, cr, cg, cb, r1.a);
-        pushVert(l1.x, l1.y, l1.z, uL, v1, cr, cg, cb, l1.a);
+        pushVert(l0.x, l0.y, l0.z, uL, v0, outR, outG, outB, l0.a);
+        pushVert(r1.x, r1.y, r1.z, uR, v1, outR, outG, outB, r1.a);
+        pushVert(l1.x, l1.y, l1.z, uL, v1, outR, outG, outB, l1.a);
       }
 
       // Secondary thin electric cracks jumping between points along the trail + short forked tendrils

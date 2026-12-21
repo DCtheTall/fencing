@@ -165,6 +165,7 @@ export class WireframeRenderer {
   private model3dOutline1px = false;
   private betweenTouches = false;
   private lightningTrailEnabled = false;
+  private fireTrailEnabled = false;
   private smoothedBones = new Float32Array(MAX_BONES * 8);
   private smoothedBoneCount = 0;
   private pixelArtPipeline: GPURenderPipeline;
@@ -531,6 +532,16 @@ export class WireframeRenderer {
 
   public setLightningTrail(enabled: boolean): void {
     this.lightningTrailEnabled = enabled;
+    if (enabled) {
+      this.fireTrailEnabled = false;
+    }
+  }
+
+  public setFireTrail(enabled: boolean): void {
+    this.fireTrailEnabled = enabled;
+    if (enabled) {
+      this.lightningTrailEnabled = false;
+    }
   }
 
   public setPixelArtMode(enabled: boolean): void {
@@ -566,6 +577,7 @@ export class WireframeRenderer {
     overheadLight: boolean;
     lightsaber: boolean;
     lightningTrail: boolean;
+    fireTrail: boolean;
     fencerGender: FencerGender;
     fencerGenders: [FencerGender, FencerGender];
   } {
@@ -575,6 +587,7 @@ export class WireframeRenderer {
       overheadLight: this.model3d.overheadLightEnabled,
       lightsaber: this.model3d.lightsaberModeEnabled,
       lightningTrail: this.lightningTrailEnabled,
+      fireTrail: this.fireTrailEnabled,
       fencerGender: this.model3d.getFencerGender(),
       fencerGenders: this.model3d.getFencerGenders(),
     };
@@ -901,6 +914,8 @@ export class WireframeRenderer {
         use3dArena ? this.model3d.lastBladeTips : undefined,
         saberActive,
         this.lightningTrailEnabled,
+        this.fireTrailEnabled,
+        this.activeStyle === "cel3d",
       );
     }
 

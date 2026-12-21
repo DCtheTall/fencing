@@ -23,6 +23,7 @@ export interface HeadlessVisualSettings {
   overheadLight: boolean;
   lightsaber: boolean;
   lightningTrail?: boolean;
+  fireTrail?: boolean;
 }
 
 export interface HeadlessRenderOptions {
@@ -126,6 +127,7 @@ export class HeadlessReplayRenderer {
       renderer.setOverheadLight(opts.visualSettings.overheadLight);
       renderer.setLightsaberMode(opts.visualSettings.lightsaber);
       renderer.setLightningTrail(Boolean(opts.visualSettings.lightningTrail));
+      renderer.setFireTrail(Boolean(opts.visualSettings.fireTrail));
 
       match = new WasmMatch(4);
       const summary = match.load_replay_json(opts.replayJson) as ReplayLoadSummary;

@@ -7,6 +7,7 @@ export interface TheatreVisualSettings {
   overheadLight: boolean;
   lightsaber: boolean;
   lightningTrail: boolean;
+  fireTrail: boolean;
   fencerGender: FencerGender;
   fencerGenders: [FencerGender, FencerGender];
 }
@@ -18,6 +19,7 @@ export interface TheatreVisualCallbacks {
   onOverheadLightChange: (enabled: boolean) => void;
   onLightsaberChange: (enabled: boolean) => void;
   onLightningTrailChange?: (enabled: boolean) => void;
+  onFireTrailChange?: (enabled: boolean) => void;
 }
 
 export interface ReplayLibraryEntry {
@@ -81,6 +83,7 @@ export class ReplayTheatreBrowser {
   private chkLights: HTMLInputElement;
   private chkSaber: HTMLInputElement;
   private chkLightning: HTMLInputElement;
+  private chkFire: HTMLInputElement;
 
   private versions: ReplayLibraryVersion[] = [];
   private selectedVersion = "";
@@ -154,6 +157,7 @@ export class ReplayTheatreBrowser {
             <label class="toggle-inline"><input type="checkbox" id="theatre-chk-lights" checked /> Lights</label>
             <label class="toggle-inline" style="color:#ff9e9e"><input type="checkbox" id="theatre-chk-saber" /> Saber</label>
             <label class="toggle-inline" style="color:#7dd3fc"><input type="checkbox" id="theatre-chk-lightning" /> Lightning</label>
+            <label class="toggle-inline" style="color:#fb923c"><input type="checkbox" id="theatre-chk-fire" /> Fire</label>
           </div>
         </div>
         <div class="theatre-render-row">
@@ -192,6 +196,7 @@ export class ReplayTheatreBrowser {
     this.chkLights = this.root.querySelector("#theatre-chk-lights") as HTMLInputElement;
     this.chkSaber = this.root.querySelector("#theatre-chk-saber") as HTMLInputElement;
     this.chkLightning = this.root.querySelector("#theatre-chk-lightning") as HTMLInputElement;
+    this.chkFire = this.root.querySelector("#theatre-chk-fire") as HTMLInputElement;
 
     this.pillBtn.addEventListener("click", () => this.setDrawerOpen(true));
     this.root.querySelector("#btn-theatre-collapse")?.addEventListener("click", () => this.setDrawerOpen(false));
@@ -247,6 +252,9 @@ export class ReplayTheatreBrowser {
     this.chkLightning.addEventListener("change", () => {
       visualCb?.onLightningTrailChange?.(this.chkLightning.checked);
     });
+    this.chkFire.addEventListener("change", () => {
+      visualCb?.onFireTrailChange?.(this.chkFire.checked);
+    });
   }
 
   public syncVisualSettings(s: TheatreVisualSettings): void {
@@ -263,6 +271,7 @@ export class ReplayTheatreBrowser {
     this.chkLights.checked = s.overheadLight;
     this.chkSaber.checked = s.lightsaber && !s.overheadLight;
     this.chkLightning.checked = s.lightningTrail;
+    this.chkFire.checked = s.fireTrail;
   }
 
   public setReplayAvailable(available: boolean): void {

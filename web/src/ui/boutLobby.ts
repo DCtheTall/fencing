@@ -27,6 +27,7 @@ export interface LobbyVisualSettings {
   overheadLight: boolean;
   lightsaber: boolean;
   lightningTrail: boolean;
+  fireTrail: boolean;
 }
 
 export interface FencerArchetypePreset {
@@ -77,6 +78,7 @@ export interface BoutLobbyCallbacks {
   onOverheadLightChange: (enabled: boolean) => void;
   onLightsaberChange: (enabled: boolean) => void;
   onLightningTrailChange?: (enabled: boolean) => void;
+  onFireTrailChange?: (enabled: boolean) => void;
   onOrientationChange: (orientation: ControllerOrientation) => void;
   onHapticsChange: (enabled: boolean) => void;
   onAimAssistChange: (enabled: boolean) => void;
@@ -318,6 +320,7 @@ export class BoutLobbyUI {
   private lightsChkEl!: HTMLInputElement;
   private saberChkEl!: HTMLInputElement;
   private lightningChkEl!: HTMLInputElement;
+  private fireChkEl!: HTMLInputElement;
   private genderSegEl!: HTMLElement;
 
   constructor(container: HTMLElement, cb: BoutLobbyCallbacks) {
@@ -392,6 +395,7 @@ export class BoutLobbyUI {
             <label class="lobby-chk"><input type="checkbox" id="lobby-chk-lights" checked /> Lights</label>
             <label class="lobby-chk saber-chk"><input type="checkbox" id="lobby-chk-saber" /> Lightsaber</label>
             <label class="lobby-chk" style="color:#7dd3fc"><input type="checkbox" id="lobby-chk-lightning" /> Lightning</label>
+            <label class="lobby-chk" style="color:#fb923c"><input type="checkbox" id="lobby-chk-fire" /> Fire</label>
           </div>
         </div>
 
@@ -539,6 +543,7 @@ export class BoutLobbyUI {
     this.lightsChkEl = this.root.querySelector("#lobby-chk-lights") as HTMLInputElement;
     this.saberChkEl = this.root.querySelector("#lobby-chk-saber") as HTMLInputElement;
     this.lightningChkEl = this.root.querySelector("#lobby-chk-lightning") as HTMLInputElement;
+    this.fireChkEl = this.root.querySelector("#lobby-chk-fire") as HTMLInputElement;
     this.genderSegEl = this.root.querySelector("#lobby-gender-group") as HTMLElement;
 
     this.root.querySelectorAll<HTMLElement>(".gp-pill").forEach((el) => {
@@ -624,6 +629,9 @@ export class BoutLobbyUI {
     });
     this.lightningChkEl.addEventListener("change", () => {
       this.cb.onLightningTrailChange?.(this.lightningChkEl.checked);
+    });
+    this.fireChkEl.addEventListener("change", () => {
+      this.cb.onFireTrailChange?.(this.fireChkEl.checked);
     });
 
     // Height slider
@@ -937,6 +945,7 @@ export class BoutLobbyUI {
     this.lightsChkEl.checked = s.overheadLight;
     this.saberChkEl.checked = s.lightsaber;
     this.lightningChkEl.checked = s.lightningTrail;
+    this.fireChkEl.checked = s.fireTrail;
   }
 
   public getSelection(): BoutSetupSelection {

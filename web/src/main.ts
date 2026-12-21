@@ -112,6 +112,7 @@ async function bootstrap(): Promise<void> {
       const pixelArt = earlyParams.get("pixelArt") === "1";
       const lightsaber = earlyParams.get("lightsaber") === "1";
       const lightningTrail = earlyParams.get("lightning") === "1";
+      const fireTrail = earlyParams.get("fire") === "1";
       const baseGenders = resolveGenderFlags();
       let p1Gender: FencerGender = baseGenders[0];
       let p2Gender: FencerGender = baseGenders[1];
@@ -137,7 +138,7 @@ async function bootstrap(): Promise<void> {
         width,
         height,
         fencerGenders,
-        visualSettings: { style, pixelArt, overheadLight, lightsaber, lightningTrail },
+        visualSettings: { style, pixelArt, overheadLight, lightsaber, lightningTrail, fireTrail },
         wasmMemory: wasmExports.memory,
         onProgress: (pct, tick, totalTicks, status) => {
           if (pct !== lastPostedPct && (pct - lastPostedPct >= 5 || pct === 100 || pct === 0)) {
@@ -962,6 +963,10 @@ async function bootstrap(): Promise<void> {
       renderer.setLightningTrail(enabled);
       syncAllVisualUis();
     },
+    onFireTrailToggle: (enabled) => {
+      renderer.setFireTrail(enabled);
+      syncAllVisualUis();
+    },
     onPixelArtModeToggle: (enabled) => {
       renderer.setPixelArtMode(enabled);
       syncAllVisualUis();
@@ -1083,6 +1088,10 @@ async function bootstrap(): Promise<void> {
       },
       onLightningTrailChange: (enabled) => {
         renderer.setLightningTrail(enabled);
+        syncAllVisualUis();
+      },
+      onFireTrailChange: (enabled) => {
+        renderer.setFireTrail(enabled);
         syncAllVisualUis();
       },
     },
@@ -1563,6 +1572,10 @@ async function bootstrap(): Promise<void> {
       },
       onLightningTrailChange: (enabled) => {
         renderer.setLightningTrail(enabled);
+        syncAllVisualUis();
+      },
+      onFireTrailChange: (enabled) => {
+        renderer.setFireTrail(enabled);
         syncAllVisualUis();
       },
       onOrientationChange: (orientation) => input.setControllerOrientation(orientation),
