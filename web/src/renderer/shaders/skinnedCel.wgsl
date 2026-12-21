@@ -28,6 +28,8 @@ struct JointTransform {
 @group(0) @binding(0) var<uniform> camera: CameraUniform;
 @group(0) @binding(1) var shadowMap: texture_depth_2d;
 @group(0) @binding(2) var shadowSampler: sampler_comparison;
+@group(0) @binding(3) var envCubeTex: texture_cube<f32>;
+@group(0) @binding(4) var envCubeSampler: sampler;
 @group(1) @binding(0) var<uniform> obj: ObjectUniform;
 @group(1) @binding(1) var<storage, read> jointTransforms: array<JointTransform>;
 @group(1) @binding(2) var baseColorTex: texture_2d<f32>;
@@ -51,6 +53,7 @@ struct VertexOut {
   @location(2) uv: vec2<f32>,
   @location(3) localX: f32,
   @location(4) localR: f32,
+  @location(5) guardFwd: vec3<f32>,
 };
 
 struct GBufferOut {
@@ -164,6 +167,12 @@ fn vs_main(v: VertexIn) -> VertexOut {
   out.uv = v.uv;
   out.localX = v.position.x;
   out.localR = length(v.position.yz);
+  let rawGuardFwd = select(
+    vec3<f32>(1.0, 0.0, 0.0),
+    quatRotate(jointTransforms[0].qReal, vec3<f32>(1.0, 0.0, 0.0)),
+    obj.flags.x > 0.5,
+  );
+  out.guardFwd = normalize((obj.model * vec4<f32>(rawGuardFwd, 0.0)).xyz);
   return out;
 }
 
@@ -338,6 +347,45 @@ fn fs_main(in: VertexOut) -> GBufferOut {
     vec3<f32>(0.0),
     vec3<f32>(1.0),
   );
+
+  // Low-res cel weapon guard reflection:
+  // Reflected objects are captured unlit (flat colors in envCubeTex, forward hemisphere only),
+  // while the metallic guard surface itself reflects studio & dynamic light sources crisply.
+  let inGuardZone =
+    smoothstep(-0.185, -0.155, in.localX) * (1.0 - smoothstep(0.058, 0.090, in.localX));
+  let guardMetal = select(1.0, smoothstep(0.45, 0.72, specMap), hasSpecMap);
+  let guardChrome = step(0.5, obj.flags.z) * inGuardZone * guardMetal;
+  let rDir = reflect(-viewDir, n);
+  let envCubeSample = textureSampleLevel(envCubeTex, envCubeSampler, rDir, 0.0).rgb;
+  if (guardChrome > 0.001) {
+    let gFwd = normalize(in.guardFwd);
+    let forwardHemisphere =
+      smoothstep(-0.05, 0.35, dot(rDir, gFwd)) *
+      smoothstep(-0.10, 0.25, dot(n, gFwd));
+    let envRefl = envCubeSample * forwardHemisphere;
+    let ndv = max(dot(n, viewDir), 0.0);
+    let guardFresnel = mix(0.32, 0.58, pow(1.0 - ndv, 3.4));
+    // Crisp light-source reflections directly on the metallic guard surface (overhead key, fill, rim)
+    let rimDir = normalize(vec3<f32>(0.0, 0.55, -0.85));
+    let hFillG = normalize(fillDir + viewDir);
+    let hRimG = normalize(rimDir + viewDir);
+    let keyGlint = pow(ndh, 140.0) * 1.55 * shadow + smoothstep(0.44, 0.52, pow(ndh, 34.0) * shadow) * 0.38;
+    let fillGlint = pow(max(dot(n, hFillG), 0.0), 96.0) * 0.52;
+    let rimGlint = pow(max(dot(n, hRimG), 0.0), 84.0) * 0.44;
+    let lightRefl = vec3<f32>(1.0, 0.99, 0.97) * (keyGlint + fillGlint + rimGlint) * mix(0.55, 1.0, overhead);
+    let metalTint = vec3<f32>(0.86, 0.90, 0.96);
+    let celGuard = clamp(
+      baseCol * baseTone * mix(0.90, 0.64, forwardHemisphere) +
+      envRefl * metalTint * guardFresnel * 0.74 * mix(0.75, 1.0, overhead) +
+      lightRefl +
+      touchBounce * 1.35 +
+      backBlueGlow * 1.25 +
+      dynLightAcc * 1.45,
+      vec3<f32>(0.0),
+      vec3<f32>(1.0),
+    );
+    celColor = mix(celColor, celGuard, guardChrome);
+  }
   var finalContLight = contLight;
   // Lightsaber Mode: self-luminous white-hot plasma core + saturated Red/Green blade aura
   // obj.shoeTint.a stores the per-weapon blade-start X cutoff past the bell guard; localR < 0.024 excludes guard rims

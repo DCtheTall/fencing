@@ -4130,7 +4130,7 @@ export class Model3DRenderer {
       useCelMode,
     );
     shadowPass.end();
-    this.renderGuardEnvCube(encoder);
+    this.renderGuardEnvCube(encoder, useCelMode);
     this.renderPistePlanarReflection(encoder, viewProj);
   }
 
@@ -4257,7 +4257,7 @@ export class Model3DRenderer {
    * position (arena backdrop + floor/piste + props/LEDs + fencers, excluding weapons) and runs
    * a seamless 5px Gaussian blur convolution into `guardCubeBlurTex`.
    */
-  private renderGuardEnvCube(encoder: GPUCommandEncoder): void {
+  private renderGuardEnvCube(encoder: GPUCommandEncoder, useCelMode: boolean): void {
     if (!this.ready) return;
     const eye = this.lastCubeGuardCenter;
     const clearCol = this.overheadLightEnabled
@@ -4265,13 +4265,14 @@ export class Model3DRenderer {
       : { r: 0.01, g: 0.02, b: 0.04, a: 1.0 };
 
     // Pass 1: Render 6 faces of the scene into `guardCubeRawTex`
+    // In cel mode, eyePos.w = 2.0 tells reflected objects (fencers, floor, props) to render unlit flat colors.
     for (let f = 0; f < 6; f++) {
       this.guardCubeCameraScratch.set(this.cameraScratch);
       writeCubeFaceViewProj(this.guardCubeCameraScratch, eye, GUARD_CUBE_FACES[f]);
       this.guardCubeCameraScratch[32] = eye[0];
       this.guardCubeCameraScratch[33] = eye[1];
       this.guardCubeCameraScratch[34] = eye[2];
-      this.guardCubeCameraScratch[35] = 1.0;
+      this.guardCubeCameraScratch[35] = useCelMode ? 2.0 : 0.0;
       this.device.queue.writeBuffer(
         this.guardCubeCameraBuffers[f],
         0,

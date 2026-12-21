@@ -61,6 +61,10 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
   // Matte shaded podium skirting & referee desk under Virtual Curtain overhead light
   let overhead = camera.envParams.x;
+  // Cel-mode guard reflection capture pass (camera.eyePos.w > 1.5): flat unlit props (LEDs above stay emissive)
+  if (camera.eyePos.w > 1.5) {
+    return vec4<f32>(clamp(in.color * mix(0.22, 1.0, overhead), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+  }
   let n = normalize(in.worldNormal);
   let keyDir = normalize(vec3<f32>(0.18, 0.92, 0.35));
   let ndl = max(dot(n, keyDir), 0.0);

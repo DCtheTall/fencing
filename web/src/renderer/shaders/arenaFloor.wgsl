@@ -235,6 +235,12 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
   let mSide = aaLine(abs(az - 0.90), 0.028, fwZ);
   pisteCol = mix(pisteCol, vec3<f32>(0.88, 0.92, 0.98), mSide);
 
+  // Cel-mode guard reflection capture pass (camera.eyePos.w > 1.5): flat unlit piste & apron
+  if (camera.eyePos.w > 1.5) {
+    let flatFloor = mix(apronCol, pisteCol, inPiste) * mix(0.25, 1.0, overhead);
+    return vec4<f32>(clamp(flatFloor, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+  }
+
   // Bright 5000K Virtual Curtain spotlight + crisp cast shadow + reactive Red/Green touch wash
   // Overhead specular stays ON even when overhead diffuse is OFF, plus dim under-fencer pools & trail/spark light!
   let pisteShade = mix(0.42, 1.06, shadow) * (0.86 + 0.18 * virtualCurtain) * mix(0.09, 1.0, overhead);

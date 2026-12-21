@@ -223,6 +223,11 @@ fn shade3d(in: VertexOut) -> vec4<f32> {
     let texLuma = dot(albedo, vec3<f32>(0.299, 0.587, 0.114));
     albedo = tapeCol * (0.65 + 0.45 * texLuma);
   }
+  // Cel-mode guard reflection capture pass (camera.eyePos.w > 1.5):
+  // Render reflected objects completely unlit (flat albedo only, no diffuse/shadow/specular lighting).
+  if (camera.eyePos.w > 1.5) {
+    return vec4<f32>(clamp(albedo * mix(0.28, 1.0, camera.envParams.x), vec3<f32>(0.0), vec3<f32>(1.0)), 0.0);
+  }
   let n = normalize(in.worldNormal);
   let v = normalize(camera.eyePos.xyz - in.worldPos);
 
