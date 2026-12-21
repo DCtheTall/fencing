@@ -17,6 +17,7 @@ const MAX_DYN_LIGHTS = 12;
 import {
   SHOE_COLORWAY_BY_ID,
   resolveLegacyShoeRgbToColorway,
+  type MaskFlagId,
   type ShoeColorwayId,
 } from "./shoeColorways";
 
@@ -574,6 +575,10 @@ interface DrawSlot {
   objUniformBuffer: GPUBuffer;
   jointStorageBuffer: GPUBuffer;
   bindGroup: GPUBindGroup;
+  texture: GPUTexture;
+  specularTexture: GPUTexture;
+  customMapTexture: GPUTexture;
+  flagBindGroups: Map<MaskFlagId, GPUBindGroup>;
   jointScratch: Float32Array;
   objScratch: Float32Array;
 }
@@ -1231,16 +1236,24 @@ export class Model3DRenderer {
   private foilAsset: GpuGlbAsset | null = null;
   private sabreAsset: GpuGlbAsset | null = null;
   private fencerSlots: [DrawSlot, DrawSlot] | null = null;
+  private fencerWhiteMaskSlots: [DrawSlot, DrawSlot] | null = null;
   private foilFencerSlots: [DrawSlot, DrawSlot] | null = null;
+  private foilFencerWhiteMaskSlots: [DrawSlot, DrawSlot] | null = null;
   private sabreFencerSlots: [DrawSlot, DrawSlot] | null = null;
   private maleFencerSlots: [DrawSlot, DrawSlot] | null = null;
+  private maleFencerWhiteMaskSlots: [DrawSlot, DrawSlot] | null = null;
   private maleFoilFencerSlots: [DrawSlot, DrawSlot] | null = null;
+  private maleFoilFencerWhiteMaskSlots: [DrawSlot, DrawSlot] | null = null;
   private maleSabreFencerSlots: [DrawSlot, DrawSlot] | null = null;
   private animeFencerSlots: [DrawSlot, DrawSlot] | null = null;
+  private animeFencerWhiteMaskSlots: [DrawSlot, DrawSlot] | null = null;
   private animeFoilFencerSlots: [DrawSlot, DrawSlot] | null = null;
+  private animeFoilFencerWhiteMaskSlots: [DrawSlot, DrawSlot] | null = null;
   private animeSabreFencerSlots: [DrawSlot, DrawSlot] | null = null;
   private animeMaleFencerSlots: [DrawSlot, DrawSlot] | null = null;
+  private animeMaleFencerWhiteMaskSlots: [DrawSlot, DrawSlot] | null = null;
   private animeMaleFoilFencerSlots: [DrawSlot, DrawSlot] | null = null;
+  private animeMaleFoilFencerWhiteMaskSlots: [DrawSlot, DrawSlot] | null = null;
   private animeMaleSabreFencerSlots: [DrawSlot, DrawSlot] | null = null;
   private fencerGenders: [FencerGender, FencerGender] = ["female", "female"];
   private maleLoadPromise: Promise<void> | null = null;
@@ -1251,6 +1264,9 @@ export class Model3DRenderer {
   private activeWeapon: "epee" | "foil" | "sabre" = "epee";
   private frenchGrip: [boolean, boolean] = [false, false];
   private shoeColorways: [ShoeColorwayId, ShoeColorwayId] = ["classic_white", "classic_white"];
+  private whiteMask: [boolean, boolean] = [false, false];
+  private maskFlags: [MaskFlagId, MaskFlagId] = ["none", "none"];
+  private maskFlagTextures = new Map<MaskFlagId, GPUTexture>();
   private bodyScaleOverrides: [number | null, number | null] = [null, null];
   private skinnedBladeSegCounts: Record<"epee" | "epee_french" | "foil" | "sabre", number> = {
     epee: -1,
@@ -1309,6 +1325,7 @@ export class Model3DRenderer {
   private customTextureSlots: [DrawSlot, DrawSlot] | null = null;
   private defaultSpecularTex: GPUTexture;
   private defaultCustomMapTex: GPUTexture;
+  private defaultMaskFlagTex: GPUTexture;
   private uploadedFencerCache = new WeakMap<
     ParsedGlbMesh,
     { asset: GpuGlbAsset; slots: [DrawSlot, DrawSlot] }
@@ -1588,6 +1605,18 @@ export class Model3DRenderer {
       [1, 1],
     );
 
+    this.defaultMaskFlagTex = device.createTexture({
+      size: { width: 1, height: 1 },
+      format: "rgba8unorm-srgb",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    device.queue.writeTexture(
+      { texture: this.defaultMaskFlagTex },
+      new Uint8Array([255, 255, 255, 255]),
+      { bytesPerRow: 4 },
+      [1, 1],
+    );
+
     this.objBindGroupLayout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
@@ -1596,6 +1625,7 @@ export class Model3DRenderer {
         { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
         { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
         { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+        { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
       ],
     });
 
@@ -1938,8 +1968,12 @@ export class Model3DRenderer {
         this.loadLinearImageTexture("/models/v2/fencer_male_cel_v2_spec_epee.jpg?v=1"),
         this.loadLinearImageTexture("/models/v2/fencer_male_cel_v2_spec_foil.jpg?v=1"),
         this.loadLinearImageTexture("/models/v2/fencer_male_cel_v2_spec_sabre.jpg?v=1"),
-        this.loadLinearImageTexture("/models/v2/fencer_male_3d_v2_custom_map.png?v=2"),
-        this.loadLinearImageTexture("/models/v2/fencer_male_cel_v2_custom_map.png?v=2"),
+        this.loadLinearImageTexture("/models/v2/fencer_male_3d_v2_custom_map.png?v=3"),
+        this.loadLinearImageTexture("/models/v2/fencer_male_cel_v2_custom_map.png?v=3"),
+        this.loadImageTexture("/models/v2/fencer_male_3d_v2_albedo_whitemask.jpg?v=1"),
+        this.loadImageTexture("/models/v2/fencer_male_3d_v2_albedo_foil_whitemask.jpg?v=1"),
+        this.loadImageTexture("/models/v2/fencer_male_cel_v2_albedo_whitemask.jpg?v=1"),
+        this.loadImageTexture("/models/v2/fencer_male_cel_v2_albedo_foil_whitemask.jpg?v=1"),
         this.loadHandPosesJson("/models/v2/hand_poses.json?v=2"),
         this.loadHandPosesJson("/models/v2/hand_poses_male_cel_v2.json?v=2"),
       ])
@@ -1958,6 +1992,10 @@ export class Model3DRenderer {
           maleCelSpecSabre,
           maleCustomMap,
           maleCelCustomMap,
+          maleWhiteMaskTex,
+          maleFoilWhiteMaskTex,
+          maleCelWhiteMaskTex,
+          maleCelFoilWhiteMaskTex,
           male3dHandPoses,
           maleCelHandPoses,
         ]) => {
@@ -1967,9 +2005,17 @@ export class Model3DRenderer {
             this.createDrawSlot(this.maleFencerAsset.texture, maleSpecEpee, maleCustomMap),
             this.createDrawSlot(this.maleFencerAsset.texture, maleSpecEpee, maleCustomMap),
           ];
+          this.maleFencerWhiteMaskSlots = [
+            this.createDrawSlot(maleWhiteMaskTex, maleSpecEpee, maleCustomMap),
+            this.createDrawSlot(maleWhiteMaskTex, maleSpecEpee, maleCustomMap),
+          ];
           this.maleFoilFencerSlots = [
             this.createDrawSlot(maleFoilTex, maleSpecFoil, maleCustomMap),
             this.createDrawSlot(maleFoilTex, maleSpecFoil, maleCustomMap),
+          ];
+          this.maleFoilFencerWhiteMaskSlots = [
+            this.createDrawSlot(maleFoilWhiteMaskTex, maleSpecFoil, maleCustomMap),
+            this.createDrawSlot(maleFoilWhiteMaskTex, maleSpecFoil, maleCustomMap),
           ];
           this.maleSabreFencerSlots = [
             this.createDrawSlot(maleSabreTex, maleSpecSabre, maleCustomMap),
@@ -1979,9 +2025,17 @@ export class Model3DRenderer {
             this.createDrawSlot(this.animeMaleFencerAsset.texture, maleCelSpecEpee, maleCelCustomMap),
             this.createDrawSlot(this.animeMaleFencerAsset.texture, maleCelSpecEpee, maleCelCustomMap),
           ];
+          this.animeMaleFencerWhiteMaskSlots = [
+            this.createDrawSlot(maleCelWhiteMaskTex, maleCelSpecEpee, maleCelCustomMap),
+            this.createDrawSlot(maleCelWhiteMaskTex, maleCelSpecEpee, maleCelCustomMap),
+          ];
           this.animeMaleFoilFencerSlots = [
             this.createDrawSlot(maleCelFoilTex, maleCelSpecFoil, maleCelCustomMap),
             this.createDrawSlot(maleCelFoilTex, maleCelSpecFoil, maleCelCustomMap),
+          ];
+          this.animeMaleFoilFencerWhiteMaskSlots = [
+            this.createDrawSlot(maleCelFoilWhiteMaskTex, maleCelSpecFoil, maleCelCustomMap),
+            this.createDrawSlot(maleCelFoilWhiteMaskTex, maleCelSpecFoil, maleCelCustomMap),
           ];
           this.animeMaleSabreFencerSlots = [
             this.createDrawSlot(maleCelSabreTex, maleCelSpecSabre, maleCelCustomMap),
@@ -2032,6 +2086,14 @@ export class Model3DRenderer {
 
   public setShoeColorway(idx: 0 | 1, id: ShoeColorwayId): void {
     this.shoeColorways[idx] = id;
+  }
+
+  public setWhiteMask(idx: 0 | 1, enabled: boolean): void {
+    this.whiteMask[idx] = enabled;
+  }
+
+  public setMaskFlag(idx: 0 | 1, id: MaskFlagId): void {
+    this.maskFlags[idx] = id;
   }
 
   public setShoeColor(idx: 0 | 1, rgb: Vec3 | null): void {
@@ -2491,8 +2553,13 @@ export class Model3DRenderer {
       sabreSpecTex,
       femCustomMap,
       animeCustomMap,
+      femWhiteMaskTex,
+      femFoilWhiteMaskTex,
+      animeWhiteMaskTex,
+      animeFoilWhiteMaskTex,
       fem3dHandPoses,
       femCelHandPoses,
+      usaFlagTex,
       backdropTex,
     ] = await Promise.all([
       loadGlb("/models/v2/fencer_female_3d_v2.glb?v=9"),
@@ -2516,12 +2583,18 @@ export class Model3DRenderer {
       this.loadLinearImageTexture("/models/v2/weapon_epee_french_v2_spec.jpg?v=1"),
       this.loadLinearImageTexture("/models/v2/weapon_foil_v2_spec.jpg?v=1"),
       this.loadLinearImageTexture("/models/v2/weapon_sabre_v2_spec.jpg?v=1"),
-      this.loadLinearImageTexture("/models/v2/fencer_female_3d_v2_custom_map.png?v=2"),
-      this.loadLinearImageTexture("/models/v2/fencer_female_cel_v2_custom_map.png?v=3"),
+      this.loadLinearImageTexture("/models/v2/fencer_female_3d_v2_custom_map.png?v=3"),
+      this.loadLinearImageTexture("/models/v2/fencer_female_cel_v2_custom_map.png?v=4"),
+      this.loadImageTexture("/models/v2/fencer_female_3d_v2_albedo_whitemask.jpg?v=1"),
+      this.loadImageTexture("/models/v2/fencer_female_3d_v2_albedo_foil_whitemask.jpg?v=1"),
+      this.loadImageTexture("/models/v2/fencer_female_cel_v2_albedo_whitemask.jpg?v=1"),
+      this.loadImageTexture("/models/v2/fencer_female_cel_v2_albedo_foil_whitemask.jpg?v=1"),
       this.loadHandPosesJson("/models/v2/hand_poses_female_3d_v2.json?v=2"),
       this.loadHandPosesJson("/models/v2/hand_poses_female_cel_v2.json?v=6"),
+      this.loadImageTexture("/models/v2/masks/flag_usa.png?v=2"),
       this.loadImageTexture("/textures/grand_palais_backdrop.jpg?v=1"),
     ]);
+    this.maskFlagTextures.set("usa", usaFlagTex);
     this.backdropBindGroup = this.device.createBindGroup({
       layout: this.backdropBindGroupLayout,
       entries: [
@@ -2551,9 +2624,17 @@ export class Model3DRenderer {
       this.createDrawSlot(this.fencerAsset.texture, femSpecEpee, femCustomMap),
       this.createDrawSlot(this.fencerAsset.texture, femSpecEpee, femCustomMap),
     ];
+    this.fencerWhiteMaskSlots = [
+      this.createDrawSlot(femWhiteMaskTex, femSpecEpee, femCustomMap),
+      this.createDrawSlot(femWhiteMaskTex, femSpecEpee, femCustomMap),
+    ];
     this.foilFencerSlots = [
       this.createDrawSlot(foilFencerTex, femSpecFoil, femCustomMap),
       this.createDrawSlot(foilFencerTex, femSpecFoil, femCustomMap),
+    ];
+    this.foilFencerWhiteMaskSlots = [
+      this.createDrawSlot(femFoilWhiteMaskTex, femSpecFoil, femCustomMap),
+      this.createDrawSlot(femFoilWhiteMaskTex, femSpecFoil, femCustomMap),
     ];
     this.sabreFencerSlots = [
       this.createDrawSlot(sabreFencerTex, femSpecSabre, femCustomMap),
@@ -2563,9 +2644,17 @@ export class Model3DRenderer {
       this.createDrawSlot(this.animeFencerAsset.texture, animeSpecEpee, animeCustomMap),
       this.createDrawSlot(this.animeFencerAsset.texture, animeSpecEpee, animeCustomMap),
     ];
+    this.animeFencerWhiteMaskSlots = [
+      this.createDrawSlot(animeWhiteMaskTex, animeSpecEpee, animeCustomMap),
+      this.createDrawSlot(animeWhiteMaskTex, animeSpecEpee, animeCustomMap),
+    ];
     this.animeFoilFencerSlots = [
       this.createDrawSlot(animeFoilTex, animeSpecFoil, animeCustomMap),
       this.createDrawSlot(animeFoilTex, animeSpecFoil, animeCustomMap),
+    ];
+    this.animeFoilFencerWhiteMaskSlots = [
+      this.createDrawSlot(animeFoilWhiteMaskTex, animeSpecFoil, animeCustomMap),
+      this.createDrawSlot(animeFoilWhiteMaskTex, animeSpecFoil, animeCustomMap),
     ];
     this.animeSabreFencerSlots = [
       this.createDrawSlot(animeSabreTex, animeSpecSabre, animeCustomMap),
@@ -2696,6 +2785,8 @@ export class Model3DRenderer {
       size: MAX_JOINTS * 64,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
+    const specTex = specularTexture ?? this.defaultSpecularTex;
+    const cmTex = customMapTexture ?? this.defaultCustomMapTex;
     const bindGroup = this.device.createBindGroup({
       layout: this.objBindGroupLayout,
       entries: [
@@ -2703,10 +2794,12 @@ export class Model3DRenderer {
         { binding: 1, resource: { buffer: jointStorageBuffer } },
         { binding: 2, resource: texture.createView() },
         { binding: 3, resource: this.sampler },
-        { binding: 4, resource: (specularTexture ?? this.defaultSpecularTex).createView() },
-        { binding: 5, resource: (customMapTexture ?? this.defaultCustomMapTex).createView() },
+        { binding: 4, resource: specTex.createView() },
+        { binding: 5, resource: cmTex.createView() },
+        { binding: 6, resource: this.defaultMaskFlagTex.createView() },
       ],
     });
+    const flagBindGroups = new Map<MaskFlagId, GPUBindGroup>([["none", bindGroup]]);
     const jointScratch = new Float32Array(MAX_JOINTS * 16);
     for (let i = 0; i < MAX_JOINTS; i++) {
       // Identity JointTransform: qReal=(0,0,0,1), qDual=(0,0,0,0), restAxisDs=(1,0,0,0), pivotScale=(0,0,0,1)
@@ -2718,9 +2811,34 @@ export class Model3DRenderer {
       objUniformBuffer,
       jointStorageBuffer,
       bindGroup,
+      texture,
+      specularTexture: specTex,
+      customMapTexture: cmTex,
+      flagBindGroups,
       jointScratch,
       objScratch: new Float32Array(OBJ_UNIFORM_BYTES / 4),
     };
+  }
+
+  private getSlotBindGroup(slot: DrawSlot, flagId: MaskFlagId): GPUBindGroup {
+    const cached = slot.flagBindGroups.get(flagId);
+    if (cached) return cached;
+    const flagTex = this.maskFlagTextures.get(flagId);
+    if (!flagTex) return slot.bindGroup;
+    const bg = this.device.createBindGroup({
+      layout: this.objBindGroupLayout,
+      entries: [
+        { binding: 0, resource: { buffer: slot.objUniformBuffer } },
+        { binding: 1, resource: { buffer: slot.jointStorageBuffer } },
+        { binding: 2, resource: slot.texture.createView() },
+        { binding: 3, resource: this.sampler },
+        { binding: 4, resource: slot.specularTexture.createView() },
+        { binding: 5, resource: slot.customMapTexture.createView() },
+        { binding: 6, resource: flagTex.createView() },
+      ],
+    });
+    slot.flagBindGroups.set(flagId, bg);
+    return bg;
   }
 
   private solveFencerJoints(
@@ -3751,33 +3869,34 @@ export class Model3DRenderer {
             : useMale3d
               ? this.maleFencerAsset!
               : this.fencerAsset;
+      const useWhiteMask = this.whiteMask[tIdx] && this.activeWeapon !== "sabre";
       const activeFencerSlots = this.customTextureSlots
         ? this.customTextureSlots
         : this.customFencerSlots
           ? this.customFencerSlots
           : useMaleCel
             ? this.activeWeapon === "foil"
-              ? this.animeMaleFoilFencerSlots!
+              ? (useWhiteMask && this.animeMaleFoilFencerWhiteMaskSlots) || this.animeMaleFoilFencerSlots!
               : this.activeWeapon === "sabre"
                 ? this.animeMaleSabreFencerSlots!
-                : this.animeMaleFencerSlots!
+                : (useWhiteMask && this.animeMaleFencerWhiteMaskSlots) || this.animeMaleFencerSlots!
             : useAnime
               ? this.activeWeapon === "foil"
-                ? this.animeFoilFencerSlots!
+                ? (useWhiteMask && this.animeFoilFencerWhiteMaskSlots) || this.animeFoilFencerSlots!
                 : this.activeWeapon === "sabre"
                   ? this.animeSabreFencerSlots!
-                  : this.animeFencerSlots!
+                  : (useWhiteMask && this.animeFencerWhiteMaskSlots) || this.animeFencerSlots!
               : useMale3d
                 ? this.activeWeapon === "foil"
-                  ? this.maleFoilFencerSlots!
+                  ? (useWhiteMask && this.maleFoilFencerWhiteMaskSlots) || this.maleFoilFencerSlots!
                   : this.activeWeapon === "sabre"
                     ? this.maleSabreFencerSlots!
-                    : this.maleFencerSlots!
+                    : (useWhiteMask && this.maleFencerWhiteMaskSlots) || this.maleFencerSlots!
                 : this.activeWeapon === "foil"
-                  ? this.foilFencerSlots
+                  ? (useWhiteMask && this.foilFencerWhiteMaskSlots) || this.foilFencerSlots
                   : this.activeWeapon === "sabre"
                     ? this.sabreFencerSlots
-                    : this.fencerSlots;
+                    : (useWhiteMask && this.fencerWhiteMaskSlots) || this.fencerSlots;
 
       // Bind per-model sculpted v2 hand pose for live bouts, drills & replay theatre
       const modelPoseKey: "male_3d" | "female_3d" | "male_cel" | "female_cel" = useMaleCel
@@ -3845,6 +3964,9 @@ export class Model3DRenderer {
       u[22] = 0.15; // metallicHint (fabric)
       if (isHeatmapPass) {
         u[23] = this.weightHeatmapJoint !== null ? this.weightHeatmapJoint : -1.0;
+      } else if (this.activeWeapon === "sabre" && this.maskFlags[tIdx] !== "none") {
+        // Lift Sabre front wire-mesh oval to painted-white brightness for crisp country flag while keeping rest of mask silver
+        u[23] = 1.0;
       }
       const shoeSpec = SHOE_COLORWAY_BY_ID[this.shoeColorways[tIdx]] ?? SHOE_COLORWAY_BY_ID.classic_white;
       u[24] = shoeSpec.primary[0];
@@ -3864,7 +3986,7 @@ export class Model3DRenderer {
       }
       this.device.queue.writeBuffer(slot.objUniformBuffer, 0, u.buffer as ArrayBuffer, 0, OBJ_UNIFORM_BYTES);
 
-      pass.setBindGroup(1, slot.bindGroup);
+      pass.setBindGroup(1, this.getSlotBindGroup(slot, this.maskFlags[tIdx]));
       pass.drawIndexed(fa.indexCount);
       if (pipeline === this.shadowPipeline) {
         this.lastShadowFencers.push({ asset: fa, slot, useCelNormals });

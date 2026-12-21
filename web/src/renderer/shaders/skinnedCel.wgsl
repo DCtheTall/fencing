@@ -11,10 +11,11 @@ struct CameraUniform {
 
 struct ObjectUniform {
   model: mat4x4<f32>,
-  tint: vec4<f32>,        // rgb = subtle team tint, a = specular hint
-  flags: vec4<f32>,       // x = useSkin, y = rimStrength, z = metallicHint, w = foilTapeTeam
-  shoeTint: vec4<f32>,    // rgb = archetype shoe tint color, a = blend strength (0 = disabled)
-  clothMotion: vec4<f32>, // xyz = damped inertial cloth lag (m, <=4.5mm), w = fold ripple phase
+  tint: vec4<f32>,          // rgb = subtle team tint, a = specular hint
+  flags: vec4<f32>,         // x = useSkin, y = rimStrength, z = metallicHint, w = foilTapeTeam
+  shoeTint: vec4<f32>,      // fencer: rgb = shoe primary color, a = primary metallic (0/1); weapon: lightsaber glow
+  clothMotion: vec4<f32>,   // xyz = damped inertial cloth lag (m, <=4.5mm), w = fold ripple phase
+  shoeSecondary: vec4<f32>, // fencer: rgb = shoe secondary detail color, a = secondary metallic (0/1)
 };
 
 struct JointTransform {
@@ -32,6 +33,8 @@ struct JointTransform {
 @group(1) @binding(2) var baseColorTex: texture_2d<f32>;
 @group(1) @binding(3) var baseColorSampler: sampler;
 @group(1) @binding(4) var specularTex: texture_2d<f32>;
+@group(1) @binding(5) var customMapTex: texture_2d<f32>;
+@group(1) @binding(6) var maskFlagTex: texture_2d<f32>;
 
 struct VertexIn {
   @location(0) position: vec3<f32>,
@@ -189,15 +192,26 @@ fn fs_main(in: VertexOut) -> GBufferOut {
   let rawTex = textureSample(baseColorTex, baseColorSampler, in.uv).rgb;
   let albedo = select(rawTex, vec3<f32>(0.76, 0.80, 0.86), obj.flags.z > 0.5);
   var baseCol = albedo * obj.tint.rgb;
-  if (obj.flags.z < 0.5 && obj.shoeTint.a > 0.01) {
-    // Subtle archetype color tint on fencer shoes (floor = 0.0 m, ankle collar ~0.12 m)
-    let shoeMask = 1.0 - smoothstep(0.085, 0.135, in.worldPos.y);
-    if (shoeMask > 0.001) {
-      let shoeTarget = obj.shoeTint.rgb * 0.88 + vec3<f32>(0.10);
-      baseCol = mix(baseCol, shoeTarget, shoeMask * obj.shoeTint.a);
-    }
+  let customSample = textureSample(customMapTex, baseColorSampler, in.uv);
+  // Counter-mirror flag U when left-handed Z-mirroring (obj.model[2][2] < 0) is active
+  let flagU = select(customSample.r, 1.0 - customSample.r, obj.model[2][2] < 0.0);
+  let flagCol = textureSampleLevel(maskFlagTex, baseColorSampler, vec2<f32>(flagU, 1.0 - customSample.g), 0.0).rgb;
+  var shoeMetallic = -1.0; // <0 = not a shoe texel, 0 = matte shoe, 1 = metallic shoe
+  if (obj.flags.z < 0.5 && customSample.b > 0.5) {
+    // 2-material v2 custom shoe map: Cyan (0,1,1) = primary upper, Magenta (1,0,1) = secondary detail
+    let isSec = smoothstep(0.35, 0.65, customSample.r - customSample.g + 0.5);
+    let targetCol = mix(obj.shoeTint.rgb, obj.shoeSecondary.rgb, isSec);
+    shoeMetallic = mix(obj.shoeTint.a, obj.shoeSecondary.a, isSec);
+    let texLuma = dot(rawTex, vec3<f32>(0.299, 0.587, 0.114));
+    let shadeDetail = mix(clamp(texLuma / 0.78, 0.34, 1.12), 1.0, 0.16);
+    baseCol = targetCol * shadeDetail;
+  } else if (obj.flags.z < 0.5 && customSample.b < 0.1 && (customSample.r > 0.002 || customSample.g > 0.002)) {
+    // Multiplicative country flag design on front wire-mesh mask (preserves 3D wire-mesh holes & shading!)
+    // On Sabre (obj.flags.w > 0.5), lift dark metallic-silver front mesh to painted-white base while keeping rest of mask silver
+    let maskBase = select(baseCol, min(baseCol * 1.85 + vec3<f32>(0.06), vec3<f32>(0.96)), obj.flags.w > 0.5);
+    baseCol = maskBase * flagCol;
   }
-  if (abs(obj.flags.w) > 0.5 && in.localX > 0.72) {
+  if (obj.flags.z > 0.5 && abs(obj.flags.w) > 0.5 && in.localX > 0.72) {
     // Color the Foil tip tape crisp Olympic red (P1 Left) or green (P2 Right)
     baseCol = select(
       vec3<f32>(0.14, 0.84, 0.44), // P2 Right Green
@@ -237,7 +251,12 @@ fn fs_main(in: VertexOut) -> GBufferOut {
   // One-tone crisp specular highlight (kept ON even when overhead diffuse is OFF to preserve form!)
   let specSample = textureSample(specularTex, baseColorSampler, in.uv);
   let hasSpecMap = specSample.a > 0.5;
-  let specMap = specSample.r;
+  var specMap = specSample.r;
+  if (shoeMetallic >= 0.0) {
+    let metalSpec = max(specMap, 0.88);
+    let matteSpec = min(specMap, 0.16);
+    specMap = mix(matteSpec, metalSpec, shoeMetallic);
+  }
   let overhead = camera.envParams.x;
   let specPow = select(select(32.0, 20.0, obj.flags.z > 0.5), mix(40.0, 18.0, specMap), hasSpecMap);
   let specVal = pow(ndh, specPow) * shadow;

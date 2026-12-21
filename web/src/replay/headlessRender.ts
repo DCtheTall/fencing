@@ -9,6 +9,12 @@ import {
 } from "../renderer/wireframePipeline";
 import type { HudSnapshot } from "../ui/formSandbox";
 import { HeadlessRefCalloutTracker, type RefCallRenderState } from "../ui/refCallout";
+import {
+  resolveFencerMaskFlag,
+  resolveFencerShoeColorway,
+  resolveFencerWhiteMask,
+  resolveLegacyShoeRgbToColorway,
+} from "../renderer/shoeColorways";
 import type { ReplayLoadSummary } from "./theater";
 
 export interface HeadlessVisualSettings {
@@ -128,15 +134,21 @@ export class HeadlessReplayRenderer {
       }
       renderer.setFrenchGrip(0, Boolean(summary.p1FrenchGrip));
       renderer.setFrenchGrip(1, Boolean(summary.p2FrenchGrip));
-      const normalizeReplayShoe = (c: [number, number, number] | null | undefined) => {
-        if (!c) return null;
-        if (Math.abs(c[0] - 0.85) < 0.02 && Math.abs(c[1] - 0.70) < 0.02 && Math.abs(c[2] - 0.20) < 0.02) {
-          return null;
-        }
-        return c;
-      };
-      renderer.setShoeColor(0, normalizeReplayShoe(summary.p1ShoeColor));
-      renderer.setShoeColor(1, normalizeReplayShoe(summary.p2ShoeColor));
+      const vsParts = opts.baseName ? opts.baseName.split(/(?:_vs_|\s+vs\.?\s+)/i) : [];
+      const p1FileTag = vsParts.length >= 2 ? vsParts[0] : undefined;
+      const p2FileTag = vsParts.length >= 2 ? vsParts.slice(1).join(" ") : undefined;
+      renderer.setShoeColorway(
+        0,
+        resolveFencerShoeColorway(p1FileTag) ?? resolveLegacyShoeRgbToColorway(summary.p1ShoeColor),
+      );
+      renderer.setShoeColorway(
+        1,
+        resolveFencerShoeColorway(p2FileTag) ?? resolveLegacyShoeRgbToColorway(summary.p2ShoeColor),
+      );
+      renderer.setWhiteMask(0, resolveFencerWhiteMask(p1FileTag));
+      renderer.setWhiteMask(1, resolveFencerWhiteMask(p2FileTag));
+      renderer.setMaskFlag(0, resolveFencerMaskFlag(p1FileTag));
+      renderer.setMaskFlag(1, resolveFencerMaskFlag(p2FileTag));
 
       const camera = new ArenaCamera();
       camera.setMode("side");

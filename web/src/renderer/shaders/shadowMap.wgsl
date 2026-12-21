@@ -10,6 +10,7 @@ struct ObjectUniform {
   flags: vec4<f32>, // x = useSkin
   shoeTint: vec4<f32>,
   clothMotion: vec4<f32>,
+  shoeSecondary: vec4<f32>,
 };
 
 struct JointTransform {

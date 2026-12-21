@@ -5,6 +5,8 @@ import pixelArtShaderCode from "./shaders/pixelArt.wgsl?raw";
 import { buildPisteLineVertices } from "./pisteGeometry";
 import { Model3DRenderer, type FencerGender } from "./model3dRenderer";
 export type { FencerGender };
+import type { MaskFlagId, ShoeColorwayId } from "./shoeColorways";
+export type { MaskFlagId, ShoeColorwayId };
 import { BladeTrailRenderer } from "./bladeTrailRenderer";
 import { SparkRenderer } from "./sparkRenderer";
 
@@ -500,6 +502,18 @@ export class WireframeRenderer {
 
   public setShoeColor(idx: 0 | 1, rgb: [number, number, number] | null): void {
     this.model3d.setShoeColor(idx, rgb);
+  }
+
+  public setShoeColorway(idx: 0 | 1, id: ShoeColorwayId): void {
+    this.model3d.setShoeColorway(idx, id);
+  }
+
+  public setWhiteMask(idx: 0 | 1, enabled: boolean): void {
+    this.model3d.setWhiteMask(idx, enabled);
+  }
+
+  public setMaskFlag(idx: 0 | 1, id: MaskFlagId): void {
+    this.model3d.setMaskFlag(idx, id);
   }
 
   public setTouchLights(p1Valid: boolean, p2Valid: boolean, p1Off: boolean, p2Off: boolean): void {

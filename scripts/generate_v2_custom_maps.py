@@ -14,6 +14,7 @@ Outputs:
 import math
 import os
 import bpy
+import bmesh
 import numpy as np
 from mathutils import Vector
 
@@ -52,6 +53,46 @@ def rasterize_custom_map(name: str, glb_path: str):
     verts_w = [mw @ v.co for v in mesh_obj.data.vertices]
     norms_w = [(mw3 @ v.normal).normalized() for v in mesh_obj.data.vertices]
 
+    # Identify shoe-only vs leg-merged components (zero sock bleed!)
+    bm_topo = bmesh.new()
+    bm_topo.from_mesh(mesh_obj.data)
+    bmesh.ops.remove_doubles(bm_topo, verts=bm_topo.verts, dist=1e-4)
+    bm_topo.verts.ensure_lookup_table()
+    comp_max_z_by_pos = {}
+    visited_v = set()
+    for bv in bm_topo.verts:
+        if bv.index in visited_v:
+            continue
+        st = [bv]
+        comp = []
+        while st:
+            cur = st.pop()
+            if cur.index in visited_v:
+                continue
+            visited_v.add(cur.index)
+            comp.append(cur)
+            for e in cur.link_edges:
+                ov = e.other_vert(cur)
+                if ov.index not in visited_v:
+                    st.append(ov)
+        c_max_z = max((mw @ p.co).z for p in comp)
+        for p in comp:
+            wp = mw @ p.co
+            comp_max_z_by_pos[(round(wp.x, 4), round(wp.y, 4), round(wp.z, 4))] = c_max_z
+    bm_topo.free()
+
+    # Measure exact left & right ankle cylinder centers & radii from lower sock (z in 0.16..0.22)
+    ankle_info = {}
+    for side_sign in (-1.0, 1.0):
+        apts = [v for v in verts_w if v.x * side_sign > 0.02 and 0.16 <= v.z <= 0.22]
+        if apts:
+            acx = float(np.median([p.x for p in apts]))
+            acy = float(np.median([p.y for p in apts]))
+            ar = float(np.percentile([math.hypot(p.x - acx, p.y - acy) for p in apts], 85))
+            ankle_info[side_sign] = (acx, acy, ar)
+        else:
+            ankle_info[side_sign] = (side_sign * 0.14, 0.055, 0.038)
+
     # 1. Identify front-of-mask triangles (dark wire-mesh facing forward, excluding white bib & rear head)
     mask_tris = []
     mask_pts = []
@@ -79,8 +120,19 @@ def rasterize_custom_map(name: str, glb_path: str):
                 for vi in v_indices:
                     mask_pts.append(verts_w[vi])
 
-        # Shoes: z <= 0.135m
-        if c.z <= 0.135:
+        # Shoes: z <= 0.138m, strictly excluding the vertical sock ankle tube!
+        if c.z <= 0.138:
+            v0w = verts_w[poly.vertices[0]]
+            c_max_z = comp_max_z_by_pos.get((round(v0w.x, 4), round(v0w.y, 4), round(v0w.z, 4)), 1.0)
+            if c_max_z >= 0.16:
+                side_sign = 1.0 if c.x >= 0.0 else -1.0
+                acx, acy, ar = ankle_info[side_sign]
+                r_ank = math.hypot(c.x - acx, c.y - acy)
+                # Exclude vertical sock tube rising out of the collar (keep outer shoe collar, Achilles tab & front tongue)
+                if c.z > 0.074 and r_ank < ar + 0.002 and c.y > acy - 0.028 and c.y < acy + 0.034:
+                    continue
+                if c.z > 0.128:
+                    continue
             shoe_lums.append(lum)
             v_indices = list(poly.vertices)
             if len(uvs) >= 3:
@@ -167,19 +219,37 @@ def rasterize_custom_map(name: str, glb_path: str):
                 mask_cov[fill] = 1.0
                 empty = mask_cov < 0.5
 
-    # 2. Rasterize Shoes into 2 crisp, clean athletic-shoe material zones (zero noisy luminance speckles):
-    #    - Cyan    (0, 255, 255): Primary shoe upper / vamp / toe box / side quarters
-    #    - Magenta (255, 0, 255): Secondary material — outsole/midsole, heel counter, ankle collar, and tongue/laces
-    # Compute left & right shoe centers in X/Y so geometric panels are symmetric across both shoes
+    # 2. Rasterize Shoes into 2 crisp, model-and-texture-faithful athletic-shoe material zones:
+    #    - Cyan    (0, 255, 255): Primary shoe upper / vamp / toe box / heel counter / tongue
+    #    - Magenta (255, 0, 255): Secondary detail — sculpted outsole, full lace bed, and real side panel/stripes
     l_shoe_xs = [p.x for t in shoe_tris for p in t[3:6] if p.x > 0.0]
     r_shoe_xs = [p.x for t in shoe_tris for p in t[3:6] if p.x < 0.0]
-    l_cx = float(np.median(l_shoe_xs)) if l_shoe_xs else 0.10
-    r_cx = float(np.median(r_shoe_xs)) if r_shoe_xs else -0.10
+    l_cx = float(np.median(l_shoe_xs)) if l_shoe_xs else 0.14
+    r_cx = float(np.median(r_shoe_xs)) if r_shoe_xs else -0.14
     shoe_ys = [p.y for t in shoe_tris for p in t[3:6]]
-    y_toe = float(np.percentile(shoe_ys, 3))
-    y_heel = float(np.percentile(shoe_ys, 97))
+    y_toe = float(np.percentile(shoe_ys, 2))
+    y_heel = float(np.percentile(shoe_ys, 98))
     y_len = max(0.15, y_heel - y_toe)
+
+    alb_lum = 0.299 * albedo[:, :, 0] + 0.587 * albedo[:, :, 1] + 0.114 * albedo[:, :, 2]
+    # 5x5 box-smoothed luminance for clean, speckle-free texture panel detection
+    lp = np.pad(alb_lum, 2, mode="edge")
+    smooth_lum_full = np.zeros_like(alb_lum)
+    for dy in range(5):
+        for dx in range(5):
+            smooth_lum_full += lp[dy:dy + h, dx:dx + w]
+    smooth_lum_full /= 25.0
+    # High-frequency texture weave energy (for detecting woven mesh side panels on Male 3D & Female 3D!)
+    tex_detail = np.abs(alb_lum - smooth_lum_full)
+    dp = np.pad(tex_detail, 3, mode="edge")
+    weave_energy = np.zeros_like(alb_lum)
+    for dy in range(0, 7, 2):
+        for dx in range(0, 7, 2):
+            weave_energy += dp[dy:dy + h, dx:dx + w]
+    weave_energy /= 16.0
+
     shoe_cov = np.zeros((h, w), dtype=np.float32)
+    shoe_sec = np.zeros((h, w), dtype=np.float32)
 
     for u0, u1, u2, p0, p1, p2, n0, n1, n2 in shoe_tris:
         x0, y0 = u0.x * w, u0.y * h
@@ -206,76 +276,101 @@ def rasterize_custom_map(name: str, glb_path: str):
         px_3d = a * p0.x + b * p1.x + c_bary * p2.x
         py_3d = a * p0.y + b * p1.y + c_bary * p2.y
         pz_3d = a * p0.z + b * p1.z + c_bary * p2.z
-
-        # Stop cleanly at the shoe collar (z <= 0.114m; exclude white sock/knickers above shoe!)
-        in_shoe = inside & (pz_3d <= 0.114)
+        nx_3d = a * n0.x + b * n1.x + c_bary * n2.x
+        nz_3d = a * n0.z + b * n1.z + c_bary * n2.z
+        in_shoe = inside & (pz_3d <= 0.136)
         if not in_shoe.any():
             continue
 
-        # Normalized longitudinal position t_y: 0 = toe tip, 1 = back of heel
         t_y = (py_3d - y_toe) / y_len
         shoe_cx = np.where(px_3d >= 0.0, l_cx, r_cx)
         dx_local = np.abs(px_3d - shoe_cx)
 
-        # Clean 2-material athletic fencing shoe paneling:
-        #  1. Outsole & contoured midsole (z < 0.025m, rising slightly at toe bumper & heel)
-        sole_h = 0.024 + 0.008 * np.clip((0.12 - t_y) / 0.12, 0.0, 1.0) + 0.006 * np.clip((t_y - 0.78) / 0.22, 0.0, 1.0)
-        is_sole = pz_3d < sole_h
-        #  2. Molded heel counter wrap (back 28% of shoe, curved up toward ankle)
-        is_heel = (t_y > 0.72) & (pz_3d < 0.088)
-        #  3. Ankle collar rim (top band of shoe opening)
-        is_collar = (pz_3d > 0.094) & (t_y > 0.42)
-        #  4. Central tongue / laces strip along top of instep
-        is_laces = (dx_local < 0.021) & (t_y > 0.24) & (t_y < 0.68) & (pz_3d > 0.048)
+        # 1. Sculpted outsole rim (follows the actual lower sole groove & toe bumper, NO arbitrary heel cut!)
+        sole_h = 0.022 + 0.009 * np.clip((0.11 - t_y) / 0.11, 0.0, 1.0) + 0.005 * np.clip((t_y - 0.84) / 0.16, 0.0, 1.0)
+        is_sole = (pz_3d < sole_h) | (nz_3d < -0.25)
 
-        #  5. Model-specific side decal / stripes matching the sculpted shoe artwork:
+        # 2. Full sculpted lace bed along the top of the instep (solid 3D lace cords, smooth tongue peak stays primary!)
+        lace_y0 = 0.21 if name in ("male_3d", "female_3d", "male_cel") else 0.26
+        lace_y1 = 0.62 if name in ("male_3d", "female_3d") else 0.59
+        lace_hw = 0.016 + 0.010 * np.clip((t_y - lace_y0) / max(0.05, lace_y1 - lace_y0), 0.0, 1.0)
+        is_laces = (dx_local < lace_hw) & (t_y >= lace_y0) & (t_y <= lace_y1) & (pz_3d > 0.044)
+
+        # 3. Model-and-texture-driven side panel / stripes (actual sculpted mesh/texture boundaries!)
+        sub_slum = smooth_lum_full[miny:maxy + 1, minx:maxx + 1]
+        sub_weave = weave_energy[miny:maxy + 1, minx:maxx + 1]
         is_side_accent = np.zeros_like(is_sole)
-        if name in ("male_3d", "male_cel"):
-            # Angled parallelogram side mesh/decal panel on mid-quarter of male shoes
-            diag = t_y + 2.35 * (pz_3d - 0.025)
-            top_edge = 0.052 + 0.075 * np.clip(t_y - 0.30, 0.0, 0.45)
+        if name == "female_cel":
+            # Exact dual diagonal stripes from her actual albedo texture on both sides
+            top_edge = 0.052 + 0.072 * np.clip(t_y - 0.24, 0.0, 0.48)
             is_side_accent = (
-                (dx_local > 0.020)
-                & (pz_3d >= sole_h)
+                (np.abs(nx_3d) > 0.40)
+                & (t_y >= 0.27)
+                & (t_y <= 0.74)
+                & (pz_3d >= sole_h + 0.001)
                 & (pz_3d <= top_edge)
-                & (diag >= 0.44)
-                & (diag <= 0.70)
+                & (sub_slum < 0.745)
             )
-        elif name == "female_cel":
-            # Exact dual diagonal grey stripes on the side of female_cel shoes (3x3 smoothed lum for zero speckle)
-            sub_alb = albedo[miny:maxy + 1, minx:maxx + 1]
-            sub_lum = 0.299 * sub_alb[:, :, 0] + 0.587 * sub_alb[:, :, 1] + 0.114 * sub_alb[:, :, 2]
-            lp = np.pad(sub_lum, 1, mode="edge")
-            smooth_lum = (
-                lp[:-2, :-2] + lp[:-2, 1:-1] + lp[:-2, 2:]
-                + lp[1:-1, :-2] + lp[1:-1, 1:-1] + lp[1:-1, 2:]
-                + lp[2:, :-2] + lp[2:, 1:-1] + lp[2:, 2:]
-            ) / 9.0
-            top_edge = 0.056 + 0.090 * np.clip(t_y - 0.24, 0.0, 0.50)
+        elif name == "male_3d":
+            # Exact woven-mesh midfoot trapezoid panel from his actual texture (crisp seam-to-seam)
+            diag_m = t_y + 2.15 * (pz_3d - 0.022)
+            top_edge = 0.052 + 0.045 * np.clip((t_y - 0.34) / 0.34, 0.0, 1.0)
+            in_panel_win = (
+                (np.abs(nx_3d) > 0.50)
+                & (pz_3d >= sole_h + 0.001)
+                & (pz_3d <= top_edge)
+                & (diag_m >= 0.44)
+                & (diag_m <= 0.74)
+            )
+            is_side_accent = in_panel_win & ((sub_slum < 0.775) | (sub_weave > 0.018))
+        elif name == "male_cel":
+            # Clean sculpted parallelogram side decal bounded by the actual recessed 3D groove
+            diag_mc = t_y + 2.15 * (pz_3d - 0.022)
+            top_edge = 0.054 + 0.055 * np.clip((t_y - 0.32) / 0.38, 0.0, 1.0)
             is_side_accent = (
-                (dx_local > 0.020)
-                & (t_y >= 0.26)
-                & (t_y <= 0.76)
-                & (pz_3d >= sole_h + 0.002)
+                (np.abs(nx_3d) > 0.45)
+                & (pz_3d >= sole_h + 0.001)
                 & (pz_3d <= top_edge)
-                & (smooth_lum < 0.74)
+                & (diag_mc >= 0.46)
+                & (diag_mc <= 0.76)
             )
+        elif name == "female_3d":
+            # Subtle perforated midfoot quarter panel bounded by the diagonal stitched seam
+            diag_f = t_y + 1.85 * (pz_3d - 0.022)
+            top_edge = 0.056 + 0.058 * np.clip((t_y - 0.30) / 0.40, 0.0, 1.0)
+            in_panel_win = (
+                (np.abs(nx_3d) > 0.45)
+                & (pz_3d >= sole_h + 0.001)
+                & (pz_3d <= top_edge)
+                & (diag_f >= 0.42)
+                & (diag_f <= 0.78)
+            )
+            is_side_accent = in_panel_win & ((sub_slum < 0.785) | (sub_weave > 0.012))
 
-        is_mat2 = is_sole | is_heel | is_collar | is_laces | is_side_accent
+        is_mat2 = is_sole | is_laces | is_side_accent
 
-        sub_out = out[miny:maxy + 1, minx:maxx + 1]
         sub_sc = shoe_cov[miny:maxy + 1, minx:maxx + 1]
-        m1 = in_shoe & (~is_mat2)
-        m2 = in_shoe & is_mat2
-        # Cyan (0, 1, 1)
-        sub_out[m1, 0] = 0.0
-        sub_out[m1, 1] = 1.0
-        sub_out[m1, 2] = 1.0
-        # Magenta (1, 0, 1)
-        sub_out[m2, 0] = 1.0
-        sub_out[m2, 1] = 0.0
-        sub_out[m2, 2] = 1.0
+        sub_sec = shoe_sec[miny:maxy + 1, minx:maxx + 1]
         sub_sc[in_shoe] = 1.0
+        sub_sec[in_shoe & is_mat2] = 1.0
+
+    # Morphological closing (2px dilate -> 2px erode) on shoe_sec to close any micro-pinholes inside textured mesh panels
+    sec_mask = shoe_sec > 0.5
+    for _ in range(2):
+        sec_mask = sec_mask | np.roll(sec_mask, 1, axis=0) | np.roll(sec_mask, -1, axis=0) | np.roll(sec_mask, 1, axis=1) | np.roll(sec_mask, -1, axis=1)
+    for _ in range(2):
+        sec_mask = sec_mask & np.roll(sec_mask, 1, axis=0) & np.roll(sec_mask, -1, axis=0) & np.roll(sec_mask, 1, axis=1) & np.roll(sec_mask, -1, axis=1)
+    m_shoe = shoe_cov > 0.5
+    m1_all = m_shoe & (~sec_mask)
+    m2_all = m_shoe & sec_mask
+    # Cyan (0, 1, 1) = Primary upper
+    out[m1_all, 0] = 0.0
+    out[m1_all, 1] = 1.0
+    out[m1_all, 2] = 1.0
+    # Magenta (1, 0, 1) = Secondary detail
+    out[m2_all, 0] = 1.0
+    out[m2_all, 1] = 0.0
+    out[m2_all, 2] = 1.0
 
     # Dilate shoe map by 3 px for clean UV seam safety
     for _ in range(3):

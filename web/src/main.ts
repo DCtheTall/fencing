@@ -21,6 +21,14 @@ import {
 import { HeadlessReplayRenderer } from "./replay/headlessRender";
 import { ReplayTheatreBrowser } from "./ui/replayTheatre";
 import { BoutLobbyUI, type BoutSetupSelection } from "./ui/boutLobby";
+import {
+  resolveFencerMaskFlag,
+  resolveFencerShoeColorway,
+  resolveFencerWhiteMask,
+  resolveLegacyShoeRgbToColorway,
+  type MaskFlagId,
+  type ShoeColorwayId,
+} from "./renderer/shoeColorways";
 import type { GamepadLiveState } from "./input/gamepad";
 import {
   FormSandboxUI,
@@ -215,7 +223,12 @@ async function bootstrap(): Promise<void> {
   let p2Stats: number[] = [0, 0, 0, 0, 0, 0];
   let p1HeightM = 1.80;
   let p2HeightM = 1.80;
-  let p2ShoeColor: [number, number, number] | null = null;
+  let p1ShoeColorway: ShoeColorwayId = "classic_white";
+  let p2ShoeColorway: ShoeColorwayId = "classic_white";
+  let p1WhiteMask = false;
+  let p2WhiteMask = false;
+  let p1MaskFlag: MaskFlagId = "none";
+  let p2MaskFlag: MaskFlagId = "none";
 
   const setupArenaPositions = () => {
     // Loading a replay adopts its recorded segment count & weapon; restore the user's choice afterwards.
@@ -235,8 +248,12 @@ async function bootstrap(): Promise<void> {
     match.set_fencer_height(1, p2HeightM);
     renderer.setFrenchGrip(0, p1FrenchGrip);
     renderer.setFrenchGrip(1, p2FrenchGrip);
-    renderer.setShoeColor(0, null);
-    renderer.setShoeColor(1, p2ShoeColor);
+    renderer.setShoeColorway(0, p1ShoeColorway);
+    renderer.setShoeColorway(1, p2ShoeColorway);
+    renderer.setWhiteMask(0, p1WhiteMask);
+    renderer.setWhiteMask(1, p2WhiteMask);
+    renderer.setMaskFlag(0, p1MaskFlag);
+    renderer.setMaskFlag(1, p2MaskFlag);
     if (sandboxMode === "playground") {
       match.start_bout(42, boutScoreLimit, boutDurationSecs);
     } else {
@@ -699,16 +716,19 @@ async function bootstrap(): Promise<void> {
       }
       renderer.setFrenchGrip(0, Boolean(summary.p1FrenchGrip));
       renderer.setFrenchGrip(1, Boolean(summary.p2FrenchGrip));
-      const normalizeReplayShoe = (c: [number, number, number] | null | undefined) => {
-        if (!c) return null;
-        // Map Nedo Nadi's legacy gold shoe tint to default white in existing replays
-        if (Math.abs(c[0] - 0.85) < 0.02 && Math.abs(c[1] - 0.70) < 0.02 && Math.abs(c[2] - 0.20) < 0.02) {
-          return null;
-        }
-        return c;
-      };
-      renderer.setShoeColor(0, normalizeReplayShoe(summary.p1ShoeColor));
-      renderer.setShoeColor(1, normalizeReplayShoe(summary.p2ShoeColor));
+      const vsParts = fileName ? fileName.split(/(?:_vs_|\s+vs\.?\s+)/i) : [];
+      const p1FileTag = vsParts.length >= 2 ? vsParts[0] : undefined;
+      const p2FileTag = vsParts.length >= 2 ? vsParts.slice(1).join(" ") : undefined;
+      const p1ReplayShoe =
+        resolveFencerShoeColorway(p1FileTag) ?? resolveLegacyShoeRgbToColorway(summary.p1ShoeColor);
+      const p2ReplayShoe =
+        resolveFencerShoeColorway(p2FileTag) ?? resolveLegacyShoeRgbToColorway(summary.p2ShoeColor);
+      renderer.setShoeColorway(0, p1ReplayShoe);
+      renderer.setShoeColorway(1, p2ReplayShoe);
+      renderer.setWhiteMask(0, resolveFencerWhiteMask(p1FileTag));
+      renderer.setWhiteMask(1, resolveFencerWhiteMask(p2FileTag));
+      renderer.setMaskFlag(0, resolveFencerMaskFlag(p1FileTag));
+      renderer.setMaskFlag(1, resolveFencerMaskFlag(p2FileTag));
       if (summary.p1Gender === "male" || summary.p1Gender === "female") {
         renderer.setFencerGenderFor(0, summary.p1Gender);
         match.set_fencer_gender(0, summary.p1Gender);
@@ -1235,7 +1255,11 @@ async function bootstrap(): Promise<void> {
             p2FrenchGrip = activeWeapon === "epee" && data.loadout.frenchGrip;
             const bs = data.loadout.stats;
             p2Stats = [bs[0] ?? 0, bs[1] ?? 0, bs[2] ?? 0, bs[3] ?? 0, bs[4] ?? 0, bs[5] ?? 0];
-            p2ShoeColor = data.loadout.shoeColor;
+            p2ShoeColorway =
+              resolveFencerShoeColorway(drill.coach.botId) ??
+              resolveLegacyShoeRgbToColorway(data.loadout.shoeColor);
+            p2WhiteMask = resolveFencerWhiteMask(drill.coach.botId);
+            p2MaskFlag = resolveFencerMaskFlag(drill.coach.botId);
             if (data.loadout.gender === "male" || data.loadout.gender === "female") {
               renderer.setFencerGenderFor(1, data.loadout.gender);
               match.set_fencer_gender(1, data.loadout.gender);
@@ -1262,7 +1286,9 @@ async function bootstrap(): Promise<void> {
             p2LeftHanded = false;
             p2FrenchGrip = false;
             p2Stats = [0, 0, 0, 0, 0, 0];
-            p2ShoeColor = null;
+            p2ShoeColorway = "classic_white";
+            p2WhiteMask = false;
+            p2MaskFlag = "none";
             renderer.setFencerGenderFor(1, "male");
             match.set_fencer_gender(1, "male");
             syncAllVisualUis();
@@ -1279,7 +1305,9 @@ async function bootstrap(): Promise<void> {
         p2LeftHanded = false;
         p2FrenchGrip = false;
         p2Stats = [0, 0, 0, 0, 0, 0];
-        p2ShoeColor = null;
+        p2ShoeColorway = "classic_white";
+        p2WhiteMask = false;
+        p2MaskFlag = "none";
         renderer.setFencerGenderFor(1, "male");
         match.set_fencer_gender(1, "male");
         syncAllVisualUis();
@@ -1291,7 +1319,9 @@ async function bootstrap(): Promise<void> {
         p2LeftHanded = false;
         p2FrenchGrip = false;
         p2Stats = [0, 0, 0, 0, 0, 0];
-        p2ShoeColor = null;
+        p2ShoeColorway = "classic_white";
+        p2WhiteMask = false;
+        p2MaskFlag = "none";
         renderer.setFencerGenderFor(1, "male");
         match.set_fencer_gender(1, "male");
         syncAllVisualUis();
@@ -1398,6 +1428,19 @@ async function bootstrap(): Promise<void> {
 
     boutLobby = new BoutLobbyUI(hudRoot, {
       onPreviewChange: (setup) => {
+        p1ShoeColorway = setup.p1ShoeColorway ?? "classic_white";
+        p2ShoeColorway =
+          resolveFencerShoeColorway(setup.opponent.id) ??
+          resolveFencerShoeColorway(setup.opponent.label) ??
+          "classic_white";
+        p1WhiteMask = false;
+        p2WhiteMask =
+          resolveFencerWhiteMask(setup.opponent.id) || resolveFencerWhiteMask(setup.opponent.label);
+        p1MaskFlag = "none";
+        p2MaskFlag =
+          resolveFencerMaskFlag(setup.opponent.id) !== "none"
+            ? resolveFencerMaskFlag(setup.opponent.id)
+            : resolveFencerMaskFlag(setup.opponent.label);
         applyLobbyPreview(setup);
       },
       onStartBout: async (setup) => {
@@ -1429,7 +1472,19 @@ async function bootstrap(): Promise<void> {
           p2FrenchGrip = setup.weapon === "epee" && data.loadout.frenchGrip;
           const bs = data.loadout.stats;
           p2Stats = [bs[0] ?? 0, bs[1] ?? 0, bs[2] ?? 0, bs[3] ?? 0, bs[4] ?? 0, bs[5] ?? 0];
-          p2ShoeColor = data.loadout.shoeColor;
+          p1ShoeColorway = setup.p1ShoeColorway ?? "classic_white";
+          p2ShoeColorway =
+            resolveFencerShoeColorway(setup.opponent.id) ??
+            resolveFencerShoeColorway(setup.opponent.label) ??
+            resolveLegacyShoeRgbToColorway(data.loadout.shoeColor);
+          p1WhiteMask = false;
+          p2WhiteMask =
+            resolveFencerWhiteMask(setup.opponent.id) || resolveFencerWhiteMask(setup.opponent.label);
+          p1MaskFlag = "none";
+          p2MaskFlag =
+            resolveFencerMaskFlag(setup.opponent.id) !== "none"
+              ? resolveFencerMaskFlag(setup.opponent.id)
+              : resolveFencerMaskFlag(setup.opponent.label);
           if (data.loadout.gender === "male" || data.loadout.gender === "female") {
             renderer.setFencerGenderFor(1, data.loadout.gender);
             match.set_fencer_gender(1, data.loadout.gender);
@@ -1451,7 +1506,12 @@ async function bootstrap(): Promise<void> {
           p2LeftHanded = false;
           p2FrenchGrip = false;
           p2Stats = [0, 0, 0, 0, 0, 0];
-          p2ShoeColor = null;
+          p1ShoeColorway = setup.p1ShoeColorway ?? "classic_white";
+          p2ShoeColorway = "classic_white";
+          p1WhiteMask = false;
+          p2WhiteMask = false;
+          p1MaskFlag = "none";
+          p2MaskFlag = "none";
         }
 
         sandboxMode = "playground";
