@@ -804,10 +804,17 @@ def _load_adversarial_bot_classes(weapon: Weapon) -> tuple[list[type], list[type
 
 
 def _load_v12_cross_weapon_pools(
-    weapon: Weapon, use_v12_bots: bool = False, use_v12_1_bots: bool = False
+    weapon: Weapon,
+    use_v12_bots: bool = False,
+    use_v12_1_bots: bool = False,
+    use_v12_2_bots: bool = False,
 ) -> tuple[list[type], list[type], list[type]]:
-    """Lazy-import all 27 v11.4 / v12 / v12.1 bots grouped as (native_9, other_weapon_a_9, other_weapon_b_9)."""
-    if use_v12_1_bots:
+    """Lazy-import all 27 v11.4 / v12 / v12.1 / v12.2 bots grouped as (native_9, other_weapon_a_9, other_weapon_b_9)."""
+    if use_v12_2_bots:
+        from bots.epee_v12_2 import ALL_EPEE_V122_BOTS as _EB
+        from bots.foil_v12_2 import ALL_FOIL_V122_BOTS as _FB
+        from bots.sabre_v12_2 import ALL_SABRE_V122_BOTS as _SB
+    elif use_v12_1_bots:
         from bots.epee_v12_1 import ALL_EPEE_V121_BOTS as _EB
         from bots.foil_v12_1 import ALL_FOIL_V121_BOTS as _FB
         from bots.sabre_v12_1 import ALL_SABRE_V121_BOTS as _SB
@@ -970,8 +977,11 @@ def train_weapon_tactics(
     parser.add_argument("--v12", action="store_true", help="v12 Cross-Meta League: replaces legacy v4.5/v5.2/v8 slots with 20%% v11.4 adapted cross-weapon visitors + 5%% v11.4 native anchor")
     parser.add_argument("--v12_1", action="store_true", help="v12.1 Cross-Meta League: uses v12 bots as adapted cross-weapon visitors + native anchor under high_fleche_cost=True")
     parser.add_argument("--v12_2", action="store_true", help="v12.2 Footwork-v2 Cross-Meta League: uses v12.1 bots as adapted cross-weapon visitors + native anchor under footwork_v2_enabled=True")
+    parser.add_argument("--v12_3", action="store_true", help="v12.3 Footwork-v2 Polish: uses v12.2 visitors + mid-flèche blade-taken (-0.05) & flèche-got-hit (-0.25) shaping")
     parser.add_argument("--pred-coef", type=float, default=0.0, help="v10.1+: auxiliary predictive world-model MSE loss weight (e.g. 0.15)")
     args = parser.parse_args()
+    if getattr(args, "v12_3", False):
+        args.v12_2 = True
     if getattr(args, "v12_2", False):
         args.v12_1 = True
     if getattr(args, "v12_1", False):
@@ -1035,6 +1045,7 @@ def train_weapon_tactics(
                 weapon,
                 use_v12_bots=bool(getattr(args, "v12_1", False)),
                 use_v12_1_bots=bool(getattr(args, "v12_2", False)),
+                use_v12_2_bots=bool(getattr(args, "v12_3", False)),
             )
     adv_bots_by_slot: dict[int, object] = {}
 
@@ -1291,6 +1302,7 @@ def train_weapon_tactics(
     cur_opt_p1 = np.zeros(N, dtype=np.int64)
     cur_opt_p2 = np.zeros(N, dtype=np.int64)
     dec_count = np.zeros(N, dtype=np.int64)
+    recent_fleche_decs = np.zeros(N, dtype=np.int64)
     consec_simul = np.zeros(N, dtype=np.int32)
     prev_dist_tac = (obs_p1[:, 0] * 7.0).copy()
     p2_sp_sid = np.array([(int(s) + 2) % num_skills for s in slot_sid], dtype=np.int64)
@@ -1537,6 +1549,10 @@ def train_weapon_tactics(
                 step_rew -= np.where(alive & (obs_p1[:, 53] < 0.20), 0.005, 0.0)
                 step_rew -= np.where(alive & ((7.0 + obs_p1[:, 2] * 7.0) < 0.80), 0.012, 0.0)
                 step_rew -= np.where(alive & (obs_p1[:, 44] > 0.50), 0.03, 0.0)  # corps-a-corps
+                if getattr(args, "v12_3", False) and (weapon != Weapon.SABRE):
+                    in_fleche_now = alive & (np.round(obs_p1[:, 5] * 7.0).astype(np.int64) == 5)
+                    recent_fleche_decs = np.where(in_fleche_now, 5, recent_fleche_decs)
+                    step_rew -= np.where(in_fleche_now & (obs_p1[:, 49] > 0.25), 0.05, 0.0)
 
             dec_count += 1
             timeout = (~ep_done) & (dec_count >= slot_max_dec)
@@ -1565,6 +1581,9 @@ def train_weapon_tactics(
                 oh_stall = (~ep_done) & (slot_sid == 0) & (cur_opt_p1 == oh_pause_opt) & ((obs_p1[:, 0] * 7.0) > 3.20)
                 step_rew -= np.where(oh_stall, 0.015, 0.0)
             step_rew -= np.where(ep_hit, 0.85, 0.0)
+            if getattr(args, "v12_3", False) and (weapon != Weapon.SABRE):
+                step_rew -= np.where(ep_hit & (~ep_double) & (recent_fleche_decs > 0), 0.25, 0.0)
+                recent_fleche_decs = np.where(dones, 0, np.maximum(recent_fleche_decs - 1, 0))
             if (getattr(args, "v11_3", False) and is_epee) or getattr(args, "v11_4", False):
                 if np.any(ep_hit):
                     if style_tracker is not None:

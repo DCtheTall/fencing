@@ -15,6 +15,7 @@ import type {
   WeaponMode,
 } from "../input/gamepad";
 import type { CameraMode } from "../renderer/camera";
+import { SHOE_COLORWAYS, type ShoeColorwayId } from "../renderer/shoeColorways";
 import type { FencerGender, WireframeStyle } from "../renderer/wireframePipeline";
 import type { BladeFirmnessId } from "./formSandbox";
 
@@ -44,7 +45,7 @@ export interface OpponentOption {
   id: string;
   kind: "builtin" | "neural";
   weapon: WeaponMode | "all";
-  gen: "WASM" | "v12.2" | "v12.1" | "v12" | "v11.4" | "v11.3" | "v11.2" | "v11.1" | "v10.1" | "v10.2" | "v10.3" | "v7" | "v6.1" | "v5.2" | "v4.5";
+  gen: "WASM" | "v12.3" | "v12.2" | "v12.1" | "v12" | "v11.4" | "v11.3" | "v11.2" | "v11.1" | "v10.1" | "v10.2" | "v10.3" | "v7" | "v6.1" | "v5.2" | "v4.5";
   label: string;
   tag: string;
   sparringMode?: number; // 0 = Idle, 1 = Reactive/Guard, 2 = Aggressive
@@ -61,6 +62,7 @@ export interface BoutSetupSelection {
   p1FrenchGrip: boolean;
   p1Firmness: BladeFirmnessId;
   p1Stats: [number, number, number, number, number, number];
+  p1ShoeColorway: ShoeColorwayId;
   opponent: OpponentOption;
 }
 
@@ -282,6 +284,7 @@ export class BoutLobbyUI {
   private p1FrenchGrip = false;
   private p1Firmness: BladeFirmnessId = "medium";
   private p1Stats: [number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0];
+  private p1ShoeColorway: ShoeColorwayId = "classic_white";
 
   private neuralOpponents: OpponentOption[] = [];
   private selectedOpponentId = "builtin:reactive";
@@ -418,6 +421,15 @@ export class BoutLobbyUI {
                   <button type="button" data-firm="extraFirm">X-Firm</button>
                 </div>
               </div>
+              <div class="lobby-custom-row">
+                <label>Shoes <strong id="lobby-shoe-val">Classic White</strong></label>
+                <div id="lobby-shoe-seg" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
+                  ${SHOE_COLORWAYS.map(
+                    (c, i) =>
+                      `<button type="button" data-shoe="${c.id}" title="${c.label}" class="${i === 0 ? "active" : ""}" style="width:24px;height:18px;border-radius:4px;border:2px solid ${i === 0 ? "#ffffff" : "rgba(255,255,255,0.28)"};background:linear-gradient(135deg, ${c.primaryHex} 55%, ${c.secondaryHex} 55%);cursor:pointer;padding:0;"></button>`,
+                  ).join("")}
+                </div>
+              </div>
             </div>
           </section>
 
@@ -550,7 +562,8 @@ export class BoutLobbyUI {
         const firstCurrent = this.neuralOpponents.find(
           (o) =>
             o.weapon === w &&
-            (o.gen === "v12.2" ||
+            (o.gen === "v12.3" ||
+              o.gen === "v12.2" ||
               o.gen === "v12.1" ||
               o.gen === "v12" ||
               o.gen === "v11.4" ||
@@ -629,6 +642,26 @@ export class BoutLobbyUI {
       this.p1Firmness = (btn.dataset.firm ?? "medium") as BladeFirmnessId;
       this.emitPreview();
     });
+
+    // P1 Shoe colorway (8 authentic 2-material options)
+    const shoeWrap = this.root.querySelector("#lobby-shoe-seg");
+    const shoeLabel = this.root.querySelector("#lobby-shoe-val");
+    if (shoeWrap) {
+      shoeWrap.querySelectorAll<HTMLButtonElement>("button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = (btn.dataset.shoe ?? "classic_white") as ShoeColorwayId;
+          this.p1ShoeColorway = id;
+          shoeWrap.querySelectorAll<HTMLButtonElement>("button").forEach((b) => {
+            const on = b === btn;
+            b.classList.toggle("active", on);
+            b.style.borderColor = on ? "#ffffff" : "rgba(255,255,255,0.28)";
+          });
+          const spec = SHOE_COLORWAYS.find((c) => c.id === id);
+          if (shoeLabel && spec) shoeLabel.textContent = spec.label;
+          this.emitPreview();
+        });
+      });
+    }
 
     // Gamepad options
     this.wireSeg("#lobby-orient-seg", (btn) => {
@@ -783,7 +816,7 @@ export class BoutLobbyUI {
   private renderOpponents(): void {
     const neuralForWeapon = this.neuralOpponents.filter((o) => o.weapon === this.weapon);
     const isCurrentGen = (g: OpponentOption["gen"]) =>
-      g === "v12.2" || g === "v12.1" || g === "v12" || g === "v11.4" || g === "v11.3" || g === "v11.2" || g === "v11.1" || g === "v10.2" || g === "v10.3" || g === "v10.1";
+      g === "v12.3" || g === "v12.2" || g === "v12.1" || g === "v12" || g === "v11.4" || g === "v11.3" || g === "v11.2" || g === "v11.1" || g === "v10.2" || g === "v10.3" || g === "v10.1";
     const currentBots = neuralForWeapon.filter((o) => isCurrentGen(o.gen));
     const priorBots = neuralForWeapon.filter((o) => !isCurrentGen(o.gen));
 
@@ -908,6 +941,7 @@ export class BoutLobbyUI {
       p1FrenchGrip: this.p1FrenchGrip,
       p1Firmness: this.p1Firmness,
       p1Stats: [...this.p1Stats],
+      p1ShoeColorway: this.p1ShoeColorway,
       opponent: this.getSelectedOpponent(),
     };
   }

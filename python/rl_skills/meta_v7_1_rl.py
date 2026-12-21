@@ -318,7 +318,8 @@ def run_meta_live_validation(
 
 
 def train_meta(args: argparse.Namespace) -> None:
-    is_v12_2 = bool(getattr(args, "v12_2", False))
+    is_v12_3 = bool(getattr(args, "v12_3", False))
+    is_v12_2 = bool(getattr(args, "v12_2", False)) or is_v12_3
     is_v12_1 = bool(getattr(args, "v12_1", False)) or is_v12_2
     is_v12 = bool(getattr(args, "v12", False)) or is_v12_1
     if is_v12:
@@ -482,7 +483,7 @@ def train_meta(args: argparse.Namespace) -> None:
     if is_v12:
         from rl_skills.tactics_v5_common import AdversarialBotPool, _load_v12_cross_weapon_pools, _make_v12_visitor
         _v12_nat, _v12_oa, _v12_ob = _load_v12_cross_weapon_pools(
-            weapon, use_v12_bots=is_v12_1, use_v12_1_bots=is_v12_2
+            weapon, use_v12_bots=is_v12_1, use_v12_1_bots=is_v12_2, use_v12_2_bots=is_v12_3
         )
         # For Foil, pair Epee->Foil visitors with Native v11.4 Foil anchors (dropping off-target-heavy Sabre->Foil cuts)
         v12_cross_classes = (_v12_oa + _v12_nat) if weapon == Weapon.FOIL else (_v12_oa + _v12_ob)
@@ -748,6 +749,8 @@ def train_meta(args: argparse.Namespace) -> None:
             tracker_p2.reset_segment(np.ones(N, dtype=bool))
 
             seg_rew = np.zeros(N, dtype=np.float32)
+            seg_fleche_taken_pen = np.zeros(N, dtype=np.float32)
+            seg_had_fleche = np.zeros(N, dtype=bool)
             seg_bout_done = np.zeros(N, dtype=bool)
 
             # 2. Roll forward `seg_decs` Tier-2 tactical decisions (~2.0s of live fencing)
@@ -810,6 +813,11 @@ def train_meta(args: argparse.Namespace) -> None:
                                 seg_bout_done[lo:hi] |= done_b
                     p1_perc = perc_p1.push_and_get(obs_p1)
                     p2_perc = perc_p2.push_and_get(obs_p2)
+                    if is_v12_3 and (weapon != Weapon.SABRE):
+                        in_fl = np.round(obs_p1[:, 5] * 7.0).astype(np.int64) == 5
+                        seg_had_fleche |= in_fl
+                        fl_taken = in_fl & (obs_p1[:, 49] > 0.25)
+                        seg_fleche_taken_pen = np.minimum(seg_fleche_taken_pen + np.where(fl_taken, 0.05, 0.0), 0.15)
 
                 tracker_p1.update(p1_perc)
                 if tracker_p1_priv is not None:
@@ -829,6 +837,11 @@ def train_meta(args: argparse.Namespace) -> None:
                 # v8.2 Stalemate Loop-Breaker: detect double-touches (epee) or non-scoring simultaneous/off-target halts
                 cur_dist_p1 = obs_p1[:, 0] * 7.0
                 double_touch = scored_touch & conceded_touch
+                if is_v12_3 and (weapon != Weapon.SABRE):
+                    fl_hit_mask = conceded_touch & (~double_touch) & seg_had_fleche
+                    if np.any(fl_hit_mask):
+                        seg_rew[fl_hit_mask] -= 0.25
+                    seg_had_fleche[scored_touch | conceded_touch | bout_end_now] = False
                 non_score_halt = (
                     (~bout_end_now)
                     & (~scored_touch)
@@ -1016,6 +1029,8 @@ def train_meta(args: argparse.Namespace) -> None:
                 prev_dist_p1[:] = cur_dist_p1
                 phrase_elapsed_s[scored_touch | conceded_touch | non_score_halt | bout_end_now] = 0.0
 
+            if is_v12_3 and (weapon != Weapon.SABRE):
+                seg_rew -= seg_fleche_taken_pen
             buf_rew[step_k] = seg_rew
             last_bout_done = seg_bout_done.astype(np.float32)
 
@@ -1184,6 +1199,7 @@ def main() -> None:
     p.add_argument("--v12", action="store_true", help="Use v12 Cross-Meta League: ~18%% LIVE v11.4 adapted cross-weapon visitors from the other 2 weapons inside non-PFSP slots")
     p.add_argument("--v12_1", action="store_true", help="Use v12.1 Cross-Meta League: ~18%% LIVE v12 adapted cross-weapon visitors under high_fleche_cost=True")
     p.add_argument("--v12_2", action="store_true", help="Use v12.2 Footwork-v2 Cross-Meta League: ~18%% LIVE v12.1 adapted cross-weapon visitors under footwork_v2_enabled=True")
+    p.add_argument("--v12_3", action="store_true", help="Use v12.3 Footwork-v2 Polish: ~18%% LIVE v12.2 visitors + mid-flèche blade-taken (-0.05) & flèche-got-hit (-0.25) cues")
     p.add_argument("--sniper-opp", action="store_true", help="v11.2+: 15%% Tall Patient Line-Sniper opponent slots")
     p.add_argument("--rand-builds", action="store_true", help="v11.1+: ~15%% skewed/suboptimal opponent heights & stat builds")
     p.add_argument("--snapshot-pool", type=int, default=6, help="PFSP Meta snapshot ring size (12 for v11.1)")

@@ -445,6 +445,8 @@ def compute_side_rewards(
             rew -= np.where(~is_fleche_skill, 0.30 * stam_burn, 0.0)
         fw_cmd = np.round(act[:, 0]).astype(np.int64)
         rew -= np.where((~is_fleche_skill) & (fw_cmd == 5), 0.05, 0.0)
+        # v12.3: Immediate dense cue for getting blade taken mid-flèche (reinforces Footwork v2's -38% recovery penalty, applies to #14 Fleche too)
+        rew -= np.where((my_fw == 5) & (my_bl > 0.25), 0.05, 0.0)
 
     # --- Group A gates ---
     ma = slot_grp == GRP_A
