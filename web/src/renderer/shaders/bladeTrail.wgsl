@@ -6,7 +6,7 @@ struct CameraUniform {
 
 struct VertexIn {
   @location(0) pos: vec3<f32>,
-  @location(1) uv: vec2<f32>,    // normal: (vCross, -1.0) | saber: (vBlade 0=tip..1=guard, uLife 0=tail..1=liveBlade)
+  @location(1) uv: vec2<f32>,    // normal: (vCross, -life) | saber: (vBlade 0=tip..1=guard, uLife 0=tail..1=liveBlade)
   @location(2) color: vec4<f32>,
 };
 
@@ -27,17 +27,31 @@ fn vs_main(v: VertexIn) -> VertexOut {
 
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
-  // Normal mode: soft Gaussian light-painting ribbon
+  // Normal mode: long-exposure photographic light-painting filament (white-hot tubular core + optical corona)
   if (in.uv.y < 0.0) {
-    let vCross = in.uv.x;
-    let radial = exp(-vCross * vCross * 2.5);
-    let coreMix = radial * clamp(in.color.a * 0.24, 0.0, 0.22);
-    let col = mix(in.color.rgb, vec3<f32>(1.0, 0.99, 0.98), coreMix);
-    let alpha = clamp(in.color.a * radial * 1.18, 0.0, 0.96);
-    if (alpha < 0.005) {
+    let d = abs(in.uv.x);
+    let life = clamp(-in.uv.y, 0.0, 1.0);
+
+    // 1. Razor-crisp incandescent white filament core (uniform LED/bulb tube in the center ~22% of ribbon)
+    let tubeCore = (1.0 - smoothstep(0.08, 0.28, d)) * (0.75 + 0.25 * life);
+    let hotCenter = exp(-d * d * 42.0);
+    let coreMask = clamp(tubeCore * 0.88 + hotCenter * 0.35, 0.0, 1.0);
+
+    // 2. Two-tier optical lens bloom tightly hugging the filament (saturated inner corona + soft outer scatter)
+    let innerHalo = exp(-d * d * 7.5);
+    let outerBloom = exp(-d * d * 2.2) * 0.34;
+    let glowEnvelope = clamp(innerHalo * 0.82 + outerBloom, 0.0, 1.0);
+
+    // Pure white-hot core transitioning smoothly into deeply saturated team neon halo
+    let haloCol = in.color.rgb * (1.28 + 0.35 * innerHalo);
+    let filamentWhite = vec3<f32>(1.0, 0.992, 0.975) * 1.15;
+    let col = mix(haloCol, filamentWhite, coreMask * clamp(in.color.a * 1.15, 0.0, 1.0));
+
+    let alpha = clamp(in.color.a * max(coreMask * 0.98, glowEnvelope * 0.85), 0.0, 0.98);
+    if (alpha < 0.004) {
       discard;
     }
-    return vec4<f32>(col * (1.18 + 0.45 * radial), alpha);
+    return vec4<f32>(col, alpha);
   }
 
   // Lightsaber mode: crisp, non-blurry Star Wars rotoscope / anime cel-smear directional fan wedge

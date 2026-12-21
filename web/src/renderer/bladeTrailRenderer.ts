@@ -13,9 +13,9 @@ interface TrailSample {
   timeMs: number;
 }
 
-const MAX_SAMPLES = 88;
+const MAX_SAMPLES = 128;
 const SUBDIVISIONS = 4; // Catmull-Rom sub-segments per raw sample interval
-const MAX_TRAIL_AGE_MS = 1350;
+const MAX_TRAIL_AGE_MS = 1680;
 const SABER_TRAIL_AGE_MS = 70; // Ultra-short (~4 frames) crisp directional lightsaber swing smear
 const FLOATS_PER_VERT = 9; // pos(3) + uv(2) + color(4)
 const MAX_TRIANGLES = 2 * MAX_SAMPLES * SUBDIVISIONS * 2;
@@ -450,8 +450,14 @@ export class BladeTrailRenderer {
           leftPts.push({ x: cur.x, y: cur.y, z: cur.z, a: alpha, life });
           rightPts.push({ x: innerX, y: innerY, z: innerZ, a: alpha, life });
         } else {
-          const alpha = Math.min(1.0, Math.pow(speedNorm, 0.65) * Math.pow(life, 0.72) * headTaper * 1.08);
-          const halfW = (0.005 + 0.014 * speedNorm) * (0.30 + 0.70 * life);
+          // Photographic light-painting: continuous, unbroken incandescent filament with subtle
+          // dwell-exposure boost (remains vivid around slow disengages/loops) and smooth tail fade.
+          const motionVis = Math.min(1.0, Math.max(0.0, (cur.speed - 0.04) / 0.55));
+          const tailFade = Math.min(1.0, life / 0.35);
+          const smoothLife = tailFade * tailFade * (3.0 - 2.0 * tailFade);
+          const alpha = Math.min(1.0, (0.38 + 0.62 * Math.pow(motionVis, 0.45)) * smoothLife * headTaper * 1.05);
+          // Uniform tubular filament + optical bloom envelope (slight flare on fast whips, crisp taper at tail)
+          const halfW = (0.017 + 0.007 * speedNorm) * (0.45 + 0.55 * Math.pow(life, 0.35));
           leftPts.push({ x: cur.x - sx * halfW, y: cur.y - sy * halfW, z: cur.z - sz * halfW, a: alpha, life });
           rightPts.push({ x: cur.x + sx * halfW, y: cur.y + sy * halfW, z: cur.z + sz * halfW, a: alpha, life });
         }
@@ -466,8 +472,9 @@ export class BladeTrailRenderer {
 
         const uL = saberMode ? 0.0 : -1.0;
         const uR = saberMode ? 1.0 : 1.0;
-        const v0 = saberMode ? l0.life : -1.0;
-        const v1 = saberMode ? l1.life : -1.0;
+        // Normal mode encodes -life in uv.y (< 0) so shader distinguishes light-painting from saber wedge
+        const v0 = saberMode ? l0.life : -Math.max(0.001, l0.life);
+        const v1 = saberMode ? l1.life : -Math.max(0.001, l1.life);
 
         // Triangle 1: l0 -> r0 -> r1
         pushVert(l0.x, l0.y, l0.z, uL, v0, cr, cg, cb, l0.a);
