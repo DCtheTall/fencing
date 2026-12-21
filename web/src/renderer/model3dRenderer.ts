@@ -1192,6 +1192,7 @@ export class Model3DRenderer {
   private p2TouchLight: [number, number, number, number] = [0.16, 0.38, 0.65, 0.0];
   public overheadLightEnabled = true;
   public lightsaberModeEnabled = false;
+  public hideP1Mask = false;
   private dynLights: DynamicPointLight[] = [];
   private cameraBuffer: GPUBuffer;
   private cameraBindGroup: GPUBindGroup;
@@ -3987,7 +3988,8 @@ export class Model3DRenderer {
       } else {
         u[16] = 0.94; u[17] = 0.98; u[18] = 1.05; u[19] = 0.22;
       }
-      u[20] = 1.0; // useSkin = true
+      const hideMask = this.hideP1Mask && team === 0 && pipeline !== this.shadowPipeline;
+      u[20] = hideMask ? 2.0 : 1.0; // useSkin = true (2.0 = hide head/mask in 1P view)
       u[21] = 0.22; // rimStrength
       u[22] = 0.15; // metallicHint (fabric)
       if (isHeatmapPass) {

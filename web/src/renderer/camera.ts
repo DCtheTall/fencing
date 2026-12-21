@@ -10,6 +10,9 @@ export class ArenaCamera {
   public targetZ = 0.0;
   private fpEye: [number, number, number] = [-1.84, 1.56, 0.0];
   private fpTarget: [number, number, number] = [2.0, 1.28, 0.0];
+  private fpTargetStage1: [number, number, number] = [2.0, 1.28, 0.0];
+  private fpTargetStage2: [number, number, number] = [2.0, 1.28, 0.0];
+  private fpInitialized = false;
 
   private dragging = false;
   private lastX = 0;
@@ -85,6 +88,7 @@ export class ArenaCamera {
       this.orbitPitch = 0.0;
       this.orbitDistance = 0.1;
       this.targetY = 1.45;
+      this.fpInitialized = false;
     } else {
       this.orbitYaw = 0.42;
       this.orbitPitch = 0.28;
@@ -97,15 +101,57 @@ export class ArenaCamera {
     this.targetX += (focusX - this.targetX) * 0.12;
   }
 
-  /** Positions the first-person camera just forward of P1's mask visor looking down the piste at P2. */
-  public updateFirstPerson(eye: [number, number, number], target: [number, number, number]): void {
-    const a = 0.35;
-    this.fpEye[0] += (eye[0] - this.fpEye[0]) * a;
-    this.fpEye[1] += (eye[1] - this.fpEye[1]) * a;
-    this.fpEye[2] += (eye[2] - this.fpEye[2]) * a;
-    this.fpTarget[0] += (target[0] - this.fpTarget[0]) * a;
-    this.fpTarget[1] += (target[1] - this.fpTarget[1]) * a;
-    this.fpTarget[2] += (target[2] - this.fpTarget[2]) * a;
+  /**
+   * Positions the first-person camera just forward of P1's mask visor looking gently toward the
+   * midpoint between both fencers' blade fortes. Uses a 3-stage cascaded exponential low-pass
+   * filter (mathematically guaranteed 0% overshoot / zero oscillation, C^2 smooth jerk) so
+   * sudden accelerations and infighting never cause wobble or jitter.
+   */
+  public updateFirstPerson(
+    eye: [number, number, number],
+    target: [number, number, number],
+    dtSec: number = 1 / 60,
+    slowReturn: boolean = false,
+    snapNow: boolean = false,
+  ): void {
+    const dt = Math.min(0.05, Math.max(1 / 240, dtSec));
+    const eyeDx = eye[0] - this.fpEye[0];
+    const eyeDy = eye[1] - this.fpEye[1];
+    const eyeDz = eye[2] - this.fpEye[2];
+    const eyeJump = Math.hypot(eyeDx, eyeDy, eyeDz);
+
+    // Snap both eye and gaze cleanly on initial mode entry OR instant en-garde teleport after a touch
+    // so the head snaps into en-garde view on the exact same frame as the reposition (zero disorientation).
+    if (!this.fpInitialized || snapNow || eyeJump > 0.8) {
+      this.fpEye = [eye[0], eye[1], eye[2]];
+      this.fpTarget = [target[0], target[1], target[2]];
+      this.fpTargetStage1 = [target[0], target[1], target[2]];
+      this.fpTargetStage2 = [target[0], target[1], target[2]];
+      this.fpInitialized = true;
+      return;
+    }
+
+    // Lock eye position directly to P1's visor (already spring-smoothed by sim-core's head_y_spring)
+    // so advancing/lunging/flèching never causes the camera to lag backward into P1's head/collar.
+    this.fpEye[0] = eye[0];
+    this.fpEye[1] = eye[1];
+    this.fpEye[2] = eye[2];
+
+    // 3-stage cascaded 1st-order low-pass filter: C^2 smooth (bounded jerk) with strictly monotonic
+    // step response (0% overshoot, zero oscillation/wobble). Uses a gentler turn rate when returning
+    // to en-garde after a touch.
+    const k1 = slowReturn ? 1.5 : 3.4;
+    const k2 = slowReturn ? 1.5 : 3.4;
+    const k3 = slowReturn ? 1.8 : 4.2;
+    const a1 = 1.0 - Math.exp(-k1 * dt);
+    const a2 = 1.0 - Math.exp(-k2 * dt);
+    const a3 = 1.0 - Math.exp(-k3 * dt);
+
+    for (let i = 0; i < 3; i++) {
+      this.fpTargetStage1[i] += (target[i] - this.fpTargetStage1[i]) * a1;
+      this.fpTargetStage2[i] += (this.fpTargetStage1[i] - this.fpTargetStage2[i]) * a2;
+      this.fpTarget[i] += (this.fpTargetStage2[i] - this.fpTarget[i]) * a3;
+    }
   }
 
   public getEyePos(): [number, number, number] {

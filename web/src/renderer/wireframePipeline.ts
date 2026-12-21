@@ -548,6 +548,10 @@ export class WireframeRenderer {
     this.pixelArtEnabled = enabled;
   }
 
+  public setHideP1Mask(hidden: boolean): void {
+    this.model3d.hideP1Mask = hidden;
+  }
+
   /** Enables a crisp 1px black outer silhouette stroke for `model3d` (used in 480p headless renders). */
   public setModel3dOutline1px(enabled: boolean): void {
     this.model3dOutline1px = enabled;

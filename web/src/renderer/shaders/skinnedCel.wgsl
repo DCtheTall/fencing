@@ -54,6 +54,7 @@ struct VertexOut {
   @location(3) localX: f32,
   @location(4) localR: f32,
   @location(5) guardFwd: vec3<f32>,
+  @location(6) localY: f32,
 };
 
 struct GBufferOut {
@@ -167,6 +168,7 @@ fn vs_main(v: VertexIn) -> VertexOut {
   out.uv = v.uv;
   out.localX = v.position.x;
   out.localR = length(v.position.yz);
+  out.localY = v.position.y;
   let rawGuardFwd = select(
     vec3<f32>(1.0, 0.0, 0.0),
     quatRotate(jointTransforms[0].qReal, vec3<f32>(1.0, 0.0, 0.0)),
@@ -400,6 +402,14 @@ fn fs_main(in: VertexOut) -> GBufferOut {
   }
   let linearDist = distance(camera.eyePos.xyz, in.worldPos);
 
+  // Hide P1's full mask (wire-mesh + rubber seal + bib/head, strictly centered |localX| < 0.17 so T-pose arms are untouched)
+  let isMaskMesh =
+    (customSample.b < 0.1 && (customSample.r > 0.002 || customSample.g > 0.002)) ||
+    (customSample.b > 0.15 && customSample.b < 0.45);
+  let isHeadOrMask = isMaskMesh || (in.localY > 1.44 && abs(in.localX) < 0.17);
+  if (obj.flags.x > 1.5 && obj.flags.z < 0.5 && isHeadOrMask) {
+    discard;
+  }
   var out: GBufferOut;
   out.colorMask = vec4<f32>(celColor, 1.0);
   out.normDepth = vec4<f32>(encodeOct(n), linearDist, finalContLight);

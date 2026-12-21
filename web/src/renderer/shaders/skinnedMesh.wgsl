@@ -54,6 +54,7 @@ struct VertexOut {
   @location(3) localX: f32,
   @location(4) localR: f32,
   @location(5) guardFwd: vec3<f32>,
+  @location(6) localY: f32,
 };
 
 fn quatRotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
@@ -153,6 +154,7 @@ fn vs_main(v: VertexIn) -> VertexOut {
   out.uv = v.uv;
   out.localX = v.position.x;
   out.localR = length(v.position.yz);
+  out.localY = v.position.y;
   let rawGuardFwd = select(
     vec3<f32>(1.0, 0.0, 0.0),
     quatRotate(jointTransforms[0].qReal, vec3<f32>(1.0, 0.0, 0.0)),
@@ -400,6 +402,14 @@ fn shade3d(in: VertexOut) -> vec4<f32> {
     let core = pow(max(abs(dot(n, v)), 0.0), 1.25);
     mapped = mix(obj.shoeTint.rgb, vec3<f32>(1.0, 0.99, 0.98), clamp(core * 0.88, 0.0, 0.95));
     saberTag = select(3.0, 2.0, obj.shoeTint.r > obj.shoeTint.g);
+  }
+  // Hide P1's full mask (wire-mesh + rubber seal + bib/head, strictly centered |localX| < 0.17 so T-pose arms are untouched)
+  let isMaskMesh =
+    (customSample.b < 0.1 && (customSample.r > 0.002 || customSample.g > 0.002)) ||
+    (customSample.b > 0.15 && customSample.b < 0.45);
+  let isHeadOrMask = isMaskMesh || (in.localY > 1.44 && abs(in.localX) < 0.17);
+  if (obj.flags.x > 1.5 && obj.flags.z < 0.5 && isHeadOrMask) {
+    discard;
   }
   return vec4<f32>(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0)), saberTag);
 }
