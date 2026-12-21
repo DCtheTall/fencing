@@ -4287,4 +4287,81 @@ mod tests {
             m_leap.fencers[0].footwork
         );
     }
+
+    #[test]
+    fn post_halt_physics_flag_coasts_with_collisions_and_preserves_legacy_freeze() {
+        let idle = InputState::default();
+        let fleche = InputState::new(
+            FootworkCmd::Fleche,
+            ArmCmd::Extend,
+            GuardLine::Quarte,
+            0.0,
+            0.0,
+        );
+
+        let mut m_on = MatchState::with_blade_segments(Weapon::Epee, 9950, 8);
+        m_on.place_fencer(0, -1.45);
+        m_on.place_fencer(1, 1.45);
+
+        let mut m_off = m_on.clone();
+        m_off.set_post_halt_physics_enabled(false);
+
+        // Drive P1's flèche until TouchScored halt triggers on both
+        let mut entered_halt = false;
+        for t in 0..80 {
+            let p1 = if t < 6 {
+                fleche
+            } else {
+                InputState::new(FootworkCmd::Idle, ArmCmd::Extend, GuardLine::Quarte, 0.0, 0.0)
+            };
+            m_on.step(p1, idle);
+            m_off.step(p1, idle);
+            if matches!(m_on.phase, MatchPhase::TouchScored { .. }) {
+                entered_halt = true;
+                break;
+            }
+        }
+        assert!(entered_halt, "P1 flèche must score and enter TouchScored halt");
+        assert!(matches!(m_off.phase, MatchPhase::TouchScored { .. }));
+
+        let on_x_at_halt = m_on.fencers[0].root_x;
+        let on_stam_at_halt = m_on.fencers[0].leg_stamina;
+        let on_scores_at_halt = m_on.scores;
+        let off_x_at_halt = m_off.fencers[0].root_x;
+        let off_tip_at_halt = m_off.fencers[0].pose.blade_tip;
+
+        // Step 25 ticks inside the halt pause (still before the 60-tick reset)
+        for _ in 0..25 {
+            m_on.step(fleche, fleche);
+            m_off.step(fleche, fleche);
+        }
+        assert!(
+            (m_on.fencers[0].root_x - on_x_at_halt).abs() > 0.05,
+            "post_halt_physics_enabled=true must allow natural coast-down after halt (dx={:.3}m)",
+            (m_on.fencers[0].root_x - on_x_at_halt).abs()
+        );
+        assert!(
+            (m_on.fencers[1].root_x - m_on.fencers[0].root_x) >= 0.40,
+            "post-halt body collision must prevent fencers phasing through each other (sep={:.3}m)",
+            m_on.fencers[1].root_x - m_on.fencers[0].root_x
+        );
+        assert_eq!(
+            m_on.scores, on_scores_at_halt,
+            "post-halt physics must never award additional touches"
+        );
+        assert!(
+            (m_on.fencers[0].leg_stamina - on_stam_at_halt).abs() < 1e-9,
+            "post-halt coast-down must pause stamina burn/regen"
+        );
+
+        // Legacy flag off: completely frozen during halt
+        assert_eq!(
+            m_off.fencers[0].root_x, off_x_at_halt,
+            "post_halt_physics_enabled=false must keep fencers frozen during halt"
+        );
+        assert_eq!(
+            m_off.fencers[0].pose.blade_tip, off_tip_at_halt,
+            "post_halt_physics_enabled=false must keep blades frozen during halt"
+        );
+    }
 }

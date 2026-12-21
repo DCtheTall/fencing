@@ -287,6 +287,10 @@ pub struct MatchState {
     /// variable-commitment check-balestra, and forward-leap broken-time balestra hop chaining.
     /// Defaults to `true` for new matches; prior replays omitting this field load with `false`.
     pub footwork_v2_enabled: bool,
+    /// Keep non-scoring physics & collision detection (body separation, blade-blade/guard,
+    /// blade-body deflection, and sticky tip anchoring) active while fencers coast down after Halt.
+    /// Defaults to `true` for new matches; prior replays omitting this field load with `false`.
+    pub post_halt_physics_enabled: bool,
     /// Active sticky tip anchors for `[P1, P2]` (point weapons only).
     pub tip_anchors: [Option<TipAnchor>; 2],
 }
@@ -369,6 +373,7 @@ impl MatchState {
             high_fleche_cost: bout_config.high_fleche_cost,
             sticky_tip_enabled: true,
             footwork_v2_enabled: true,
+            post_halt_physics_enabled: true,
             tip_anchors: [None, None],
         }
     }
@@ -442,6 +447,11 @@ impl MatchState {
                 f.balestra_hop_window = 0.0;
             }
         }
+    }
+
+    /// Enables or disables post-halt coast-down physics & collision detection (`false` preserves bit-exact prior replays).
+    pub fn set_post_halt_physics_enabled(&mut self, enabled: bool) {
+        self.post_halt_physics_enabled = enabled;
     }
 
     /// Enables or disables v7 footwork momentum, balestra hop-lunges, and reprise chains.
@@ -551,6 +561,7 @@ impl MatchState {
         let high_fleche_cost = self.high_fleche_cost;
         let sticky_tip_enabled = self.sticky_tip_enabled;
         let footwork_v2_enabled = self.footwork_v2_enabled;
+        let post_halt_physics_enabled = self.post_halt_physics_enabled;
         *self = Self::with_params(
             weapon,
             seed,
@@ -571,6 +582,7 @@ impl MatchState {
         self.set_high_fleche_cost(high_fleche_cost);
         self.set_sticky_tip_enabled(sticky_tip_enabled);
         self.set_footwork_v2_enabled(footwork_v2_enabled);
+        self.set_post_halt_physics_enabled(post_halt_physics_enabled);
         for i in 0..2 {
             if handedness[i] < 0.0 {
                 self.set_handedness(i, true);
@@ -986,6 +998,208 @@ impl MatchState {
         }
     }
 
+    /// Steps non-scoring fencer coast-down physics and full collision detection (body separation,
+    /// blade-blade & guard CCD, sticky tip anchoring, blade-body deflection, and self-forearm)
+    /// during post-halt pause ticks (`TouchScored` / `HaltCorpsACorps`) while preserving leg stamina.
+    fn step_post_halt_physics(&mut self, p1_input: InputState, p2_input: InputState) {
+        let saved_stamina = [self.fencers[0].leg_stamina, self.fencers[1].leg_stamina];
+        let coast0 = InputState {
+            footwork: FootworkCmd::Idle,
+            arm: crate::input::ArmCmd::Neutral,
+            line: p1_input.line,
+            wrist_pitch: p1_input.wrist_pitch,
+            wrist_yaw: p1_input.wrist_yaw,
+            stance: p1_input.stance,
+        };
+        let coast1 = InputState {
+            footwork: FootworkCmd::Idle,
+            arm: crate::input::ArmCmd::Neutral,
+            line: p2_input.line,
+            wrist_pitch: p2_input.wrist_pitch,
+            wrist_yaw: p2_input.wrist_yaw,
+            stance: p2_input.stance,
+        };
+
+        let is_sabre = self.weapon == Weapon::Sabre;
+        let sticky_point_weapon = self.sticky_tip_enabled && !is_sabre;
+        let guard_radius = if self.weapon == Weapon::Epee {
+            EPEE_GUARD_RIM_RADIUS
+        } else {
+            GUARD_RADIUS
+        };
+        let guard_depth = if is_sabre { 0.0 } else { BELL_GUARD_DEPTH };
+        let buckle_normal = if self.downward_buckle_enabled {
+            -Vec3::Y
+        } else {
+            Vec3::Y
+        };
+        let infighting_enabled = self.infighting_enabled;
+
+        for sub in 0..PHYSICS_SUBSTEPS {
+            let salt0 = splitmix64(self.rng_state ^ ((self.tick as u64) << 8) ^ (sub as u64));
+            let salt1 = splitmix64(salt0 ^ 0x55AA_55AA_55AA_55AA);
+            let bp0 = *self.effective_blade_params(0);
+            let bp1 = *self.effective_blade_params(1);
+            self.fencers[0].step_for_weapon(
+                coast0,
+                &self.params,
+                &bp0,
+                &self.balance_params,
+                salt0,
+                SUBSTEP_DT,
+                is_sabre,
+            );
+            self.fencers[1].step_for_weapon(
+                coast1,
+                &self.params,
+                &bp1,
+                &self.balance_params,
+                salt1,
+                SUBSTEP_DT,
+                is_sabre,
+            );
+
+            // 1. Soft body capsule separation (corps-à-corps)
+            {
+                let (left, right) = self.fencers.split_at_mut(1);
+                let f0 = &mut left[0];
+                let f1 = &mut right[0];
+                resolve_body_collision(f0, f1);
+
+                // 2. Swept-capsule blade-on-blade & bell-guard CCD
+                if resolve_blade_collisions_with_guard(
+                    self.tick,
+                    SUBSTEP_DT,
+                    f0.facing,
+                    f0.pose.sword_wrist,
+                    f0.parry_mult,
+                    &mut f0.blade,
+                    f1.facing,
+                    f1.pose.sword_wrist,
+                    f1.parry_mult,
+                    &mut f1.blade,
+                    guard_radius,
+                    guard_depth,
+                )
+                .is_some()
+                {
+                    f0.pose.blade_tip = f0.blade.tip();
+                    f1.pose.blade_tip = f1.blade.tip();
+                }
+
+                if is_sabre {
+                    resolve_sabre_finger_guard_collisions(self.tick, SUBSTEP_DT, f0, f1);
+                }
+            }
+
+            // 3. Maintain active sticky point-weapon tip anchors (release on coaxial pull-away or lateral shear)
+            if sticky_point_weapon {
+                for attacker_idx in 0..2 {
+                    if let Some(anchor) = self.tip_anchors[attacker_idx] {
+                        let def_idx = 1 - attacker_idx;
+                        let def_caps = fencer_body_capsules(
+                            &self.fencers[def_idx].prev_pose,
+                            &self.fencers[def_idx].pose,
+                        );
+                        let cap = def_caps[anchor.cap_idx.min(def_caps.len() - 1)];
+                        let center_curr = cap.curr_a.lerp(cap.curr_b, anchor.u_b);
+                        let center_prev = cap.prev_a.lerp(cap.prev_b, anchor.u_b);
+                        let anchor_pos = center_curr + anchor.surface_offset;
+                        let anchor_vel = (center_curr - center_prev).scale(1.0 / SUBSTEP_DT);
+
+                        let att = &mut self.fencers[attacker_idx];
+                        let facing = att.facing;
+                        let wrist_pos = att.pose.sword_wrist + att.blade.arm_deflection;
+                        let n_out = anchor.outward_normal;
+                        let wrist_dist = (anchor_pos - wrist_pos).length();
+                        let pull_vel = (att.blade.prev_wrist_vel - anchor_vel).dot(n_out);
+
+                        let aim_dir = att.blade.root_dir(facing);
+                        let aim_tip = wrist_pos + aim_dir.scale(wrist_dist.min(BLADE_LEN));
+                        let aim_delta = aim_tip - anchor_pos;
+                        let lat_shear = (aim_delta - n_out.scale(aim_delta.dot(n_out))).length();
+
+                        let max_lat = sticky_tip_lateral_tolerance(anchor.zone, anchor.impact_v_lat);
+                        let coaxial_release = wrist_dist > BLADE_LEN + 0.015
+                            || (pull_vel > 0.35 && wrist_dist > BLADE_LEN - 0.12);
+                        let lateral_release = lat_shear > max_lat;
+
+                        if coaxial_release || lateral_release {
+                            self.tip_anchors[attacker_idx] = None;
+                        } else {
+                            att.blade
+                                .pin_tip_to(facing, wrist_pos, anchor_pos, buckle_normal);
+                            att.pose.blade_tip = att.blade.tip();
+                        }
+                    }
+                }
+            }
+
+            // 4. Swept blade-side vs. opponent padded body capsules & self-forearm
+            let p1_anchored = self.tip_anchors[0].is_some();
+            let p2_anchored = self.tip_anchors[1].is_some();
+            let (left, right) = self.fencers.split_at_mut(1);
+            let f0 = &mut left[0];
+            let f1 = &mut right[0];
+            if !p1_anchored
+                && resolve_blade_body_collisions_ex(
+                    self.tick,
+                    SUBSTEP_DT,
+                    f0.facing,
+                    f0.pose.sword_wrist,
+                    &mut f0.blade,
+                    &f1.prev_pose,
+                    &f1.pose,
+                    true,
+                    infighting_enabled,
+                )
+                .is_some()
+            {
+                f0.pose.blade_tip = f0.blade.tip();
+            }
+            if !p2_anchored
+                && resolve_blade_body_collisions_ex(
+                    self.tick,
+                    SUBSTEP_DT,
+                    f1.facing,
+                    f1.pose.sword_wrist,
+                    &mut f1.blade,
+                    &f0.prev_pose,
+                    &f0.pose,
+                    false,
+                    infighting_enabled,
+                )
+                .is_some()
+            {
+                f1.pose.blade_tip = f1.blade.tip();
+            }
+            if infighting_enabled {
+                resolve_self_forearm_collision(
+                    SUBSTEP_DT,
+                    f0.facing,
+                    f0.pose.sword_wrist,
+                    &mut f0.blade,
+                    &f0.prev_pose,
+                    &f0.pose,
+                );
+                f0.pose.blade_tip = f0.blade.tip();
+                resolve_self_forearm_collision(
+                    SUBSTEP_DT,
+                    f1.facing,
+                    f1.pose.sword_wrist,
+                    &mut f1.blade,
+                    &f1.prev_pose,
+                    &f1.pose,
+                );
+                f1.pose.blade_tip = f1.blade.tip();
+            }
+        }
+
+        // Pause stamina burn/regen during post-halt coast-down
+        self.fencers[0].leg_stamina = saved_stamina[0];
+        self.fencers[1].leg_stamina = saved_stamina[1];
+    }
+
     /// Advances the match by exactly one `60 Hz` tick (`8` deterministic `480 Hz` sub-steps).
     pub fn step(&mut self, mut p1_input: InputState, mut p2_input: InputState) {
         self.tick_event = None;
@@ -1013,10 +1227,10 @@ impl MatchState {
                 p1_scored,
                 p2_scored,
             } => {
-                // Fencers may choose their stance height before the referee starts the next phrase
-                self.fencers[0].set_pre_action_stance(p1_input.stance);
-                self.fencers[1].set_pre_action_stance(p2_input.stance);
                 if remaining_ticks <= 1 {
+                    // Fencers may choose their stance height before the referee starts the next phrase
+                    self.fencers[0].set_pre_action_stance(p1_input.stance);
+                    self.fencers[1].set_pre_action_stance(p2_input.stance);
                     let is_foil_off_target = self.weapon == Weapon::Foil
                         && !p1_scored
                         && !p2_scored
@@ -1029,6 +1243,12 @@ impl MatchState {
                         self.reset_en_garde_center();
                     }
                 } else {
+                    if self.post_halt_physics_enabled {
+                        self.step_post_halt_physics(p1_input, p2_input);
+                    } else {
+                        self.fencers[0].set_pre_action_stance(p1_input.stance);
+                        self.fencers[1].set_pre_action_stance(p2_input.stance);
+                    }
                     self.phase = MatchPhase::TouchScored {
                         remaining_ticks: remaining_ticks - 1,
                         p1_scored,
@@ -1042,12 +1262,17 @@ impl MatchState {
                 remaining_ticks,
                 halt_mid_x,
             } => {
-                // Fencers may choose their stance height before the referee restarts action
-                self.fencers[0].set_pre_action_stance(p1_input.stance);
-                self.fencers[1].set_pre_action_stance(p2_input.stance);
                 if remaining_ticks <= 1 {
+                    self.fencers[0].set_pre_action_stance(p1_input.stance);
+                    self.fencers[1].set_pre_action_stance(p2_input.stance);
                     self.reset_en_garde_at_with_stamina(halt_mid_x, 0.10);
                 } else {
+                    if self.post_halt_physics_enabled {
+                        self.step_post_halt_physics(p1_input, p2_input);
+                    } else {
+                        self.fencers[0].set_pre_action_stance(p1_input.stance);
+                        self.fencers[1].set_pre_action_stance(p2_input.stance);
+                    }
                     self.phase = MatchPhase::HaltCorpsACorps {
                         remaining_ticks: remaining_ticks - 1,
                         halt_mid_x,
