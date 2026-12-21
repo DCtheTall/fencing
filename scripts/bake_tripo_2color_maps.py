@@ -85,12 +85,41 @@ def process_model(name: str):
     out_cm[is_sec, 1] = 0.0
     out_cm[is_sec, 2] = 1.0
 
-    # 2. Refine front mask RG map using smoothed Tripo white wire-mesh (excludes ONLY solid black rubber seal!)
+    # 2. Refine front mask RG map using Tripo white wire-mesh (excludes ONLY solid black rubber seal!)
     is_mask_rg = (cm[:, :, 2] < 0.1) & ((cm[:, :, 0] > 0.002) | (cm[:, :, 1] > 0.002))
-    rubber_seal = is_mask_rg & (tripo_lum_smooth < 0.28)
+    # 3x3 smoothed luminance so we trim strictly the jet-black rubber seal without leaving a white gap next to it!
+    tp3 = np.pad(tripo_lum, 1, mode="edge")
+    tripo_lum_3 = (
+        tp3[:-2, :-2] + tp3[:-2, 1:-1] + tp3[:-2, 2:]
+        + tp3[1:-1, :-2] + tp3[1:-1, 1:-1] + tp3[1:-1, 2:]
+        + tp3[2:, :-2] + tp3[2:, 1:-1] + tp3[2:, 2:]
+    ) / 9.0
+    rubber_seal = is_mask_rg & (tripo_lum_3 < 0.22)
     out_cm[rubber_seal, 0] = 0.0
     out_cm[rubber_seal, 1] = 0.0
     out_cm[rubber_seal, 2] = 0.0
+
+    # Dilate valid front-mask RG coordinates by 4px into adjacent white wire-mesh pixels so flag colors go 100% flush to the black seal!
+    front_valid = is_mask_rg & (~rubber_seal)
+    is_wire_mesh = (~is_shoe) & (orig_lum < 0.42) & (tripo_lum_smooth > 0.38)
+    for _ in range(4):
+        empty_front = (~front_valid) & is_wire_mesh & (tripo_lum_3 >= 0.22)
+        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            fv_s = np.roll(np.roll(front_valid, dy, axis=0), dx, axis=1)
+            fill = empty_front & fv_s
+            if fill.any():
+                out_cm[:, :, 0][fill] = np.roll(np.roll(out_cm[:, :, 0], dy, axis=0), dx, axis=1)[fill]
+                out_cm[:, :, 1][fill] = np.roll(np.roll(out_cm[:, :, 1], dy, axis=0), dx, axis=1)[fill]
+                out_cm[:, :, 2][fill] = 0.0
+                front_valid[fill] = True
+                empty_front = (~front_valid) & is_wire_mesh & (tripo_lum_3 >= 0.22)
+
+    # 2b. Tag side/top wire-mesh shell (outside front RG oval, excluding shoes & black rubber seal) with B=0.25
+    #     so full-shell masks (e.g. Italy Azzurri blue) can tint both front AND side white wire meshes!
+    is_side_mesh = is_wire_mesh & (~front_valid)
+    out_cm[is_side_mesh, 0] = 0.5
+    out_cm[is_side_mesh, 1] = 0.5
+    out_cm[is_side_mesh, 2] = 0.25
 
     # Save updated lossless custom_map.png
     out_img = bpy.data.images.new(f"cm_{name}", width=w, height=h, alpha=False)
@@ -104,7 +133,6 @@ def process_model(name: str):
 
     # 3. Build clean White-Mesh Épée Base Texture (ONLY copy Tripo's painted white wire-mesh pixels
     #    where orig was dark wire mesh & Tripo turned it white; keep shoes, bib, rubber seal, jacket 100% original!)
-    is_wire_mesh = (~is_shoe) & (orig_lum < 0.42) & (tripo_lum_smooth > 0.42)
     # Dilate by 2px softly so wire-mesh edge antialiasing blends cleanly without dark halo
     wm_f = is_wire_mesh.astype(np.float32)
     for _ in range(2):

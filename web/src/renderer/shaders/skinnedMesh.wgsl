@@ -205,9 +205,13 @@ fn shade3d(in: VertexOut) -> vec4<f32> {
     albedo = targetCol * shadeDetail;
   } else if (obj.flags.z < 0.5 && customSample.b < 0.1 && (customSample.r > 0.002 || customSample.g > 0.002)) {
     // Multiplicative country flag design on front wire-mesh mask (preserves 3D wire-mesh holes & shading!)
-    // On Sabre (obj.flags.w > 0.5), lift dark metallic-silver front mesh to painted-white base while keeping rest of mask silver
-    let maskBase = select(albedo, min(albedo * 1.85 + vec3<f32>(0.06), vec3<f32>(0.96)), obj.flags.w > 0.5);
+    // On Sabre (obj.flags.w == 1.0), lift dark metallic-silver front mesh to painted-white base while keeping rest of mask silver
+    let isSabreFlag = (obj.flags.w > 0.5) && (obj.flags.w < 1.5);
+    let maskBase = select(albedo, min(albedo * 1.85 + vec3<f32>(0.06), vec3<f32>(0.96)), isSabreFlag);
     albedo = maskBase * flagCol;
+  } else if (obj.flags.z < 0.5 && obj.flags.w > 1.5 && customSample.b > 0.15 && customSample.b < 0.45) {
+    // Full-shell painted white wire-mesh mask (e.g. Italy Azzurri blue on side/top white meshes; seals & bib untouched)
+    albedo = albedo * flagCol;
   }
   if (obj.flags.z > 0.5 && abs(obj.flags.w) > 0.5 && in.localX > 0.72) {
     // Color the Foil white tip tape (last ~16 cm, FIE t.52) red for P1 (Left) or green for P2 (Right)

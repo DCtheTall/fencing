@@ -182,7 +182,7 @@ export function resolveFencerWhiteMask(nameOrId?: string | null): boolean {
   return false;
 }
 
-export type MaskFlagId = "none" | "usa";
+export type MaskFlagId = "none" | "usa" | "fra" | "ita" | "jpn" | "kor" | "hun" | "cze" | "geo" | "ukr" | "ven";
 
 const FENCER_FLAG_MAP: Record<string, MaskFlagId> = {
   // Team USA Olympians (Foil: Kiefer, Massialas; Sabre: Dershwitz, Heathcock)
@@ -190,7 +190,39 @@ const FENCER_FLAG_MAP: Record<string, MaskFlagId> = {
   massialas: "usa",
   dershwitz: "usa",
   heathcock: "usa",
+  // Team France Olympians (Épée: Borel, Cannone, Mallo-Breton; Sabre: Apithy-Brunet)
+  borel: "fra",
+  cannone: "fra",
+  mallo: "fra",
+  apithy: "fra",
+  // Team Italy Olympians (Foil: Bianchi, Errigo, Foconi; Sabre: Samele; Nadi stays classical black)
+  bianchi: "ita",
+  errigo: "ita",
+  foconi: "ita",
+  samele: "ita",
+  // Team Japan Olympians (Épée: Kano; Foil: Shikine) — red front mesh, white side meshes
+  kano: "jpn",
+  shikine: "jpn",
+  // Team South Korea Olympians (Épée: Park; Sabre: Oh) — Taegeuk red/blue front mesh
+  park: "kor",
+  oh: "kor",
+  // Team Hungary Olympians (Épée: Siklósi; Sabre: Szilágyi) — red/white/green chevron front mesh
+  siklosi: "hun",
+  szilagyi: "hun",
+  // Team Czech Republic Olympian (Foil: Choupenitch) — blue top wedge, white left / red right
+  choupenitch: "cze",
+  // Team Georgia Olympian (Sabre: Bazadze) — Five-Cross Georgian flag front mesh
+  bazadze: "geo",
+  // Team Ukraine Olympian (Sabre: Kharlan) — blue over yellow front mesh
+  kharlan: "ukr",
+  // Team Venezuela Olympian (Épée: Limardo) — yellow / blue 8-star arc / red front mesh
+  limardo: "ven",
 };
+
+/** Returns true for country masks that paint BOTH the front AND side white wire-mesh shells (e.g. Italy Azzurri). */
+export function isFullShellMaskFlag(id: MaskFlagId): boolean {
+  return id === "ita";
+}
 
 export function resolveFencerMaskFlag(nameOrId?: string | null): MaskFlagId {
   if (!nameOrId) return "none";

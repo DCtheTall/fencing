@@ -207,9 +207,13 @@ fn fs_main(in: VertexOut) -> GBufferOut {
     baseCol = targetCol * shadeDetail;
   } else if (obj.flags.z < 0.5 && customSample.b < 0.1 && (customSample.r > 0.002 || customSample.g > 0.002)) {
     // Multiplicative country flag design on front wire-mesh mask (preserves 3D wire-mesh holes & shading!)
-    // On Sabre (obj.flags.w > 0.5), lift dark metallic-silver front mesh to painted-white base while keeping rest of mask silver
-    let maskBase = select(baseCol, min(baseCol * 1.85 + vec3<f32>(0.06), vec3<f32>(0.96)), obj.flags.w > 0.5);
+    // On Sabre (obj.flags.w == 1.0), lift dark metallic-silver front mesh to painted-white base while keeping rest of mask silver
+    let isSabreFlag = (obj.flags.w > 0.5) && (obj.flags.w < 1.5);
+    let maskBase = select(baseCol, min(baseCol * 1.85 + vec3<f32>(0.06), vec3<f32>(0.96)), isSabreFlag);
     baseCol = maskBase * flagCol;
+  } else if (obj.flags.z < 0.5 && obj.flags.w > 1.5 && customSample.b > 0.15 && customSample.b < 0.45) {
+    // Full-shell painted white wire-mesh mask (e.g. Italy Azzurri blue on side/top white meshes; seals & bib untouched)
+    baseCol = baseCol * flagCol;
   }
   if (obj.flags.z > 0.5 && abs(obj.flags.w) > 0.5 && in.localX > 0.72) {
     // Color the Foil tip tape crisp Olympic red (P1 Left) or green (P2 Right)
@@ -342,6 +346,9 @@ fn fs_main(in: VertexOut) -> GBufferOut {
     celColor = mix(obj.shoeTint.rgb, vec3<f32>(1.0, 0.99, 0.98), clamp(core * 0.88, 0.0, 0.95));
     // Tag saber blade in normDepth.a (rgba16float): 2.0 = P1 Red blade, 3.0 = P2 Green blade
     finalContLight = select(3.0, 2.0, obj.shoeTint.r > obj.shoeTint.g);
+  } else if (obj.flags.z > 0.5 && obj.shoeTint.a < -0.01 && in.localX > -obj.shoeTint.a && in.localR < 0.026) {
+    // Tag regular weapon blade in normDepth.a = -1.0 so celOutline skips edge detection strokes on blades
+    finalContLight = -1.0;
   }
   let linearDist = distance(camera.eyePos.xyz, in.worldPos);
 

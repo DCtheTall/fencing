@@ -93,15 +93,78 @@ def rasterize_custom_map(name: str, glb_path: str):
         else:
             ankle_info[side_sign] = (side_sign * 0.14, 0.055, 0.038)
 
-    # 1. Identify front-of-mask triangles (dark wire-mesh facing forward, excluding white bib & rear head)
+    # 1. Identify front-of-mask triangles via 3D topological flood-fill from the front-center
+    #    bounded by the closed jet-black rubber perimeter seal in the Tripo white-mesh texture!
+    #    This guarantees 100% flush coverage right up to the seal with ZERO gap and ZERO bleed past it.
+    import glob as _glob
+    tripo_matches = _glob.glob(f"/Users/dylan/fencing/assets/v2/3d/tripo_2color/{name}/**/*.jpg", recursive=True)
+    tripo_img = bpy.data.images.load(tripo_matches[0])
+    tripo_img.colorspace_settings.name = "Non-Color"
+    tripo_arr = np.array(tripo_img.pixels[:], dtype=np.float32).reshape((h, w, 4))
+    tripo_lum_map = 0.299 * tripo_arr[:, :, 0] + 0.587 * tripo_arr[:, :, 1] + 0.114 * tripo_arr[:, :, 2]
+    # 3x3 smoothed tripo_lum so wire-mesh perforations stay bright (~0.55) while solid rubber seal stays dark (<0.22)
+    tp3 = np.pad(tripo_lum_map, 1, mode="edge")
+    tripo_lum3 = (
+        tp3[:-2, :-2] + tp3[:-2, 1:-1] + tp3[:-2, 2:]
+        + tp3[1:-1, :-2] + tp3[1:-1, 1:-1] + tp3[1:-1, 2:]
+        + tp3[2:, :-2] + tp3[2:, 1:-1] + tp3[2:, 2:]
+    ) / 9.0
+
+    # Build welded face adjacency for the head/mask region (z > 1.48)
+    bm_mask = bmesh.new()
+    bm_mask.from_mesh(mesh_obj.data)
+    bm_mask.faces.ensure_lookup_table()
+    # Map rounded world vertex coords -> incident face indices (bridges UV-seam splits cleanly!)
+    vpos_to_faces = {}
+    poly_is_bright_front = {}
+    seed_face = None
+    best_seed_y = 999.0
+    for fi, poly in enumerate(mesh_obj.data.polygons):
+        c = mw @ poly.center
+        if c.z < 1.48:
+            continue
+        uvs = [uv_layer[li].uv for li in poly.loop_indices]
+        cu = sum(uv.x for uv in uvs) / len(uvs)
+        cv = sum(uv.y for uv in uvs) / len(uvs)
+        ix = max(0, min(w - 1, int(cu * w)))
+        iy = max(0, min(h - 1, int(cv * h)))
+        tl3 = float(tripo_lum3[iy, ix])
+        ol = 0.299 * albedo[iy, ix, 0] + 0.587 * albedo[iy, ix, 1] + 0.114 * albedo[iy, ix, 2]
+        # Eligible front wire-mesh face: originally dark wire mesh (ol < 0.44) AND painted white in Tripo (tl3 >= 0.28)
+        if ol < 0.44 and tl3 >= 0.28 and c.y < -0.015:
+            poly_is_bright_front[fi] = True
+            for vi in poly.vertices:
+                wp = verts_w[vi]
+                key = (round(wp.x, 4), round(wp.y, 4), round(wp.z, 4))
+                vpos_to_faces.setdefault(key, []).append(fi)
+            if abs(c.x) < 0.03 and 1.58 <= c.z <= 1.68 and c.y < best_seed_y:
+                best_seed_y = c.y
+                seed_face = fi
+    bm_mask.free()
+
+    front_mask_faces = set()
+    if seed_face is not None:
+        stack = [seed_face]
+        front_mask_faces.add(seed_face)
+        while stack:
+            fi = stack.pop()
+            poly = mesh_obj.data.polygons[fi]
+            for vi in poly.vertices:
+                wp = verts_w[vi]
+                key = (round(wp.x, 4), round(wp.y, 4), round(wp.z, 4))
+                for nb in vpos_to_faces.get(key, ()):
+                    if nb not in front_mask_faces:
+                        front_mask_faces.add(nb)
+                        stack.append(nb)
+    print(f"[{name}] Flood-filled front wire-mesh faces inside rubber seal: {len(front_mask_faces)}")
+
     mask_tris = []
     mask_pts = []
     shoe_tris = []
     shoe_lums = []
 
-    for poly in mesh_obj.data.polygons:
+    for fi, poly in enumerate(mesh_obj.data.polygons):
         c = mw @ poly.center
-        pn = (mw3 @ poly.normal).normalized()
         uvs = [uv_layer[li].uv for li in poly.loop_indices]
         cu = sum(uv.x for uv in uvs) / len(uvs)
         cv = sum(uv.y for uv in uvs) / len(uvs)
@@ -110,8 +173,7 @@ def rasterize_custom_map(name: str, glb_path: str):
         rgb = albedo[iy, ix, :3]
         lum = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]
 
-        # Mask front: z > 1.49, forward-facing (y < -0.025, pn.y < -0.15), dark mask mesh (lum < 0.44)
-        if c.z > 1.49 and c.y < -0.025 and pn.y < -0.15 and lum < 0.44 and abs(c.x) < 0.11:
+        if fi in front_mask_faces:
             v_indices = list(poly.vertices)
             if len(uvs) >= 3:
                 for k in range(1, len(uvs) - 1):

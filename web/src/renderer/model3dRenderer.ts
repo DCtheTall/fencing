@@ -16,6 +16,7 @@ const MAX_JOINTS = 96;
 const MAX_DYN_LIGHTS = 12;
 import {
   SHOE_COLORWAY_BY_ID,
+  isFullShellMaskFlag,
   resolveLegacyShoeRgbToColorway,
   type MaskFlagId,
   type ShoeColorwayId,
@@ -1968,8 +1969,8 @@ export class Model3DRenderer {
         this.loadLinearImageTexture("/models/v2/fencer_male_cel_v2_spec_epee.jpg?v=1"),
         this.loadLinearImageTexture("/models/v2/fencer_male_cel_v2_spec_foil.jpg?v=1"),
         this.loadLinearImageTexture("/models/v2/fencer_male_cel_v2_spec_sabre.jpg?v=1"),
-        this.loadLinearImageTexture("/models/v2/fencer_male_3d_v2_custom_map.png?v=3"),
-        this.loadLinearImageTexture("/models/v2/fencer_male_cel_v2_custom_map.png?v=3"),
+        this.loadLinearImageTexture("/models/v2/fencer_male_3d_v2_custom_map.png?v=6"),
+        this.loadLinearImageTexture("/models/v2/fencer_male_cel_v2_custom_map.png?v=6"),
         this.loadImageTexture("/models/v2/fencer_male_3d_v2_albedo_whitemask.jpg?v=1"),
         this.loadImageTexture("/models/v2/fencer_male_3d_v2_albedo_foil_whitemask.jpg?v=1"),
         this.loadImageTexture("/models/v2/fencer_male_cel_v2_albedo_whitemask.jpg?v=1"),
@@ -2560,6 +2561,15 @@ export class Model3DRenderer {
       fem3dHandPoses,
       femCelHandPoses,
       usaFlagTex,
+      fraFlagTex,
+      itaFlagTex,
+      jpnFlagTex,
+      korFlagTex,
+      hunFlagTex,
+      czeFlagTex,
+      geoFlagTex,
+      ukrFlagTex,
+      venFlagTex,
       backdropTex,
     ] = await Promise.all([
       loadGlb("/models/v2/fencer_female_3d_v2.glb?v=9"),
@@ -2583,8 +2593,8 @@ export class Model3DRenderer {
       this.loadLinearImageTexture("/models/v2/weapon_epee_french_v2_spec.jpg?v=1"),
       this.loadLinearImageTexture("/models/v2/weapon_foil_v2_spec.jpg?v=1"),
       this.loadLinearImageTexture("/models/v2/weapon_sabre_v2_spec.jpg?v=1"),
-      this.loadLinearImageTexture("/models/v2/fencer_female_3d_v2_custom_map.png?v=3"),
-      this.loadLinearImageTexture("/models/v2/fencer_female_cel_v2_custom_map.png?v=4"),
+      this.loadLinearImageTexture("/models/v2/fencer_female_3d_v2_custom_map.png?v=6"),
+      this.loadLinearImageTexture("/models/v2/fencer_female_cel_v2_custom_map.png?v=7"),
       this.loadImageTexture("/models/v2/fencer_female_3d_v2_albedo_whitemask.jpg?v=1"),
       this.loadImageTexture("/models/v2/fencer_female_3d_v2_albedo_foil_whitemask.jpg?v=1"),
       this.loadImageTexture("/models/v2/fencer_female_cel_v2_albedo_whitemask.jpg?v=1"),
@@ -2592,9 +2602,27 @@ export class Model3DRenderer {
       this.loadHandPosesJson("/models/v2/hand_poses_female_3d_v2.json?v=2"),
       this.loadHandPosesJson("/models/v2/hand_poses_female_cel_v2.json?v=6"),
       this.loadImageTexture("/models/v2/masks/flag_usa.png?v=2"),
+      this.loadImageTexture("/models/v2/masks/flag_fra.png?v=1"),
+      this.loadImageTexture("/models/v2/masks/flag_ita.png?v=1"),
+      this.loadImageTexture("/models/v2/masks/flag_jpn.png?v=1"),
+      this.loadImageTexture("/models/v2/masks/flag_kor.png?v=1"),
+      this.loadImageTexture("/models/v2/masks/flag_hun.png?v=1"),
+      this.loadImageTexture("/models/v2/masks/flag_cze.png?v=1"),
+      this.loadImageTexture("/models/v2/masks/flag_geo.png?v=1"),
+      this.loadImageTexture("/models/v2/masks/flag_ukr.png?v=1"),
+      this.loadImageTexture("/models/v2/masks/flag_ven.png?v=1"),
       this.loadImageTexture("/textures/grand_palais_backdrop.jpg?v=1"),
     ]);
     this.maskFlagTextures.set("usa", usaFlagTex);
+    this.maskFlagTextures.set("fra", fraFlagTex);
+    this.maskFlagTextures.set("ita", itaFlagTex);
+    this.maskFlagTextures.set("jpn", jpnFlagTex);
+    this.maskFlagTextures.set("kor", korFlagTex);
+    this.maskFlagTextures.set("hun", hunFlagTex);
+    this.maskFlagTextures.set("cze", czeFlagTex);
+    this.maskFlagTextures.set("geo", geoFlagTex);
+    this.maskFlagTextures.set("ukr", ukrFlagTex);
+    this.maskFlagTextures.set("ven", venFlagTex);
     this.backdropBindGroup = this.device.createBindGroup({
       layout: this.backdropBindGroupLayout,
       entries: [
@@ -3967,6 +3995,9 @@ export class Model3DRenderer {
       } else if (this.activeWeapon === "sabre" && this.maskFlags[tIdx] !== "none") {
         // Lift Sabre front wire-mesh oval to painted-white brightness for crisp country flag while keeping rest of mask silver
         u[23] = 1.0;
+      } else if (this.activeWeapon !== "sabre" && isFullShellMaskFlag(this.maskFlags[tIdx])) {
+        // Full-shell painted white wire-mesh (e.g. Italy Azzurri blue across front + side white meshes)
+        u[23] = 2.0;
       }
       const shoeSpec = SHOE_COLORWAY_BY_ID[this.shoeColorways[tIdx]] ?? SHOE_COLORWAY_BY_ID.classic_white;
       u[24] = shoeSpec.primary[0];
@@ -4049,14 +4080,18 @@ export class Model3DRenderer {
       u[21] = 0.30; // rimStrength
       u[22] = 0.85; // metallicHint (steel)
       u[23] = isHeatmapPass ? -1.0 : (useCelNormals && weaponKey === "foil") ? (team === 0 ? 1.0 : -1.0) : 0.0; // Cel Foil tip tape color (3D uses baked red/green tape textures)
+      const bladeStartX = weaponKey === "foil" ? 0.094 : weaponKey === "sabre" ? 0.062 : 0.084;
       if (saberActive) {
         // Encode per-weapon blade-start X cutoff in u[27] (past the rigid bell guard dome) so guards stay metallic steel
-        const saberStartX = weaponKey === "foil" ? 0.094 : weaponKey === "sabre" ? 0.062 : 0.084;
         if (team === 0) {
-          u[24] = 1.0; u[25] = 0.14; u[26] = 0.12; u[27] = saberStartX; // Left (P1) Red lightsaber glow
+          u[24] = 1.0; u[25] = 0.14; u[26] = 0.12; u[27] = bladeStartX; // Left (P1) Red lightsaber glow
         } else {
-          u[24] = 0.12; u[25] = 0.96; u[26] = 0.48; u[27] = saberStartX; // Right (P2) Green lightsaber glow
+          u[24] = 0.12; u[25] = 0.96; u[26] = 0.48; u[27] = bladeStartX; // Right (P2) Green lightsaber glow
         }
+      } else {
+        // Negative blade-start X cutoff tags regular weapon blades for celOutline stroke suppression
+        // without triggering lightsaber mode (which checks obj.shoeTint.a > 0.01).
+        u[27] = -bladeStartX;
       }
       this.device.queue.writeBuffer(slot.objUniformBuffer, 0, u.buffer as ArrayBuffer, 0, OBJ_UNIFORM_BYTES);
 
