@@ -1976,8 +1976,8 @@ export class Model3DRenderer {
         this.loadImageTexture("/models/v2/fencer_male_3d_v2_albedo_foil_whitemask.jpg?v=1"),
         this.loadImageTexture("/models/v2/fencer_male_cel_v2_albedo_whitemask.jpg?v=1"),
         this.loadImageTexture("/models/v2/fencer_male_cel_v2_albedo_foil_whitemask.jpg?v=1"),
-        this.loadHandPosesJson("/models/v2/hand_poses.json?v=2"),
-        this.loadHandPosesJson("/models/v2/hand_poses_male_cel_v2.json?v=2"),
+        this.loadHandPosesJson("/models/v2/hand_poses.json?v=3"),
+        this.loadHandPosesJson("/models/v2/hand_poses_male_cel_v2.json?v=4"),
       ])
         .then(([
           maleParsed,

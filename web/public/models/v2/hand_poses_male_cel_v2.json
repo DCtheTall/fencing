@@ -94,90 +94,90 @@
     },
     "epee_french": {
       "palmToGuardOffset": [
-        0.07403709063151076,
-        0.0035830969464668394,
-        -0.01819110917078452
+        0.1030522540317248,
+        0.017460823694439024,
+        -0.026803290296131054
       ],
       "gripRotDeg": [
-        41,
-        -18,
-        28
+        -12,
+        6,
+        -3
       ],
       "fingers": {
         "mixamorig:RightHandThumb1": {
-          "curlDeg": 37,
-          "splayDeg": 26,
-          "rollDeg": 0
+          "curlDeg": -45,
+          "splayDeg": -44,
+          "rollDeg": -7
         },
         "mixamorig:RightHandThumb2": {
-          "curlDeg": 34,
-          "splayDeg": -4,
-          "rollDeg": -44
+          "curlDeg": 64,
+          "splayDeg": 45,
+          "rollDeg": -23
         },
         "mixamorig:RightHandThumb3": {
-          "curlDeg": 65,
+          "curlDeg": 69,
           "splayDeg": 11,
-          "rollDeg": -90
+          "rollDeg": -39
         },
         "mixamorig:RightHandIndex1": {
-          "curlDeg": 89,
-          "splayDeg": 4,
-          "rollDeg": -3
+          "curlDeg": 39.9,
+          "splayDeg": -19,
+          "rollDeg": -34
         },
         "mixamorig:RightHandIndex2": {
-          "curlDeg": 61,
+          "curlDeg": 56,
           "splayDeg": -16,
-          "rollDeg": 0
+          "rollDeg": 26
         },
         "mixamorig:RightHandIndex3": {
-          "curlDeg": 63,
-          "splayDeg": 0,
+          "curlDeg": 45,
+          "splayDeg": 4,
           "rollDeg": 0
         },
         "mixamorig:RightHandMiddle1": {
-          "curlDeg": 116,
-          "splayDeg": 0,
-          "rollDeg": 0
+          "curlDeg": 88,
+          "splayDeg": 11,
+          "rollDeg": -29
         },
         "mixamorig:RightHandMiddle2": {
-          "curlDeg": 27,
+          "curlDeg": 41,
           "splayDeg": 0,
           "rollDeg": 0
         },
         "mixamorig:RightHandMiddle3": {
-          "curlDeg": 46,
+          "curlDeg": 12,
           "splayDeg": 0,
           "rollDeg": 0
         },
         "mixamorig:RightHandRing1": {
-          "curlDeg": 108,
-          "splayDeg": 4,
-          "rollDeg": 4
+          "curlDeg": 106,
+          "splayDeg": 18,
+          "rollDeg": -15
         },
         "mixamorig:RightHandRing2": {
-          "curlDeg": 25,
+          "curlDeg": 34,
           "splayDeg": 0,
           "rollDeg": 0
         },
         "mixamorig:RightHandRing3": {
-          "curlDeg": 27,
+          "curlDeg": 2,
           "splayDeg": 0,
           "rollDeg": 0
         },
         "mixamorig:RightHandPinky1": {
-          "curlDeg": 105,
-          "splayDeg": 8,
-          "rollDeg": 21
+          "curlDeg": 113.1,
+          "splayDeg": 6.8,
+          "rollDeg": 33
         },
         "mixamorig:RightHandPinky2": {
-          "curlDeg": 12,
+          "curlDeg": 30,
           "splayDeg": 0,
-          "rollDeg": -1
+          "rollDeg": 17
         },
         "mixamorig:RightHandPinky3": {
-          "curlDeg": 36,
-          "splayDeg": 0,
-          "rollDeg": 0
+          "curlDeg": 7,
+          "splayDeg": 34,
+          "rollDeg": -36
         }
       }
     },
