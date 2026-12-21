@@ -42,6 +42,10 @@ fn isSaberBlade(tag: f32) -> bool {
   return tag > 1.5;
 }
 
+fn isNoStrokeBlade(tag: f32) -> bool {
+  return tag < -0.5;
+}
+
 fn saberTeamColor(tag: f32) -> vec3<f32> {
   return select(
     vec3<f32>(0.12, 0.96, 0.48), // P2 Right Green
@@ -79,7 +83,7 @@ fn fs_main(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
               minWeaponD2 = d2;
               weaponTag = qTag;
             }
-          } else {
+          } else if (!isNoStrokeBlade(qTag)) {
             hitsBody = true;
           }
         }
@@ -95,6 +99,11 @@ fn fs_main(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
   }
 
   let ndC = loadNormDepth(p, dims);
+
+  // Weapon blades in cel mode render cleanly without edge-detection strokes
+  if (isNoStrokeBlade(ndC.a)) {
+    return vec4<f32>(centerCol.rgb, 1.0);
+  }
 
   // 1px inner border of silhouette (combined with 2px outer ring = 3px total external stroke)
   let mL = loadColorMask(p + vec2<i32>(-1,  0), dims).a > 0.5;
@@ -122,25 +131,28 @@ fn fs_main(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
   let ndDL = loadNormDepth(p + vec2<i32>(-1,  1), dims);
   let ndDR = loadNormDepth(p + vec2<i32>( 1,  1), dims);
 
-  // Continuous 8-neighbor isotropic Laplacian on the un-quantized lighting field (clamp weapon tags to 1.0)
+  // Continuous 8-neighbor isotropic Laplacian on the un-quantized lighting field (clamp weapon tags to [0, 1])
   let lapLight =
-    0.5 * (min(ndL.a, 1.0) + min(ndR.a, 1.0) + min(ndU.a, 1.0) + min(ndD.a, 1.0)) +
-    0.25 * (min(ndUL.a, 1.0) + min(ndUR.a, 1.0) + min(ndDL.a, 1.0) + min(ndDR.a, 1.0)) -
+    0.5 * (clamp(ndL.a, 0.0, 1.0) + clamp(ndR.a, 0.0, 1.0) + clamp(ndU.a, 0.0, 1.0) + clamp(ndD.a, 0.0, 1.0)) +
+    0.25 * (clamp(ndUL.a, 0.0, 1.0) + clamp(ndUR.a, 0.0, 1.0) + clamp(ndDL.a, 0.0, 1.0) + clamp(ndDR.a, 0.0, 1.0)) -
     3.0 * ndC.a;
   let lapEdge = smoothstep(0.032, 0.064, lapLight);
 
   // One-sided (+1, 0) and (0, +1) normal & depth differences preserve exact 1px structural crease weight
+  // (ignore adjacent stroke-free weapon blade pixels so blades don't cast ink borders onto fencers behind them)
   let nC = decodeOct(ndC.rg);
   let nR = decodeOct(ndR.rg);
   let nD = decodeOct(ndD.rg);
+  let checkR = !isNoStrokeBlade(ndR.a);
+  let checkD = !isNoStrokeBlade(ndD.a);
   let nDotR = dot(nC, nR);
   let nDotD = dot(nC, nD);
   let depthDiffR = abs(ndC.b - ndR.b);
   let depthDiffD = abs(ndC.b - ndD.b);
 
   let isHardCrease =
-    (nDotR < 0.72) || (nDotD < 0.72) ||
-    (depthDiffR > 0.075) || (depthDiffD > 0.075);
+    (checkR && (nDotR < 0.72 || depthDiffR > 0.075)) ||
+    (checkD && (nDotD < 0.72 || depthDiffD > 0.075));
 
   let edgeAlpha = select(lapEdge, 1.0, isHardCrease);
   if (edgeAlpha > 0.01) {
@@ -180,7 +192,7 @@ fn fs_pixel(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
               minBladeD2 = d2;
               bladeTag = qTag;
             }
-          } else if (d2 == 1) {
+          } else if (d2 == 1 && !isNoStrokeBlade(qTag)) {
             // Crisp 4-neighbor 1-pixel outer sprite outline for fencer body & metallic guard/handle
             hitsBody = true;
           }
@@ -203,8 +215,11 @@ fn fs_pixel(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
     discard;
   }
 
-  // --- 2. Inside foreground: glowing lightsaber blade core ---
+  // --- 2. Inside foreground: glowing lightsaber blade core / stroke-free weapon blade ---
   let ndC = loadNormDepth(p, dims);
+  if (isNoStrokeBlade(ndC.a)) {
+    return vec4<f32>(centerCol.rgb, 1.0);
+  }
   if (isSaberBlade(ndC.a)) {
     let glowCol = saberTeamColor(ndC.a);
     let hotCore = mix(glowCol, vec3<f32>(1.0, 0.99, 0.98), 0.72);
@@ -228,19 +243,21 @@ fn fs_pixel(@builtin(position) fragPos: vec4<f32>) -> @location(0) vec4<f32> {
   }
 
   // --- 3. Crisp 1-pixel internal creases with pixel-art selective outlining ("sel-out") ---
-  let lapLight = 0.25 * (min(ndL.a, 1.0) + min(ndR.a, 1.0) + min(ndU.a, 1.0) + min(ndD.a, 1.0)) - ndC.a;
+  let lapLight = 0.25 * (clamp(ndL.a, 0.0, 1.0) + clamp(ndR.a, 0.0, 1.0) + clamp(ndU.a, 0.0, 1.0) + clamp(ndD.a, 0.0, 1.0)) - ndC.a;
 
   let nC = decodeOct(ndC.rg);
   let nR = decodeOct(ndR.rg);
   let nD = decodeOct(ndD.rg);
+  let checkR = !isNoStrokeBlade(ndR.a);
+  let checkD = !isNoStrokeBlade(ndD.a);
   let nDotR = dot(nC, nR);
   let nDotD = dot(nC, nD);
   let depthDiffR = abs(ndC.b - ndR.b);
   let depthDiffD = abs(ndC.b - ndD.b);
 
   let isCrease =
-    (nDotR < 0.66) || (nDotD < 0.66) ||
-    (depthDiffR > 0.085) || (depthDiffD > 0.085) ||
+    (checkR && (nDotR < 0.66 || depthDiffR > 0.085)) ||
+    (checkD && (nDotD < 0.66 || depthDiffD > 0.085)) ||
     (lapLight > 0.055);
 
   if (isCrease) {
