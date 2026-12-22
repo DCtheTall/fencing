@@ -99,6 +99,25 @@ function worldTargetToWristNorm(
   return { pitch, yaw, pitchRad, yawRad };
 }
 
+/** Reads P1's actual physical blade orientation (guard -> tip) in normalized `[-1, 1]` wrist coordinates. */
+export function readP1ActualBladeNorm(
+  bones: Float32Array,
+  boneCount: number,
+  bladeSegments: number,
+  weapon: WeaponMode,
+  p1LeftHanded: boolean,
+): { pitch: number; yaw: number } | null {
+  const minBonesPerFencer = 14 + bladeSegments;
+  if (boneCount < minBonesPerFencer || bones.length < minBonesPerFencer * 8) {
+    return null;
+  }
+  const p1Guard = readBoneStart(bones, 13);
+  const p1Tip = readBoneEnd(bones, 14 + bladeSegments - 1);
+  const handedness = p1LeftHanded ? -1.0 : 1.0;
+  const norm = worldTargetToWristNorm(p1Guard, p1Tip, handedness, weapon);
+  return { pitch: norm.pitch, yaw: norm.yaw };
+}
+
 /** Converts normalized `(pitch, yaw)` in `[-1, 1]` to radians for angular distance comparisons. */
 function wristNormToRad(pitch: number, yaw: number, weapon: WeaponMode): { pitchRad: number; yawRad: number } {
   const rom = WEAPON_ROM[weapon];
@@ -116,6 +135,7 @@ export class PlayerAssistProcessor {
   private parryRemainingSecs = 0;
   private parryCooldownSecs = 0;
   private parryContactConnected = false;
+  private postParryNoAssistSecs = 0;
 
   constructor(initial?: PlayerAssistSettings) {
     this.settings = initial ?? loadAssistSettings();
@@ -157,8 +177,16 @@ export class PlayerAssistProcessor {
     this.parryRemainingSecs = 0;
     this.parryCooldownSecs = 0;
     this.parryContactConnected = false;
+    this.postParryNoAssistSecs = 0;
     this.prevRawPitch = 0;
     this.prevRawYaw = 0;
+  }
+
+  /** Suppresses Aim Assist briefly after P1's blade is parried/beaten so it never rubber-bands back onto target. */
+  public onP1BladeDeflected(bladeLost: number): void {
+    if (bladeLost > 0.04) {
+      this.postParryNoAssistSecs = Math.max(this.postParryNoAssistSecs, 0.35);
+    }
   }
 
   /** Notify after each tick so auto-parry hands control back to the human the instant blade contact connects. */
@@ -204,6 +232,9 @@ export class PlayerAssistProcessor {
 
     if (this.parryCooldownSecs > 0) {
       this.parryCooldownSecs = Math.max(0, this.parryCooldownSecs - dt);
+    }
+    if (this.postParryNoAssistSecs > 0) {
+      this.postParryNoAssistSecs = Math.max(0, this.postParryNoAssistSecs - dt);
     }
 
     const minBonesPerFencer = 14 + bladeSegments;
@@ -287,8 +318,8 @@ export class PlayerAssistProcessor {
       }
     }
 
-    // 2. Subtle Snap-to-Target Aim Assist on Arm Extension
-    if (this.settings.aimAssist && raw.arm === ARM.EXTEND) {
+    // 2. Subtle Snap-to-Target Aim Assist on Arm Extension (suppressed right after P1's blade is parried/beaten)
+    if (this.settings.aimAssist && raw.arm === ARM.EXTEND && this.postParryNoAssistSecs <= 0) {
       // Fade assist smoothly to 0 during rapid stick flicks / disengages
       const flickFade =
         stickSpeed <= FLICK_SPEED_LO

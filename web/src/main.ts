@@ -8,7 +8,7 @@ import {
   type FencerGender,
 } from "./renderer/wireframePipeline";
 import { ARM, FOOTWORK, GUARD_LINE, SandboxInputController, type FencerInput } from "./input/controller";
-import { PlayerAssistProcessor } from "./input/assists";
+import { PlayerAssistProcessor, readP1ActualBladeNorm } from "./input/assists";
 import { DrillSessionRunner } from "./drills/evaluator";
 import type { DrillCoachTickContext, DrillDefinition } from "./drills/types";
 import { BladeAimHud } from "./ui/bladeAimHud";
@@ -21,6 +21,9 @@ import {
 import { HeadlessReplayRenderer } from "./replay/headlessRender";
 import { ReplayTheatreBrowser } from "./ui/replayTheatre";
 import { BoutLobbyUI, type BoutSetupSelection } from "./ui/boutLobby";
+import { HomeLauncherUI } from "./ui/homeLauncher";
+import { FencerBuilderUI } from "./ui/fencerBuilder";
+import { loadPlayerProfile, type PlayerProfile } from "./ui/playerProfile";
 import {
   resolveFencerMaskFlag,
   resolveFencerShoeColorway,
@@ -200,9 +203,18 @@ async function bootstrap(): Promise<void> {
   const launchParams = new URLSearchParams(window.location.search);
   const isTheatreLaunch = launchParams.has("theatre") || launchParams.has("theater");
   const isDrillLaunch = launchParams.has("drill") || launchParams.has("drills");
+  const isBuilderLaunch = launchParams.has("builder") || launchParams.has("fencer");
+  const isBoutLaunch = launchParams.has("bout") || launchParams.has("lobby");
+  const isSandboxLaunch = launchParams.has("sandbox");
   const defaultBladeSegments = isTheatreLaunch
     ? REPLAY_DEFAULT_BLADE_SEGMENTS
     : LIVE_BLADE_SEGMENTS;
+
+  let playerProfile: PlayerProfile = loadPlayerProfile();
+  if (!launchParams.has("gender") && !launchParams.has("p1gender") && !isTheatreLaunch) {
+    renderer.setFencerGenderFor(0, playerProfile.gender);
+    match.set_fencer_gender(0, playerProfile.gender);
+  }
 
   let sandboxMode: SandboxMode = "playground";
   let sparringMode: SparringOpponent = 1; // ReactiveGuard default
@@ -214,20 +226,22 @@ async function bootstrap(): Promise<void> {
   let targetDistance = 2.1;
   let bladeSegments = resolveBladeSegmentsFlag(defaultBladeSegments);
   match.set_blade_segments(bladeSegments);
-  let weaponMode: WeaponMode = resolveWeaponFlag();
+  let weaponMode: WeaponMode = launchParams.has("weapon")
+    ? resolveWeaponFlag()
+    : playerProfile.weapon;
   renderer.setWeapon(weaponMode);
 
-  let p1LeftHanded = false;
+  let p1LeftHanded = playerProfile.leftHanded;
   let p2LeftHanded = false;
-  let p1FrenchGrip = false;
+  let p1FrenchGrip = weaponMode === "epee" && playerProfile.frenchGrip;
   let p2FrenchGrip = false;
-  let p1Stats: number[] = [0, 0, 0, 0, 0, 0];
+  let p1Stats: number[] = [...playerProfile.stats];
   let p2Stats: number[] = [0, 0, 0, 0, 0, 0];
-  let p1HeightM = 1.80;
+  let p1HeightM = playerProfile.heightM;
   let p2HeightM = 1.80;
-  let p1ShoeColorway: ShoeColorwayId = "classic_white";
+  let p1ShoeColorway: ShoeColorwayId = playerProfile.shoeColorway;
   let p2ShoeColorway: ShoeColorwayId = "classic_white";
-  let p1WhiteMask = false;
+  let p1WhiteMask = playerProfile.whiteMask;
   let p2WhiteMask = false;
   let p1MaskFlag: MaskFlagId = "none";
   let p2MaskFlag: MaskFlagId = "none";
@@ -292,10 +306,14 @@ async function bootstrap(): Promise<void> {
     playerAssists.cancelAutoParry();
   };
   input.attach(canvas, () => {
+    const homeOpen = homeLauncher?.isVisible() ?? false;
+    const builderOpen = fencerBuilder?.isVisible() ?? false;
     const lobbyOpen = boutLobby?.isVisible() ?? false;
     const drillMenuOpen = drillStudio?.isSelectorVisible() ?? false;
     const drillCompleted = drillRunner.snapshot()?.completed ?? false;
     return (
+      !homeOpen &&
+      !builderOpen &&
       !lobbyOpen &&
       !drillMenuOpen &&
       !drillCompleted &&
@@ -305,6 +323,8 @@ async function bootstrap(): Promise<void> {
     );
   });
   const theater = new ReplayTheaterController();
+  let homeLauncher: HomeLauncherUI | null = null;
+  let fencerBuilder: FencerBuilderUI | null = null;
   let boutLobby: BoutLobbyUI | null = null;
   let activeNeuralBotId: string | null = null;
   let neuralActInFlight = false;
@@ -325,8 +345,10 @@ async function bootstrap(): Promise<void> {
   let activeDrillWeapon: WeaponMode = weaponMode;
   let activeDrillCoachMode: "python" | "scripted" | "builtin" = "builtin";
   let activeDrillScriptStep: ((ctx: DrillCoachTickContext) => FencerInput) | null = null;
+  let lastDrillTouchMidX: number | null = null;
   let prevP1Form = "";
   let prevBetweenTouches = false;
+  let postContactSyncTicks = 0;
 
   const resetNeuralBot = async () => {
     latestNeuralAct = {
@@ -607,6 +629,53 @@ async function bootstrap(): Promise<void> {
     }
 
     const snap = match.hud_snapshot() as HudSnapshot;
+    if (isBetweenTouchesPhase(snap.matchPhase)) {
+      input.clearParryOffset();
+      postContactSyncTicks = 0;
+    } else {
+      const events =
+        snap.tickEvents && snap.tickEvents.length > 0
+          ? snap.tickEvents
+          : snap.tickEvent
+            ? [snap.tickEvent]
+            : [];
+      const hadBladeContact = events.some(
+        (e) =>
+          e.kind === "Blade Contact" ||
+          e.kind === "Blade Beat" ||
+          e.kind === "Guard Block",
+      );
+      if (hadBladeContact) {
+        postContactSyncTicks = 12; // ~200ms post-contact follow window
+      } else if (postContactSyncTicks > 0) {
+        postContactSyncTicks -= 1;
+      }
+      const p1Obs = match.ego_observation(0);
+      const p1BladeLost = p1Obs.length > 49 ? p1Obs[49] : 0;
+      const postBones = new Float32Array(
+        wasmExports.memory.buffer,
+        match.bones_ptr(),
+        match.bones_f32_len(),
+      );
+      const actual = readP1ActualBladeNorm(
+        postBones,
+        match.bones_count(),
+        match.blade_segments(),
+        weaponMode,
+        p1LeftHanded,
+      );
+      if (actual !== null) {
+        input.syncPhysicalBladeDeflection(
+          actual.pitch,
+          actual.yaw,
+          p1BladeLost,
+          postContactSyncTicks > 0,
+        );
+      }
+      if (hadBladeContact || p1BladeLost > 0.01) {
+        playerAssists.onP1BladeDeflected(Math.max(p1BladeLost, 0.1));
+      }
+    }
     if (playerAssists.onPostTick(snap)) {
       input.triggerHaptic("parry");
     }
@@ -614,6 +683,9 @@ async function bootstrap(): Promise<void> {
     // Feed every simulated tick to the HUD/RefCalloutOverlay so sub-frame RoW transitions are never skipped
     ui.updateHud(snap);
     if (activeDrill !== null) {
+      if (snap.p1Light || snap.p2Light || snap.p1OffTarget || snap.p2OffTarget) {
+        lastDrillTouchMidX = 0.5 * (snap.p1X + snap.p2X);
+      }
       const ds = drillRunner.onTick(snap, FIXED_DT);
       if (ds) {
         if (ds.completed && document.pointerLockElement === canvas) {
@@ -1141,7 +1213,11 @@ async function bootstrap(): Promise<void> {
   const STANCE_SHORT = ["Std", "Deep", "High", "Duck"];
 
   const updateInBoutGamepadHud = (gp: GamepadLiveState) => {
-    if (!gp.connected || (boutLobby?.isVisible() ?? false) || sandboxMode === "replay") {
+    const anyMenuOpen =
+      (homeLauncher?.isVisible() ?? false) ||
+      (fencerBuilder?.isVisible() ?? false) ||
+      (boutLobby?.isVisible() ?? false);
+    if (!gp.connected || anyMenuOpen || sandboxMode === "replay") {
       gpHudPill.classList.add("hidden");
       return;
     }
@@ -1161,6 +1237,8 @@ async function bootstrap(): Promise<void> {
     p1LeftHanded = setup.p1LeftHanded;
     p1FrenchGrip = setup.weapon === "epee" && setup.p1FrenchGrip;
     p1Stats = [...setup.p1Stats];
+    p1ShoeColorway = setup.p1ShoeColorway ?? "classic_white";
+    p1WhiteMask = Boolean(setup.p1WhiteMask);
     input.setWeaponMode(setup.weapon);
     input.setHandedness(setup.p1LeftHanded);
     if (weaponChanged) {
@@ -1182,7 +1260,25 @@ async function bootstrap(): Promise<void> {
     sandboxMode = "playground";
     paused = true;
 
-    const resetDrillRep = async (drill: DrillDefinition, activeWeapon: WeaponMode) => {
+    // Canonical NadiBot build used unconditionally for the Drill Coach
+    const applyNadiCoachBuild = () => {
+      p2HeightM = 1.88;
+      p2LeftHanded = false;
+      p2FrenchGrip = false;
+      p2Stats = [0.2, -0.2, 0.4, 0.2, -0.2, -0.4];
+      p2ShoeColorway = "classic_white";
+      p2WhiteMask = false;
+      p2MaskFlag = "none";
+      renderer.setFencerGenderFor(1, "male");
+      match.set_fencer_gender(1, "male");
+      syncAllVisualUis();
+    };
+
+    const resetDrillRep = async (
+      drill: DrillDefinition,
+      activeWeapon: WeaponMode,
+      inPlaceOnTouch = false,
+    ) => {
       weaponMode = activeWeapon;
       boutScoreLimit = 99;
       boutDurationSecs = 0;
@@ -1191,10 +1287,19 @@ async function bootstrap(): Promise<void> {
       ui.syncWeaponRom(activeWeapon);
       renderer.setWeapon(activeWeapon);
       setupArenaPositions();
-      if (drill.startPositions) {
+      if (inPlaceOnTouch && lastDrillTouchMidX !== null) {
+        // Foil-off-target style reset: re-set En Garde at the touch location (clamped inside piste bounds)
+        const halfSep = drill.startPositions
+          ? Math.max(0.95, 0.5 * Math.abs(drill.startPositions.p2X - drill.startPositions.p1X))
+          : 1.75;
+        const safeMid = Math.max(-6.2 + halfSep, Math.min(6.2 - halfSep, lastDrillTouchMidX));
+        match.place_fencer(0, safeMid - halfSep);
+        match.place_fencer(1, safeMid + halfSep);
+      } else if (drill.startPositions) {
         match.place_fencer(0, drill.startPositions.p1X);
         match.place_fencer(1, drill.startPositions.p2X);
       }
+      lastDrillTouchMidX = null;
       input.centerWrist();
       playerAssists.reset();
       latestNeuralAct = {
@@ -1220,13 +1325,24 @@ async function bootstrap(): Promise<void> {
     };
 
     const applyDrillPlayerConfig = (player: DrillPlayerConfig) => {
+      playerProfile = loadPlayerProfile();
       p1LeftHanded = player.leftHanded;
       p1HeightM = player.heightM;
+      p1Stats = [...playerProfile.stats];
+      p1ShoeColorway = playerProfile.shoeColorway;
+      p1WhiteMask = playerProfile.whiteMask;
+      p1FrenchGrip = weaponMode === "epee" && playerProfile.frenchGrip;
       input.setHandedness(player.leftHanded);
       match.set_handedness(0, player.leftHanded);
       match.set_fencer_height(0, player.heightM);
+      match.set_french_grip(0, p1FrenchGrip);
+      match.set_fencer_stats(0, p1Stats[0], p1Stats[1], p1Stats[2], p1Stats[3], p1Stats[4], p1Stats[5]);
+      renderer.setFrenchGrip(0, p1FrenchGrip);
+      renderer.setShoeColorway(0, p1ShoeColorway);
+      renderer.setWhiteMask(0, p1WhiteMask);
       renderer.setFencerGenderFor(0, player.gender);
       match.set_fencer_gender(0, player.gender);
+      ui.applyFirmnessPreset(weaponMode, playerProfile.firmness, true);
       syncAllVisualUis();
     };
 
@@ -1235,10 +1351,12 @@ async function bootstrap(): Promise<void> {
       activeWeapon: WeaponMode,
       player: DrillPlayerConfig,
     ) => {
+      weaponMode = activeWeapon;
       applyDrillPlayerConfig(player);
       activeDrill = drill;
       activeDrillWeapon = activeWeapon;
       activeDrillScriptStep = null;
+      lastDrillTouchMidX = null;
       let fallbackNotice: string | undefined;
 
       if (drill.coach.kind === "python-coach") {
@@ -1269,21 +1387,6 @@ async function bootstrap(): Promise<void> {
             bridgeOk = true;
             activeDrillCoachMode = "python";
             activeNeuralBotId = drill.coach.botId;
-            p2HeightM = data.loadout.heightM;
-            p2LeftHanded = data.loadout.leftHanded;
-            p2FrenchGrip = activeWeapon === "epee" && data.loadout.frenchGrip;
-            const bs = data.loadout.stats;
-            p2Stats = [bs[0] ?? 0, bs[1] ?? 0, bs[2] ?? 0, bs[3] ?? 0, bs[4] ?? 0, bs[5] ?? 0];
-            p2ShoeColorway =
-              resolveFencerShoeColorway(drill.coach.botId) ??
-              resolveLegacyShoeRgbToColorway(data.loadout.shoeColor);
-            p2WhiteMask = resolveFencerWhiteMask(drill.coach.botId);
-            p2MaskFlag = resolveFencerMaskFlag(drill.coach.botId);
-            if (data.loadout.gender === "male" || data.loadout.gender === "female") {
-              renderer.setFencerGenderFor(1, data.loadout.gender);
-              match.set_fencer_gender(1, data.loadout.gender);
-              syncAllVisualUis();
-            }
             latestNeuralAct = {
               footwork: FOOTWORK.IDLE,
               arm: ARM.NEUTRAL,
@@ -1301,16 +1404,6 @@ async function bootstrap(): Promise<void> {
             activeDrillCoachMode = "scripted";
             activeNeuralBotId = null;
             activeDrillScriptStep = drill.coach.fallbackStep;
-            p2HeightM = 1.88;
-            p2LeftHanded = false;
-            p2FrenchGrip = false;
-            p2Stats = [0, 0, 0, 0, 0, 0];
-            p2ShoeColorway = "classic_white";
-            p2WhiteMask = false;
-            p2MaskFlag = "none";
-            renderer.setFencerGenderFor(1, "male");
-            match.set_fencer_gender(1, "male");
-            syncAllVisualUis();
             fallbackNotice = "local coach";
           } else {
             throw new Error(`Python coach ${drill.coach.botId} unavailable (start Vite dev server)`);
@@ -1320,35 +1413,17 @@ async function bootstrap(): Promise<void> {
         activeDrillCoachMode = "scripted";
         activeNeuralBotId = null;
         activeDrillScriptStep = drill.coach.step;
-        p2HeightM = 1.88;
-        p2LeftHanded = false;
-        p2FrenchGrip = false;
-        p2Stats = [0, 0, 0, 0, 0, 0];
-        p2ShoeColorway = "classic_white";
-        p2WhiteMask = false;
-        p2MaskFlag = "none";
-        renderer.setFencerGenderFor(1, "male");
-        match.set_fencer_gender(1, "male");
-        syncAllVisualUis();
       } else {
         activeDrillCoachMode = "builtin";
         activeNeuralBotId = null;
         sparringMode = drill.coach.sparringMode;
-        p2HeightM = 1.88;
-        p2LeftHanded = false;
-        p2FrenchGrip = false;
-        p2Stats = [0, 0, 0, 0, 0, 0];
-        p2ShoeColorway = "classic_white";
-        p2WhiteMask = false;
-        p2MaskFlag = "none";
-        renderer.setFencerGenderFor(1, "male");
-        match.set_fencer_gender(1, "male");
-        syncAllVisualUis();
       }
+      // Always use NadiBot physical & stat build for the coach
+      applyNadiCoachBuild();
 
       sandboxMode = "playground";
       drillRunner.start(drill);
-      await resetDrillRep(drill, activeWeapon);
+      await resetDrillRep(drill, activeWeapon, false);
       paused = false;
       inBoutBar.classList.remove("hidden");
       const openBtn = inBoutBar.querySelector("#btn-open-lobby");
@@ -1360,7 +1435,7 @@ async function bootstrap(): Promise<void> {
 
     drillRunner.onRequestRepReset = () => {
       if (activeDrill) {
-        void resetDrillRep(activeDrill, activeDrillWeapon);
+        void resetDrillRep(activeDrill, activeDrillWeapon, true);
       }
     };
 
@@ -1368,18 +1443,21 @@ async function bootstrap(): Promise<void> {
       onStartDrill: startDrill,
       onPlayerConfigChange: (player) => {
         applyDrillPlayerConfig(player);
+        applyNadiCoachBuild();
         setupArenaPositions();
       },
       onResetRep: () => {
         if (activeDrill) {
+          lastDrillTouchMidX = null;
           drillRunner.resetRep();
-          void resetDrillRep(activeDrill, activeDrillWeapon);
+          void resetDrillRep(activeDrill, activeDrillWeapon, false);
         }
       },
       onRestartDrill: () => {
         if (activeDrill) {
+          lastDrillTouchMidX = null;
           drillRunner.restartDrill();
-          void resetDrillRep(activeDrill, activeDrillWeapon);
+          void resetDrillRep(activeDrill, activeDrillWeapon, false);
         }
       },
       onOpenSelector: () => {
@@ -1392,7 +1470,7 @@ async function bootstrap(): Promise<void> {
         drillStudio?.showSelector();
       },
       onExitToLobby: () => {
-        window.location.search = "";
+        window.location.href = "/";
       },
       onAimAssistChange: (enabled) => playerAssists.setAimAssist(enabled),
       onParryAssistChange: (enabled) => {
@@ -1414,8 +1492,9 @@ async function bootstrap(): Promise<void> {
 
     input.onReset = () => {
       if (activeDrill) {
+        lastDrillTouchMidX = null;
         drillRunner.resetRep();
-        void resetDrillRep(activeDrill, activeDrillWeapon);
+        void resetDrillRep(activeDrill, activeDrillWeapon, false);
       }
     };
 
@@ -1433,6 +1512,7 @@ async function bootstrap(): Promise<void> {
     });
 
     applyDrillPlayerConfig(drillStudio.getPlayerConfig());
+    applyNadiCoachBuild();
     drillStudio.setDefaultWeapon(weaponMode, launchParams.has("weapon"));
     const requestedDrill = launchParams.get("drill") || launchParams.get("drills") || "";
     if (requestedDrill) {
@@ -1445,6 +1525,94 @@ async function bootstrap(): Promise<void> {
     sandboxMode = "playground";
     paused = true;
 
+    const applyProfileToP1 = (profile: PlayerProfile) => {
+      playerProfile = { ...profile, stats: [...profile.stats] };
+      const weaponChanged = weaponMode !== profile.weapon;
+      weaponMode = profile.weapon;
+      p1HeightM = profile.heightM;
+      p1LeftHanded = profile.leftHanded;
+      p1FrenchGrip = profile.weapon === "epee" && profile.frenchGrip;
+      p1Stats = [...profile.stats];
+      p1ShoeColorway = profile.shoeColorway;
+      p1WhiteMask = profile.whiteMask;
+      renderer.setFencerGenderFor(0, profile.gender);
+      match.set_fencer_gender(0, profile.gender);
+      input.setWeaponMode(profile.weapon);
+      input.setHandedness(profile.leftHanded);
+      if (weaponChanged) {
+        match.set_weapon(profile.weapon);
+        ui.syncWeaponRom(profile.weapon);
+      }
+      ui.applyFirmnessPreset(profile.weapon, profile.firmness, true);
+      renderer.setWeapon(profile.weapon);
+      setupArenaPositions();
+      syncAllVisualUis();
+      homeLauncher?.syncProfile(playerProfile);
+      boutLobby?.applyPlayerProfile(playerProfile);
+    };
+
+    const showHome = () => {
+      paused = true;
+      document.body.classList.add("lobby-mode");
+      inBoutBar.classList.add("hidden");
+      fencerBuilder?.hide();
+      boutLobby?.hide();
+      homeLauncher?.syncProfile(playerProfile);
+      homeLauncher?.show();
+      camera.setMode("side");
+    };
+
+    const showBuilder = () => {
+      paused = true;
+      document.body.classList.add("lobby-mode");
+      inBoutBar.classList.add("hidden");
+      homeLauncher?.hide();
+      boutLobby?.hide();
+      fencerBuilder?.setProfile(playerProfile);
+      fencerBuilder?.show();
+      camera.setMode("front34");
+    };
+
+    const showBoutLobby = () => {
+      paused = true;
+      document.body.classList.add("lobby-mode");
+      inBoutBar.classList.add("hidden");
+      homeLauncher?.hide();
+      fencerBuilder?.hide();
+      boutLobby?.applyPlayerProfile(playerProfile);
+      boutLobby?.show();
+    };
+
+    homeLauncher = new HomeLauncherUI(hudRoot, {
+      onSelect: (dest) => {
+        if (dest === "builder") {
+          showBuilder();
+        } else if (dest === "drills") {
+          window.location.href = "/?drill";
+        } else if (dest === "bout") {
+          showBoutLobby();
+        } else if (dest === "theatre") {
+          window.location.href = "/?theatre";
+        } else if (dest === "sandbox") {
+          homeLauncher?.hide();
+          document.body.classList.remove("lobby-mode");
+          inBoutBar.classList.remove("hidden");
+          paused = false;
+        }
+      },
+    });
+
+    fencerBuilder = new FencerBuilderUI(hudRoot, playerProfile, {
+      onChange: (profile) => {
+        applyProfileToP1(profile);
+      },
+      onBackHome: () => showHome(),
+      onGoDrills: () => {
+        window.location.href = "/?drill";
+      },
+      onGoBout: () => showBoutLobby(),
+    });
+
     boutLobby = new BoutLobbyUI(hudRoot, {
       onPreviewChange: (setup) => {
         p1ShoeColorway = setup.p1ShoeColorway ?? "classic_white";
@@ -1452,7 +1620,7 @@ async function bootstrap(): Promise<void> {
           resolveFencerShoeColorway(setup.opponent.id) ??
           resolveFencerShoeColorway(setup.opponent.label) ??
           "classic_white";
-        p1WhiteMask = false;
+        p1WhiteMask = Boolean(setup.p1WhiteMask);
         p2WhiteMask =
           resolveFencerWhiteMask(setup.opponent.id) || resolveFencerWhiteMask(setup.opponent.label);
         p1MaskFlag = "none";
@@ -1496,7 +1664,7 @@ async function bootstrap(): Promise<void> {
             resolveFencerShoeColorway(setup.opponent.id) ??
             resolveFencerShoeColorway(setup.opponent.label) ??
             resolveLegacyShoeRgbToColorway(data.loadout.shoeColor);
-          p1WhiteMask = false;
+          p1WhiteMask = Boolean(setup.p1WhiteMask);
           p2WhiteMask =
             resolveFencerWhiteMask(setup.opponent.id) || resolveFencerWhiteMask(setup.opponent.label);
           p1MaskFlag = "none";
@@ -1527,7 +1695,7 @@ async function bootstrap(): Promise<void> {
           p2Stats = [0, 0, 0, 0, 0, 0];
           p1ShoeColorway = setup.p1ShoeColorway ?? "classic_white";
           p2ShoeColorway = "classic_white";
-          p1WhiteMask = false;
+          p1WhiteMask = Boolean(setup.p1WhiteMask);
           p2WhiteMask = false;
           p1MaskFlag = "none";
           p2MaskFlag = "none";
@@ -1537,7 +1705,7 @@ async function bootstrap(): Promise<void> {
         setActiveCameraView(setup.cameraMode);
         setupArenaPositions();
         input.centerWrist();
-      playerAssists.reset();
+        playerAssists.reset();
         paused = false;
         document.body.classList.add("lobby-mode");
         inBoutBar.classList.remove("hidden");
@@ -1593,37 +1761,53 @@ async function bootstrap(): Promise<void> {
         inBoutBar.classList.remove("hidden");
         paused = false;
       },
+      onBackHome: () => showHome(),
+      onOpenBuilder: () => showBuilder(),
     });
 
     input.gamepad.onStartBout = () => {
-      void boutLobby?.triggerStart();
+      if (boutLobby?.isVisible()) {
+        void boutLobby.triggerStart();
+      }
     };
 
     inBoutBar.querySelector("#btn-open-lobby")?.addEventListener("click", () => {
-      paused = true;
-      document.body.classList.add("lobby-mode");
-      inBoutBar.classList.add("hidden");
-      boutLobby?.show();
+      showBoutLobby();
     });
 
     window.addEventListener("keydown", (e) => {
       if (e.code === "Escape" && !input.pointerLocked && sandboxMode !== "replay" && boutLobby) {
-        if (!boutLobby.isVisible()) {
-          paused = true;
-          document.body.classList.add("lobby-mode");
-          inBoutBar.classList.add("hidden");
-          boutLobby.show();
+        if (fencerBuilder?.isVisible()) {
+          showHome();
+        } else if (boutLobby.isVisible()) {
+          showHome();
+        } else if (!(homeLauncher?.isVisible() ?? false)) {
+          showBoutLobby();
         }
       }
     });
 
-    // Apply initial lobby defaults to the live 3D preview
-    applyLobbyPreview(boutLobby.getSelection());
+    // Apply saved profile & initial lobby defaults to the live 3D preview
+    applyProfileToP1(playerProfile);
     boutLobby.syncAssistSettings(
       playerAssists.settings.aimAssist,
       playerAssists.settings.parryAssist,
     );
     syncAllVisualUis();
+
+    if (isSandboxLaunch) {
+      homeLauncher.hide();
+      boutLobby.hide();
+      document.body.classList.remove("lobby-mode");
+      inBoutBar.classList.remove("hidden");
+      paused = false;
+    } else if (isBuilderLaunch) {
+      showBuilder();
+    } else if (isBoutLaunch) {
+      showBoutLobby();
+    } else {
+      showHome();
+    }
   }
 
   const resizeCanvas = () => {
@@ -1839,6 +2023,8 @@ async function bootstrap(): Promise<void> {
     const showBladeAimHud =
       sandboxMode !== "replay" &&
       sandboxMode !== "form" &&
+      !(homeLauncher?.isVisible() ?? false) &&
+      !(fencerBuilder?.isVisible() ?? false) &&
       !(boutLobby?.isVisible() ?? false) &&
       !(drillStudio?.isSelectorVisible() ?? false);
     bladeAimHud.setVisible(showBladeAimHud);

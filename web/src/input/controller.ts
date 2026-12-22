@@ -50,6 +50,11 @@ export class SandboxInputController {
   public pointerLocked = false;
   private mouseExtend = false;
   private mouseRetract = false;
+  private gpParryOffsetPitch = 0.0;
+  private gpParryOffsetYaw = 0.0;
+  private prevGpPitch = 0.0;
+  private prevGpYaw = 0.0;
+  private mouseMovedThisTick = false;
 
   // Optional scripted flick / wild-swing demo counters (ticks remaining)
   private flickDemoTicks = 0;
@@ -198,6 +203,9 @@ export class SandboxInputController {
       if (!this.pointerLocked) return;
       this.wristYaw = clamp(this.wristYaw + e.movementX * this.mouseSensitivity, -1.0, 1.0);
       this.wristPitch = clamp(this.wristPitch - e.movementY * this.mouseSensitivity, -1.0, 1.0);
+      if (Math.abs(e.movementX) > 0 || Math.abs(e.movementY) > 0) {
+        this.mouseMovedThisTick = true;
+      }
     };
 
     const onMouseDown = (e: MouseEvent) => {
@@ -241,6 +249,44 @@ export class SandboxInputController {
   public centerWrist(): void {
     this.wristPitch = 0.0;
     this.wristYaw = 0.0;
+    this.gpParryOffsetPitch = 0.0;
+    this.gpParryOffsetYaw = 0.0;
+  }
+
+  public clearParryOffset(): void {
+    this.gpParryOffsetPitch = 0.0;
+    this.gpParryOffsetYaw = 0.0;
+  }
+
+  /**
+   * Absorbs physical blade deflection from any parry, beat, bind, or blade contact into the human aim
+   * state so holding the mouse or stick still leaves the point where the parry knocked it (no spring-back remise).
+   */
+  public syncPhysicalBladeDeflection(
+    actualPitch: number,
+    actualYaw: number,
+    bladeLost: number,
+    inContactWindow: boolean,
+  ): void {
+    const movedMouse = this.mouseMovedThisTick;
+    this.mouseMovedThisTick = false;
+    const err = Math.hypot(actualPitch - this.wristPitch, actualYaw - this.wristYaw);
+    const deflected = inContactWindow || bladeLost > 0.01 || (!movedMouse && err > 0.14);
+    if (!deflected) return;
+    // Strong immediate follow on blade contact/parry; softer follow if blade is held off-line while mouse is still
+    const alpha = inContactWindow || bladeLost > 0.01
+      ? clamp(Math.max(0.75, bladeLost * 1.4), 0.75, 0.92)
+      : 0.35;
+    if (this.activeSource === "gamepad" && this.gamepad.getLiveState().connected) {
+      const targetOffP = clamp(actualPitch - this.prevGpPitch, -1.2, 1.2);
+      const targetOffY = clamp(actualYaw - this.prevGpYaw, -1.2, 1.2);
+      this.gpParryOffsetPitch += (targetOffP - this.gpParryOffsetPitch) * alpha;
+      this.gpParryOffsetYaw += (targetOffY - this.gpParryOffsetYaw) * alpha;
+    } else if (!movedMouse || inContactWindow || bladeLost > 0.01) {
+      const effAlpha = movedMouse ? alpha * 0.45 : alpha;
+      this.wristPitch = clamp(this.wristPitch + (actualPitch - this.wristPitch) * effAlpha, -1.0, 1.0);
+      this.wristYaw = clamp(this.wristYaw + (actualYaw - this.wristYaw) * effAlpha, -1.0, 1.0);
+    }
   }
 
   public triggerFlickDemo(): void {
@@ -314,9 +360,20 @@ export class SandboxInputController {
         this.activeStance = gpInput.stance;
         this.onStanceChange?.(this.activeStance);
       }
-      this.wristPitch = gpInput.wristPitch;
-      this.wristYaw = gpInput.wristYaw;
-      return gpInput;
+      // Bleed gamepad parry deflection offset only when the player actively moves the stick (plus very slow relaxation)
+      const stickMove = Math.hypot(gpInput.wristPitch - this.prevGpPitch, gpInput.wristYaw - this.prevGpYaw);
+      this.prevGpPitch = gpInput.wristPitch;
+      this.prevGpYaw = gpInput.wristYaw;
+      if (Math.abs(this.gpParryOffsetPitch) > 1e-4 || Math.abs(this.gpParryOffsetYaw) > 1e-4) {
+        const bleed = clamp(stickMove * 2.2 + 0.004, 0, 0.5);
+        this.gpParryOffsetPitch *= 1.0 - bleed;
+        this.gpParryOffsetYaw *= 1.0 - bleed;
+      }
+      const effPitch = clamp(gpInput.wristPitch + this.gpParryOffsetPitch, -1.0, 1.0);
+      const effYaw = clamp(gpInput.wristYaw + this.gpParryOffsetYaw, -1.0, 1.0);
+      this.wristPitch = effPitch;
+      this.wristYaw = effYaw;
+      return { ...gpInput, wristPitch: effPitch, wristYaw: effYaw };
     }
 
     // Keep gamepad synced with KBM line/stance changes
