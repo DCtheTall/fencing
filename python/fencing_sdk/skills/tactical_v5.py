@@ -166,8 +166,15 @@ V131_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v13_1_league_sabre" / "t
 V131_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v13_1_league_epee" / "meta_v7_1_epee_policy.ts.pt"
 V131_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v13_1_league_foil" / "meta_v7_1_foil_policy.ts.pt"
 V131_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v13_1_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
+V132_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v13_2_league_epee" / "tactics_v6_epee_policy.ts.pt"
+V132_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v13_2_league_foil" / "tactics_v6_foil_policy.ts.pt"
+V132_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v13_2_league_sabre" / "tactics_v6_sabre_policy.ts.pt"
+V132_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v13_2_league_epee" / "meta_v7_1_epee_policy.ts.pt"
+V132_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v13_2_league_foil" / "meta_v7_1_foil_policy.ts.pt"
+V132_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v13_2_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
 _FORCE_CKPT_OVERRIDE: Path | str | None = None
 _FORCE_META_CKPT_OVERRIDE: Path | str | None = None
+_FORCE_PIL_INTERRUPT: bool = False
 _V12_ADAPTER_DIR = _REPO_ROOT / "checkpoints" / "v12_adapters"
 _V12_ADAPTER_OVERRIDE: dict[tuple[str, str], Path | str | None] = {}
 _ENABLE_V12_ADAPTERS: bool = False
@@ -379,6 +386,7 @@ class TacticalSkillV5(Skill):
         abort_on_opp_row: bool = False,
         abort_on_have_row: bool = False,
         urgent_flip: bool = False,
+        pil_interrupt: bool = False,
         temperature: float = 0.0,
         rng: np.random.Generator | None = None,
     ) -> None:
@@ -400,6 +408,7 @@ class TacticalSkillV5(Skill):
         elif ckpt_path is None:
             ckpt_path = {Weapon.EPEE: V5_EPEE_CKPT, Weapon.FOIL: V5_FOIL_CKPT, Weapon.SABRE: V5_SABRE_CKPT}[weapon]
         self._ckpt_path = Path(ckpt_path)
+        self.pil_interrupt = bool(pil_interrupt or _FORCE_PIL_INTERRUPT or ("v13_2" in str(self._ckpt_path)))
         eff_meta_ckpt = _FORCE_META_CKPT_OVERRIDE if _FORCE_META_CKPT_OVERRIDE is not None else meta_ckpt_path
         self._meta_rt: _BoutMetaRuntime | None = None
         if eff_meta_ckpt is not None:
@@ -489,6 +498,7 @@ class TacticalSkillV5(Skill):
         self._prev_opp_lunging: bool = False
         self._prev_opp_row: bool = False
         self._prev_opp_recovering: bool = False
+        self._prev_opp_ext: float = 0.0
 
     @property
     def is_finishing(self) -> bool:
@@ -537,7 +547,7 @@ class TacticalSkillV5(Skill):
             )
             self._prev_raw = raw.copy()
 
-            # Optional event-triggered immediate tactical re-decision (used in Epee)
+            # Optional event-triggered immediate tactical re-decision (used in Epee + v13.2 PiL threat interrupt)
             flip_now = False
             if self.urgent_flip:
                 flip_now = (
@@ -545,12 +555,16 @@ class TacticalSkillV5(Skill):
                     or (obs.opp_has_row and not self._prev_opp_row)
                     or (obs.opp_recovering and not self._prev_opp_recovering)
                 )
+            opp_ext_now = float(raw[12])
+            row_ok_for_pil = (self.weapon_idx == 0) or (not self.is_finishing and not obs.have_row)
+            pil_snap_flip = self.pil_interrupt and row_ok_for_pil and opp_ext_now > 0.65 and self._prev_opp_ext <= 0.65 and obs.distance_m < 3.2
             self._prev_opp_lunging = bool(obs.opp_lunging)
             self._prev_opp_row = bool(obs.opp_has_row)
             self._prev_opp_recovering = bool(obs.opp_recovering)
+            self._prev_opp_ext = opp_ext_now
 
             # Tactical decision every self._decision_every 15-Hz ticks (3 = 5 Hz, 2 = 7.5 Hz for Sabre v5.2)
-            if self._step_15hz % self._decision_every == 0 or self._cur_opt_idx < 0 or (flip_now and not self.is_finishing):
+            if self._step_15hz % self._decision_every == 0 or self._cur_opt_idx < 0 or (flip_now and not self.is_finishing) or pil_snap_flip:
                 s_diff = float(raw[47] - raw[48])
                 is_tr = 1.0 if s_diff < -0.01 else 0.0
                 is_lb = 1.0 if (raw[47] >= 14.0 / 15.0 - 1e-3 and raw[48] >= 14.0 / 15.0 - 1e-3) else 0.0

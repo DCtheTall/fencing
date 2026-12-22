@@ -103,6 +103,7 @@ ATOM_RETRACT_CLOSE = 12
 ATOM_ABSENCE_BOUNCE = 13
 ATOM_PATIENT_LINE_SNIPER = 14
 ATOM_DISTANCE_BIND_LOCK = 15
+ATOM_TEMPO_SNAP_PIL = 16
 
 # Tactical observation dimension:
 # 76 (aug ego obs) + 8 (skill one-hot) + 4 (tempo/score) + 10 (loadout/stats) + 6 (option context) = 104
@@ -660,6 +661,42 @@ def _step_atomic_batch(
         act[m, 4] = np.where(bind_line > 0.5, -0.22, 0.20)
         act[m, 5] = 0.0
 
+    # 16: TEMPO_SNAP_PIL (v13.2 human-hardening: holds retracted guard in Sixte OR Quarte, then snaps straight into
+    # Point-in-Line / stop-hit out of tempo the instant the opponent advances into measure; disengages if beaten)
+    m = atom_id == ATOM_TEMPO_SNAP_PIL
+    if np.any(m):
+        slot_idx = np.flatnonzero(m)
+        prefer_quarte = (slot_idx % 2) == 1
+        opp_fw = np.round(obs[m, 11] * 7.0).astype(np.int32)
+        my_bl = obs[m, 49]
+        opp_tip_y = obs[m, 37]
+        closing_m = obs[m, 1] * 5.0
+        opp_advancing = (closing_m > 0.15) | np.isin(opp_fw, (1, 4, 5, 7))
+        blade_taken = my_bl > 0.08
+        # Snap straight into Point-in-Line out of tempo when opponent steps forward inside 2.95m (or crowds < 2.35m)
+        snap_pil = (~blade_taken) & (((dist[m] <= 2.95) & opp_advancing) | (dist[m] <= 2.35))
+        # Crisp stop-hit lunge if opponent commits hard inside 2.35m while advancing
+        fire_stophit = (~blade_taken) & (dist[m] <= 2.35) & opp_advancing
+        too_close = (dist[m] < 1.95) & (rear_wall[m] > 0.90) & (~fire_stophit)
+        too_far = dist[m] > 2.75
+        act[m, 0] = np.where(
+            blade_taken & (rear_wall[m] > 0.90),
+            2.0,
+            np.where(fire_stophit, 3.0, np.where(too_close, 2.0, np.where(too_far, 1.0, 0.0))),
+        )
+        act[m, 1] = np.where(snap_pil, 1.0, 0.0)
+        # Half slots hold Sixte (1.0), half hold Quarte (0.0); disengage to opposite line if beaten
+        base_line = np.where(prefer_quarte, 0.0, 1.0)
+        chosen_line = np.where(blade_taken, 1.0 - base_line, base_line)
+        act[m, 2] = chosen_line
+        w_code = np.round(obs[m, 42]).astype(np.int32)
+        epee_pitch = np.where(opp_tip_y > 1.28, -0.36, np.where(opp_tip_y < 1.00, -0.14, -0.26))
+        foil_pitch = np.where(opp_tip_y > 1.26, -0.28, -0.22)
+        sabre_pitch = np.where(opp_tip_y > 1.26, -0.20, -0.12)
+        act[m, 3] = np.where(w_code == 0, epee_pitch, np.where(w_code == 1, foil_pitch, sabre_pitch))
+        act[m, 4] = np.where(chosen_line > 0.5, -0.22, 0.20)
+        act[m, 5] = 0.0
+
     return act
 
 
@@ -990,8 +1027,11 @@ def train_weapon_tactics(
     parser.add_argument("--v12_3", action="store_true", help="v12.3 Footwork-v2 Polish: uses v12.2 visitors + mid-flèche blade-taken (-0.05) & flèche-got-hit (-0.25) shaping")
     parser.add_argument("--v12_4", action="store_true", help="v12.4 Slow-Flèche (3.8 m/s + 20%% CoM) Cross-Meta League: uses v12.3 visitors + v12.3 flèche shaping")
     parser.add_argument("--v13", action="store_true", help="v13.0 Modern League: uses v12.4 visitors + 18-bout v12.4 live validation (replaces legacy v4.4/v4.5/v5.2 val)")
+    parser.add_argument("--v13_2", action="store_true", help="v13.2 Anti-PiL Tempo-Snap Hardening: 10%% Tempo-Snap multi-line PiL + impact walk-in penalty + v13.1 validation")
     parser.add_argument("--pred-coef", type=float, default=0.0, help="v10.1+: auxiliary predictive world-model MSE loss weight (e.g. 0.15)")
     args = parser.parse_args()
+    if getattr(args, "v13_2", False):
+        args.v13 = True
     if getattr(args, "v13", False):
         args.v12_4 = True
     if getattr(args, "v12_4", False):
@@ -1168,7 +1208,9 @@ def train_weapon_tactics(
                                 slot_opp_mode[slot_i] = 7
                         elif r < 9:  # 45% PFSP self-play league
                             slot_opp_mode[slot_i] = 1
-                        elif r < 12:  # 15% stochastic self-play (T=0.6)
+                        elif getattr(args, "v13_2", False) and r == 11:  # 5% Tempo-Snap Multi-Line PiL Sniper (v13.2)
+                            slot_opp_mode[slot_i] = 9
+                        elif r < 12:  # 15% (10% in v13.2) stochastic self-play (T=0.6)
                             slot_opp_mode[slot_i] = 5
                         elif getattr(args, "v12", False) and r < 14:  # 10% LIVE v11.4 Cross-Weapon Adapted Visitors (Weapon A, all 9 Olympians)
                             slot_opp_mode[slot_i] = 3
@@ -1193,6 +1235,8 @@ def train_weapon_tactics(
                             slot_opp_mode[slot_i] = 7
                         elif getattr(args, "v11_4", False) and r == 18:  # 5% Tall Distance-Bind Lockout (inside stress-drill bucket, 0% PFSP stolen)
                             slot_opp_mode[slot_i] = 8
+                        elif getattr(args, "v13_2", False) and r == 19:  # 5% Tempo-Snap Multi-Line PiL Sniper (v13.2, total 10% Tempo-Snap + 5% Static + 5% Bind)
+                            slot_opp_mode[slot_i] = 9
                         else:  # 5% (v11.4) or 15% targeted stress drills
                             slot_opp_mode[slot_i] = 0
                     elif args.adversarial:
@@ -1509,6 +1553,14 @@ def train_weapon_tactics(
                     [OptionSpec("ATOM", ATOM_DISTANCE_BIND_LOCK, (), "DistanceBindLock") for _ in range(len(bd_idxs))],
                     same_handed=slot_same_handed,
                 )
+            m_snap_pil_opp = slot_opp_mode == 9
+            if np.any(m_snap_pil_opp):
+                sp_idxs = np.flatnonzero(m_snap_pil_opp)
+                exec_p2.assign_options(
+                    sp_idxs,
+                    [OptionSpec("ATOM", ATOM_TEMPO_SNAP_PIL, (), "TempoSnapPiL") for _ in range(len(sp_idxs))],
+                    same_handed=slot_same_handed,
+                )
 
             # Execute DECISION_EVERY (3) 15-Hz sub-steps (= 12 physics ticks = 0.20 s)
             step_rew = np.zeros(N, dtype=np.float32)
@@ -1618,10 +1670,15 @@ def train_weapon_tactics(
                         adv_or_ext = (prev_p1[:, 3] > 0.05) | (prev_p1[:, 7] > 0.55)
                         pen_mask |= ep_hit & (~ep_double) & (~was_def_opt) & no_blade_act & (blade_gap_prev > 0.24) & adv_or_ext
                     if getattr(args, "v11_4", False):
-                        # v11.4 RoW-safe Point-in-Line walk-in penalty (-0.25): strictly gated on ep_hit (lost touch!),
-                        # so RoW attacks that win with priority are NEVER penalized.
-                        opp_pil = prev_p1[:, 12] > 0.72
-                        pen_mask |= ep_hit & (~ep_double) & opp_pil & (prev_p1[:, 3] > 0.05) & (~was_pil_clear) & no_blade_act
+                        # v11.4 / v13.2 RoW-safe Point-in-Line walk-in penalty (-0.25): strictly gated on ep_hit (lost touch!),
+                        # so RoW attacks that win with priority are NEVER penalized. v13.2 also catches mid-step snapped PiL!
+                        if getattr(args, "v13_2", False):
+                            opp_pil = (prev_p1[:, 12] > 0.72) | (obs_p1[:, 12] > 0.68)
+                            was_adv = (prev_p1[:, 3] > 0.05) | (obs_p1[:, 3] > 0.05)
+                        else:
+                            opp_pil = prev_p1[:, 12] > 0.72
+                            was_adv = prev_p1[:, 3] > 0.05
+                        pen_mask |= ep_hit & (~ep_double) & opp_pil & was_adv & (~was_pil_clear) & no_blade_act
                     step_rew -= np.where(pen_mask, 0.25, 0.0)
                 if getattr(args, "v11_4", False) and np.any(ep_scored):
                     # Touch-gated +0.10 reward for cleanly clearing or evading an extended Point-in-Line blade and scoring
@@ -1630,7 +1687,8 @@ def train_weapon_tactics(
                         cleared_pil = (style_tracker.opt_cat[slot_sid, cur_opt_p1] & (CAT_BEAT | CAT_BIND | CAT_PARRY | CAT_PULL | CAT_FREEZE)) != 0
                     else:
                         cleared_pil = np.zeros(N, dtype=bool)
-                    step_rew += np.where(ep_scored & (prev_p1[:, 12] > 0.72) & cleared_pil, 0.10, 0.0)
+                    opp_pil_sc = ((prev_p1[:, 12] > 0.72) | (obs_p1[:, 12] > 0.68)) if getattr(args, "v13_2", False) else (prev_p1[:, 12] > 0.72)
+                    step_rew += np.where(ep_scored & opp_pil_sc & cleared_pil, 0.10, 0.0)
             if getattr(args, "sniper_opp", False) and is_epee:
                 # v11.2 Epee anti-double shaping: discourage reckless mutual rushes in favor of clean single-light snipes & blade-takes
                 step_rew -= np.where(ep_double, 0.10, 0.0)
@@ -1835,10 +1893,11 @@ def train_weapon_tactics(
         if args.league and (upd % args.eval_interval == 0 or upd == args.updates):
             _exp = lambda pol, wn, sks, od, **kw: export_tactical_checkpoint(pol, wn, sks, od, **exp_kw, **kw)
             use_v13_val = bool(getattr(args, "v13", False))
+            use_v132_val = bool(getattr(args, "v13_2", False))
             val_wr, val_ind = run_fast_live_validation(
                 policy.cpu(), weapon.value, skills, out_dir, _exp,
                 blade_segments=args.blade_segments, v6_mode=v6_mode,
-                val_vs_v12_4=use_v13_val,
+                val_vs_v12_4=use_v13_val, val_vs_v13_1=use_v132_val,
             )
             is_best = (val_wr, val_ind) > best_val_score
             if is_best:
@@ -1849,7 +1908,7 @@ def train_weapon_tactics(
                     out_dir / "best.pt",
                 )
             tag_b = " ** NEW BEST -> best_policy.ts.pt **" if is_best else ""
-            val_lbl = "v12.4 18b" if use_v13_val else ("v5.2+v4.5+v4.4 24b" if v6_mode else "v4.5+v4.4+v3.3 24b")
+            val_lbl = "v13.1 18b" if use_v132_val else ("v12.4 18b" if use_v13_val else ("v5.2+v4.5+v4.4 24b" if v6_mode else "v4.5+v4.4+v3.3 24b"))
             print(f"  >> VAL [{weapon.value.upper()} u={upd:4d}] vs({val_lbl}): WR={val_wr:5.1f}% Ind={val_ind:+.2f}/b{tag_b}")
 
         if upd % args.save_interval == 0 or upd == args.updates:

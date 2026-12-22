@@ -18,6 +18,7 @@ import type { CameraMode } from "../renderer/camera";
 import { SHOE_COLORWAYS, type ShoeColorwayId } from "../renderer/shoeColorways";
 import type { FencerGender, WireframeStyle } from "../renderer/wireframePipeline";
 import type { BladeFirmnessId } from "./formSandbox";
+import type { PlayerProfile } from "./playerProfile";
 
 export interface LobbyVisualSettings {
   style: WireframeStyle;
@@ -47,7 +48,7 @@ export interface OpponentOption {
   id: string;
   kind: "builtin" | "neural";
   weapon: WeaponMode | "all";
-  gen: "WASM" | "v13.1" | "v12.4" | "v12.3" | "v12.2" | "v12.1" | "v12" | "v11.4" | "v11.3" | "v11.2" | "v11.1" | "v10.1" | "v10.2" | "v10.3" | "v7" | "v6.1" | "v5.2" | "v4.5";
+  gen: "WASM" | "v13.2" | "v13.1" | "v12.4" | "v12.3" | "v12.2" | "v12.1" | "v12" | "v11.4" | "v11.3" | "v11.2" | "v11.1" | "v10.1" | "v10.2" | "v10.3" | "v7" | "v6.1" | "v5.2" | "v4.5";
   label: string;
   tag: string;
   sparringMode?: number; // 0 = Idle, 1 = Reactive/Guard, 2 = Aggressive
@@ -65,6 +66,7 @@ export interface BoutSetupSelection {
   p1Firmness: BladeFirmnessId;
   p1Stats: [number, number, number, number, number, number];
   p1ShoeColorway: ShoeColorwayId;
+  p1WhiteMask: boolean;
   opponent: OpponentOption;
 }
 
@@ -86,6 +88,8 @@ export interface BoutLobbyCallbacks {
   onCurveChange: (mode: AimCurveMode) => void;
   onTestRumble: () => void;
   onToggleSandboxPanel: () => void;
+  onBackHome?: () => void;
+  onOpenBuilder?: () => void;
 }
 
 export const ARCHETYPE_PRESETS: readonly FencerArchetypePreset[] = [
@@ -289,6 +293,7 @@ export class BoutLobbyUI {
   private p1Firmness: BladeFirmnessId = "medium";
   private p1Stats: [number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0];
   private p1ShoeColorway: ShoeColorwayId = "classic_white";
+  private p1WhiteMask = false;
 
   private neuralOpponents: OpponentOption[] = [];
   private selectedOpponentId = "builtin:reactive";
@@ -363,8 +368,10 @@ export class BoutLobbyUI {
               <button type="button" data-cam="shoulder">Shoulder</button>
               <button type="button" data-cam="firstPerson">1st Person</button>
             </div>
+            <button type="button" class="lobby-ghost-btn" id="lobby-back-home">&larr; Home</button>
+            <button type="button" class="lobby-ghost-btn" id="lobby-open-builder">Edit Fencer</button>
             <button type="button" class="lobby-ghost-btn" id="lobby-open-drills">Drills</button>
-            <button type="button" class="lobby-ghost-btn" id="lobby-open-theatre">Replay Theatre</button>
+            <button type="button" class="lobby-ghost-btn" id="lobby-open-theatre">Theatre</button>
             <button type="button" class="lobby-ghost-btn" id="lobby-open-sandbox">Tuning</button>
           </div>
         </div>
@@ -572,7 +579,8 @@ export class BoutLobbyUI {
         const firstCurrent = this.neuralOpponents.find(
           (o) =>
             o.weapon === w &&
-            (o.gen === "v13.1" ||
+            (o.gen === "v13.2" ||
+              o.gen === "v13.1" ||
               o.gen === "v12.4" ||
               o.gen === "v12.3" ||
               o.gen === "v12.2" ||
@@ -708,6 +716,20 @@ export class BoutLobbyUI {
     });
 
     // Header shortcuts
+    this.root.querySelector("#lobby-back-home")?.addEventListener("click", () => {
+      if (this.cb.onBackHome) {
+        this.cb.onBackHome();
+      } else {
+        window.location.search = "";
+      }
+    });
+    this.root.querySelector("#lobby-open-builder")?.addEventListener("click", () => {
+      if (this.cb.onOpenBuilder) {
+        this.cb.onOpenBuilder();
+      } else {
+        window.location.search = "?builder";
+      }
+    });
     this.root.querySelector("#lobby-open-drills")?.addEventListener("click", () => {
       window.location.search = "?drill";
     });
@@ -833,10 +855,7 @@ export class BoutLobbyUI {
 
   private renderOpponents(): void {
     const neuralForWeapon = this.neuralOpponents.filter((o) => o.weapon === this.weapon);
-    const isCurrentGen = (g: OpponentOption["gen"]) =>
-      g === "v13.1" || g === "v12.4" || g === "v12.3" || g === "v12.2" || g === "v12.1" || g === "v12" || g === "v11.4" || g === "v11.3" || g === "v11.2" || g === "v11.1" || g === "v10.2" || g === "v10.3" || g === "v10.1";
-    const currentBots = neuralForWeapon.filter((o) => isCurrentGen(o.gen));
-    const priorBots = neuralForWeapon.filter((o) => !isCurrentGen(o.gen));
+    const v13Bots = neuralForWeapon.filter((o) => o.gen === "v13.2");
 
     const renderGroup = (title: string, list: readonly OpponentOption[]) => {
       if (list.length === 0) return "";
@@ -844,7 +863,7 @@ export class BoutLobbyUI {
         .map((o) => {
           const active = o.id === this.selectedOpponentId ? "active" : "";
           const genCls =
-            isCurrentGen(o.gen) || o.gen === "v7"
+            o.gen === "v13.2"
               ? "gen-v7"
               : o.gen === "WASM"
                 ? "gen-wasm"
@@ -863,11 +882,9 @@ export class BoutLobbyUI {
       return `<div class="opp-group-title">${title}</div>${cards}`;
     };
 
-    const currentGenLabel = currentBots[0]?.gen ?? "v11.1";
     this.oppListEl.innerHTML = [
-      renderGroup("Built-In Practice & Sparring (Instant)", BUILTIN_OPPONENTS),
-      renderGroup(`Olympic ${currentGenLabel} Bots (${this.weapon.toUpperCase()})`, currentBots),
-      renderGroup("Prior-Generation Test Bots", priorBots),
+      renderGroup("Built-In Starting Bots (Instant)", BUILTIN_OPPONENTS),
+      renderGroup(`Olympic v13.2 Bots (${this.weapon.toUpperCase()})`, v13Bots),
     ].join("");
 
     this.oppListEl.querySelectorAll<HTMLButtonElement>(".opp-card").forEach((btn) => {
@@ -949,6 +966,48 @@ export class BoutLobbyUI {
     this.fireChkEl.checked = s.fireTrail;
   }
 
+  public applyPlayerProfile(profile: PlayerProfile): void {
+    this.weapon = profile.weapon;
+    this.p1ArchetypeId = profile.archetypeId;
+    this.p1HeightM = profile.heightM;
+    this.p1LeftHanded = profile.leftHanded;
+    this.p1FrenchGrip = profile.weapon === "epee" && profile.frenchGrip;
+    this.p1Firmness = profile.firmness;
+    this.p1Stats = [...profile.stats];
+    this.p1ShoeColorway = profile.shoeColorway;
+    this.p1WhiteMask = profile.whiteMask;
+
+    this.syncSeg("#lobby-weapon-seg", "weapon", this.weapon);
+    this.syncSeg("#lobby-hand-seg", "lh", this.p1LeftHanded ? "1" : "0");
+    this.syncSeg("#lobby-grip-seg", "fg", this.p1FrenchGrip ? "1" : "0");
+    this.syncSeg("#lobby-firm-seg", "firm", this.p1Firmness);
+    this.gripRowEl.style.opacity = this.weapon === "epee" ? "1" : "0.35";
+    this.gripRowEl.style.pointerEvents = this.weapon === "epee" ? "auto" : "none";
+    this.heightSliderEl.value = this.p1HeightM.toFixed(2);
+    this.heightValEl.textContent = `${this.p1HeightM.toFixed(2)} m`;
+
+    const shoeWrap = this.root.querySelector("#lobby-shoe-seg");
+    const shoeLabel = this.root.querySelector("#lobby-shoe-val");
+    if (shoeWrap) {
+      shoeWrap.querySelectorAll<HTMLButtonElement>("button").forEach((b) => {
+        const on = b.dataset.shoe === this.p1ShoeColorway;
+        b.classList.toggle("active", on);
+        b.style.borderColor = on ? "#ffffff" : "rgba(255,255,255,0.28)";
+      });
+    }
+    const spec = SHOE_COLORWAYS.find((c) => c.id === this.p1ShoeColorway);
+    if (shoeLabel && spec) shoeLabel.textContent = spec.label;
+
+    const opp = this.getSelectedOpponent();
+    if (opp.weapon !== "all" && opp.weapon !== this.weapon) {
+      const firstV13 = this.neuralOpponents.find((o) => o.weapon === this.weapon && o.gen === "v13.2");
+      this.selectedOpponentId = firstV13 ? firstV13.id : "builtin:reactive";
+    }
+    this.renderArchetypes();
+    this.renderOpponents();
+    this.renderControlReference(this.isEffectiveMirrored());
+  }
+
   public getSelection(): BoutSetupSelection {
     return {
       weapon: this.weapon,
@@ -962,6 +1021,7 @@ export class BoutLobbyUI {
       p1Firmness: this.p1Firmness,
       p1Stats: [...this.p1Stats],
       p1ShoeColorway: this.p1ShoeColorway,
+      p1WhiteMask: this.p1WhiteMask,
       opponent: this.getSelectedOpponent(),
     };
   }

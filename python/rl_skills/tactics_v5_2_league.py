@@ -473,28 +473,36 @@ def run_fast_live_validation(
     blade_segments: int = 16,
     v6_mode: bool = False,
     val_vs_v12_4: bool = False,
+    val_vs_v13_1: bool = False,
 ) -> tuple[float, float]:
-    """Runs live validation bouts to pick best_policy (v13: 18b 10-touch Olympic vs v12.4; legacy: 24b vs v5.2/v4.5/v4.4)."""
+    """Runs live validation bouts to pick best_policy (v13.2: 18b vs v13.1; v13: 18b vs v12.4; legacy: 24b vs v5.2/v4.5/v4.4)."""
     import fencing_sdk.skills.tactical_v5 as tv5
-    if val_vs_v12_4:
-        from bots.fie_tournament_v12_4 import V124_BY_WEAPON, _apply_height_mode
+    if val_vs_v12_4 or val_vs_v13_1:
+        if val_vs_v13_1:
+            from bots.fie_tournament_v13_1 import V131_BY_WEAPON as _VAL_BY_W, _apply_height_mode
+        else:
+            from bots.fie_tournament_v12_4 import V124_BY_WEAPON as _VAL_BY_W, _apply_height_mode
         tmp = Path(tempfile.mkdtemp(prefix=f"v13_val_{weapon_name}_"))
         export_fn(policy, weapon_name, skills, tmp, quiet=True)
         ts_path = tmp / f"tactics_v6_{weapon_name}_policy.ts.pt"
-        bots = V124_BY_WEAPON[weapon_name]
+        bots = _VAL_BY_W[weapon_name]
         wins = total = ind_sum = 0
         for b_i, cls in enumerate(bots):
             for b_lh, off in ((False, 0), (True, 50)):
                 a = _apply_height_mode(cls(left_handed=False), "olympic")
                 b = _apply_height_mode(cls(left_handed=b_lh), "olympic")
                 orig_a = a.decide
-                def _wrap_a(obs, _orig=orig_a, _ts=ts_path):
+                def _wrap_a(obs, _orig=orig_a, _ts=ts_path, _pi=val_vs_v13_1):
                     p_ck = tv5._FORCE_CKPT_OVERRIDE
+                    p_pi = tv5._FORCE_PIL_INTERRUPT
                     tv5._FORCE_CKPT_OVERRIDE = _ts
+                    if _pi:
+                        tv5._FORCE_PIL_INTERRUPT = True
                     try:
                         return _orig(obs)
                     finally:
                         tv5._FORCE_CKPT_OVERRIDE = p_ck
+                        tv5._FORCE_PIL_INTERRUPT = p_pi
                 a.decide = _wrap_a
                 tv5._BOUT_META_RUNTIMES.clear()
                 res = run_match(

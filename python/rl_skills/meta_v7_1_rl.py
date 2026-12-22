@@ -120,6 +120,7 @@ from rl_skills.tactical_transformer import TacticalOptionTransformer
 from rl_skills.tactics_v5_common import (
     ATOM_DISTANCE_BIND_LOCK,
     ATOM_PATIENT_LINE_SNIPER,
+    ATOM_TEMPO_SNAP_PIL,
     BatchedMicroExecutor,
     DECISION_EVERY,
     NUM_OPTIONS,
@@ -268,18 +269,22 @@ def run_meta_live_validation(
     blade_segments: int = 8,
     seg_decs: int | None = None,
     val_vs_v12_4: bool = False,
+    val_vs_v13_1: bool = False,
     tactics_ts_path: Path | None = None,
 ) -> tuple[float, float]:
-    """Runs live 15-touch Olympic H2H validation (v13: 18b vs v12.4; legacy: 16b vs v7.0)."""
+    """Runs live 15-touch Olympic H2H validation (v13.2: 18b vs v13.1; v13: 18b vs v12.4; legacy: 16b vs v7.0)."""
     import fencing_sdk.skills.tactical_v5 as tv5
     from fencing_sdk.eval.arena import run_match
 
     ts_path, _ = export_meta_checkpoint(meta_pol, weapon_name, mode_bias_np, out_dir, filename_prefix="_val_tmp", quiet=True, seg_decs=seg_decs)
     w_idx = WEAPON_TO_IDX[weapon_name]
 
-    if val_vs_v12_4:
-        from bots.fie_tournament_v12_4 import V124_BY_WEAPON, _apply_height_mode
-        bots = V124_BY_WEAPON[weapon_name]
+    if val_vs_v12_4 or val_vs_v13_1:
+        if val_vs_v13_1:
+            from bots.fie_tournament_v13_1 import V131_BY_WEAPON as _VAL_BY_W, _apply_height_mode
+        else:
+            from bots.fie_tournament_v12_4 import V124_BY_WEAPON as _VAL_BY_W, _apply_height_mode
+        bots = _VAL_BY_W[weapon_name]
         wins = losses = ts = tr = 0
         for b_idx, cls in enumerate(bots):
             for b_left, off in ((False, 0), (True, 50)):
@@ -287,16 +292,19 @@ def run_meta_live_validation(
                 a = _apply_height_mode(cls(left_handed=False), "olympic")
                 b = _apply_height_mode(cls(left_handed=b_left), "olympic")
                 orig_decide = a.decide
-                def _wrap_cand(obs, _orig=orig_decide, _mp=str(ts_path), _tp=tactics_ts_path):
-                    p_m, p_t = tv5._FORCE_META_CKPT_OVERRIDE, tv5._FORCE_CKPT_OVERRIDE
+                def _wrap_cand(obs, _orig=orig_decide, _mp=str(ts_path), _tp=tactics_ts_path, _pi=val_vs_v13_1):
+                    p_m, p_t, p_pi = tv5._FORCE_META_CKPT_OVERRIDE, tv5._FORCE_CKPT_OVERRIDE, tv5._FORCE_PIL_INTERRUPT
                     tv5._FORCE_META_CKPT_OVERRIDE = _mp
                     if _tp is not None:
                         tv5._FORCE_CKPT_OVERRIDE = _tp
+                    if _pi:
+                        tv5._FORCE_PIL_INTERRUPT = True
                     try:
                         return _orig(obs)
                     finally:
                         tv5._FORCE_META_CKPT_OVERRIDE = p_m
                         tv5._FORCE_CKPT_OVERRIDE = p_t
+                        tv5._FORCE_PIL_INTERRUPT = p_pi
                 a.decide = _wrap_cand
                 res = run_match(
                     a, b, seed=82000 + w_idx * 1000 + b_idx * 10 + off,
@@ -359,7 +367,8 @@ def run_meta_live_validation(
 
 
 def train_meta(args: argparse.Namespace) -> None:
-    is_v13 = bool(getattr(args, "v13", False))
+    is_v13_2 = bool(getattr(args, "v13_2", False))
+    is_v13 = bool(getattr(args, "v13", False)) or is_v13_2
     is_v12_4 = bool(getattr(args, "v12_4", False)) or is_v13
     is_v12_3 = bool(getattr(args, "v12_3", False)) or is_v12_4
     is_v12_2 = bool(getattr(args, "v12_2", False)) or is_v12_3
@@ -835,11 +844,12 @@ def train_meta(args: argparse.Namespace) -> None:
                 cur_opt_p2[:] = opt2_np
                 exec_p1.assign_options(np.arange(N), [skills[sid1[i]].options[opt1_np[i]] for i in range(N)], same_handed=slot_same_handed)
                 _sniper_opt = OptionSpec("ATOM", ATOM_PATIENT_LINE_SNIPER, (), "PatientLineSniper")
+                _snap_pil_opt = OptionSpec("ATOM", ATOM_TEMPO_SNAP_PIL, (), "TempoSnapPiL")
                 _bind_opt = OptionSpec("ATOM", ATOM_DISTANCE_BIND_LOCK, (), "DistanceBindLock")
                 exec_p2.assign_options(
                     np.arange(N),
                     [
-                        _sniper_opt if slot_opp_kind[i] == 3
+                        (_snap_pil_opt if (is_v13_2 and i % 2 == 1) else _sniper_opt) if slot_opp_kind[i] == 3
                         else (_bind_opt if slot_opp_kind[i] == 4 else skills[sid2[i]].options[opt2_np[i]])
                         for i in range(N)
                     ],
@@ -1195,14 +1205,14 @@ def train_meta(args: argparse.Namespace) -> None:
             val_wr, val_ind = run_meta_live_validation(
                 meta_pol, weapon.value, mode_bias_np, out_dir,
                 blade_segments=args.blade_segments, seg_decs=seg_decs,
-                val_vs_v12_4=is_v13, tactics_ts_path=_tac_ts,
+                val_vs_v12_4=is_v13, val_vs_v13_1=is_v13_2, tactics_ts_path=_tac_ts,
             )
             is_best = (val_wr, val_ind) > best_val_score
             if is_best:
                 best_val_score = (val_wr, val_ind)
                 export_meta_checkpoint(meta_pol, weapon.value, mode_bias_np, out_dir, filename_prefix="best", quiet=True, seg_decs=seg_decs)
             tag_b = " ** NEW BEST -> best_policy.ts.pt **" if is_best else ""
-            val_lbl = "v12.4 (18b 15t Oly)" if is_v13 else "v7.0 (16b 15t Oly)"
+            val_lbl = "v13.1 (18b 15t Oly)" if is_v13_2 else ("v12.4 (18b 15t Oly)" if is_v13 else "v7.0 (16b 15t Oly)")
             lg_str = ""
             if meta_pol.n_loops > 1 and meta_pol.loop_out_gate is not None:
                 lg_mean = float(torch.tanh(meta_pol.loop_out_gate).abs().mean().item())
@@ -1275,6 +1285,7 @@ def main() -> None:
     p.add_argument("--v12_3", action="store_true", help="Use v12.3 Footwork-v2 Polish: ~18%% LIVE v12.2 visitors + mid-flèche blade-taken (-0.05) & flèche-got-hit (-0.25) cues")
     p.add_argument("--v12_4", action="store_true", help="Use v12.4 Slow-Flèche (3.8 m/s + 20%% CoM) Cross-Meta League: ~18%% LIVE v12.3 visitors + v12.3 flèche cues")
     p.add_argument("--v13", action="store_true", help="Use v13.0 Modern League: v12.4 visitors + 18-bout v12.4 live validation")
+    p.add_argument("--v13_2", action="store_true", help="Use v13.2 Anti-PiL Hardening: 50/50 Static + Tempo-Snap PiL snipers + v13.1 validation")
     p.add_argument("--sniper-opp", action="store_true", help="v11.2+: 15%% Tall Patient Line-Sniper opponent slots")
     p.add_argument("--rand-builds", action="store_true", help="v11.1+: ~15%% skewed/suboptimal opponent heights & stat builds")
     p.add_argument("--snapshot-pool", type=int, default=6, help="PFSP Meta snapshot ring size (12 for v11.1)")
