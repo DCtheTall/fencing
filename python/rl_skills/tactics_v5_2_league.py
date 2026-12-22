@@ -474,11 +474,14 @@ def run_fast_live_validation(
     v6_mode: bool = False,
     val_vs_v12_4: bool = False,
     val_vs_v13_1: bool = False,
+    val_vs_v13_2: bool = False,
 ) -> tuple[float, float]:
-    """Runs live validation bouts to pick best_policy (v13.2: 18b vs v13.1; v13: 18b vs v12.4; legacy: 24b vs v5.2/v4.5/v4.4)."""
+    """Runs live validation bouts to pick best_policy (v13.3: vs v13.2; v13.2: vs v13.1; v13: vs v12.4; legacy: 24b)."""
     import fencing_sdk.skills.tactical_v5 as tv5
-    if val_vs_v12_4 or val_vs_v13_1:
-        if val_vs_v13_1:
+    if val_vs_v12_4 or val_vs_v13_1 or val_vs_v13_2:
+        if val_vs_v13_2:
+            from bots.fie_tournament_v13_2 import V132_BY_WEAPON as _VAL_BY_W, _apply_height_mode
+        elif val_vs_v13_1:
             from bots.fie_tournament_v13_1 import V131_BY_WEAPON as _VAL_BY_W, _apply_height_mode
         else:
             from bots.fie_tournament_v12_4 import V124_BY_WEAPON as _VAL_BY_W, _apply_height_mode
@@ -492,7 +495,7 @@ def run_fast_live_validation(
                 a = _apply_height_mode(cls(left_handed=False), "olympic")
                 b = _apply_height_mode(cls(left_handed=b_lh), "olympic")
                 orig_a = a.decide
-                def _wrap_a(obs, _orig=orig_a, _ts=ts_path, _pi=val_vs_v13_1):
+                def _wrap_a(obs, _orig=orig_a, _ts=ts_path, _pi=(val_vs_v13_1 or val_vs_v13_2)):
                     p_ck = tv5._FORCE_CKPT_OVERRIDE
                     p_pi = tv5._FORCE_PIL_INTERRUPT
                     tv5._FORCE_CKPT_OVERRIDE = _ts

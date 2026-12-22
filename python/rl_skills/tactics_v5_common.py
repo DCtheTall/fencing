@@ -104,6 +104,8 @@ ATOM_ABSENCE_BOUNCE = 13
 ATOM_PATIENT_LINE_SNIPER = 14
 ATOM_DISTANCE_BIND_LOCK = 15
 ATOM_TEMPO_SNAP_PIL = 16
+ATOM_OPP_FLECHE_RUSH = 17
+ATOM_IDLE_TARGET = 18
 
 # Tactical observation dimension:
 # 76 (aug ego obs) + 8 (skill one-hot) + 4 (tempo/score) + 10 (loadout/stats) + 6 (option context) = 104
@@ -697,6 +699,44 @@ def _step_atomic_batch(
         act[m, 4] = np.where(chosen_line > 0.5, -0.22, 0.20)
         act[m, 5] = 0.0
 
+    # 17: OPP_FLECHE_RUSH (v13.3 human-hardening: tall opposition flèche in inward-6 vs opposite-handed,
+    # straight-4 rush vs same-handed; keeps point aimed on target unless heavily beaten to punish weak parries)
+    m = atom_id == ATOM_OPP_FLECHE_RUSH
+    if np.any(m):
+        my_bl = obs[m, 49]
+        opp_tip_y = obs[m, 37]
+        heavy_beat = my_bl > 0.25
+        # Opposite-handed (LvR/RvL): closed Sixte (1.0) angled inward; Same-handed (LvL/RvR): straight into Quarte (0.0)
+        rush_line = np.where(same_handed[m], 0.0, 1.0)
+        in_fleche_range = (dist[m] <= 3.10) & (~heavy_beat)
+        in_lunge_range = (dist[m] <= 2.30) & same_handed[m] & (~heavy_beat)
+        act[m, 0] = np.where(
+            heavy_beat & (rear_wall[m] > 0.90),
+            2.0,
+            np.where(in_lunge_range, 3.0, np.where(in_fleche_range, 5.0, 1.0)),
+        )
+        act[m, 1] = np.where(heavy_beat, 0.0, 1.0)
+        act[m, 2] = rush_line
+        w_code = np.round(obs[m, 42]).astype(np.int32)
+        epee_pitch = np.where(opp_tip_y > 1.28, -0.34, -0.24)
+        foil_pitch = np.where(opp_tip_y > 1.26, -0.26, -0.20)
+        sabre_pitch = np.where(opp_tip_y > 1.26, -0.18, -0.10)
+        act[m, 3] = np.where(w_code == 0, epee_pitch, np.where(w_code == 1, foil_pitch, sabre_pitch))
+        # Inward-6 lockout yaw (-0.30) vs opposite-handed; straight Quarte yaw (+0.20) vs same-handed
+        act[m, 4] = np.where(same_handed[m], 0.20, -0.30)
+        act[m, 5] = 0.0
+
+    # 18: IDLE_TARGET (v13.3: calm stationary en-garde dummy so bots learn to finish cleanly vs unreacting opponents)
+    m = atom_id == ATOM_IDLE_TARGET
+    if np.any(m):
+        slot_idx = np.flatnonzero(m)
+        act[m, 0] = 0.0
+        act[m, 1] = 0.0
+        act[m, 2] = np.where((slot_idx % 2) == 0, 1.0, 0.0)
+        act[m, 3] = -0.10
+        act[m, 4] = 0.0
+        act[m, 5] = 0.0
+
     return act
 
 
@@ -1028,8 +1068,11 @@ def train_weapon_tactics(
     parser.add_argument("--v12_4", action="store_true", help="v12.4 Slow-Flèche (3.8 m/s + 20%% CoM) Cross-Meta League: uses v12.3 visitors + v12.3 flèche shaping")
     parser.add_argument("--v13", action="store_true", help="v13.0 Modern League: uses v12.4 visitors + 18-bout v12.4 live validation (replaces legacy v4.4/v4.5/v5.2 val)")
     parser.add_argument("--v13_2", action="store_true", help="v13.2 Anti-PiL Tempo-Snap Hardening: 10%% Tempo-Snap multi-line PiL + impact walk-in penalty + v13.1 validation")
+    parser.add_argument("--v13_3", action="store_true", help="v13.3 Human-Meta Polish: adds 5%% Tall Opposition-Flèche/Straight-4 rush + 2.5%% Idle target + v13.2 validation")
     parser.add_argument("--pred-coef", type=float, default=0.0, help="v10.1+: auxiliary predictive world-model MSE loss weight (e.g. 0.15)")
     args = parser.parse_args()
+    if getattr(args, "v13_3", False):
+        args.v13_2 = True
     if getattr(args, "v13_2", False):
         args.v13 = True
     if getattr(args, "v13", False):
@@ -1208,9 +1251,11 @@ def train_weapon_tactics(
                                 slot_opp_mode[slot_i] = 7
                         elif r < 9:  # 45% PFSP self-play league
                             slot_opp_mode[slot_i] = 1
+                        elif getattr(args, "v13_3", False) and r == 10:  # 5% Tall Opposition-Flèche / Straight-4 Rush (v13.3)
+                            slot_opp_mode[slot_i] = 10
                         elif getattr(args, "v13_2", False) and r == 11:  # 5% Tempo-Snap Multi-Line PiL Sniper (v13.2)
                             slot_opp_mode[slot_i] = 9
-                        elif r < 12:  # 15% (10% in v13.2) stochastic self-play (T=0.6)
+                        elif r < 12:  # 15% (10% in v13.2, 5% in v13.3) stochastic self-play (T=0.6)
                             slot_opp_mode[slot_i] = 5
                         elif getattr(args, "v12", False) and r < 14:  # 10% LIVE v11.4 Cross-Weapon Adapted Visitors (Weapon A, all 9 Olympians)
                             slot_opp_mode[slot_i] = 3
@@ -1235,6 +1280,8 @@ def train_weapon_tactics(
                             slot_opp_mode[slot_i] = 7
                         elif getattr(args, "v11_4", False) and r == 18:  # 5% Tall Distance-Bind Lockout (inside stress-drill bucket, 0% PFSP stolen)
                             slot_opp_mode[slot_i] = 8
+                        elif getattr(args, "v13_3", False) and r == 19:  # 2.5% Tempo-Snap PiL + 2.5% Idle Target (v13.3)
+                            slot_opp_mode[slot_i] = 11 if ((slot_i // 20) % 2 == 1) else 9
                         elif getattr(args, "v13_2", False) and r == 19:  # 5% Tempo-Snap Multi-Line PiL Sniper (v13.2, total 10% Tempo-Snap + 5% Static + 5% Bind)
                             slot_opp_mode[slot_i] = 9
                         else:  # 5% (v11.4) or 15% targeted stress drills
@@ -1559,6 +1606,22 @@ def train_weapon_tactics(
                 exec_p2.assign_options(
                     sp_idxs,
                     [OptionSpec("ATOM", ATOM_TEMPO_SNAP_PIL, (), "TempoSnapPiL") for _ in range(len(sp_idxs))],
+                    same_handed=slot_same_handed,
+                )
+            m_fleche_opp = slot_opp_mode == 10
+            if np.any(m_fleche_opp):
+                fl_idxs = np.flatnonzero(m_fleche_opp)
+                exec_p2.assign_options(
+                    fl_idxs,
+                    [OptionSpec("ATOM", ATOM_OPP_FLECHE_RUSH, (), "OppFlecheRush") for _ in range(len(fl_idxs))],
+                    same_handed=slot_same_handed,
+                )
+            m_idle_opp = slot_opp_mode == 11
+            if np.any(m_idle_opp):
+                id_idxs = np.flatnonzero(m_idle_opp)
+                exec_p2.assign_options(
+                    id_idxs,
+                    [OptionSpec("ATOM", ATOM_IDLE_TARGET, (), "IdleTarget") for _ in range(len(id_idxs))],
                     same_handed=slot_same_handed,
                 )
 
@@ -1894,10 +1957,11 @@ def train_weapon_tactics(
             _exp = lambda pol, wn, sks, od, **kw: export_tactical_checkpoint(pol, wn, sks, od, **exp_kw, **kw)
             use_v13_val = bool(getattr(args, "v13", False))
             use_v132_val = bool(getattr(args, "v13_2", False))
+            use_v133_val = bool(getattr(args, "v13_3", False))
             val_wr, val_ind = run_fast_live_validation(
                 policy.cpu(), weapon.value, skills, out_dir, _exp,
                 blade_segments=args.blade_segments, v6_mode=v6_mode,
-                val_vs_v12_4=use_v13_val, val_vs_v13_1=use_v132_val,
+                val_vs_v12_4=use_v13_val, val_vs_v13_1=use_v132_val, val_vs_v13_2=use_v133_val,
             )
             is_best = (val_wr, val_ind) > best_val_score
             if is_best:
@@ -1908,7 +1972,7 @@ def train_weapon_tactics(
                     out_dir / "best.pt",
                 )
             tag_b = " ** NEW BEST -> best_policy.ts.pt **" if is_best else ""
-            val_lbl = "v13.1 18b" if use_v132_val else ("v12.4 18b" if use_v13_val else ("v5.2+v4.5+v4.4 24b" if v6_mode else "v4.5+v4.4+v3.3 24b"))
+            val_lbl = "v13.2 18b" if use_v133_val else ("v13.1 18b" if use_v132_val else ("v12.4 18b" if use_v13_val else ("v5.2+v4.5+v4.4 24b" if v6_mode else "v4.5+v4.4+v3.3 24b")))
             print(f"  >> VAL [{weapon.value.upper()} u={upd:4d}] vs({val_lbl}): WR={val_wr:5.1f}% Ind={val_ind:+.2f}/b{tag_b}")
 
         if upd % args.save_interval == 0 or upd == args.updates:
