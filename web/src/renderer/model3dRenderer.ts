@@ -1117,9 +1117,9 @@ function injectVirtualArmTwistBones(
       const hipY = 0.5 * (restPos[rUpLegIdx][1] + restPos[lUpLegIdx][1]);
       const waistTransfer = smoothstep(hipY - 0.015, hipY + 0.055, vy);
       const crotchTransfer =
-        (1.0 - smoothstep(0.015, 0.085, Math.abs(vx))) *
-        (1.0 - smoothstep(0.03, 0.17, Math.max(0, hipY - vy))) *
-        0.88;
+        (1.0 - smoothstep(0.015, 0.105, Math.abs(vx))) *
+        (1.0 - smoothstep(0.03, 0.19, Math.max(0, hipY - vy))) *
+        0.90;
       const transfer = Math.max(waistTransfer, crotchTransfer);
       if (transfer > 0.01) {
         let moved = 0;
@@ -3309,6 +3309,12 @@ export class Model3DRenderer {
     const lLegLivePos = add(lUpLegLivePos, scale(lThighLiveDir, dist(lUpLegRestPos, lLegRestPos) * bodyScale));
     const lFootLivePos = add(lLegLivePos, scale(lShinLiveDir, dist(lLegRestPos, lFootRestPos) * bodyScale));
 
+    // In deep wide-split lunges, compress Hips strictly BELOW hipsRestPos (-torsoBasisRest[0] = downward)
+    // so the lower pelvis / crotch knickers tuck cleanly upward between the horizontal front & rear thighs
+    // instead of hanging down below the thigh line. Vertices above hipsRestPos (waist/torso) are untouched.
+    const thighSplit = smoothstep(0.0, 1.0, (0.35 - dot3(rThighLiveDir, lThighLiveDir)) / 0.85);
+    const pelvisTuck = thighSplit * 0.42;
+
     const names = asset.parsed.jointNames;
     for (let j = 0; j < names.length && j < MAX_JOINTS; j++) {
       const name = names[j];
@@ -3316,6 +3322,12 @@ export class Model3DRenderer {
 
       if (name === "mixamorig:Hips") {
         writeFrameDeltaDQ(out, off, hipsRestPos, torsoBasisRest, pose.pelvis, hipsBasisLive, 1.0, bodyScale);
+        if (pelvisTuck > 1e-4) {
+          out[off + 8] = -torsoBasisRest[0][0];
+          out[off + 9] = -torsoBasisRest[0][1];
+          out[off + 10] = -torsoBasisRest[0][2];
+          out[off + 11] = -pelvisTuck;
+        }
       } else if (name === "mixamorig:Spine") {
         writeFrameDeltaDQ(out, off, spineRestPos, torsoBasisRest, spineLivePos, spineBasisLive, 1.0, bodyScale);
       } else if (name === "mixamorig:Spine1") {
