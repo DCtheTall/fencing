@@ -21,6 +21,7 @@ import {
 } from "../drills/types";
 import type { FencerGender } from "../renderer/wireframePipeline";
 import type { WeaponMode } from "./formSandbox";
+import { loadPlayerProfile, savePlayerProfile } from "./playerProfile";
 
 export interface DrillPlayerConfig {
   leftHanded: boolean;
@@ -52,33 +53,24 @@ const WEAPON_LABELS: Record<WeaponMode, string> = {
 };
 
 const WEAPON_STORAGE_KEY = "fencing_drill_weapon_v1";
-const PLAYER_STORAGE_KEY = "fencing_drill_player_v1";
 
 function loadSavedPlayerConfig(): DrillPlayerConfig {
-  try {
-    const raw = window.localStorage.getItem(PLAYER_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<DrillPlayerConfig>;
-      const h = Number(parsed.heightM);
-      const g: FencerGender = parsed.gender === "male" ? "male" : "female";
-      return {
-        leftHanded: Boolean(parsed.leftHanded),
-        heightM: Number.isFinite(h) ? Math.max(1.6, Math.min(2.05, h)) : 1.8,
-        gender: g,
-      };
-    }
-  } catch {
-    // Ignore storage access errors
-  }
-  return { leftHanded: false, heightM: 1.8, gender: "female" };
+  const p = loadPlayerProfile();
+  return {
+    leftHanded: p.leftHanded,
+    heightM: p.heightM,
+    gender: p.gender,
+  };
 }
 
 function savePlayerConfig(cfg: DrillPlayerConfig): void {
-  try {
-    window.localStorage.setItem(PLAYER_STORAGE_KEY, JSON.stringify(cfg));
-  } catch {
-    // Ignore storage errors
-  }
+  const current = loadPlayerProfile();
+  savePlayerProfile({
+    ...current,
+    leftHanded: cfg.leftHanded,
+    heightM: cfg.heightM,
+    gender: cfg.gender,
+  });
 }
 
 function loadSavedWeapon(): WeaponMode | null {
@@ -115,7 +107,7 @@ export class DrillStudioUI {
   private filterStage: "all" | DrillStage = "all";
   private filterCategory: "all" | DrillCategory = "all";
   private filterWeapon: "all" | WeaponMode = "all";
-  private chosenWeapon: WeaponMode = loadSavedWeapon() ?? "epee";
+  private chosenWeapon: WeaponMode = loadSavedWeapon() ?? loadPlayerProfile().weapon;
   private playerConfig: DrillPlayerConfig = loadSavedPlayerConfig();
   private selectedId: string = DRILL_CATALOG[0]?.id ?? "";
   private activeDrillId: string | null = null;
@@ -192,7 +184,7 @@ export class DrillStudioUI {
           <div class="drill-header-actions" style="display:flex;align-items:center;gap:12px;">
             <label class="lobby-chk" title="Subtle magnetic snap to target when extending your arm (player only)"><input type="checkbox" id="drill-chk-aim-assist" checked /> Aim Assist</label>
             <label class="lobby-chk" title="Tap LB (or E) for a brief line-locked geometric auto-parry (player only)"><input type="checkbox" id="drill-chk-parry-assist" checked /> Auto-Parry (LB / E)</label>
-            <button type="button" class="lobby-ghost-btn" id="drill-back-lobby">Bout Lobby</button>
+            <button type="button" class="lobby-ghost-btn" id="drill-back-lobby">&larr; Home</button>
           </div>
         </div>
 

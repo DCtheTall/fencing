@@ -123,6 +123,7 @@ export class ReplayTheatreBrowser {
             <span id="theatre-count" class="badge">0</span>
           </div>
           <div class="theatre-head-actions">
+            <a href="/" class="theatre-icon-btn" style="text-decoration:none;font-size:11px;width:auto;padding:0 8px" title="Back to Home">&larr; Home</a>
             <button id="btn-theatre-refresh" class="theatre-icon-btn" type="button" title="Refresh replay list">&#x21bb;</button>
             <button id="btn-theatre-collapse" class="theatre-icon-btn" type="button" title="Hide Theatre Drawer">&times;</button>
           </div>

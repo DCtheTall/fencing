@@ -1192,6 +1192,11 @@ async function bootstrap(): Promise<void> {
   `;
   hudRoot.appendChild(inBoutBar);
   const bladeAimHud = new BladeAimHud(hudRoot);
+  bladeAimHud.onTargetLock = () => {
+    if (!paused && sandboxMode !== "replay" && !prevBetweenTouches) {
+      input.triggerHaptic("onTarget");
+    }
+  };
   const inBoutCamBtns = Array.from(inBoutBar.querySelectorAll<HTMLButtonElement>("#in-bout-cam-seg button"));
   const setActiveCameraView = (mode: "side" | "front34" | "shoulder" | "firstPerson" | "orbit") => {
     camera.setMode(mode);

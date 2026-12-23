@@ -15,7 +15,7 @@ import { ARM, FOOTWORK, GUARD_LINE, STANCE, type FencerInput } from "./types";
 export type WeaponMode = "epee" | "foil" | "sabre";
 export type AimCurveMode = "balanced" | "precision";
 export type ControllerOrientation = "standard" | "mirrored" | "auto";
-export type HapticEvent = "clash" | "parry" | "touch" | "plant";
+export type HapticEvent = "clash" | "parry" | "touch" | "plant" | "onTarget";
 export type GuardSlot = "top" | "inside" | "outside" | "bottom";
 
 export interface GamepadLiveState {
@@ -579,6 +579,9 @@ export class GamepadInputDriver {
         break;
       case "touch":
         params = { duration: 140, strongMagnitude: 0.80, weakMagnitude: 0.55 };
+        break;
+      case "onTarget":
+        params = { duration: 48, strongMagnitude: 0.24, weakMagnitude: 0.55 };
         break;
     }
 

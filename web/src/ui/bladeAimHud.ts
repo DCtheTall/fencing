@@ -92,7 +92,14 @@ export class BladeAimHud {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly badgeEl: HTMLElement;
   private readonly readoutEl: HTMLElement;
+  private readonly staminaPctEl: HTMLElement;
+  private readonly staminaFillEl: HTMLElement;
   private visible = false;
+  private prevOnTarget = false;
+  private lastOnTargetPulseAt = 0;
+
+  /** Fires on off-target -> on-target transition (debounced) for subtle haptic lock feedback. */
+  public onTargetLock?: () => void;
 
   constructor(container: HTMLElement) {
     this.root = document.createElement("div");
@@ -105,6 +112,15 @@ export class BladeAimHud {
       </div>
       <canvas id="blade-aim-canvas" width="${CANVAS_CSS_SIZE * 2}" height="${CANVAS_CSS_SIZE * 2}"></canvas>
       <div class="blade-aim-readout" id="blade-aim-readout">P 0° · Y 0°</div>
+      <div class="blade-aim-stamina">
+        <div class="blade-aim-stamina-head">
+          <span class="blade-aim-stamina-label">STAMINA</span>
+          <span class="blade-aim-stamina-pct" id="blade-aim-stamina-pct">100%</span>
+        </div>
+        <div class="blade-aim-stamina-track">
+          <div class="blade-aim-stamina-fill" id="blade-aim-stamina-fill" style="width:100%"></div>
+        </div>
+      </div>
     `;
     container.appendChild(this.root);
 
@@ -112,11 +128,16 @@ export class BladeAimHud {
     this.ctx = this.canvas.getContext("2d")!;
     this.badgeEl = this.root.querySelector("#blade-aim-badge") as HTMLElement;
     this.readoutEl = this.root.querySelector("#blade-aim-readout") as HTMLElement;
+    this.staminaPctEl = this.root.querySelector("#blade-aim-stamina-pct") as HTMLElement;
+    this.staminaFillEl = this.root.querySelector("#blade-aim-stamina-fill") as HTMLElement;
   }
 
   public setVisible(show: boolean): void {
     if (this.visible === show) return;
     this.visible = show;
+    if (!show) {
+      this.prevOnTarget = false;
+    }
     this.root.classList.toggle("hidden", !show);
   }
 
@@ -349,11 +370,28 @@ export class BladeAimHud {
 
     ctx.restore();
 
-    // Update compact badge & angle readout
+    // Update compact badge, angle readout, and stamina bar
     this.badgeEl.textContent = onTarget ? "ON TARGET" : snap.weapon.toUpperCase();
     this.badgeEl.classList.toggle("on-target", onTarget);
     const pSign = bladePitchDeg >= 0 ? "+" : "";
     const ySign = bladeYawDeg >= 0 ? "+" : "";
     this.readoutEl.textContent = `Pitch ${pSign}${Math.round(bladePitchDeg)}° · Yaw ${ySign}${Math.round(bladeYawDeg)}°`;
+
+    const stam = Math.max(0, Math.min(1, snap.p1Stamina ?? 1));
+    const stamPct = Math.round(stam * 100);
+    const stamTier = stam < 0.28 ? "low" : stam < 0.55 ? "mid" : "high";
+    this.staminaPctEl.textContent = `${stamPct}%`;
+    this.staminaPctEl.dataset.tier = stamTier;
+    this.staminaFillEl.style.width = `${(stam * 100).toFixed(1)}%`;
+    this.staminaFillEl.dataset.tier = stamTier;
+
+    if (onTarget && !this.prevOnTarget) {
+      const now = performance.now();
+      if (now - this.lastOnTargetPulseAt >= 140) {
+        this.lastOnTargetPulseAt = now;
+        this.onTargetLock?.();
+      }
+    }
+    this.prevOnTarget = onTarget;
   }
 }
