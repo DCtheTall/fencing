@@ -1959,7 +1959,7 @@ export class Model3DRenderer {
     if (!this.maleLoadPromise) {
       this.maleLoadPromise = Promise.all([
         loadGlb("/models/v2/fencer_male_3d_v2.glb?v=20"),
-        loadGlb("/models/v2/fencer_male_cel_v2.glb?v=12"),
+        loadGlb("/models/v2/fencer_male_cel_v2.glb?v=13"),
         this.loadImageTexture("/models/v2/fencer_male_3d_v2_albedo_foil.jpg?v=1"),
         this.loadImageTexture("/models/v2/fencer_male_3d_v2_albedo_sabre.jpg?v=1"),
         this.loadLinearImageTexture("/models/v2/fencer_male_3d_v2_spec_epee.jpg?v=1"),
@@ -2573,8 +2573,8 @@ export class Model3DRenderer {
       venFlagTex,
       backdropTex,
     ] = await Promise.all([
-      loadGlb("/models/v2/fencer_female_3d_v2.glb?v=9"),
-      loadGlb("/models/v2/fencer_female_cel_v2.glb?v=12"),
+      loadGlb("/models/v2/fencer_female_3d_v2.glb?v=10"),
+      loadGlb("/models/v2/fencer_female_cel_v2.glb?v=13"),
       loadGlb("/models/v2/weapon_epee_v2.glb?v=1"),
       loadGlb("/models/v2/weapon_epee_french_v2.glb?v=1"),
       loadGlb("/models/v2/weapon_foil_red_v2.glb?v=1"),
