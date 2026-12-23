@@ -278,10 +278,10 @@ function solveAnatomicalWrist(
 
   // Pure anatomical elbow-to-wrist radius-over-ulna roll distribution:
   // - Proximal forearm (elbow end): 0% pronation roll -> pure 1-DOF hinge, zero elbow twist pinch
-  // - Distal forearm (virtual RightForeArmRoll): 65% pronation roll
-  // - Wrist / hand: 100% pronation roll
+  // - Distal forearm (virtual RightForeArmRoll): 85% pronation roll (anatomical radius-over-ulna twist)
+  // - Wrist / hand: 100% pronation roll (zero twist kink at the radiocarpal joint)
   const foreProxLive = makeBasis(fx, foreDorsal);
-  const foreRoll = clampedRoll * 0.65;
+  const foreRoll = clampedRoll * 0.85;
   const cf = Math.cos(foreRoll);
   const sf = Math.sin(foreRoll);
   const foreDorsalRolled = norm(
@@ -1117,8 +1117,8 @@ function injectVirtualArmTwistBones(
       const hipY = 0.5 * (restPos[rUpLegIdx][1] + restPos[lUpLegIdx][1]);
       const waistTransfer = smoothstep(hipY - 0.015, hipY + 0.055, vy);
       const crotchTransfer =
-        (1.0 - smoothstep(0.015, 0.105, Math.abs(vx))) *
-        (1.0 - smoothstep(0.03, 0.19, Math.max(0, hipY - vy))) *
+        (1.0 - smoothstep(0.02, 0.125, Math.abs(vx))) *
+        (1.0 - smoothstep(0.04, 0.22, Math.max(0, hipY - vy))) *
         0.90;
       const transfer = Math.max(waistTransfer, crotchTransfer);
       if (transfer > 0.01) {
@@ -1958,7 +1958,7 @@ export class Model3DRenderer {
     if (this.maleFencerAsset && this.animeMaleFencerAsset) return Promise.resolve();
     if (!this.maleLoadPromise) {
       this.maleLoadPromise = Promise.all([
-        loadGlb("/models/v2/fencer_male_3d_v2.glb?v=18"),
+        loadGlb("/models/v2/fencer_male_3d_v2.glb?v=20"),
         loadGlb("/models/v2/fencer_male_cel_v2.glb?v=12"),
         this.loadImageTexture("/models/v2/fencer_male_3d_v2_albedo_foil.jpg?v=1"),
         this.loadImageTexture("/models/v2/fencer_male_3d_v2_albedo_sabre.jpg?v=1"),
@@ -3283,9 +3283,20 @@ export class Model3DRenderer {
     const rUpLegLive = makeBasis(rThighLiveDir, rThighFwd);
     const rLegRest = makeBasis(sub(rFootRestPos, rLegRestPos), restFwd);
     const rLegLive = makeBasis(rShinLiveDir, rShinFwd);
-    // Keep front shoe sole strictly parallel to the piste floor
+    // Keep front shoe sole parallel to the piste when grounded; smoothly dorsiflex toe-up (up to +14 deg)
+    // when the front ankle lifts during advances and lunge flight for natural heel-first landing.
+    const rFootLift = smoothstep(0.105, 0.21, pose.frontAnkle[1]);
+    const rToePitch = rFootLift * 0.24; // ~14 deg dorsiflexion when airborne
+    const rFootFwdPitched = norm(
+      add(scale(frontFootFwd, Math.cos(rToePitch)), scale([0, 1, 0], Math.sin(rToePitch))),
+      frontFootFwd,
+    );
+    const rFootUpPitched = norm(
+      add(scale([0, 1, 0], Math.cos(rToePitch)), scale(frontFootFwd, -Math.sin(rToePitch))),
+      [0, 1, 0],
+    );
     const rFootRest = makeBasis(restFwd, restUp);
-    const rFootLive = makeBasis(frontFootFwd, [0, 1, 0]);
+    const rFootLive = makeBasis(rFootFwdPitched, rFootUpPitched);
 
     const rLegLivePos = add(rUpLegLivePos, scale(rThighLiveDir, dist(rUpLegRestPos, rLegRestPos) * bodyScale));
     const rFootLivePos = add(rLegLivePos, scale(rShinLiveDir, dist(rLegRestPos, rFootRestPos) * bodyScale));
@@ -3302,9 +3313,19 @@ export class Model3DRenderer {
     const lUpLegLive = makeBasis(lThighLiveDir, rearFootFwd);
     const lLegRest = makeBasis(sub(lFootRestPos, lLegRestPos), restFwd);
     const lLegLive = makeBasis(lShinLiveDir, rearFootFwd);
-    // Keep rear shoe sole level with the piste floor in grounded stances (prevents nose-up pitch from angled rest ToeBase)
+    // Keep rear shoe sole level when grounded; smoothly plantarflex (up to -11 deg) when airborne during steps/retreats
+    const lFootLift = smoothstep(0.105, 0.21, pose.rearAnkle[1]);
+    const lToePitch = -lFootLift * 0.19; // ~11 deg plantarflexion when lifted
+    const lFootFwdPitched = norm(
+      add(scale(rearFootFwd, Math.cos(lToePitch)), scale([0, 1, 0], Math.sin(lToePitch))),
+      rearFootFwd,
+    );
+    const lFootUpPitched = norm(
+      add(scale([0, 1, 0], Math.cos(lToePitch)), scale(rearFootFwd, -Math.sin(lToePitch))),
+      [0, 1, 0],
+    );
     const lFootRest = makeBasis(restFwd, restUp);
-    const lFootLive = makeBasis(rearFootFwd, [0, 1, 0]);
+    const lFootLive = makeBasis(lFootFwdPitched, lFootUpPitched);
 
     const lLegLivePos = add(lUpLegLivePos, scale(lThighLiveDir, dist(lUpLegRestPos, lLegRestPos) * bodyScale));
     const lFootLivePos = add(lLegLivePos, scale(lShinLiveDir, dist(lLegRestPos, lFootRestPos) * bodyScale));
