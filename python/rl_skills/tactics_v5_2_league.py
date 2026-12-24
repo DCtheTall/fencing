@@ -475,11 +475,15 @@ def run_fast_live_validation(
     val_vs_v12_4: bool = False,
     val_vs_v13_1: bool = False,
     val_vs_v13_2: bool = False,
+    val_vs_v13_3: bool = False,
+    fleche_enabled: bool = True,
 ) -> tuple[float, float]:
-    """Runs live validation bouts to pick best_policy (v13.3: vs v13.2; v13.2: vs v13.1; v13: vs v12.4; legacy: 24b)."""
+    """Runs live validation bouts to pick best_policy (v14: vs v13.3; v13.3: vs v13.2; v13.2: vs v13.1; v13: vs v12.4)."""
     import fencing_sdk.skills.tactical_v5 as tv5
-    if val_vs_v12_4 or val_vs_v13_1 or val_vs_v13_2:
-        if val_vs_v13_2:
+    if val_vs_v12_4 or val_vs_v13_1 or val_vs_v13_2 or val_vs_v13_3:
+        if val_vs_v13_3:
+            from bots.fie_tournament_v13_3 import V133_BY_WEAPON as _VAL_BY_W, _apply_height_mode
+        elif val_vs_v13_2:
             from bots.fie_tournament_v13_2 import V132_BY_WEAPON as _VAL_BY_W, _apply_height_mode
         elif val_vs_v13_1:
             from bots.fie_tournament_v13_1 import V131_BY_WEAPON as _VAL_BY_W, _apply_height_mode
@@ -495,7 +499,7 @@ def run_fast_live_validation(
                 a = _apply_height_mode(cls(left_handed=False), "olympic")
                 b = _apply_height_mode(cls(left_handed=b_lh), "olympic")
                 orig_a = a.decide
-                def _wrap_a(obs, _orig=orig_a, _ts=ts_path, _pi=(val_vs_v13_1 or val_vs_v13_2)):
+                def _wrap_a(obs, _orig=orig_a, _ts=ts_path, _pi=(val_vs_v13_1 or val_vs_v13_2 or val_vs_v13_3)):
                     p_ck = tv5._FORCE_CKPT_OVERRIDE
                     p_pi = tv5._FORCE_PIL_INTERRUPT
                     tv5._FORCE_CKPT_OVERRIDE = _ts
@@ -514,6 +518,7 @@ def run_fast_live_validation(
                     blade_segments=blade_segments, max_actions_per_sec=15,
                     persistent_stamina=True, high_fleche_cost=True,
                     footwork_v2_enabled=True, sticky_tip_enabled=True,
+                    fleche_enabled=fleche_enabled,
                 )
                 if res.score_p1 > res.score_p2:
                     wins += 1

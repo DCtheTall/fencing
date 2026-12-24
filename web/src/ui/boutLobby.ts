@@ -48,7 +48,7 @@ export interface OpponentOption {
   id: string;
   kind: "builtin" | "neural";
   weapon: WeaponMode | "all";
-  gen: "WASM" | "v13.3" | "v13.2" | "v13.1" | "v12.4" | "v12.3" | "v12.2" | "v12.1" | "v12" | "v11.4" | "v11.3" | "v11.2" | "v11.1" | "v10.1" | "v10.2" | "v10.3" | "v7" | "v6.1" | "v5.2" | "v4.5";
+  gen: "WASM" | "v14.0" | "v13.3" | "v13.2" | "v13.1" | "v12.4" | "v12.3" | "v12.2" | "v12.1" | "v12" | "v11.4" | "v11.3" | "v11.2" | "v11.1" | "v10.1" | "v10.2" | "v10.3" | "v7" | "v6.1" | "v5.2" | "v4.5";
   label: string;
   tag: string;
   sparringMode?: number; // 0 = Idle, 1 = Reactive/Guard, 2 = Aggressive
@@ -579,7 +579,8 @@ export class BoutLobbyUI {
         const firstCurrent = this.neuralOpponents.find(
           (o) =>
             o.weapon === w &&
-            (o.gen === "v13.3" ||
+            (o.gen === "v14.0" ||
+              o.gen === "v13.3" ||
               o.gen === "v13.2" ||
               o.gen === "v13.1" ||
               o.gen === "v12.4" ||
@@ -856,7 +857,7 @@ export class BoutLobbyUI {
 
   private renderOpponents(): void {
     const neuralForWeapon = this.neuralOpponents.filter((o) => o.weapon === this.weapon);
-    const v13Bots = neuralForWeapon.filter((o) => o.gen === "v13.3");
+    const v13Bots = neuralForWeapon.filter((o) => o.gen === "v14.0");
 
     const renderGroup = (title: string, list: readonly OpponentOption[]) => {
       if (list.length === 0) return "";
@@ -864,7 +865,7 @@ export class BoutLobbyUI {
         .map((o) => {
           const active = o.id === this.selectedOpponentId ? "active" : "";
           const genCls =
-            o.gen === "v13.3"
+            o.gen === "v14.0"
               ? "gen-v7"
               : o.gen === "WASM"
                 ? "gen-wasm"
@@ -885,7 +886,7 @@ export class BoutLobbyUI {
 
     this.oppListEl.innerHTML = [
       renderGroup("Built-In Starting Bots (Instant)", BUILTIN_OPPONENTS),
-      renderGroup(`Olympic v13.3 Bots (${this.weapon.toUpperCase()})`, v13Bots),
+      renderGroup(`Olympic v14.0 Bots (${this.weapon.toUpperCase()})`, v13Bots),
     ].join("");
 
     this.oppListEl.querySelectorAll<HTMLButtonElement>(".opp-card").forEach((btn) => {
@@ -1001,7 +1002,7 @@ export class BoutLobbyUI {
 
     const opp = this.getSelectedOpponent();
     if (opp.weapon !== "all" && opp.weapon !== this.weapon) {
-      const firstV13 = this.neuralOpponents.find((o) => o.weapon === this.weapon && o.gen === "v13.3");
+      const firstV13 = this.neuralOpponents.find((o) => o.weapon === this.weapon && o.gen === "v14.0");
       this.selectedOpponentId = firstV13 ? firstV13.id : "builtin:reactive";
     }
     this.renderArchetypes();
