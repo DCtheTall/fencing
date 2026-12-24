@@ -242,7 +242,7 @@ impl ParallelFencingEnv {
         sticky_tip_enabled = true,
         footwork_v2_enabled = true,
         post_halt_physics_enabled = true,
-        fleche_enabled = true
+        fleche_enabled = false
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(

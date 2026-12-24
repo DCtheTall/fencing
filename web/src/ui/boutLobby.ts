@@ -487,10 +487,10 @@ export class BoutLobbyUI {
                 <span class="gp-pill" data-pill="extend">Extend</span>
                 <span class="gp-pill" data-pill="retract">Retract</span>
                 <span class="gp-pill" data-pill="lunge">Lunge</span>
-                <span class="gp-pill" data-pill="parry">Parry/Shift</span>
+                <span class="gp-pill" data-pill="parry">Parry Assist</span>
                 <span class="gp-pill" data-pill="micro">Micro-Step</span>
-                <span class="gp-pill" data-pill="leap">Leap</span>
-                <span class="gp-pill" data-pill="fleche">Flèche</span>
+                <span class="gp-pill" data-pill="leap">Balestra</span>
+                <span class="gp-pill" data-pill="lock">Wrist Lock</span>
               </div>
             </div>
 
@@ -507,7 +507,7 @@ export class BoutLobbyUI {
               </div>
               <div class="lobby-chk-row">
                 <label class="lobby-chk" title="Subtle magnetic snap to target when extending your arm (player only)"><input type="checkbox" id="lobby-chk-aim-assist" checked /> Aim Assist (Extend)</label>
-                <label class="lobby-chk" title="Tap LB (or E) for a brief line-locked geometric auto-parry (player only)"><input type="checkbox" id="lobby-chk-parry-assist" checked /> Auto-Parry (Tap LB / E)</label>
+                <label class="lobby-chk" title="Tap LB (or E) for neural parry assist (player only)"><input type="checkbox" id="lobby-chk-parry-assist" checked /> Neural Parry Assist (LB / E)</label>
               </div>
               <div class="lobby-mini-seg" id="lobby-curve-seg">
                 <button type="button" data-curve="balanced" class="active">Balanced Curve</button>
@@ -906,7 +906,8 @@ export class BoutLobbyUI {
     const ret = mirrored ? "RT" : "LT";
     const lunge = mirrored ? "LB" : "RB";
     const parry = mirrored ? "RB" : "LB";
-    const moveClick = mirrored ? "R3" : "L3";
+    const moveClick = mirrored ? "R3 (Right Click)" : "L3 (Left Click)";
+    const bladeClick = mirrored ? "L3 (Left Click)" : "R3 (Right Click)";
     const guards = mirrored ? "D-Pad" : "Y / X / B / A";
     const stance = mirrored ? "Y / A" : "D-Pad Up/Dn";
     const micro = mirrored ? "X / B" : "D-Pad L/R";
@@ -917,15 +918,15 @@ export class BoutLobbyUI {
 
     this.gpRefListEl.innerHTML = `
       <div class="ref-title">Active Mapping (${mirrored ? "Mirrored: R-Move / L-Blade" : "Standard: L-Move / R-Blade"})</div>
-      <div class="ref-row"><span>${moveStick}</span><b>Advance / Retreat (v7 Momentum)</b></div>
+      <div class="ref-row"><span>${moveStick}</span><b>Advance / Retreat</b></div>
       <div class="ref-row"><span>${bladeStick}</span><b>Direct Blade Torque &amp; Flicks</b></div>
       <div class="ref-row"><span>${ext} / ${ret}</span><b>Extend / Retract Arm</b></div>
-      <div class="ref-row"><span>${lunge}</span><b>Lunge · Balestra (moving) · Reprise (2nd press)</b></div>
-      <div class="ref-row"><span>${parry}</span><b>${this.parryAssistEnabled ? "Tap: Auto-Parry (line-locked)" : "Tap: Quick Parry"} · Hold+${guards}: Alt Lines</b></div>
+      <div class="ref-row"><span>${lunge}</span><b>Lunge · Reprise (2nd press)</b></div>
+      <div class="ref-row"><span>${parry}</span><b>${this.parryAssistEnabled ? "Neural Parry Assist" : "Quick Parry"} · Hold+${guards}: Alt Lines</b></div>
+      <div class="ref-row"><span>${moveClick}</span><b>Balestra (forward) / Leap (back)</b></div>
+      <div class="ref-row"><span>${bladeClick}</span><b>Wrist Lock (Flicking)</b></div>
       <div class="ref-row"><span>${guards}</span><b>${primaryLineHint}</b></div>
-      <div class="ref-row"><span>${stance} / ${micro}</span><b>Stance Depth / Micro-Step Gather-Brake</b></div>
-      <div class="ref-row"><span>${lunge}+Back / ${moveClick}</span><b>Lateral Leap (keeps momentum · back from neutral)</b></div>
-      <div class="ref-row"><span>${lunge}+${ext}+Fwd</span><b>Flèche · Start: Reset · Select: Curve</b></div>
+      <div class="ref-row"><span>${stance} / ${micro}</span><b>Stance Depth / Micro-Step · Start: Reset · Select: Curve</b></div>
     `;
   }
 
@@ -1081,7 +1082,7 @@ export class BoutLobbyUI {
     this.gpPills.parry?.classList.toggle("lit", gp.parryShiftActive);
     this.gpPills.micro?.classList.toggle("lit", gp.microStepDir !== 0);
     this.gpPills.leap?.classList.toggle("lit", gp.leapActive);
-    this.gpPills.fleche?.classList.toggle("lit", gp.flecheActive);
+    this.gpPills.lock?.classList.toggle("lit", gp.angleLocked);
 
     this.syncSeg("#lobby-curve-seg", "curve", gp.curveMode);
   }

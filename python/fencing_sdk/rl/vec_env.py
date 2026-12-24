@@ -32,7 +32,7 @@ def _make_sim_env(
     sticky_tip_enabled: bool = True,
     footwork_v2_enabled: bool = True,
     post_halt_physics_enabled: bool = True,
-    fleche_enabled: bool = True,
+    fleche_enabled: bool = False,
 ) -> sim_py.ParallelFencingEnv:
     kwargs: dict[str, Any] = dict(
         num_envs=num_envs,
@@ -109,7 +109,7 @@ class FencingRLVecEnv:
         sticky_tip_enabled: bool = True,
         footwork_v2_enabled: bool = True,
         post_halt_physics_enabled: bool = True,
-        fleche_enabled: bool = True,
+        fleche_enabled: bool = False,
     ) -> None:
         self.num_envs = num_envs
         self.loadout = loadout if loadout is not None else Loadout()

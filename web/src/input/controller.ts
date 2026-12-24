@@ -317,10 +317,7 @@ export class SandboxInputController {
     if (this.queuedFootwork !== null) {
       footwork = this.queuedFootwork;
       this.queuedFootwork = null;
-    } else if (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight")) {
-      const ret = this.keys.has("KeyA") || this.keys.has("ArrowLeft");
-      footwork = ret ? FOOTWORK.LEAP : FOOTWORK.FLECHE;
-    } else if (this.keys.has("KeyQ")) {
+    } else if (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this.keys.has("KeyQ")) {
       footwork = FOOTWORK.LEAP;
     } else if (this.keys.has("Space")) {
       footwork = FOOTWORK.LUNGE;

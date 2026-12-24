@@ -1048,7 +1048,7 @@ impl FencerState {
             persistent_stamina: true,
             leaps_enabled: true,
             high_fleche_cost: true,
-            fleche_enabled: true,
+            fleche_enabled: false,
             footwork_v2_enabled: true,
             fleche_recovery_timer: 0.0,
             balestra_hop_window: 0.0,

@@ -3957,6 +3957,7 @@ mod tests {
         let measure_drop = |high_cost: bool, cmd: InputState| -> f64 {
             let mut m = MatchState::new(Weapon::Epee, 9701);
             m.set_persistent_stamina(true);
+            m.set_fleche_enabled(true);
             m.set_high_fleche_cost(high_cost);
             let before = m.fencers[0].leg_stamina;
             m.step(cmd, idle);
@@ -4143,9 +4144,11 @@ mod tests {
 
         // 1. Flèche windup telegraph, longer cooldown, and post-flèche defensive penalty vs legacy
         let mut m_v2 = MatchState::new(Weapon::Epee, 9901);
+        m_v2.set_fleche_enabled(true);
         m_v2.place_fencer(0, -4.5);
         m_v2.place_fencer(1, 4.5);
         let mut m_leg = MatchState::new(Weapon::Epee, 9901);
+        m_leg.set_fleche_enabled(true);
         m_leg.set_footwork_v2_enabled(false);
         m_leg.place_fencer(0, -4.5);
         m_leg.place_fencer(1, 4.5);
@@ -4300,6 +4303,7 @@ mod tests {
         );
 
         let mut m_on = MatchState::with_blade_segments(Weapon::Epee, 9950, 8);
+        m_on.set_fleche_enabled(true);
         m_on.place_fencer(0, -1.45);
         m_on.place_fencer(1, 1.45);
 
@@ -4368,8 +4372,9 @@ mod tests {
     #[test]
     fn fleche_enabled_false_completely_blocks_fleche() {
         let mut m_on = MatchState::new(Weapon::Epee, 77);
+        m_on.set_fleche_enabled(true);
         let mut m_off = MatchState::new(Weapon::Epee, 77);
-        m_off.set_fleche_enabled(false);
+        assert!(!m_off.fleche_enabled, "fleche_enabled should default to false");
 
         let fleche_in = InputState {
             footwork: FootworkCmd::Fleche,

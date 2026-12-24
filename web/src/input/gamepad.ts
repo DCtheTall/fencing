@@ -43,7 +43,6 @@ export interface GamepadLiveState {
 const MOVE_DEADZONE = 0.18;
 const AIM_DEADZONE = 0.10;
 const TRIGGER_THRESHOLD = 0.25;
-const FLECHE_FORWARD_THRESHOLD = 0.65;
 const LEAP_BACK_THRESHOLD = 0.55;
 const QUICK_PARRY_MAX_MS = 180;
 const DUCK_HOLD_MS = 250;
@@ -318,12 +317,12 @@ export class GamepadInputDriver {
     // Align yaw with fencer handedness so pushing stick right always moves tip screen-right (down-piste view)
     const orientedYaw = this.leftHanded ? -rawCurve.yaw : rawCurve.yaw;
 
-    // Blade-stick click = optional Hold-Angle Lock
+    // Blade-stick click (R3, mirrored L3) = Wrist Lock for flicking
     const angleLockBtn = btnPressed(gp, mirrored ? 10 : 11);
     if (angleLockBtn && !this.prevAngleLockBtn) {
       if (this.angleLocked) {
         this.angleLocked = false;
-      } else if (Math.hypot(orientedYaw, rawCurve.pitch) > 0.08) {
+      } else {
         this.angleLocked = true;
         this.lockedYaw = orientedYaw;
         this.lockedPitch = rawCurve.pitch;
@@ -334,8 +333,8 @@ export class GamepadInputDriver {
     let wristYaw = orientedYaw;
     let wristPitch = rawCurve.pitch;
     if (this.angleLocked) {
-      // Strong fresh stick deflection breaks angle lock automatically
-      if (Math.hypot(orientedYaw, rawCurve.pitch) > 0.65) {
+      // Strong fresh stick deflection breaks wrist lock automatically
+      if (Math.hypot(orientedYaw, rawCurve.pitch) > 0.72) {
         this.angleLocked = false;
       } else {
         wristYaw = this.lockedYaw;
@@ -454,19 +453,12 @@ export class GamepadInputDriver {
     this.prevStart = startBtn;
     this.prevSelect = selectBtn;
 
-    // 7. Footwork & Arm resolution
-    const flecheActive =
-      moveX > FLECHE_FORWARD_THRESHOLD &&
-      ((lungeBtn && extendActive) || moveClickBtn);
-    const leapActive =
-      !flecheActive &&
-      ((moveX < -LEAP_BACK_THRESHOLD && lungeBtn) ||
-        (moveClickBtn && moveX <= FLECHE_FORWARD_THRESHOLD));
+    // 7. Footwork & Arm resolution (v14+: flèche removed; L3 = Balestra / Leap, RB = Lunge, LB = Neural Parry Assist)
+    const flecheActive = false;
+    const leapActive = moveClickBtn || (moveX < -LEAP_BACK_THRESHOLD && lungeBtn);
 
     let footwork: number = FOOTWORK.IDLE;
-    if (flecheActive) {
-      footwork = FOOTWORK.FLECHE;
-    } else if (leapActive) {
+    if (leapActive) {
       footwork = FOOTWORK.LEAP;
     } else if (lungeBtn) {
       footwork = FOOTWORK.LUNGE;

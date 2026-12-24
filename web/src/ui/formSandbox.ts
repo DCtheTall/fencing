@@ -560,7 +560,7 @@ export class FormSandboxUI {
           <div class="btn-row" style="margin-top:6px">
             <button id="btn-lunge">Lunge</button>
             <button id="btn-recover">Recover</button>
-            <button id="btn-fleche">Flèche</button>
+            <button id="btn-leap">Balestra / Leap</button>
           </div>
         </div>
 
@@ -568,7 +568,7 @@ export class FormSandboxUI {
           <div class="section-title">Controls</div>
           <div><b>Mouse (Locked):</b> Wrist Torque &nbsp;|&nbsp; <kbd>LMB</kbd>/<kbd>RMB</kbd> Extend/Retract</div>
           <div><kbd>D</kbd>/<kbd>A</kbd> or <kbd>→</kbd>/<kbd>←</kbd> Step &nbsp;|&nbsp; <kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> Shift Stance</div>
-          <div><kbd>Space</kbd> Lunge &nbsp;|&nbsp; <kbd>Shift</kbd> Flèche &nbsp;|&nbsp; <kbd>1</kbd>-<kbd>8</kbd> Lines &nbsp;|&nbsp; <kbd>R</kbd> Reset</div>
+          <div><kbd>Space</kbd> Lunge &nbsp;|&nbsp; <kbd>Shift</kbd>/<kbd>Q</kbd> Balestra/Leap &nbsp;|&nbsp; <kbd>1</kbd>-<kbd>8</kbd> Lines &nbsp;|&nbsp; <kbd>R</kbd> Reset</div>
         </div>
       </div>
 
@@ -944,7 +944,7 @@ export class FormSandboxUI {
     container.querySelector("#btn-wild-swing")?.addEventListener("click", () => cb.onWildSwingDemo());
     container.querySelector("#btn-lunge")?.addEventListener("click", () => cb.onTriggerFootwork(FOOTWORK.LUNGE));
     container.querySelector("#btn-recover")?.addEventListener("click", () => cb.onTriggerFootwork(FOOTWORK.RECOVER));
-    container.querySelector("#btn-fleche")?.addEventListener("click", () => cb.onTriggerFootwork(FOOTWORK.FLECHE));
+    container.querySelector("#btn-leap")?.addEventListener("click", () => cb.onTriggerFootwork(FOOTWORK.LEAP));
 
     const chkDepth = container.querySelector("#chk-depth") as HTMLInputElement;
     chkDepth.addEventListener("change", () => cb.onDepthPrepassToggle(chkDepth.checked));

@@ -45,7 +45,7 @@ export class HomeLauncherUI {
           <button type="button" class="home-mode-card" data-dest="bout">
             <span class="home-mode-tag">5T · 15T · PRACTICE</span>
             <strong>Practice Bout</strong>
-            <span class="home-mode-desc">Fence 5-touch, 15-touch, or free practice against starter &amp; v13.3 Olympic bots.</span>
+            <span class="home-mode-desc">Fence 5-touch, 15-touch, or free practice against starter &amp; v14.0 Olympic bots.</span>
           </button>
           <button type="button" class="home-mode-card" data-dest="theatre">
             <span class="home-mode-tag">REPLAYS · VIDEO EXPORT</span>
