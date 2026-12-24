@@ -2593,7 +2593,7 @@ body.lobby-mode .settings-gear-btn {
   z-index: 42;
   display: flex;
   align-items: stretch;
-  justify-content: flex-start;
+  justify-content: flex-end;
   padding: 18px;
   pointer-events: none;
 }
