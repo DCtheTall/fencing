@@ -518,6 +518,7 @@ def train_meta(args: argparse.Namespace) -> None:
                 p2_height_m=p2_h,
                 momentum_enabled=True,
                 persistent_stamina=is_v9,
+                fleche_enabled=not bool(getattr(args, "no_fleche", False)),
             )
             hi = cursor + envs_per_bucket
             buckets.append((cursor, hi, env))
@@ -1299,6 +1300,7 @@ def main() -> None:
     p.add_argument("--v13", action="store_true", help="Use v13.0 Modern League: v12.4 visitors + 18-bout v12.4 live validation")
     p.add_argument("--v13_2", action="store_true", help="Use v13.2 Anti-PiL Hardening: 50/50 Static + Tempo-Snap PiL snipers + v13.1 validation")
     p.add_argument("--v13_3", action="store_true", help="Use v13.3 Human-Meta Polish: 33/33/33 Static PiL + Tempo-Snap PiL + Opp-Flèche rush + v13.2 validation")
+    p.add_argument("--no-fleche", action="store_true", help="Completely disable FootworkCmd::Fleche in all weapons (fleche_enabled=False)")
     p.add_argument("--sniper-opp", action="store_true", help="v11.2+: 15%% Tall Patient Line-Sniper opponent slots")
     p.add_argument("--rand-builds", action="store_true", help="v11.1+: ~15%% skewed/suboptimal opponent heights & stat builds")
     p.add_argument("--snapshot-pool", type=int, default=6, help="PFSP Meta snapshot ring size (12 for v11.1)")

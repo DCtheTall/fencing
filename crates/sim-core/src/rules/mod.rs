@@ -24,6 +24,9 @@ pub struct BoutConfig {
     /// Higher flèche stamina cost (0.090) & slightly lower leap cost (0.025) under persistent stamina.
     /// Defaults to `true` for new bouts; `false` preserves v12 costs (0.048 flèche, 0.030 leap).
     pub high_fleche_cost: bool,
+    /// Toggle for allowing `FootworkCmd::Fleche` in Épée & Foil (Sabre always bans flèche per FIE t.101).
+    /// Defaults to `true`; set `false` to completely disable flèching (e.g. for flèche-free RL training).
+    pub fleche_enabled: bool,
 }
 
 impl Default for BoutConfig {
@@ -36,6 +39,7 @@ impl Default for BoutConfig {
             sabre_lockout_secs: 0.170,
             priority_duration_secs: 60.0,
             high_fleche_cost: true,
+            fleche_enabled: true,
         }
     }
 }

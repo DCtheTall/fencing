@@ -4364,4 +4364,41 @@ mod tests {
             "post_halt_physics_enabled=false must keep blades frozen during halt"
         );
     }
+
+    #[test]
+    fn fleche_enabled_false_completely_blocks_fleche() {
+        let mut m_on = MatchState::new(Weapon::Epee, 77);
+        let mut m_off = MatchState::new(Weapon::Epee, 77);
+        m_off.set_fleche_enabled(false);
+
+        let fleche_in = InputState {
+            footwork: FootworkCmd::Fleche,
+            ..Default::default()
+        };
+        let idle = InputState::default();
+
+        for _ in 0..20 {
+            m_on.step(fleche_in, idle);
+            m_off.step(fleche_in, idle);
+        }
+
+        assert!(
+            matches!(m_on.fencers[0].footwork, FootworkState::Fleche { .. }),
+            "fleche_enabled=true should enter Fleche state"
+        );
+        assert!(
+            !matches!(m_off.fencers[0].footwork, FootworkState::Fleche { .. }),
+            "fleche_enabled=false must never enter Fleche state"
+        );
+        assert!(
+            (m_off.fencers[0].leg_stamina - 1.0).abs() < 1e-6,
+            "fleche_enabled=false must not burn flèche stamina, got {}",
+            m_off.fencers[0].leg_stamina
+        );
+        assert!(
+            (m_off.fencers[0].root_x - (-2.0)).abs() < 1e-4,
+            "fleche_enabled=false should stay at en-garde like Idle, got root_x={}",
+            m_off.fencers[0].root_x
+        );
+    }
 }

@@ -497,18 +497,23 @@ input[type="range"] {
   letter-spacing: 0.04em;
 }
 
-/* Sequential Referee RoW Callout Overlay (Bangers, white text + bold black stroke) */
+/* Sequential Referee RoW Callout Overlay (Bangers, horizontal flow with wrap, width-proportional) */
 .ref-callout-layer {
   position: fixed;
-  top: 5.5%;
+  top: calc(5.5% + 60px);
   left: 50%;
   transform: translateX(-50%);
+  width: 92vw;
+  max-width: 92vw;
   z-index: 40;
   pointer-events: none;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
-  gap: 6px;
+  column-gap: 1.4vw;
+  row-gap: 0.6vw;
   opacity: 1;
   transition: opacity 0.24s ease-out;
 }
@@ -523,11 +528,11 @@ input[type="range"] {
 
 .ref-call-line {
   font-family: "Bangers", Impact, "Arial Black", sans-serif;
-  font-size: clamp(36px, 4.4vw, 56px);
-  line-height: 1.02;
+  font-size: clamp(22px, 3.6vw, 56px);
+  line-height: 1.05;
   letter-spacing: 0.06em;
   color: #ffffff;
-  -webkit-text-stroke: 3px #000000;
+  -webkit-text-stroke: 0.065em #000000;
   paint-order: stroke fill;
   text-shadow:
     0 5px 0 #000000,
@@ -550,10 +555,38 @@ input[type="range"] {
 }
 
 .ref-call-line.ref-call-verdict {
-  font-size: clamp(44px, 5.4vw, 68px);
-  -webkit-text-stroke: 3.5px #000000;
+  font-size: clamp(26px, 4.3vw, 68px);
+  -webkit-text-stroke: 0.068em #000000;
   color: #ffffff;
-  margin-top: 2px;
+  margin-top: 0;
+}
+
+.ref-call-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: clamp(16px, 2.3vw, 36px);
+  height: clamp(16px, 2.3vw, 36px);
+  user-select: none;
+  animation: ref-call-pop 0.22s cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+
+.ref-call-arrow svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter:
+    drop-shadow(0 4px 0 #000000)
+    drop-shadow(2px 2px 0 #000000)
+    drop-shadow(0 8px 14px rgba(0, 0, 0, 0.5));
+}
+
+.ref-call-arrow polygon {
+  fill: #ffffff;
+  stroke: #000000;
+  stroke-width: 3.4;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
 }
 
 @keyframes ref-call-pop {

@@ -651,6 +651,8 @@ pub struct FencerState {
     /// Toggle for elevated flèche stamina cost (`0.090`) and tuned leap cost (`0.025`) under persistent stamina.
     /// Defaults to `true` for new matches; set `false` for bit-exact v12 replays (`0.048` flèche, `0.030` leap).
     pub high_fleche_cost: bool,
+    /// Toggle for allowing `FootworkCmd::Fleche` (`false` completely disables flèching).
+    pub fleche_enabled: bool,
     /// Toggle for footwork v2: flèche 200 ms forward-lean windup + post-flèche defensive/cooldown penalty,
     /// variable-commitment check-balestra, and forward-leap broken-time balestra hop chaining.
     /// Defaults to `true` for new matches; set `false` for bit-exact prior replays.
@@ -1046,6 +1048,7 @@ impl FencerState {
             persistent_stamina: true,
             leaps_enabled: true,
             high_fleche_cost: true,
+            fleche_enabled: true,
             footwork_v2_enabled: true,
             fleche_recovery_timer: 0.0,
             balestra_hop_window: 0.0,
@@ -2589,7 +2592,7 @@ impl FencerState {
             };
             return true;
         }
-        if cmd == FootworkCmd::Fleche {
+        if cmd == FootworkCmd::Fleche && self.fleche_enabled {
             let fleche_cost = if self.persistent_stamina {
                 if self.high_fleche_cost { 0.090 } else { 0.048 }
             } else {

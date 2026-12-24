@@ -366,7 +366,7 @@ export class SparkRenderer {
         tb = 0.48; // P2 (Right) Olympic Green
       }
 
-      // Layer 1: Expanding crisp SDF shockwave ring
+      // Layer 1: Expanding crisp SDF shockwave ring (+25% scale)
       const ring = this.allocEffect();
       ring.alive = true;
       ring.shape = SHAPE_RING;
@@ -375,8 +375,8 @@ export class SparkRenderer {
       ring.z = m.z;
       ring.age = 0;
       ring.life = 0.25;
-      ring.rStart = 0.035;
-      ring.rEnd = 0.34;
+      ring.rStart = 0.044;
+      ring.rEnd = 0.425;
       ring.param = 0.14;
       ring.hotCore = 0.72;
       ring.tiltRad = 0;
@@ -385,9 +385,9 @@ export class SparkRenderer {
       ring.b = tb;
       ring.alpha = 0.95;
       ring.lightPower = 0.95;
-      ring.lightRadius = 2.4;
+      ring.lightRadius = 3.0;
 
-      // Layer 2: Stylized 4-point impact slash-star (white core, team rim)
+      // Layer 2: Stylized 4-point impact slash-star (white core, team rim, +25% scale)
       const star = this.allocEffect();
       star.alive = true;
       star.shape = SHAPE_GLINT;
@@ -396,8 +396,8 @@ export class SparkRenderer {
       star.z = m.z;
       star.age = 0;
       star.life = 0.16;
-      star.rStart = 0.06;
-      star.rEnd = 0.28;
+      star.rStart = 0.075;
+      star.rEnd = 0.35;
       star.param = 0.82; // bold 4-point anime hit star
       star.hotCore = 0.92;
       star.tiltRad = (rng() - 0.5) * 0.7;
@@ -408,7 +408,7 @@ export class SparkRenderer {
       star.lightPower = 0;
       star.lightRadius = 0;
 
-      // Layer 3: Radial team-colored light halo
+      // Layer 3: Radial team-colored light halo (+25% scale)
       const halo = this.allocEffect();
       halo.alive = true;
       halo.shape = SHAPE_HALO;
@@ -417,8 +417,8 @@ export class SparkRenderer {
       halo.z = m.z;
       halo.age = 0;
       halo.life = 0.22;
-      halo.rStart = 0.08;
-      halo.rEnd = 0.26;
+      halo.rStart = 0.10;
+      halo.rEnd = 0.325;
       halo.param = 0;
       halo.hotCore = 0.45;
       halo.tiltRad = 0;
@@ -429,7 +429,7 @@ export class SparkRenderer {
       halo.lightPower = 0;
       halo.lightRadius = 0;
 
-      // Layer 4: Sleek low-gravity directional energy sparks
+      // Layer 4: Sleek low-gravity directional energy sparks (+25% burst reach & width)
       const count = 20;
       for (let i = 0; i < count; i++) {
         const p = this.allocParticle();
@@ -442,13 +442,13 @@ export class SparkRenderer {
         const theta = (i / count) * Math.PI * 2 + (rng() - 0.5) * 0.28;
         const cosPhi = -0.85 + rng() * 1.7;
         const sinPhi = Math.sqrt(Math.max(0, 1 - cosPhi * cosPhi));
-        const speed = 1.8 + rng() * 2.6;
+        const speed = (1.8 + rng() * 2.6) * 1.25;
         p.vx = sinPhi * Math.cos(theta) * speed;
         p.vy = cosPhi * speed;
         p.vz = sinPhi * Math.sin(theta) * speed;
         p.age = 0;
         p.life = 0.22 + rng() * 0.18;
-        p.baseWidth = 0.007 + rng() * 0.005;
+        p.baseWidth = (0.007 + rng() * 0.005) * 1.25;
         p.drag = 4.6 + rng() * 1.8;
         p.gravity = -2.2;
         p.r = tr;

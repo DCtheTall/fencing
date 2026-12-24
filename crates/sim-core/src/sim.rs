@@ -291,6 +291,9 @@ pub struct MatchState {
     /// blade-body deflection, and sticky tip anchoring) active while fencers coast down after Halt.
     /// Defaults to `true` for new matches; prior replays omitting this field load with `false`.
     pub post_halt_physics_enabled: bool,
+    /// Allow `FootworkCmd::Fleche` in Épée & Foil (`false` completely disables flèching; Sabre always bans it).
+    /// Defaults to `true` for new matches and prior replays omitting this field.
+    pub fleche_enabled: bool,
     /// Active sticky tip anchors for `[P1, P2]` (point weapons only).
     pub tip_anchors: [Option<TipAnchor>; 2],
 }
@@ -330,6 +333,8 @@ impl MatchState {
         let mut f1 = FencerState::with_blade_segments(-1.0, EN_GARDE_X, blade_params.segments);
         f0.high_fleche_cost = bout_config.high_fleche_cost;
         f1.high_fleche_cost = bout_config.high_fleche_cost;
+        f0.fleche_enabled = bout_config.fleche_enabled;
+        f1.fleche_enabled = bout_config.fleche_enabled;
         if weapon == Weapon::Sabre {
             f0.set_sabre_en_garde();
             f1.set_sabre_en_garde();
@@ -374,6 +379,7 @@ impl MatchState {
             sticky_tip_enabled: true,
             footwork_v2_enabled: true,
             post_halt_physics_enabled: true,
+            fleche_enabled: bout_config.fleche_enabled,
             tip_anchors: [None, None],
         }
     }
@@ -452,6 +458,15 @@ impl MatchState {
     /// Enables or disables post-halt coast-down physics & collision detection (`false` preserves bit-exact prior replays).
     pub fn set_post_halt_physics_enabled(&mut self, enabled: bool) {
         self.post_halt_physics_enabled = enabled;
+    }
+
+    /// Enables or disables flèching (`false` completely blocks `FootworkCmd::Fleche` in all weapons).
+    pub fn set_fleche_enabled(&mut self, enabled: bool) {
+        self.fleche_enabled = enabled;
+        self.bout_config.fleche_enabled = enabled;
+        for f in &mut self.fencers {
+            f.fleche_enabled = enabled;
+        }
     }
 
     /// Enables or disables v7 footwork momentum, balestra hop-lunges, and reprise chains.
@@ -562,6 +577,7 @@ impl MatchState {
         let sticky_tip_enabled = self.sticky_tip_enabled;
         let footwork_v2_enabled = self.footwork_v2_enabled;
         let post_halt_physics_enabled = self.post_halt_physics_enabled;
+        let fleche_enabled = self.fleche_enabled;
         *self = Self::with_params(
             weapon,
             seed,
@@ -583,6 +599,7 @@ impl MatchState {
         self.set_sticky_tip_enabled(sticky_tip_enabled);
         self.set_footwork_v2_enabled(footwork_v2_enabled);
         self.set_post_halt_physics_enabled(post_halt_physics_enabled);
+        self.set_fleche_enabled(fleche_enabled);
         for i in 0..2 {
             if handedness[i] < 0.0 {
                 self.set_handedness(i, true);
@@ -665,6 +682,7 @@ impl MatchState {
             self.fencers[idx].persistent_stamina = self.persistent_stamina;
             self.fencers[idx].leaps_enabled = self.leaps_enabled;
             self.fencers[idx].high_fleche_cost = self.high_fleche_cost;
+            self.fencers[idx].fleche_enabled = self.fleche_enabled;
             self.fencers[idx].footwork_v2_enabled = self.footwork_v2_enabled;
             if (self.fencer_heights[idx] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[idx].set_height_m(self.fencer_heights[idx]);
@@ -713,6 +731,7 @@ impl MatchState {
             self.fencers[i].persistent_stamina = self.persistent_stamina;
             self.fencers[i].leaps_enabled = self.leaps_enabled;
             self.fencers[i].high_fleche_cost = self.high_fleche_cost;
+            self.fencers[i].fleche_enabled = self.fleche_enabled;
             self.fencers[i].footwork_v2_enabled = self.footwork_v2_enabled;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
@@ -768,6 +787,7 @@ impl MatchState {
             self.fencers[i].persistent_stamina = self.persistent_stamina;
             self.fencers[i].leaps_enabled = self.leaps_enabled;
             self.fencers[i].high_fleche_cost = self.high_fleche_cost;
+            self.fencers[i].fleche_enabled = self.fleche_enabled;
             self.fencers[i].footwork_v2_enabled = self.footwork_v2_enabled;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
@@ -817,6 +837,7 @@ impl MatchState {
             self.fencers[i].persistent_stamina = self.persistent_stamina;
             self.fencers[i].leaps_enabled = self.leaps_enabled;
             self.fencers[i].high_fleche_cost = self.high_fleche_cost;
+            self.fencers[i].fleche_enabled = self.fleche_enabled;
             self.fencers[i].footwork_v2_enabled = self.footwork_v2_enabled;
             if (self.fencer_heights[i] - DEFAULT_FENCER_HEIGHT_M).abs() > 1e-9 {
                 self.fencers[i].set_height_m(self.fencer_heights[i]);
@@ -1207,7 +1228,8 @@ impl MatchState {
         self.row_events.clear();
 
         // FIE Sabre t.101: Flèche (crossing feet forward) is banned for offense.
-        if self.weapon == Weapon::Sabre {
+        // Also honor explicit `fleche_enabled == false` (e.g. flèche-free RL training).
+        if self.weapon == Weapon::Sabre || !self.fleche_enabled {
             if p1_input.footwork == FootworkCmd::Fleche {
                 p1_input.footwork = FootworkCmd::Idle;
             }

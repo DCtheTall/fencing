@@ -434,6 +434,14 @@ export class RefCalloutOverlay {
         } else if (line.owner === 1) {
           el.classList.add("ref-call-right");
         }
+        if (i > 0) {
+          const arrow = document.createElement("span");
+          arrow.className = "ref-call-arrow";
+          arrow.setAttribute("aria-hidden", "true");
+          arrow.innerHTML =
+            '<svg viewBox="0 0 28 28" focusable="false"><polygon points="5,4 24,14 5,24 10,14" /></svg>';
+          this.root.appendChild(arrow);
+        }
         el.textContent = line.text;
         this.root.appendChild(el);
       }, i * stepDelayMs);

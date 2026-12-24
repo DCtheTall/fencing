@@ -181,6 +181,9 @@ struct ReplayFileJson {
     /// Keep non-scoring physics & collision detection active during post-halt coast-down (omitted in prior replays -> `false`).
     #[serde(default, alias = "post_halt_physics_enabled", skip_serializing_if = "Option::is_none")]
     post_halt_physics_enabled: Option<bool>,
+    /// Allow `FootworkCmd::Fleche` in Épée & Foil (omitted in prior replays -> `true`).
+    #[serde(default, alias = "fleche_enabled", skip_serializing_if = "Option::is_none")]
+    fleche_enabled: Option<bool>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -318,6 +321,11 @@ impl WasmMatch {
     /// Enables or disables post-halt coast-down physics and collision detection.
     pub fn set_post_halt_physics_enabled(&mut self, enabled: bool) {
         self.state.set_post_halt_physics_enabled(enabled);
+    }
+
+    /// Enables or disables flèching (`false` completely blocks `FootworkCmd::Fleche`).
+    pub fn set_fleche_enabled(&mut self, enabled: bool) {
+        self.state.set_fleche_enabled(enabled);
     }
 
     /// Sets the desired stance depth for fencer `idx` (`0 = Standard`, `1 = Deep`, `2 = High`, `3 = Duck`).
@@ -731,6 +739,7 @@ impl WasmMatch {
             sticky_tip_enabled: Some(self.state.sticky_tip_enabled),
             footwork_v2_enabled: Some(self.state.footwork_v2_enabled),
             post_halt_physics_enabled: Some(self.state.post_halt_physics_enabled),
+            fleche_enabled: Some(self.state.fleche_enabled),
             final_hash: format!("{:016x}", self.replay.final_hash),
             scores: self.state.scores,
             frames,
@@ -774,6 +783,8 @@ impl WasmMatch {
         sim_state.set_footwork_v2_enabled(file.footwork_v2_enabled.unwrap_or(false));
         // Prior replays lacking `postHaltPhysicsEnabled` replay bit-identically with frozen halt pauses
         sim_state.set_post_halt_physics_enabled(file.post_halt_physics_enabled.unwrap_or(false));
+        // Prior replays lacking `flecheEnabled` preserve standard flèching (`true`)
+        sim_state.set_fleche_enabled(file.fleche_enabled.unwrap_or(true));
         if file.p1_left_handed {
             sim_state.set_handedness(0, true);
         }

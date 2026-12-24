@@ -1069,6 +1069,7 @@ def train_weapon_tactics(
     parser.add_argument("--v13", action="store_true", help="v13.0 Modern League: uses v12.4 visitors + 18-bout v12.4 live validation (replaces legacy v4.4/v4.5/v5.2 val)")
     parser.add_argument("--v13_2", action="store_true", help="v13.2 Anti-PiL Tempo-Snap Hardening: 10%% Tempo-Snap multi-line PiL + impact walk-in penalty + v13.1 validation")
     parser.add_argument("--v13_3", action="store_true", help="v13.3 Human-Meta Polish: adds 5%% Tall Opposition-Flèche/Straight-4 rush + 2.5%% Idle target + v13.2 validation")
+    parser.add_argument("--no-fleche", action="store_true", help="Completely disable FootworkCmd::Fleche in all weapons (fleche_enabled=False)")
     parser.add_argument("--pred-coef", type=float, default=0.0, help="v10.1+: auxiliary predictive world-model MSE loss weight (e.g. 0.15)")
     args = parser.parse_args()
     if getattr(args, "v13_3", False):
@@ -1218,6 +1219,7 @@ def train_weapon_tactics(
                     record_replays=False,
                     blade_segments=args.blade_segments,
                     persistent_stamina=bool(getattr(args, "v9", False)),
+                    fleche_enabled=not bool(getattr(args, "no_fleche", False)),
                 )
                 hi = offset + envs_per_bucket
                 buckets.append((offset, hi, env))

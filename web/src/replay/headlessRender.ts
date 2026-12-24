@@ -630,7 +630,7 @@ function drawScoreboardHud(ctx: CanvasRenderingContext2D, width: number, snap: H
   ctx.restore();
 }
 
-/** Draws sequential Bangers-font referee callouts with exact pop/fade and red/green fencer tints. */
+/** Draws sequential Bangers-font referee callouts horizontally across the screen (wrapping only if needed), sized proportionally to screen width. */
 function drawRefCallouts(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -639,7 +639,13 @@ function drawRefCallouts(
 ): void {
   if (state.lines.length === 0 || state.fadeAlpha <= 0.001) return;
   const cx = width * 0.5;
-  const startY = Math.round(height * 0.23);
+  const startY = Math.round(height * 0.21) + 60;
+  const maxRowW = width * 0.90;
+  const gapX = Math.round(width * 0.014);
+  const rowGapY = Math.round(width * 0.012);
+  const baseFont = Math.round(width * 0.036);
+  const verdictFont = Math.round(width * 0.043);
+  const arrowSize = Math.round(width * 0.023);
 
   ctx.save();
   ctx.globalAlpha = state.fadeAlpha;
@@ -647,52 +653,115 @@ function drawRefCallouts(
   ctx.textBaseline = "middle";
   ctx.lineJoin = "round";
 
-  let cursorY = startY;
-  for (const line of state.lines) {
-    const fontSize = line.isVerdict ? 64 : 52;
-    // Match CSS `@keyframes ref-call-pop` (220ms spring pop 0.55 -> 1.07 -> 1.0)
-    const p = Math.min(1, line.ageMs / 220);
-    let scale = 1.0;
-    let yOff = 0;
-    if (p < 0.7) {
-      const t = p / 0.7;
-      scale = 0.55 + (1.07 - 0.55) * (1 - (1 - t) * (1 - t));
-      yOff = 14 * (1 - t);
-    } else {
-      const t = (p - 0.7) / 0.3;
-      scale = 1.07 - 0.07 * t;
-    }
-
-    const fillColor = line.isVerdict
-      ? "#ffffff"
-      : line.owner === 0
-        ? "#ffb0b0"
-        : line.owner === 1
-          ? "#aefcd0"
-          : "#ffffff";
-
-    ctx.save();
-    ctx.translate(cx, cursorY + yOff);
-    ctx.scale(scale, scale);
+  interface MeasuredItem {
+    line: RefCallRenderState["lines"][number];
+    fontSize: number;
+    w: number;
+    hasLeadingArrow: boolean;
+  }
+  const rows: { items: MeasuredItem[]; totalW: number; maxFont: number }[] = [];
+  for (let i = 0; i < state.lines.length; i++) {
+    const line = state.lines[i];
+    const fontSize = line.isVerdict ? verdictFont : baseFont;
     ctx.font = `900 ${fontSize}px "Bangers", Impact, "Arial Black", sans-serif`;
+    const w = ctx.measureText(line.text).width + Math.round(fontSize * 0.2);
+    const hasLeadingArrow = i > 0;
+    const arrowAdvance = hasLeadingArrow ? arrowSize + gapX : 0;
+    const cur = rows[rows.length - 1];
+    if (!cur || cur.totalW + gapX + arrowAdvance + w > maxRowW) {
+      rows.push({
+        items: [{ line, fontSize, w, hasLeadingArrow }],
+        totalW: arrowAdvance + w,
+        maxFont: fontSize,
+      });
+    } else {
+      cur.items.push({ line, fontSize, w, hasLeadingArrow });
+      cur.totalW += gapX + arrowAdvance + w;
+      if (fontSize > cur.maxFont) cur.maxFont = fontSize;
+    }
+  }
 
-    // Crisp drop shadow + thick black comic outline
-    ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
-    ctx.shadowOffsetX = 3;
-    ctx.shadowOffsetY = 5;
-    ctx.shadowBlur = 10;
-    ctx.strokeStyle = "#000000";
-    ctx.lineWidth = line.isVerdict ? 9 : 7.5;
-    ctx.strokeText(line.text, 0, 0);
+  let cursorY = startY;
+  for (const row of rows) {
+    let x = cx - row.totalW * 0.5;
+    for (const item of row.items) {
+      const { line, fontSize, w, hasLeadingArrow } = item;
+      // Match CSS `@keyframes ref-call-pop` (220ms spring pop 0.55 -> 1.07 -> 1.0)
+      const p = Math.min(1, line.ageMs / 220);
+      let scale = 1.0;
+      let yOff = 0;
+      if (p < 0.7) {
+        const t = p / 0.7;
+        scale = 0.55 + (1.07 - 0.55) * (1 - (1 - t) * (1 - t));
+        yOff = 14 * (1 - t);
+      } else {
+        const t = (p - 0.7) / 0.3;
+        scale = 1.07 - 0.07 * t;
+      }
 
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetX = 0;
-    ctx.shadowOffsetY = 0;
-    ctx.fillStyle = fillColor;
-    ctx.fillText(line.text, 0, 0);
-    ctx.restore();
+      if (hasLeadingArrow) {
+        const arrowCx = x + arrowSize * 0.5;
+        const r = arrowSize * 0.5;
+        ctx.save();
+        ctx.translate(arrowCx, cursorY + yOff);
+        ctx.scale(scale, scale);
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.65, -r * 0.72);
+        ctx.lineTo(r * 0.78, 0);
+        ctx.lineTo(-r * 0.65, r * 0.72);
+        ctx.lineTo(-r * 0.25, 0);
+        ctx.closePath();
 
-    cursorY += line.isVerdict ? 66 : 56;
+        ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
+        ctx.shadowOffsetX = 3;
+        ctx.shadowOffsetY = 5;
+        ctx.shadowBlur = 10;
+        ctx.strokeStyle = "#000000";
+        ctx.lineWidth = Math.max(4, Math.round(baseFont * 0.145));
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        ctx.restore();
+
+        x += arrowSize + gapX;
+      }
+
+      const itemCx = x + w * 0.5;
+      const fillColor = line.isVerdict
+        ? "#ffffff"
+        : line.owner === 0
+          ? "#ffb0b0"
+          : line.owner === 1
+            ? "#aefcd0"
+            : "#ffffff";
+
+      ctx.save();
+      ctx.translate(itemCx, cursorY + yOff);
+      ctx.scale(scale, scale);
+      ctx.font = `900 ${fontSize}px "Bangers", Impact, "Arial Black", sans-serif`;
+
+      ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
+      ctx.shadowOffsetX = 3;
+      ctx.shadowOffsetY = 5;
+      ctx.shadowBlur = 10;
+      ctx.strokeStyle = "#000000";
+      ctx.lineWidth = Math.max(5, Math.round(fontSize * 0.145));
+      ctx.strokeText(line.text, 0, 0);
+
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.fillStyle = fillColor;
+      ctx.fillText(line.text, 0, 0);
+      ctx.restore();
+
+      x += w + gapX;
+    }
+    cursorY += Math.round(row.maxFont * 1.15) + rowGapY;
   }
 
   ctx.restore();
