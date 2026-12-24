@@ -343,57 +343,69 @@ export class BoutLobbyUI {
             <h2>CHOOSE YOUR FENCER &amp; OPPONENT</h2>
           </div>
           <div class="bout-lobby-top-controls">
-            <div class="lobby-seg" id="lobby-weapon-seg">
-              <button type="button" data-weapon="epee" class="active">Épée</button>
-              <button type="button" data-weapon="foil">Foil</button>
-              <button type="button" data-weapon="sabre">Sabre</button>
+            <div class="lobby-ctrl-group">
+              <span class="lobby-ctrl-label">Weapon</span>
+              <div class="lobby-seg" id="lobby-weapon-seg">
+                <button type="button" data-weapon="epee" class="active" title="Épée: Full-body target, no Right-of-Way, double touches count">Épée</button>
+                <button type="button" data-weapon="foil" title="Foil: Torso target only, Right-of-Way rules apply">Foil</button>
+                <button type="button" data-weapon="sabre" title="Sabre: Cuts &amp; thrusts above the waist, fast Right-of-Way">Sabre</button>
+              </div>
             </div>
-            <div class="lobby-seg" id="lobby-format-seg">
-              <button type="button" data-format="5,180" class="active">5-Touch</button>
-              <button type="button" data-format="15,180">15-Touch</button>
-              <button type="button" data-format="99,0">Practice</button>
+            <div class="lobby-ctrl-group">
+              <span class="lobby-ctrl-label">Bout Rules</span>
+              <div class="lobby-seg" id="lobby-format-seg">
+                <button type="button" data-format="5,180" class="active" title="Pool bout: First to 5 touches (3 min)">5-Touch</button>
+                <button type="button" data-format="15,180" title="Direct Elimination: First to 15 touches (Olympic format)">15-Touch</button>
+                <button type="button" data-format="99,0" title="Unlimited touches and no timer — open sparring">Practice</button>
+              </div>
             </div>
-            <div class="lobby-seg" id="lobby-camera-seg">
-              <button type="button" data-cam="side" class="active">Side</button>
-              <button type="button" data-cam="front34">3/4</button>
-              <button type="button" data-cam="shoulder">Shoulder</button>
-              <button type="button" data-cam="firstPerson">1st Person</button>
+            <div class="lobby-ctrl-group">
+              <span class="lobby-ctrl-label">Camera View</span>
+              <div class="lobby-seg" id="lobby-camera-seg">
+                <button type="button" data-cam="side" class="active" title="Classic broadcast side-on strip view">Side</button>
+                <button type="button" data-cam="front34" title="Angled 3/4 depth view">3/4</button>
+                <button type="button" data-cam="shoulder" title="Over-the-shoulder view behind your fencer">Shoulder</button>
+                <button type="button" data-cam="firstPerson" title="First-person view from inside your mask">1st Person</button>
+              </div>
             </div>
-            <button type="button" class="lobby-ghost-btn" id="lobby-back-home">&larr; Home</button>
-            <button type="button" class="lobby-ghost-btn" id="lobby-open-builder">Edit Fencer</button>
-            <button type="button" class="lobby-ghost-btn" id="lobby-open-drills">Drills</button>
-            <button type="button" class="lobby-ghost-btn" id="lobby-open-theatre">Theatre</button>
-            <button type="button" class="lobby-ghost-btn" id="lobby-open-sandbox">Tuning</button>
+            <div class="lobby-nav-cluster">
+              <button type="button" class="lobby-ghost-btn" id="lobby-back-home" title="Return to Main Menu">&larr; Home</button>
+              <button type="button" class="lobby-ghost-btn" id="lobby-open-builder" title="Edit and save your default fencer profile">Edit Fencer</button>
+              <button type="button" class="lobby-ghost-btn" id="lobby-open-drills" title="Practice footwork, parries &amp; bladework drills">Drills</button>
+              <button type="button" class="lobby-ghost-btn" id="lobby-open-theatre" title="Watch v14.0 Olympic AI bout replays">Theatre</button>
+              <button type="button" class="lobby-ghost-btn" id="lobby-open-sandbox" title="Open advanced physics &amp; tuning panel">Tuning</button>
+            </div>
           </div>
         </div>
 
         <div class="bout-lobby-visuals">
           <div class="lobby-vis-group">
-            <span class="lobby-vis-label">Model</span>
+            <span class="lobby-vis-label">Render Style</span>
             <div class="lobby-mini-seg" id="lobby-style-seg">
-              <button type="button" data-style="model3d" class="active">3D</button>
-              <button type="button" data-style="cel3d">Cel</button>
-              <button type="button" data-style="octaTaper">Wire</button>
+              <button type="button" data-style="model3d" class="active" title="Realistic 3D fencer models">3D</button>
+              <button type="button" data-style="cel3d" title="Anime cel-shaded models with stylized trails">Cel</button>
+              <button type="button" data-style="octaTaper" title="Minimal kinematic wireframe view">Wire</button>
             </div>
           </div>
           <div class="lobby-vis-group" id="lobby-gender-group">
-            <span class="lobby-vis-label">P1</span>
+            <span class="lobby-vis-label">P1 Body</span>
             <div class="lobby-mini-seg" id="lobby-p1-gender-seg">
-              <button type="button" data-gender="female" class="active">F</button>
-              <button type="button" data-gender="male">M</button>
+              <button type="button" data-gender="female" class="active" title="Your fencer model: Female">F</button>
+              <button type="button" data-gender="male" title="Your fencer model: Male">M</button>
             </div>
-            <span class="lobby-vis-label" style="margin-left:4px">P2</span>
+            <span class="lobby-vis-label" style="margin-left:4px">P2 Body</span>
             <div class="lobby-mini-seg" id="lobby-p2-gender-seg">
-              <button type="button" data-gender="female" class="active">F</button>
-              <button type="button" data-gender="male">M</button>
+              <button type="button" data-gender="female" class="active" title="Opponent model: Female">F</button>
+              <button type="button" data-gender="male" title="Opponent model: Male">M</button>
             </div>
           </div>
           <div class="lobby-vis-toggles">
-            <label class="lobby-chk"><input type="checkbox" id="lobby-chk-pixel" /> Pixel Art</label>
-            <label class="lobby-chk"><input type="checkbox" id="lobby-chk-lights" checked /> Lights</label>
-            <label class="lobby-chk saber-chk"><input type="checkbox" id="lobby-chk-saber" /> Lightsaber</label>
-            <label class="lobby-chk" style="color:#7dd3fc"><input type="checkbox" id="lobby-chk-lightning" /> Lightning</label>
-            <label class="lobby-chk" style="color:#fb923c"><input type="checkbox" id="lobby-chk-fire" /> Fire</label>
+            <span class="lobby-vis-label">Visual FX</span>
+            <label class="lobby-chk" title="Retro low-resolution pixel-art shader"><input type="checkbox" id="lobby-chk-pixel" /> Pixel Art</label>
+            <label class="lobby-chk" title="Overhead Grand Palais arena spotlight"><input type="checkbox" id="lobby-chk-lights" checked /> Arena Lights</label>
+            <label class="lobby-chk saber-chk" title="Glowing lightsaber blades &amp; light-painting trails"><input type="checkbox" id="lobby-chk-saber" /> Lightsaber</label>
+            <label class="lobby-chk" style="color:#7dd3fc" title="Crackling electric lightning blade trails"><input type="checkbox" id="lobby-chk-lightning" /> Lightning</label>
+            <label class="lobby-chk" style="color:#fb923c" title="Animated fire / wind-breathing blade ribbons"><input type="checkbox" id="lobby-chk-fire" /> Fire</label>
           </div>
         </div>
 
@@ -403,32 +415,40 @@ export class BoutLobbyUI {
             <div class="lobby-col-head">
               <h3>1. Your Fencer (Left · Red)</h3>
             </div>
+            <div class="lobby-col-hint">Pick a stat preset below, then fine-tune height, grip &amp; blade stiffness.</div>
             <div class="lobby-scroll" id="lobby-arch-list"></div>
             <div class="lobby-custom-box">
               <div class="lobby-custom-row">
-                <label>Height <strong id="lobby-height-val">1.80 m</strong></label>
+                <label>Fencer Height <strong id="lobby-height-val">1.80 m</strong> <span class="lobby-inline-note">(reach vs. target size)</span></label>
                 <input type="range" id="lobby-height-slider" min="1.60" max="2.05" step="0.01" value="1.80" />
               </div>
               <div class="lobby-custom-row two-col">
-                <div class="lobby-mini-seg" id="lobby-hand-seg">
-                  <button type="button" data-lh="0" class="active">Right-Handed</button>
-                  <button type="button" data-lh="1">Left-Handed</button>
+                <div class="lobby-field">
+                  <span class="lobby-opt-label">Handedness</span>
+                  <div class="lobby-mini-seg" id="lobby-hand-seg">
+                    <button type="button" data-lh="0" class="active" title="Right-handed fencer">Right</button>
+                    <button type="button" data-lh="1" title="Left-handed (southpaw) fencer">Left</button>
+                  </div>
                 </div>
-                <div class="lobby-mini-seg" id="lobby-grip-seg">
-                  <button type="button" data-fg="0" class="active">Pistol</button>
-                  <button type="button" data-fg="1">French</button>
+                <div class="lobby-field" title="Épée only: Pistol grip gives stronger binds; French grip adds extra reach">
+                  <span class="lobby-opt-label">Grip (Épée Only)</span>
+                  <div class="lobby-mini-seg" id="lobby-grip-seg">
+                    <button type="button" data-fg="0" class="active" title="Orthopedic pistol grip: stronger blade control &amp; binds">Pistol</button>
+                    <button type="button" data-fg="1" title="Pommeled French grip: extra reach for hand snipes">French</button>
+                  </div>
                 </div>
               </div>
               <div class="lobby-custom-row">
+                <span class="lobby-opt-label">Blade Stiffness <span class="lobby-inline-note">(Flex = easier flicks · X-Firm = crisp beats)</span></span>
                 <div class="lobby-mini-seg" id="lobby-firm-seg">
-                  <button type="button" data-firm="flexible">Flex</button>
-                  <button type="button" data-firm="medium" class="active">Med</button>
-                  <button type="button" data-firm="firm">Firm</button>
-                  <button type="button" data-firm="extraFirm">X-Firm</button>
+                  <button type="button" data-firm="flexible" title="Flexible blade: whips around guards easily for flicks">Flex</button>
+                  <button type="button" data-firm="medium" class="active" title="Medium blade: balanced flick &amp; point control">Med</button>
+                  <button type="button" data-firm="firm" title="Firm blade: crisp point accuracy &amp; solid parries">Firm</button>
+                  <button type="button" data-firm="extraFirm" title="Extra-Firm blade: maximum bind leverage &amp; direct point control">X-Firm</button>
                 </div>
               </div>
               <div class="lobby-custom-row">
-                <label>Shoes <strong id="lobby-shoe-val">Classic White</strong></label>
+                <label>Shoe Colorway <strong id="lobby-shoe-val">Classic White</strong></label>
                 <div id="lobby-shoe-seg" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
                   ${SHOE_COLORWAYS.map(
                     (c, i) =>
@@ -443,16 +463,18 @@ export class BoutLobbyUI {
           <section class="lobby-col">
             <div class="lobby-col-head">
               <h3>2. Opponent (Right · Green)</h3>
-              <span class="lobby-bridge-pill" id="lobby-bridge-pill">Connecting RL bots…</span>
+              <span class="lobby-bridge-pill" id="lobby-bridge-pill">Loading v14.0 bots…</span>
             </div>
+            <div class="lobby-col-hint">Warm up with Idle / Aggressive bots, or challenge a trained v14.0 AI Olympian.</div>
             <div class="lobby-scroll" id="lobby-opp-list"></div>
           </section>
 
           <!-- Column 3: Gamepad Setup & Live Tester -->
           <section class="lobby-col">
             <div class="lobby-col-head">
-              <h3>3. Controller &amp; Gamepad Setup</h3>
+              <h3>3. Controller &amp; Assists</h3>
             </div>
+            <div class="lobby-col-hint">Move sticks or press buttons to test your gamepad, or play with Keyboard + Mouse.</div>
             <div class="lobby-gp-banner" id="lobby-gp-banner">
               Keyboard &amp; Mouse Active — Connect a gamepad &amp; press any button
             </div>
@@ -486,23 +508,25 @@ export class BoutLobbyUI {
             </div>
 
             <div class="lobby-gp-opts">
-              <div class="lobby-opt-label">Controller Orientation (any handedness)</div>
+              <div class="lobby-opt-label">Stick Layout <span class="lobby-inline-note">(which stick moves vs. aims blade)</span></div>
               <div class="lobby-mini-seg" id="lobby-orient-seg">
-                <button type="button" data-orient="standard" class="active">Standard</button>
-                <button type="button" data-orient="mirrored">Mirrored</button>
-                <button type="button" data-orient="auto">Auto</button>
+                <button type="button" data-orient="standard" class="active" title="Left Stick moves feet, Right Stick aims blade">Standard</button>
+                <button type="button" data-orient="mirrored" title="Right Stick moves feet, Left Stick aims blade">Mirrored</button>
+                <button type="button" data-orient="auto" title="Automatically mirrors controls when fencing left-handed">Auto</button>
               </div>
-              <div class="lobby-chk-row">
-                <label class="lobby-chk"><input type="checkbox" id="lobby-gp-haptics" checked /> Dual-Rumble Haptics</label>
-                <button type="button" class="lobby-tiny-btn" id="lobby-test-rumble">Test</button>
-              </div>
-              <div class="lobby-chk-row">
-                <label class="lobby-chk" title="Subtle magnetic snap to target when extending your arm (player only)"><input type="checkbox" id="lobby-chk-aim-assist" checked /> Aim Assist (Extend)</label>
-                <label class="lobby-chk" title="Tap LB (or E) for neural parry assist (player only)"><input type="checkbox" id="lobby-chk-parry-assist" checked /> Neural Parry Assist (LB / E)</label>
-              </div>
+              <div class="lobby-opt-label">Blade Stick Sensitivity</div>
               <div class="lobby-mini-seg" id="lobby-curve-seg">
-                <button type="button" data-curve="balanced" class="active">Balanced Curve</button>
-                <button type="button" data-curve="precision">Precision Curve</button>
+                <button type="button" data-curve="balanced" class="active" title="Faster outer-zone response for flicks &amp; quick parries">Balanced Curve</button>
+                <button type="button" data-curve="precision" title="Wider fine-control inner zone for pinpoint hand/torso hits">Precision Curve</button>
+              </div>
+              <div class="lobby-opt-label">Player Assists &amp; Feedback</div>
+              <div class="lobby-chk-row">
+                <label class="lobby-chk" title="Vibration feedback on blade clashes, parries, touches &amp; on-target aim"><input type="checkbox" id="lobby-gp-haptics" checked /> Dual-Rumble Haptics</label>
+                <button type="button" class="lobby-tiny-btn" id="lobby-test-rumble" title="Send a test pulse to your gamepad">Test</button>
+              </div>
+              <div class="lobby-chk-row">
+                <label class="lobby-chk" title="Subtle magnetic snap toward valid target when extending your arm (player only)"><input type="checkbox" id="lobby-chk-aim-assist" checked /> Aim Assist (Extend)</label>
+                <label class="lobby-chk" title="Tap LB (or E) for automatic smart parry defense (player only)"><input type="checkbox" id="lobby-chk-parry-assist" checked /> Neural Parry Assist (LB / E)</label>
               </div>
             </div>
 
