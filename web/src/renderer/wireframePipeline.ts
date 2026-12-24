@@ -168,6 +168,7 @@ export class WireframeRenderer {
   private fireTrailEnabled = false;
   private smoothedBones = new Float32Array(MAX_BONES * 8);
   private smoothedBoneCount = 0;
+  private animTimeSec = 0;
   private pixelArtPipeline: GPURenderPipeline;
   private pixelArtBindGroupLayout: GPUBindGroupLayout;
   private pixelArtBindGroup: GPUBindGroup | null = null;
@@ -678,6 +679,27 @@ export class WireframeRenderer {
         Math.abs(boneFloatView[0] - this.smoothedBones[0]) > 0.30 ||
         (p2Off < floatCount && Math.abs(boneFloatView[p2Off] - this.smoothedBones[p2Off]) > 0.30);
 
+      const safeDt = Math.max(1 / 240, Math.min(0.1, dt));
+      this.animTimeSec += safeDt;
+
+      // Subtle organic multi-frequency sway for the off-hand elbow (with phase-lagged hand follow-through)
+      const offArmSway = (team: 0 | 1, t: number): [number, number, number] => {
+        const ph = team === 0 ? 0.0 : 2.71828;
+        const sx =
+          0.011 * Math.sin(t * 1.35 + ph) +
+          0.007 * Math.sin(t * 2.47 + ph * 1.7 + 0.9) +
+          0.004 * Math.sin(t * 3.83 + ph * 0.6 + 2.1);
+        const sy =
+          0.014 * Math.sin(t * 1.12 + ph * 1.3 + 1.2) +
+          0.008 * Math.sin(t * 2.19 + ph * 0.8 + 3.1) +
+          0.004 * Math.sin(t * 3.41 + ph * 1.9 + 0.4);
+        const sz =
+          0.012 * Math.sin(t * 0.93 + ph * 2.1 + 2.4) +
+          0.007 * Math.sin(t * 1.91 + ph * 1.1 + 0.5) +
+          0.004 * Math.sin(t * 3.17 + ph * 1.4 + 4.0);
+        return [sx, sy, sz];
+      };
+
       if (teleported) {
         this.smoothedBones.set(boneFloatView.subarray(0, floatCount), 0);
         this.smoothedBoneCount = clampedBones;
@@ -685,7 +707,6 @@ export class WireframeRenderer {
         // Active fencing: velocity-adaptive One-Euro visual smoothing per limb group
         // Smooths 30 Hz bot footwork/guard jitter on legs & arms while staying near-zero-lag
         // on fast lunges/extensions and keeping blade tips 100% locked to exact physics.
-        const safeDt = Math.max(1 / 240, Math.min(0.1, dt));
         const twoPiDt = 2 * Math.PI * safeDt;
         const oneEuroAlpha = (dx: number, dy: number, dz: number, minCutoff: number, beta: number): number => {
           const speed = Math.hypot(dx, dy, dz) / safeDt;
@@ -717,12 +738,30 @@ export class WireframeRenderer {
           const localIdx = team === 0 ? i : i - p2Start;
           const isBladeSeg = localStyle > 1.5 && localStyle < 2.5;
 
-          const rx0 = boneFloatView[o + 0];
-          const ry0 = boneFloatView[o + 1];
-          const rz0 = boneFloatView[o + 2];
-          const rx1 = boneFloatView[o + 4];
-          const ry1 = boneFloatView[o + 5];
-          const rz1 = boneFloatView[o + 6];
+          let rx0 = boneFloatView[o + 0];
+          let ry0 = boneFloatView[o + 1];
+          let rz0 = boneFloatView[o + 2];
+          let rx1 = boneFloatView[o + 4];
+          let ry1 = boneFloatView[o + 5];
+          let rz1 = boneFloatView[o + 6];
+
+          if (localIdx === 9) {
+            // Off-hand upper arm: shoulder stays anchored, elbow gets subtle organic sway
+            const [ex, ey, ez] = offArmSway(team, this.animTimeSec);
+            rx1 += ex;
+            ry1 += ey;
+            rz1 += ez;
+          } else if (localIdx === 10) {
+            // Off-hand forearm: elbow matches bone 9 end, hand trails with slight phase lag
+            const [ex, ey, ez] = offArmSway(team, this.animTimeSec);
+            const [hx, hy, hz] = offArmSway(team, this.animTimeSec - 0.18);
+            rx0 += ex;
+            ry0 += ey;
+            rz0 += ez;
+            rx1 += hx * 0.85;
+            ry1 += hy * 0.85;
+            rz1 += hz * 0.85;
+          }
 
           if (localIdx <= 12) {
             let minCutoff = 6.0;
