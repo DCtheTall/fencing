@@ -358,13 +358,60 @@ function botBridgePlugin(): Plugin {
   };
 }
 
+function onnxRuntimeAssetsPlugin(): Plugin {
+  const ortDistDir = path.resolve(__dirname, "node_modules/onnxruntime-web/dist");
+  const ortFiles = ["ort-wasm-simd-threaded.wasm", "ort-wasm-simd-threaded.mjs"];
+
+  const serveOrt = (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    const rawUrl = (req.url ?? "").split("?")[0];
+    const match = ortFiles.find((f) => rawUrl.endsWith(`/ort/${f}`));
+    if (!match) {
+      next();
+      return;
+    }
+    const full = path.join(ortDistDir, match);
+    if (!fs.existsSync(full)) {
+      next();
+      return;
+    }
+    res.statusCode = 200;
+    res.setHeader(
+      "Content-Type",
+      match.endsWith(".wasm") ? "application/wasm" : "application/javascript; charset=utf-8",
+    );
+    fs.createReadStream(full).pipe(res);
+  };
+
+  return {
+    name: "fencing-ort-wasm-assets",
+    configureServer(server) {
+      server.middlewares.use(serveOrt);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(serveOrt);
+    },
+    closeBundle() {
+      const outDir = path.resolve(__dirname, "dist/ort");
+      if (!fs.existsSync(path.resolve(__dirname, "dist"))) return;
+      fs.mkdirSync(outDir, { recursive: true });
+      for (const f of ortFiles) {
+        const src = path.join(ortDistDir, f);
+        if (fs.existsSync(src)) {
+          fs.copyFileSync(src, path.join(outDir, f));
+        }
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [replayLibraryPlugin(), botBridgePlugin()],
+  base: "./",
+  plugins: [replayLibraryPlugin(), botBridgePlugin(), onnxRuntimeAssetsPlugin()],
   server: {
     host: "127.0.0.1",
     port: 5173,
   },
   optimizeDeps: {
-    exclude: ["./src/wasm-pkg/sim_wasm.js"],
+    exclude: ["./src/wasm-pkg/sim_wasm.js", "onnxruntime-web", "onnxruntime-web/wasm"],
   },
 });

@@ -436,7 +436,7 @@ export const DRILL_CATALOG: readonly DrillDefinition[] = [
       "Build brief forward or backward movement, trigger LEAP, and keep stepping in the same direction as you land so your CoM stays smooth. Reversing against landing momentum causes a Direction Plant penalty.",
     controls: [
       { action: "Move Fwd / Back", gamepad: "Left Stick L/R", kbm: "A / D or ← / →" },
-      { action: "Lateral Leap", gamepad: "L3 (Stick Click) or RB + Back", kbm: "Q or Shift + A" },
+      { action: "Balestra / Leap", gamepad: "L3 (Left Stick Click)", kbm: "Q or Shift + A" },
       { action: "Reset Rep", gamepad: "Start", kbm: "R" },
     ],
     criteria: [
@@ -539,7 +539,7 @@ export const DRILL_CATALOG: readonly DrillDefinition[] = [
         curPhase === 0
           ? [
               { action: "Build Momentum", gamepad: "Left Stick L/R", kbm: "A / D" },
-              { action: "Trigger Leap", gamepad: "L3 or RB + Stick Back", kbm: "Q or Shift + A" },
+              { action: "Trigger Leap", gamepad: "L3 (Left Stick Click)", kbm: "Q or Shift + A" },
             ]
           : [
               {
@@ -1045,7 +1045,7 @@ export const DRILL_CATALOG: readonly DrillDefinition[] = [
     instructions:
       "The Straight Lunge Feeder telegraphs an extension and lunges straight into your Quarte line every ~2.8 s. Meet the blade with a Quarte or Sixte parry to deflect the attack without getting hit, then immediately extend to land your riposte.",
     controls: [
-      { action: "Parry Quarte (4) / Sixte (6)", gamepad: "X (□) / Y (△) · Tap LB Quick Parry", kbm: "Keys 4 / 6" },
+      { action: "Parry Quarte (4) / Sixte (6)", gamepad: "X (□) / Y (△) · Tap LB (Parry Assist)", kbm: "Keys 4 / 6 · E" },
       { action: "Riposte (Extend / Lunge)", gamepad: "RT (R2) (+ RB to lunge)", kbm: "Left Click (+ Space)" },
       { action: "Aim Riposte", gamepad: "Right Stick", kbm: "Mouse Move" },
     ],
@@ -1222,7 +1222,7 @@ export const DRILL_CATALOG: readonly DrillDefinition[] = [
     instructions:
       "The Sabre Head-Cut Feeder telegraphs a high overhead lunge cut every ~2.8 s. Snap into Quinte (5) to catch the cut on your blade without getting hit, then immediately cut back for a clean riposte.",
     controls: [
-      { action: "Parry Quinte (5)", gamepad: "Y (△) · Tap LB Quick Parry", kbm: "Key 5" },
+      { action: "Parry Quinte (5)", gamepad: "Y (△) · Tap LB (Parry Assist)", kbm: "Key 5 · E" },
       { action: "Riposte Cut", gamepad: "RT (R2) + Right Stick Snap", kbm: "Left Click + Mouse Snap" },
       { action: "Lunge (if needed)", gamepad: "RB (R1)", kbm: "Space" },
     ],
@@ -1398,7 +1398,7 @@ export const DRILL_CATALOG: readonly DrillDefinition[] = [
       "The High-Guard Flick Target holds a raised Prime shield guard at ~1.92 m that blocks straight thrusts. Close into range, extend your arm, and snap your wrist sharply (raise high then snap down/around) to load ≥ 12° of elastic blade bend and whip the tip over or around the bell guard.",
     controls: [
       { action: "Extend Arm", gamepad: "Hold RT (R2)", kbm: "Hold Left Click" },
-      { action: "Whip / Flick Snap", gamepad: "Right Stick Up → Down Snap", kbm: "Mouse Up → Down Snap" },
+      { action: "Whip / Flick Snap", gamepad: "Right Stick Up → Down · R3 (Wrist Lock)", kbm: "Mouse Up → Down · Middle Click" },
       { action: "Close Distance", gamepad: "Left Stick / RB (Lunge)", kbm: "D / Space" },
     ],
     criteria: [
@@ -1510,7 +1510,7 @@ export const DRILL_CATALOG: readonly DrillDefinition[] = [
             ? [{ action: "Finish the Flick!", gamepad: "RT (R2) + RB (Lunge)", kbm: "Left Click + Space" }]
             : [
                 { action: "Extend Arm", gamepad: "Hold RT (R2)", kbm: "Hold Left Click" },
-                { action: "Snap Wrist to Whip", gamepad: "Right Stick Up → Down", kbm: "Mouse Up → Down" },
+                { action: "Snap Wrist to Whip", gamepad: "Right Stick Up → Down (R3 Lock)", kbm: "Mouse Up → Down" },
               ],
         gauge,
       };
@@ -1680,7 +1680,7 @@ export const DRILL_CATALOG: readonly DrillDefinition[] = [
     instructions:
       "The Marching Lunger Coach advances steadily and launches a lunge once you let them inside ~2.18 m. Retreat smoothly to draw the lunge, snap back (Retreat or backward Leap) to make the lunge fall short, then immediately counter-lunge to punish their recovery!",
     controls: [
-      { action: "Retreat / Pull Short", gamepad: "Left Stick Left · L3 / RB+Back (Leap)", kbm: "A / ← · Q or Shift+A (Leap)" },
+      { action: "Retreat / Pull Short", gamepad: "Left Stick Left · L3 (Leap Back)", kbm: "A / ← · Q or Shift+A (Leap)" },
       { action: "Punish Counter-Lunge", gamepad: "RT (R2) + RB (R1)", kbm: "Left Click + Space" },
       { action: "Reset Rep", gamepad: "Start", kbm: "R" },
     ],
@@ -1842,7 +1842,7 @@ export const DRILL_CATALOG: readonly DrillDefinition[] = [
           phase === 0
             ? [{ action: "Manage Measure to Bait", gamepad: "Left Stick L/R", kbm: "A / D" }]
             : phase === 1
-              ? [{ action: "Pull Short NOW!", gamepad: "Left Stick Left · L3 / RB+Back", kbm: "A · Q / Shift+A" }]
+              ? [{ action: "Pull Short NOW!", gamepad: "Left Stick Left · L3 (Leap Back)", kbm: "A · Q / Shift+A" }]
               : [{ action: "Punish Recovery!", gamepad: "RT (R2) + RB (R1)", kbm: "Left Click + Space" }],
         gauge,
       };

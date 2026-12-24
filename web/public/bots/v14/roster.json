@@ -1,0 +1,884 @@
+{
+  "version": "v14.0",
+  "bots": [
+    {
+      "id": "v14_0:epee:KanoBot",
+      "name": "KanoBot",
+      "label": "Koki Kano",
+      "tag": "French Grip \u00b7 Hand Sniper \u00b7 v14.0",
+      "weapon": "epee",
+      "gen": "v14.0",
+      "primarySkillId": 0,
+      "defensiveSkillId": 1,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "epee",
+        "heightM": 1.73,
+        "leftHanded": false,
+        "frenchGrip": true,
+        "firmness": "extraFirm",
+        "restArcCm": 0.0,
+        "stats": [
+          0.3365,
+          -0.8307,
+          0.0035,
+          0.1693,
+          0.1688,
+          0.1685
+        ],
+        "gender": "male",
+        "shoeColor": [
+          0.15,
+          0.35,
+          0.9
+        ]
+      }
+    },
+    {
+      "id": "v14_0:epee:BorelBot",
+      "name": "BorelBot",
+      "label": "Yannick Borel",
+      "tag": "1.96 m \u00b7 Prise de Fer \u00b7 v14.0",
+      "weapon": "epee",
+      "gen": "v14.0",
+      "primarySkillId": 2,
+      "defensiveSkillId": 3,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "epee",
+        "heightM": 1.96,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "extraFirm",
+        "restArcCm": 0.0,
+        "stats": [
+          0.9681,
+          -0.86,
+          -0.0346,
+          -0.36,
+          0.1454,
+          -0.0186
+        ],
+        "gender": "male",
+        "shoeColor": [
+          0.88,
+          0.16,
+          0.18
+        ]
+      }
+    },
+    {
+      "id": "v14_0:epee:LimardoBot",
+      "name": "LimardoBot",
+      "label": "Rub\u00e9n Limardo",
+      "tag": "Lefty \u00b7 Low Line & Tempo \u00b7 v14.0",
+      "weapon": "epee",
+      "gen": "v14.0",
+      "primarySkillId": 4,
+      "defensiveSkillId": 5,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "epee",
+        "heightM": 1.79,
+        "leftHanded": true,
+        "frenchGrip": false,
+        "firmness": "firm",
+        "restArcCm": 0.7,
+        "stats": [
+          -0.189,
+          -0.5186,
+          0.3091,
+          0.4814,
+          -0.0149,
+          -0.1797
+        ],
+        "gender": "male",
+        "shoeColor": [
+          0.95,
+          0.76,
+          0.1
+        ]
+      }
+    },
+    {
+      "id": "v14_0:epee:CannoneBot",
+      "name": "CannoneBot",
+      "label": "Romain Cannone",
+      "tag": "Flexible \u00b7 Broken-Time \u00b7 v14.0",
+      "weapon": "epee",
+      "gen": "v14.0",
+      "primarySkillId": 6,
+      "defensiveSkillId": 7,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "epee",
+        "heightM": 1.8,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "flexible",
+        "restArcCm": 0.95,
+        "stats": [
+          -0.3589,
+          0.312,
+          0.3056,
+          -0.0213,
+          -0.017,
+          -0.3482
+        ],
+        "gender": "male",
+        "shoeColor": [
+          0.12,
+          0.72,
+          0.34
+        ]
+      }
+    },
+    {
+      "id": "v14_0:epee:KongBot",
+      "name": "KongBot",
+      "label": "Vivian Kong",
+      "tag": "Lefty \u00b7 Counter-Absorb \u00b7 v14.0",
+      "weapon": "epee",
+      "gen": "v14.0",
+      "primarySkillId": 8,
+      "defensiveSkillId": 9,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "epee",
+        "heightM": 1.78,
+        "leftHanded": true,
+        "frenchGrip": false,
+        "firmness": "firm",
+        "restArcCm": 0.0,
+        "stats": [
+          0.1219,
+          -0.3706,
+          0.2849,
+          0.1294,
+          -0.0298,
+          -0.3594
+        ],
+        "gender": "female",
+        "shoeColor": [
+          0.9,
+          0.18,
+          0.62
+        ]
+      }
+    },
+    {
+      "id": "v14_0:epee:ParkBot",
+      "name": "ParkBot",
+      "label": "Sangyoung Park",
+      "tag": "Balestra Reprise \u00b7 v14.0",
+      "weapon": "epee",
+      "gen": "v14.0",
+      "primarySkillId": 10,
+      "defensiveSkillId": 11,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "epee",
+        "heightM": 1.77,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "firm",
+        "restArcCm": 0.0,
+        "stats": [
+          0.0868,
+          -0.2332,
+          0.5801,
+          -0.0666,
+          -0.2199,
+          -0.5466
+        ],
+        "gender": "male",
+        "shoeColor": [
+          0.08,
+          0.78,
+          0.88
+        ]
+      }
+    },
+    {
+      "id": "v14_0:epee:MalloBot",
+      "name": "MalloBot",
+      "label": "Auriane Mallo",
+      "tag": "Centerline March \u00b7 v14.0",
+      "weapon": "epee",
+      "gen": "v14.0",
+      "primarySkillId": 12,
+      "defensiveSkillId": 13,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "epee",
+        "heightM": 1.83,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "firm",
+        "restArcCm": 0.0,
+        "stats": [
+          0.4329,
+          -0.3892,
+          0.2606,
+          -0.0559,
+          -0.0447,
+          -0.5391
+        ],
+        "gender": "female",
+        "shoeColor": [
+          0.96,
+          0.48,
+          0.08
+        ]
+      }
+    },
+    {
+      "id": "v14_0:epee:SiklosiBot",
+      "name": "SiklosiBot",
+      "label": "Gergely Sikl\u00f3si",
+      "tag": "1.94 m \u00b7 Fortress Counter \u00b7 v14.0",
+      "weapon": "epee",
+      "gen": "v14.0",
+      "primarySkillId": 14,
+      "defensiveSkillId": 15,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "epee",
+        "heightM": 1.94,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "extraFirm",
+        "restArcCm": 0.0,
+        "stats": [
+          0.8237,
+          -0.6747,
+          -0.3437,
+          -0.008,
+          0.3269,
+          -0.1723
+        ],
+        "gender": "male",
+        "shoeColor": [
+          0.54,
+          0.22,
+          0.9
+        ]
+      }
+    },
+    {
+      "id": "v14_0:epee:NadiBot",
+      "name": "NadiBot",
+      "label": "Nedo Nadi",
+      "tag": "Classical Master \u00b7 v14.0",
+      "weapon": "epee",
+      "gen": "v14.0",
+      "primarySkillId": 16,
+      "defensiveSkillId": 17,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "epee",
+        "heightM": 1.88,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "firm",
+        "restArcCm": 0.0,
+        "stats": [
+          0.3014,
+          -0.5266,
+          0.1321,
+          0.14,
+          -0.0213,
+          -0.1853
+        ],
+        "gender": "male",
+        "shoeColor": null
+      }
+    },
+    {
+      "id": "v14_0:foil:FoconiBot",
+      "name": "FoconiBot",
+      "label": "Alessio Foconi",
+      "tag": "Italian March & Parry \u00b7 v14.0",
+      "weapon": "foil",
+      "gen": "v14.0",
+      "primarySkillId": 0,
+      "defensiveSkillId": 1,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "foil",
+        "heightM": 1.74,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "extraFirm",
+        "restArcCm": 0.0,
+        "stats": [
+          0.5032,
+          -0.8307,
+          -0.1632,
+          0.1693,
+          0.3355,
+          0.0019
+        ],
+        "gender": "male",
+        "shoeColor": [
+          0.15,
+          0.35,
+          0.9
+        ]
+      }
+    },
+    {
+      "id": "v14_0:foil:CheungBot",
+      "name": "CheungBot",
+      "label": "Cheung Ka Long",
+      "tag": "Lefty \u00b7 1.93 m \u00b7 Floating Point \u00b7 v14.0",
+      "weapon": "foil",
+      "gen": "v14.0",
+      "primarySkillId": 2,
+      "defensiveSkillId": 3,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "foil",
+        "heightM": 1.93,
+        "leftHanded": true,
+        "frenchGrip": false,
+        "firmness": "flexible",
+        "restArcCm": 0.8,
+        "stats": [
+          -0.3206,
+          0.1773,
+          0.0138,
+          0.1773,
+          0.0085,
+          0.0075
+        ],
+        "gender": "male",
+        "shoeColor": [
+          0.88,
+          0.16,
+          0.18
+        ]
+      }
+    },
+    {
+      "id": "v14_0:foil:KieferBot",
+      "name": "KieferBot",
+      "label": "Lee Kiefer",
+      "tag": "Lefty \u00b7 Pocket In-Fighter \u00b7 v14.0",
+      "weapon": "foil",
+      "gen": "v14.0",
+      "primarySkillId": 4,
+      "defensiveSkillId": 5,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "foil",
+        "heightM": 1.66,
+        "leftHanded": true,
+        "frenchGrip": false,
+        "firmness": "flexible",
+        "restArcCm": 0.9,
+        "stats": [
+          -0.2886,
+          0.2039,
+          -0.4515,
+          0.5373,
+          0.3632,
+          -0.1406
+        ],
+        "gender": "female",
+        "shoeColor": [
+          0.95,
+          0.76,
+          0.1
+        ]
+      }
+    },
+    {
+      "id": "v14_0:foil:ChoupenitchBot",
+      "name": "ChoupenitchBot",
+      "label": "Alexander Choupenitch",
+      "tag": "1.94 m \u00b7 Absence Trap \u00b7 v14.0",
+      "weapon": "foil",
+      "gen": "v14.0",
+      "primarySkillId": 6,
+      "defensiveSkillId": 7,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "foil",
+        "heightM": 1.94,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "firm",
+        "restArcCm": 0.3,
+        "stats": [
+          0.0032,
+          -0.664,
+          0.1701,
+          0.1693,
+          0.3355,
+          0.0019
+        ],
+        "gender": "male",
+        "shoeColor": [
+          0.12,
+          0.72,
+          0.34
+        ]
+      }
+    },
+    {
+      "id": "v14_0:foil:BianchiBot",
+      "name": "BianchiBot",
+      "label": "Guillaume Bianchi",
+      "tag": "Duck Void & Infight \u00b7 v14.0",
+      "weapon": "foil",
+      "gen": "v14.0",
+      "primarySkillId": 8,
+      "defensiveSkillId": 9,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "foil",
+        "heightM": 1.78,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "flexible",
+        "restArcCm": 2.5,
+        "stats": [
+          0.0836,
+          -0.5692,
+          0.5767,
+          0.2641,
+          -0.0554,
+          -0.7151
+        ],
+        "gender": "male",
+        "shoeColor": [
+          0.9,
+          0.18,
+          0.62
+        ]
+      }
+    },
+    {
+      "id": "v14_0:foil:MassialasBot",
+      "name": "MassialasBot",
+      "label": "Alexander Massialas",
+      "tag": "Lefty \u00b7 Counter-Time \u00b7 v14.0",
+      "weapon": "foil",
+      "gen": "v14.0",
+      "primarySkillId": 10,
+      "defensiveSkillId": 11,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "foil",
+        "heightM": 1.89,
+        "leftHanded": true,
+        "frenchGrip": false,
+        "firmness": "firm",
+        "restArcCm": 0.5,
+        "stats": [
+          0.4617,
+          -0.3653,
+          -0.0415,
+          0.1347,
+          -0.0256,
+          -0.3557
+        ],
+        "gender": "male",
+        "shoeColor": [
+          0.08,
+          0.78,
+          0.88
+        ]
+      }
+    },
+    {
+      "id": "v14_0:foil:ErrigoBot",
+      "name": "ErrigoBot",
+      "label": "Arianna Errigo",
+      "tag": "Heavy Beat March \u00b7 v14.0",
+      "weapon": "foil",
+      "gen": "v14.0",
+      "primarySkillId": 12,
+      "defensiveSkillId": 13,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "foil",
+        "heightM": 1.8,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "firm",
+        "restArcCm": 0.5,
+        "stats": [
+          0.6092,
+          -0.5479,
+          0.1044,
+          -0.0479,
+          0.1283,
+          -0.5335
+        ],
+        "gender": "female",
+        "shoeColor": [
+          0.96,
+          0.48,
+          0.08
+        ]
+      }
+    },
+    {
+      "id": "v14_0:foil:ShikineBot",
+      "name": "ShikineBot",
+      "label": "Takahiro Shikine",
+      "tag": "Slow Crawl & Flick \u00b7 v14.0",
+      "weapon": "foil",
+      "gen": "v14.0",
+      "primarySkillId": 14,
+      "defensiveSkillId": 15,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "foil",
+        "heightM": 1.74,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "flexible",
+        "restArcCm": 2.0,
+        "stats": [
+          -0.2146,
+          -0.0399,
+          0.2814,
+          0.4601,
+          -0.1986,
+          -0.528
+        ],
+        "gender": "male",
+        "shoeColor": [
+          0.54,
+          0.22,
+          0.9
+        ]
+      }
+    },
+    {
+      "id": "v14_0:foil:NadiBot",
+      "name": "NadiBot",
+      "label": "Nedo Nadi",
+      "tag": "Classical Master \u00b7 v14.0",
+      "weapon": "foil",
+      "gen": "v14.0",
+      "primarySkillId": 16,
+      "defensiveSkillId": 17,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "foil",
+        "heightM": 1.88,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "firm",
+        "restArcCm": 0.0,
+        "stats": [
+          0.2918,
+          -0.3679,
+          0.1217,
+          0.1321,
+          -0.0277,
+          -0.3576
+        ],
+        "gender": "male",
+        "shoeColor": null
+      }
+    },
+    {
+      "id": "v14_0:sabre:OhBot",
+      "name": "OhBot",
+      "label": "Oh Sang-uk",
+      "tag": "1.92 m \u00b7 Dual-Gear Box \u00b7 v14.0",
+      "weapon": "sabre",
+      "gen": "v14.0",
+      "primarySkillId": 0,
+      "defensiveSkillId": 1,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "sabre",
+        "heightM": 1.92,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "flexible",
+        "restArcCm": 0.0,
+        "stats": [
+          -0.5479,
+          -0.2066,
+          0.7814,
+          0.1267,
+          -0.0319,
+          -0.3613
+        ],
+        "gender": "male",
+        "shoeColor": [
+          0.15,
+          0.35,
+          0.9
+        ]
+      }
+    },
+    {
+      "id": "v14_0:sabre:SzilagyiBot",
+      "name": "SzilagyiBot",
+      "label": "\u00c1ron Szil\u00e1gyi",
+      "tag": "Razor Pull-Short \u00b7 v14.0",
+      "weapon": "sabre",
+      "gen": "v14.0",
+      "primarySkillId": 2,
+      "defensiveSkillId": 3,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "sabre",
+        "heightM": 1.8,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "firm",
+        "restArcCm": 0.0,
+        "stats": [
+          -0.0383,
+          -0.5319,
+          0.2918,
+          0.4681,
+          -0.0256,
+          -0.3557
+        ],
+        "gender": "male",
+        "shoeColor": [
+          0.88,
+          0.16,
+          0.18
+        ]
+      }
+    },
+    {
+      "id": "v14_0:sabre:BazadzeBot",
+      "name": "BazadzeBot",
+      "label": "Sandro Bazadze",
+      "tag": "Stand-Ground Box Wall \u00b7 v14.0",
+      "weapon": "sabre",
+      "gen": "v14.0",
+      "primarySkillId": 4,
+      "defensiveSkillId": 5,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "sabre",
+        "heightM": 1.86,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "extraFirm",
+        "restArcCm": 0.0,
+        "stats": [
+          0.6667,
+          -0.3333,
+          -0.5,
+          0.1667,
+          0.1667,
+          -0.1667
+        ],
+        "gender": "male",
+        "shoeColor": [
+          0.95,
+          0.76,
+          0.1
+        ]
+      }
+    },
+    {
+      "id": "v14_0:sabre:DershwitzBot",
+      "name": "DershwitzBot",
+      "label": "Eli Dershwitz",
+      "tag": "High-Prep Whip-Over \u00b7 v14.0",
+      "weapon": "sabre",
+      "gen": "v14.0",
+      "primarySkillId": 6,
+      "defensiveSkillId": 7,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "sabre",
+        "heightM": 1.83,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "flexible",
+        "restArcCm": 0.0,
+        "stats": [
+          -0.3397,
+          0.6613,
+          -0.0069,
+          -0.0053,
+          -0.0043,
+          -0.3371
+        ],
+        "gender": "male",
+        "shoeColor": [
+          0.12,
+          0.72,
+          0.34
+        ]
+      }
+    },
+    {
+      "id": "v14_0:sabre:HeathcockBot",
+      "name": "HeathcockBot",
+      "label": "Colin Heathcock",
+      "tag": "Stutter Box & Balestra \u00b7 v14.0",
+      "weapon": "sabre",
+      "gen": "v14.0",
+      "primarySkillId": 8,
+      "defensiveSkillId": 9,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "sabre",
+        "heightM": 1.85,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "medium",
+        "restArcCm": 0.0,
+        "stats": [
+          -0.2433,
+          -0.3972,
+          0.7503,
+          0.2694,
+          -0.2178,
+          -0.5447
+        ],
+        "gender": "male",
+        "shoeColor": [
+          0.9,
+          0.18,
+          0.62
+        ]
+      }
+    },
+    {
+      "id": "v14_0:sabre:SameleBot",
+      "name": "SameleBot",
+      "label": "Luigi Samele",
+      "tag": "Lefty \u00b7 1.93 m \u00b7 Counter-Time \u00b7 v14.0",
+      "weapon": "sabre",
+      "gen": "v14.0",
+      "primarySkillId": 10,
+      "defensiveSkillId": 11,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "sabre",
+        "heightM": 1.93,
+        "leftHanded": true,
+        "frenchGrip": false,
+        "firmness": "firm",
+        "restArcCm": 0.0,
+        "stats": [
+          0.1251,
+          -0.0346,
+          0.1217,
+          0.1321,
+          -0.1944,
+          -0.3576
+        ],
+        "gender": "male",
+        "shoeColor": [
+          0.08,
+          0.78,
+          0.88
+        ]
+      }
+    },
+    {
+      "id": "v14_0:sabre:ApithyBot",
+      "name": "ApithyBot",
+      "label": "Manon Apithy-Brunet",
+      "tag": "Micro-Pull & Clean Riposte \u00b7 v14.0",
+      "weapon": "sabre",
+      "gen": "v14.0",
+      "primarySkillId": 12,
+      "defensiveSkillId": 13,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "sabre",
+        "heightM": 1.78,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "firm",
+        "restArcCm": 0.0,
+        "stats": [
+          0.1219,
+          -0.3706,
+          0.1182,
+          0.4627,
+          -0.0298,
+          -0.5261
+        ],
+        "gender": "female",
+        "shoeColor": [
+          0.96,
+          0.48,
+          0.08
+        ]
+      }
+    },
+    {
+      "id": "v14_0:sabre:KharlanBot",
+      "name": "KharlanBot",
+      "label": "Olga Kharlan",
+      "tag": "Prep Crash & Skyhook \u00b7 v14.0",
+      "weapon": "sabre",
+      "gen": "v14.0",
+      "primarySkillId": 14,
+      "defensiveSkillId": 15,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "sabre",
+        "heightM": 1.73,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "flexible",
+        "restArcCm": 0.0,
+        "stats": [
+          -0.4004,
+          0.2774,
+          0.594,
+          0.1108,
+          -0.3781,
+          -0.5391
+        ],
+        "gender": "female",
+        "shoeColor": [
+          0.54,
+          0.22,
+          0.9
+        ]
+      }
+    },
+    {
+      "id": "v14_0:sabre:NadiBot",
+      "name": "NadiBot",
+      "label": "Nedo Nadi",
+      "tag": "Classical Master \u00b7 v14.0",
+      "weapon": "sabre",
+      "gen": "v14.0",
+      "primarySkillId": 16,
+      "defensiveSkillId": 17,
+      "perceptionDelayTicks": 8,
+      "loadout": {
+        "weapon": "sabre",
+        "heightM": 1.88,
+        "leftHanded": false,
+        "frenchGrip": false,
+        "firmness": "firm",
+        "restArcCm": 0.0,
+        "stats": [
+          0.1155,
+          -0.2093,
+          0.278,
+          0.1241,
+          -0.2007,
+          -0.3632
+        ],
+        "gender": "male",
+        "shoeColor": null
+      }
+    }
+  ]
+}

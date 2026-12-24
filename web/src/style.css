@@ -2783,3 +2783,17 @@ body.lobby-mode .settings-gear-btn {
 .fb-danger-btn:hover {
   filter: brightness(1.08);
 }
+
+.drill-coming-soon-note {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px dashed rgba(212, 175, 106, 0.35);
+  background: rgba(18, 22, 34, 0.55);
+  color: var(--gpn-muted, #9aa4b8);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: center;
+  letter-spacing: 0.02em;
+}
+

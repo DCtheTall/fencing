@@ -97,6 +97,7 @@ export class ReplayTheatreBrowser {
   private enabled = false;
   private hasLoadedReplay = false;
   private rendering = false;
+  private staticMode = false;
 
   private onSelectReplay: (json: string, fileName: string) => void;
   private onRenderHeadless?: () => void;
@@ -126,7 +127,7 @@ export class ReplayTheatreBrowser {
             <span id="theatre-count" class="badge">0</span>
           </div>
           <div class="theatre-head-actions">
-            <a href="/" class="theatre-icon-btn" style="text-decoration:none;font-size:11px;width:auto;padding:0 8px" title="Back to Home">&larr; Home</a>
+            <a href="./" class="theatre-icon-btn" style="text-decoration:none;font-size:11px;width:auto;padding:0 8px" title="Back to Home">&larr; Home</a>
             <button id="btn-theatre-refresh" class="theatre-icon-btn" type="button" title="Refresh replay list">&#x21bb;</button>
             <button id="btn-theatre-collapse" class="theatre-icon-btn" type="button" title="Hide Theatre Drawer">&times;</button>
           </div>
@@ -328,11 +329,28 @@ export class ReplayTheatreBrowser {
   public async refresh(autoLoadPath?: string): Promise<void> {
     this.setStatus("Loading replay library...");
     try {
-      const resp = await fetch("/api/replays", { cache: "no-store" });
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status}`);
+      let data: ReplayLibraryResponse | null = null;
+      if (!import.meta.env.PROD) {
+        try {
+          const resp = await fetch("/api/replays", { cache: "no-store" });
+          const ct = resp.headers.get("content-type") ?? "";
+          if (resp.ok && ct.includes("application/json")) {
+            data = (await resp.json()) as ReplayLibraryResponse;
+            this.staticMode = false;
+          }
+        } catch {
+          // Fall back to static manifest below
+        }
       }
-      const data = (await resp.json()) as ReplayLibraryResponse;
+      if (!data) {
+        const manifestUrl = new URL("./replays/manifest.json", window.location.href).href;
+        const resp = await fetch(manifestUrl, { cache: "no-cache" });
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        data = (await resp.json()) as ReplayLibraryResponse;
+        this.staticMode = true;
+      }
       this.versions = data.versions ?? [];
 
       this.versionSelect.innerHTML = "";
@@ -433,8 +451,10 @@ export class ReplayTheatreBrowser {
   private async loadEntry(entry: ReplayLibraryEntry): Promise<void> {
     this.setStatus(`Loading ${entry.name}...`);
     try {
-      const url = `/api/replays/file?path=${encodeURIComponent(entry.path)}`;
-      const resp = await fetch(url, { cache: "no-store" });
+      const url = this.staticMode
+        ? new URL(`./replays/${entry.path}`, window.location.href).href
+        : `/api/replays/file?path=${encodeURIComponent(entry.path)}`;
+      const resp = await fetch(url, { cache: this.staticMode ? "default" : "no-store" });
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status}`);
       }

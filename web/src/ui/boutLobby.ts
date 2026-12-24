@@ -253,15 +253,6 @@ export const BUILTIN_OPPONENTS: readonly OpponentOption[] = [
     sparringMode: 0,
   },
   {
-    id: "builtin:reactive",
-    kind: "builtin",
-    weapon: "all",
-    gen: "WASM",
-    label: "Reactive Bot",
-    tag: "Distance guard, parries & counter-ripostes",
-    sparringMode: 1,
-  },
-  {
     id: "builtin:aggressive",
     kind: "builtin",
     weapon: "all",
@@ -296,7 +287,7 @@ export class BoutLobbyUI {
   private p1WhiteMask = false;
 
   private neuralOpponents: OpponentOption[] = [];
-  private selectedOpponentId = "builtin:reactive";
+  private selectedOpponentId = "builtin:aggressive";
 
   private orientation: ControllerOrientation = "standard";
   private hapticsEnabled = true;
@@ -596,7 +587,7 @@ export class BoutLobbyUI {
               o.gen === "v10.3" ||
               o.gen === "v10.1"),
         );
-        this.selectedOpponentId = firstCurrent ? firstCurrent.id : "builtin:reactive";
+        this.selectedOpponentId = firstCurrent ? firstCurrent.id : "builtin:aggressive";
       }
       this.renderArchetypes();
       this.renderOpponents();
@@ -772,13 +763,13 @@ export class BoutLobbyUI {
   private async fetchNeuralCatalog(): Promise<void> {
     const pill = this.root.querySelector("#lobby-bridge-pill") as HTMLElement | null;
     try {
-      const resp = await fetch("/api/bot/catalog", { cache: "no-store" });
+      const rosterUrl = new URL("./bots/v14/roster.json", window.location.href).href;
+      const resp = await fetch(rosterUrl, { cache: "no-cache" });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = (await resp.json()) as {
-        ok?: boolean;
         bots?: Array<{ id: string; weapon: WeaponMode; gen: OpponentOption["gen"]; label: string; tag: string }>;
       };
-      if (!data.ok || !Array.isArray(data.bots)) throw new Error("Invalid catalog payload");
+      if (!Array.isArray(data.bots)) throw new Error("Invalid roster payload");
       this.neuralOpponents = data.bots.map((b) => ({
         id: b.id,
         kind: "neural",
@@ -788,7 +779,7 @@ export class BoutLobbyUI {
         tag: b.tag,
       }));
       if (pill) {
-        pill.textContent = `RL Bridge Ready (${this.neuralOpponents.length} bots)`;
+        pill.textContent = `v14.0 ONNX Ready (${this.neuralOpponents.length} bots)`;
         pill.classList.add("ready");
       }
       this.renderOpponents();
@@ -891,7 +882,7 @@ export class BoutLobbyUI {
 
     this.oppListEl.querySelectorAll<HTMLButtonElement>(".opp-card").forEach((btn) => {
       btn.addEventListener("click", () => {
-        this.selectedOpponentId = btn.dataset.opp ?? "builtin:reactive";
+        this.selectedOpponentId = btn.dataset.opp ?? "builtin:aggressive";
         this.renderOpponents();
         this.emitPreview();
       });
@@ -1004,7 +995,7 @@ export class BoutLobbyUI {
     const opp = this.getSelectedOpponent();
     if (opp.weapon !== "all" && opp.weapon !== this.weapon) {
       const firstV13 = this.neuralOpponents.find((o) => o.weapon === this.weapon && o.gen === "v14.0");
-      this.selectedOpponentId = firstV13 ? firstV13.id : "builtin:reactive";
+      this.selectedOpponentId = firstV13 ? firstV13.id : "builtin:aggressive";
     }
     this.renderArchetypes();
     this.renderOpponents();
@@ -1039,7 +1030,7 @@ export class BoutLobbyUI {
     this.startBtnEl.disabled = true;
     const sel = this.getSelection();
     if (sel.opponent.kind === "neural") {
-      this.statusMsgEl.textContent = `Loading ${sel.opponent.label} (${sel.opponent.gen})…`;
+      this.statusMsgEl.textContent = `Loading ${sel.opponent.label} (${sel.opponent.gen} ONNX weights)…`;
     }
     try {
       await this.cb.onStartBout(sel);

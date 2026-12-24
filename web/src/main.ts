@@ -20,6 +20,7 @@ import {
 } from "./replay/theater";
 import { HeadlessReplayRenderer } from "./replay/headlessRender";
 import { ReplayTheatreBrowser } from "./ui/replayTheatre";
+import { V14OnnxBotEngine } from "./bots/v14OnnxBot";
 import { BoutLobbyUI, type BoutSetupSelection } from "./ui/boutLobby";
 import { HomeLauncherUI } from "./ui/homeLauncher";
 import { FencerBuilderUI } from "./ui/fencerBuilder";
@@ -334,7 +335,9 @@ async function bootstrap(): Promise<void> {
   let homeLauncher: HomeLauncherUI | null = null;
   let fencerBuilder: FencerBuilderUI | null = null;
   let boutLobby: BoutLobbyUI | null = null;
+  const v14OnnxBot = new V14OnnxBotEngine();
   let activeNeuralBotId: string | null = null;
+  let activeOnnxBot = false;
   let neuralActInFlight = false;
   let neuralTickCounter = 0;
   let latestNeuralAct = {
@@ -369,14 +372,18 @@ async function bootstrap(): Promise<void> {
     };
     neuralTickCounter = 0;
     if (activeNeuralBotId) {
-      try {
-        await fetch("/api/bot/reset", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ seed: 42 }),
-        });
-      } catch {
-        // Non-fatal if bridge unavailable
+      if (activeOnnxBot) {
+        v14OnnxBot.reset(42);
+      } else {
+        try {
+          await fetch("/api/bot/reset", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ seed: 42 }),
+          });
+        } catch {
+          // Non-fatal if bridge unavailable
+        }
       }
     }
   };
@@ -555,9 +562,26 @@ async function bootstrap(): Promise<void> {
           p2.wristYaw,
         );
       } else if (activeNeuralBotId !== null) {
-        // Live Python neural bot (v7 / v6.1 / v5.2 / v4.5): non-blocking 30 Hz inference poll
         neuralTickCounter += 1;
-        if (!neuralActInFlight && neuralTickCounter % 2 === 0) {
+        if (activeOnnxBot) {
+          // Client-side lazy ONNX v14.0 bot: push 60 Hz obs for perception delay, infer at 15 Hz
+          v14OnnxBot.pushObservation(match.ego_observation(1));
+          if (!neuralActInFlight && neuralTickCounter % 4 === 0) {
+            neuralActInFlight = true;
+            void v14OnnxBot
+              .step15Hz()
+              .then((act) => {
+                latestNeuralAct = act;
+              })
+              .catch(() => {
+                // Hold last action on transient error
+              })
+              .finally(() => {
+                neuralActInFlight = false;
+              });
+          }
+        } else if (!neuralActInFlight && neuralTickCounter % 2 === 0) {
+          // Live Python neural bot (local dev bridge): non-blocking 30 Hz inference poll
           neuralActInFlight = true;
           const obs = Array.from(match.ego_observation(1));
           void fetch("/api/bot/act", {
@@ -1513,7 +1537,7 @@ async function bootstrap(): Promise<void> {
         drillStudio?.showSelector();
       },
       onExitToLobby: () => {
-        window.location.href = "/";
+        window.location.href = "./";
       },
       onAimAssistChange: (enabled) => playerAssists.setAimAssist(enabled),
       onParryAssistChange: (enabled) => {
@@ -1631,11 +1655,11 @@ async function bootstrap(): Promise<void> {
         if (dest === "builder") {
           showBuilder();
         } else if (dest === "drills") {
-          window.location.href = "/?drill";
+          window.location.href = "./?drill";
         } else if (dest === "bout") {
           showBoutLobby();
         } else if (dest === "theatre") {
-          window.location.href = "/?theatre";
+          window.location.href = "./?theatre";
         } else if (dest === "sandbox") {
           homeLauncher?.hide();
           document.body.classList.remove("lobby-mode");
@@ -1651,7 +1675,7 @@ async function bootstrap(): Promise<void> {
       },
       onBackHome: () => showHome(),
       onGoDrills: () => {
-        window.location.href = "/?drill";
+        window.location.href = "./?drill";
       },
       onGoBout: () => showBoutLobby(),
     });
@@ -1676,37 +1700,46 @@ async function bootstrap(): Promise<void> {
       onStartBout: async (setup) => {
         applyLobbyPreview(setup);
         if (setup.opponent.kind === "neural") {
-          const resp = await fetch("/api/bot/select", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ botId: setup.opponent.id, seed: 42 }),
-          });
-          const data = (await resp.json()) as {
-            ok?: boolean;
-            error?: string;
-            loadout?: {
-              heightM: number;
-              leftHanded: boolean;
-              frenchGrip: boolean;
-              stats: number[];
-              shoeColor: [number, number, number] | null;
-              gender?: string | null;
-            };
+          let botLoadout: {
+            heightM: number;
+            leftHanded: boolean;
+            frenchGrip: boolean;
+            stats: number[];
+            shoeColor: [number, number, number] | null;
+            gender?: string | null;
           };
-          if (!resp.ok || !data.ok || !data.loadout) {
-            throw new Error(data.error ?? `HTTP ${resp.status}`);
+          if (setup.opponent.id.startsWith("v14_0:")) {
+            const entry = await v14OnnxBot.selectBot(setup.opponent.id, 42);
+            activeOnnxBot = true;
+            botLoadout = entry.loadout;
+          } else {
+            activeOnnxBot = false;
+            const resp = await fetch("/api/bot/select", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ botId: setup.opponent.id, seed: 42 }),
+            });
+            const data = (await resp.json()) as {
+              ok?: boolean;
+              error?: string;
+              loadout?: typeof botLoadout;
+            };
+            if (!resp.ok || !data.ok || !data.loadout) {
+              throw new Error(data.error ?? `HTTP ${resp.status}`);
+            }
+            botLoadout = data.loadout;
           }
           activeNeuralBotId = setup.opponent.id;
-          p2HeightM = data.loadout.heightM;
-          p2LeftHanded = data.loadout.leftHanded;
-          p2FrenchGrip = setup.weapon === "epee" && data.loadout.frenchGrip;
-          const bs = data.loadout.stats;
+          p2HeightM = botLoadout.heightM;
+          p2LeftHanded = botLoadout.leftHanded;
+          p2FrenchGrip = setup.weapon === "epee" && botLoadout.frenchGrip;
+          const bs = botLoadout.stats;
           p2Stats = [bs[0] ?? 0, bs[1] ?? 0, bs[2] ?? 0, bs[3] ?? 0, bs[4] ?? 0, bs[5] ?? 0];
           p1ShoeColorway = setup.p1ShoeColorway ?? "classic_white";
           p2ShoeColorway =
             resolveFencerShoeColorway(setup.opponent.id) ??
             resolveFencerShoeColorway(setup.opponent.label) ??
-            resolveLegacyShoeRgbToColorway(data.loadout.shoeColor);
+            resolveLegacyShoeRgbToColorway(botLoadout.shoeColor);
           p1WhiteMask = Boolean(setup.p1WhiteMask);
           p2WhiteMask =
             resolveFencerWhiteMask(setup.opponent.id) || resolveFencerWhiteMask(setup.opponent.label);
@@ -1715,9 +1748,9 @@ async function bootstrap(): Promise<void> {
             resolveFencerMaskFlag(setup.opponent.id) !== "none"
               ? resolveFencerMaskFlag(setup.opponent.id)
               : resolveFencerMaskFlag(setup.opponent.label);
-          if (data.loadout.gender === "male" || data.loadout.gender === "female") {
-            renderer.setFencerGenderFor(1, data.loadout.gender);
-            match.set_fencer_gender(1, data.loadout.gender);
+          if (botLoadout.gender === "male" || botLoadout.gender === "female") {
+            renderer.setFencerGenderFor(1, botLoadout.gender);
+            match.set_fencer_gender(1, botLoadout.gender);
             syncAllVisualUis();
           }
           latestNeuralAct = {
@@ -1731,7 +1764,8 @@ async function bootstrap(): Promise<void> {
           neuralTickCounter = 0;
         } else {
           activeNeuralBotId = null;
-          sparringMode = (setup.opponent.sparringMode ?? 1) as SparringOpponent;
+          activeOnnxBot = false;
+          sparringMode = (setup.opponent.sparringMode ?? 0) as SparringOpponent;
           p2HeightM = 1.80;
           p2LeftHanded = false;
           p2FrenchGrip = false;

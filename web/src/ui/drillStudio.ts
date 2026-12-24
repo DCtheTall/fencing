@@ -494,22 +494,24 @@ export class DrillStudioUI {
       this.selectedId = drills[0].id;
     }
 
-    this.listEl.innerHTML = drills
-      .map((d) => {
-        const active = d.id === this.selectedId ? "active" : "";
-        const done = progress[d.id]?.completed ? `<span class="drill-done-badge">✓ Done</span>` : "";
-        return `
-          <button type="button" class="lobby-choice-card drill-card ${active}" data-drill="${d.id}">
-            <div class="choice-top">
-              <strong>${d.title}</strong>
-              <span class="choice-badge drill-cat-${d.category}">${CATEGORY_LABELS[d.category]}</span>
-            </div>
-            <div class="choice-sub">Stage ${d.stage} · ${weaponScopeLabel(d.weapon)} · ${d.targetReps} reps ${done}</div>
-            <div class="drill-card-summary">${d.summary}</div>
-          </button>
-        `;
-      })
-      .join("");
+    this.listEl.innerHTML =
+      drills
+        .map((d) => {
+          const active = d.id === this.selectedId ? "active" : "";
+          const done = progress[d.id]?.completed ? `<span class="drill-done-badge">✓ Done</span>` : "";
+          return `
+            <button type="button" class="lobby-choice-card drill-card ${active}" data-drill="${d.id}">
+              <div class="choice-top">
+                <strong>${d.title}</strong>
+                <span class="choice-badge drill-cat-${d.category}">${CATEGORY_LABELS[d.category]}</span>
+              </div>
+              <div class="choice-sub">Stage ${d.stage} · ${weaponScopeLabel(d.weapon)} · ${d.targetReps} reps ${done}</div>
+              <div class="drill-card-summary">${d.summary}</div>
+            </button>
+          `;
+        })
+        .join("") +
+      `<div class="drill-coming-soon-note">More Coming Soon — additional weapon-specific footwork &amp; bladework drills are in development.</div>`;
 
     this.listEl.querySelectorAll<HTMLButtonElement>(".drill-card").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -531,7 +533,7 @@ export class DrillStudioUI {
     const criteriaHtml = drill.criteria.map((c) => `<li>${c}</li>`).join("");
     const coachKindLabel =
       drill.coach.kind === "python-coach"
-        ? `Python Coach (${drill.coach.botId})`
+        ? "Coach Partner (NadiBot)"
         : drill.coach.kind === "scripted"
           ? "Scripted Coach"
           : "Built-in Sparring Partner";
