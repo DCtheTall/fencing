@@ -31,6 +31,8 @@ Options:
   --fire                 Enable fire/wind blade trail effect
   --camera <mode>        Camera view: side | front34 | shoulder | firstPerson (default: side)
   --first-person         Shorthand for --camera firstPerson
+  --slowmo, --slowmo-replays
+                         Insert 0.25x slow-motion replays of the ref-called phrase after each touch
   --pixel-art            Enable 2D pixel-art postprocess
   --width <px>           Video width in pixels (default: 854)
   --height <px>          Video height in pixels (default: 480)
@@ -72,6 +74,7 @@ function parseArgs(argv) {
     lightning: false,
     fire: false,
     camera: "side",
+    slowmo: false,
     chrome: null,
     rebuild: false,
     help: false,
@@ -98,6 +101,7 @@ function parseArgs(argv) {
     else if (a === "--fire") opts.fire = true;
     else if (a === "--camera") opts.camera = argv[++i];
     else if (a === "--first-person" || a === "--1p") opts.camera = "firstPerson";
+    else if (a === "--slowmo" || a === "--slowmo-replays") opts.slowmo = true;
     else if (a === "--chrome") opts.chrome = argv[++i];
     else if (a === "--rebuild") opts.rebuild = true;
     else if (a.startsWith("-")) {
@@ -267,6 +271,7 @@ async function main() {
     lightning: opts.lightning ? "1" : "0",
     fire: opts.fire ? "1" : "0",
     camera: opts.camera,
+    slowmo: opts.slowmo ? "1" : "0",
     baseName,
   });
   const targetUrl = `http://127.0.0.1:${port}/?${query.toString()}`;

@@ -12,6 +12,14 @@ interface PhraseEvent {
   owner: number | null;
   reason: string;
   text: string;
+  tick: number;
+}
+
+export interface TouchReplayWindow {
+  startTick: number;
+  endTick: number;
+  resumeTick: number;
+  touchTick: number;
 }
 
 export interface CallLine {
@@ -72,6 +80,8 @@ export class RefCalloutOverlay {
 
   // Phrase history for the active touch
   private history: PhraseEvent[] = [];
+  private phraseOriginTick = 0;
+  private pendingTouchReplay: TouchReplayWindow | null = null;
   private lastTick = -1;
   private lastRowOwner: number | null = null;
   private lastRowReason = "Neutral";
@@ -111,8 +121,24 @@ export class RefCalloutOverlay {
     }
   }
 
+  public consumePendingTouchReplay(): TouchReplayWindow | null {
+    const win = this.pendingTouchReplay;
+    this.pendingTouchReplay = null;
+    return win;
+  }
+
+  public clearPendingTouchReplay(): void {
+    this.pendingTouchReplay = null;
+  }
+
+  public isActive(): boolean {
+    return this.holding || this.root.childElementCount > 0;
+  }
+
   public reset(): void {
     this.history = [];
+    this.phraseOriginTick = 0;
+    this.pendingTouchReplay = null;
     this.lastTick = -1;
     this.lastRowOwner = null;
     this.lastRowReason = "Neutral";
@@ -142,6 +168,8 @@ export class RefCalloutOverlay {
     // Detect replay scrub backwards or match reset
     if (this.lastTick >= 0 && (snap.tick < this.lastTick || snap.tick - this.lastTick > 90)) {
       this.history = [];
+      this.phraseOriginTick = snap.tick;
+      this.pendingTouchReplay = null;
       this.lastRowOwner = snap.rowOwner === 0 || snap.rowOwner === 1 ? snap.rowOwner : null;
       this.lastRowReason = snap.rowReason;
       this.lastP1Score = snap.p1Score;
@@ -194,7 +222,7 @@ export class RefCalloutOverlay {
         if (text) {
           const prev = this.history[this.history.length - 1];
           if (!prev || prev.text !== text || prev.owner !== effectiveOwner) {
-            this.history.push({ owner: effectiveOwner, reason, text });
+            this.history.push({ owner: effectiveOwner, reason, text, tick: snap.tick });
             if (this.history.length > 8) {
               this.history.shift();
             }
@@ -222,9 +250,23 @@ export class RefCalloutOverlay {
       if (this.enabled) {
         const calls = this.buildCallSequence(snap, p1Delta, p2Delta);
         if (calls.length > 0) {
-          const pauseTicks = snap.matchPhase.toUpperCase().includes("CORPS")
-            ? CORPS_PAUSE_TICKS
-            : TOUCH_PAUSE_TICKS;
+          const isCorps = snap.matchPhase.toUpperCase().includes("CORPS");
+          const pauseTicks = isCorps ? CORPS_PAUSE_TICKS : TOUCH_PAUSE_TICKS;
+          if (!isCorps) {
+            // Capture the exact window of the phrase actions shown in the ref call
+            const usedEvents = this.history.slice(-3);
+            const firstEvTick = usedEvents[0]?.tick;
+            const rawStart =
+              firstEvTick !== undefined
+                ? Math.max(this.phraseOriginTick, Math.max(snap.tick - 180, firstEvTick - 18))
+                : Math.max(this.phraseOriginTick, snap.tick - 60);
+            this.pendingTouchReplay = {
+              startTick: Math.max(0, rawStart),
+              endTick: snap.tick + 18,
+              resumeTick: snap.tick + pauseTicks,
+              touchTick: snap.tick,
+            };
+          }
           this.playSequence(calls, snap.tick + pauseTicks - 1);
         }
       }
@@ -232,6 +274,7 @@ export class RefCalloutOverlay {
     } else if (!halted && this.wasHalted) {
       // Returned to En Garde lines for the next touch (after touch, off-target, simultaneous, or corps-a-corps)
       this.history = [];
+      this.phraseOriginTick = snap.tick;
       if (this.enabled && snap.winner == null) {
         this.playSequence([{ text: "READY?!" }, { text: "FENCE!" }], snap.tick, READY_STEP_DELAY_MS, READY_HOLD_MS);
       }
@@ -524,6 +567,14 @@ export class HeadlessRefCalloutTracker {
 
   public getPauseAtTick(nowMs: number): number | null {
     return this.isActive(nowMs) ? this.pauseAtTick : null;
+  }
+
+  public consumePendingTouchReplay(): TouchReplayWindow | null {
+    return this.delegate.consumePendingTouchReplay();
+  }
+
+  public clearPendingTouchReplay(): void {
+    this.delegate.clearPendingTouchReplay();
   }
 
   public getRenderState(nowMs: number): RefCallRenderState | null {

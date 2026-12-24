@@ -136,6 +136,7 @@ async function bootstrap(): Promise<void> {
         cameraParam === "firstPerson" || cameraParam === "shoulder" || cameraParam === "front34" || cameraParam === "orbit"
           ? cameraParam
           : "side";
+      const slowMoTouchReplays = earlyParams.get("slowmo") === "1";
       const baseName = earlyParams.get("baseName") ?? "replay";
 
       const headless = new HeadlessReplayRenderer();
@@ -146,6 +147,7 @@ async function bootstrap(): Promise<void> {
         width,
         height,
         cameraMode,
+        slowMoTouchReplays,
         fencerGenders,
         visualSettings: { style, pixelArt, overheadLight, lightsaber, lightningTrail, fireTrail },
         wasmMemory: wasmExports.memory,
@@ -826,6 +828,8 @@ async function bootstrap(): Promise<void> {
       }
       lastReplayJson = json;
       theater.loadSummary(summary);
+      cancelLiveSlowMo();
+      ui.clearPendingTouchReplay();
       ui.setReplayLoaded(summary);
       theatreBrowser?.setReplayAvailable(true);
       activeMarkers.length = 0;
@@ -836,6 +840,23 @@ async function bootstrap(): Promise<void> {
   };
 
   let theatreBrowser: ReplayTheatreBrowser | null = null;
+  let slowMoTouchReplays = false;
+  let liveSlowMo: {
+    startTick: number;
+    endTick: number;
+    resumeTick: number;
+    tickFloat: number;
+    lastIntTick: number;
+    endHoldSec: number;
+  } | null = null;
+  const slowMoBadgeEl = document.createElement("div");
+  slowMoBadgeEl.className = "slowmo-replay-badge hidden";
+  slowMoBadgeEl.innerHTML = `<span class="slowmo-replay-dot"></span><span>REPLAY · 0.25×</span>`;
+  hudRoot.appendChild(slowMoBadgeEl);
+  const cancelLiveSlowMo = () => {
+    liveSlowMo = null;
+    slowMoBadgeEl.classList.add("hidden");
+  };
   let syncAllVisualUis = () => {};
 
   const ui = new FormSandboxUI(hudRoot, {
@@ -964,6 +985,8 @@ async function bootstrap(): Promise<void> {
       loadReplayJson(json, name);
     },
     onReplaySeek: (tick) => {
+      cancelLiveSlowMo();
+      ui.clearPendingTouchReplay();
       const t = theater.seek(tick);
       match.seek_replay(t);
       renderer.resetPoseSmoothing();
@@ -1088,7 +1111,7 @@ async function bootstrap(): Promise<void> {
   syncAllVisualUis = () => {
     const s = renderer.getVisualSettings();
     ui.syncVisualSettings(s);
-    theatreBrowser?.syncVisualSettings(s);
+    theatreBrowser?.syncVisualSettings({ ...s, slowMoTouchReplays });
     boutLobby?.syncVisualSettings(s);
   };
   const triggerHeadlessRender = () => {
@@ -1107,6 +1130,7 @@ async function bootstrap(): Promise<void> {
         baseName: renderBaseName,
         width: 854,
         height: 480,
+        slowMoTouchReplays,
         fencerGenders: visualSettings.fencerGenders,
         visualSettings,
         wasmMemory: wasmExports.memory,
@@ -1171,6 +1195,14 @@ async function bootstrap(): Promise<void> {
       },
       onFireTrailChange: (enabled) => {
         renderer.setFireTrail(enabled);
+        syncAllVisualUis();
+      },
+      onSlowMoReplayChange: (enabled) => {
+        slowMoTouchReplays = enabled;
+        if (!enabled) {
+          cancelLiveSlowMo();
+          ui.clearPendingTouchReplay();
+        }
         syncAllVisualUis();
       },
     },
@@ -1842,50 +1874,113 @@ async function bootstrap(): Promise<void> {
     lastTime = now;
 
     const refHolding = activeDrill === null && ui.isRefCalloutHolding();
+    let renderDt = dt;
 
     if (boutLobby?.isVisible()) {
       const gp = input.pollGamepadLobby();
       boutLobby.updateGamepadPreview(gp);
     } else if (sandboxMode === "replay") {
-      const prevTick = theater.currentTick;
-      let nextTick = refHolding ? null : theater.advance(dt);
-      const clampTick = ui.getRefPauseAtTick();
-      if (nextTick !== null && clampTick !== null && nextTick > clampTick) {
-        nextTick = theater.seek(clampTick);
-      }
-      if (nextTick !== null) {
-        // Walk every intermediate tick when rAF advances >1 tick (e.g. frame drop or >1x speed)
-        // so Tip Hit hit-confirms, blade sparks, and RoW transitions between rendered frames are never skipped.
-        const startT = nextTick > prevTick && nextTick - prevTick <= 32 ? prevTick + 1 : nextTick;
-        for (let t = startT; t <= nextTick; t++) {
-          match.seek_replay(t);
-          const s = match.hud_snapshot() as HudSnapshot;
-          pushTickMarker(s);
-          if (t < nextTick) {
-            ui.updateHud(s);
-            const nextClamp = ui.getRefPauseAtTick();
-            if (nextClamp !== null && t >= nextClamp) {
-              nextTick = theater.seek(t);
-              break;
+      if (liveSlowMo !== null) {
+        if (!theater.playing) {
+          // Respect pause button during slow-mo replay
+          renderDt = 0;
+        } else {
+          renderDt = dt * 0.25;
+          if (liveSlowMo.lastIntTick < liveSlowMo.endTick) {
+            liveSlowMo.tickFloat = Math.min(
+              liveSlowMo.endTick,
+              liveSlowMo.tickFloat + dt * 60 * 0.25,
+            );
+            const target = Math.floor(liveSlowMo.tickFloat);
+            for (let t = liveSlowMo.lastIntTick + 1; t <= target; t++) {
+              match.seek_replay(t);
+              const s = match.hud_snapshot() as HudSnapshot;
+              pushTickMarker(s);
+            }
+            liveSlowMo.lastIntTick = Math.max(liveSlowMo.lastIntTick, target);
+            ui.setReplayTick(liveSlowMo.lastIntTick, theater.totalTicks);
+          } else {
+            liveSlowMo.endHoldSec -= dt;
+            if (liveSlowMo.endHoldSec <= 0) {
+              const resumeT = Math.min(
+                theater.totalTicks,
+                Math.max(theater.currentTick, liveSlowMo.resumeTick),
+              );
+              cancelLiveSlowMo();
+              activeMarkers.length = 0;
+              renderer.resetPoseSmoothing();
+              const t = theater.seek(resumeT);
+              match.seek_replay(t);
+              ui.setReplayTick(t, theater.totalTicks);
             }
           }
         }
-        ui.setReplayTick(nextTick, theater.totalTicks);
-        ui.setReplayPlaying(theater.playing);
-        if (
-          activeRecorder &&
-          activeRecorder.state === "recording" &&
-          !theater.playing &&
-          nextTick >= theater.totalTicks &&
-          stopRecordTimer === null
-        ) {
-          stopRecordTimer = window.setTimeout(() => stopReplayRecording(), 350);
+      } else {
+        if (slowMoTouchReplays && theater.playing && !ui.isRefCalloutActive()) {
+          const win = ui.consumePendingTouchReplay();
+          if (win && win.endTick > win.startTick) {
+            const clampedEnd = Math.min(theater.totalTicks, win.endTick);
+            const clampedStart = Math.max(0, Math.min(clampedEnd - 1, win.startTick));
+            liveSlowMo = {
+              startTick: clampedStart,
+              endTick: clampedEnd,
+              resumeTick: Math.min(theater.totalTicks, win.resumeTick),
+              tickFloat: clampedStart,
+              lastIntTick: clampedStart,
+              endHoldSec: 0.35,
+            };
+            slowMoBadgeEl.classList.remove("hidden");
+            activeMarkers.length = 0;
+            renderer.resetPoseSmoothing();
+            match.seek_replay(clampedStart);
+            renderDt = dt * 0.25;
+          }
+        } else if (!slowMoTouchReplays) {
+          ui.clearPendingTouchReplay();
+        }
+
+        if (liveSlowMo === null) {
+          const prevTick = theater.currentTick;
+          let nextTick = refHolding ? null : theater.advance(dt);
+          const clampTick = ui.getRefPauseAtTick();
+          if (nextTick !== null && clampTick !== null && nextTick > clampTick) {
+            nextTick = theater.seek(clampTick);
+          }
+          if (nextTick !== null) {
+            // Walk every intermediate tick when rAF advances >1 tick (e.g. frame drop or >1x speed)
+            // so Tip Hit hit-confirms, blade sparks, and RoW transitions between rendered frames are never skipped.
+            const startT = nextTick > prevTick && nextTick - prevTick <= 32 ? prevTick + 1 : nextTick;
+            for (let t = startT; t <= nextTick; t++) {
+              match.seek_replay(t);
+              const s = match.hud_snapshot() as HudSnapshot;
+              pushTickMarker(s);
+              if (t < nextTick) {
+                ui.updateHud(s);
+                const nextClamp = ui.getRefPauseAtTick();
+                if (nextClamp !== null && t >= nextClamp) {
+                  nextTick = theater.seek(t);
+                  break;
+                }
+              }
+            }
+            ui.setReplayTick(nextTick, theater.totalTicks);
+            ui.setReplayPlaying(theater.playing);
+            if (
+              activeRecorder &&
+              activeRecorder.state === "recording" &&
+              !theater.playing &&
+              nextTick >= theater.totalTicks &&
+              stopRecordTimer === null
+            ) {
+              stopRecordTimer = window.setTimeout(() => stopReplayRecording(), 350);
+            }
+          }
         }
       }
       for (let i = activeMarkers.length - 1; i >= 0; i--) {
         const k = activeMarkers[i].kind;
         const decay = k === "Tip Hit" || k === "Corps-a-Corps Halt" ? 1.75 : 2.65;
-        activeMarkers[i].alpha -= dt * decay;
+        activeMarkers[i].alpha -= renderDt * decay;
         if (activeMarkers[i].alpha <= 0) {
           activeMarkers.splice(i, 1);
         }
@@ -1936,7 +2031,7 @@ async function bootstrap(): Promise<void> {
     }
     prevP1Form = snap.p1Footwork;
     updateInBoutGamepadHud(input.getGamepadState());
-    ui.updateHud(snap);
+    ui.updateHud(snap, liveSlowMo !== null);
     renderer.setTouchLights(snap.p1Light, snap.p2Light, snap.p1OffTarget, snap.p2OffTarget);
     renderer.setBetweenTouches(isBetweenTouchesPhase(snap.matchPhase));
     const showMidpoint =
@@ -2047,7 +2142,7 @@ async function bootstrap(): Promise<void> {
     const viewProj = camera.computeViewProj(aspect);
     const eyePos = camera.getEyePos();
     renderer.setHideP1Mask(camera.mode === "firstPerson");
-    renderer.render(viewProj, boneView, boneCount, torsoView, torsoCount, activeMarkers, eyePos, dt);
+    renderer.render(viewProj, boneView, boneCount, torsoView, torsoCount, activeMarkers, eyePos, renderDt);
 
     requestAnimationFrame(frame);
   };

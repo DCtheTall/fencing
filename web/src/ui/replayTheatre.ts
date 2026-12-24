@@ -8,6 +8,7 @@ export interface TheatreVisualSettings {
   lightsaber: boolean;
   lightningTrail: boolean;
   fireTrail: boolean;
+  slowMoTouchReplays?: boolean;
   fencerGender: FencerGender;
   fencerGenders: [FencerGender, FencerGender];
 }
@@ -20,6 +21,7 @@ export interface TheatreVisualCallbacks {
   onLightsaberChange: (enabled: boolean) => void;
   onLightningTrailChange?: (enabled: boolean) => void;
   onFireTrailChange?: (enabled: boolean) => void;
+  onSlowMoReplayChange?: (enabled: boolean) => void;
 }
 
 export interface ReplayLibraryEntry {
@@ -84,6 +86,7 @@ export class ReplayTheatreBrowser {
   private chkSaber: HTMLInputElement;
   private chkLightning: HTMLInputElement;
   private chkFire: HTMLInputElement;
+  private chkSlowMo: HTMLInputElement;
 
   private versions: ReplayLibraryVersion[] = [];
   private selectedVersion = "";
@@ -159,6 +162,7 @@ export class ReplayTheatreBrowser {
             <label class="toggle-inline" style="color:#ff9e9e"><input type="checkbox" id="theatre-chk-saber" /> Saber</label>
             <label class="toggle-inline" style="color:#7dd3fc"><input type="checkbox" id="theatre-chk-lightning" /> Lightning</label>
             <label class="toggle-inline" style="color:#fb923c"><input type="checkbox" id="theatre-chk-fire" /> Fire</label>
+            <label class="toggle-inline" style="color:#ecd08e" title="Play a 0.25x slow-motion replay of the actions in the ref call after each touch"><input type="checkbox" id="theatre-chk-slowmo" /> 0.25× Touch Replays</label>
           </div>
         </div>
         <div class="theatre-render-row">
@@ -198,6 +202,7 @@ export class ReplayTheatreBrowser {
     this.chkSaber = this.root.querySelector("#theatre-chk-saber") as HTMLInputElement;
     this.chkLightning = this.root.querySelector("#theatre-chk-lightning") as HTMLInputElement;
     this.chkFire = this.root.querySelector("#theatre-chk-fire") as HTMLInputElement;
+    this.chkSlowMo = this.root.querySelector("#theatre-chk-slowmo") as HTMLInputElement;
 
     this.pillBtn.addEventListener("click", () => this.setDrawerOpen(true));
     this.root.querySelector("#btn-theatre-collapse")?.addEventListener("click", () => this.setDrawerOpen(false));
@@ -256,6 +261,9 @@ export class ReplayTheatreBrowser {
     this.chkFire.addEventListener("change", () => {
       visualCb?.onFireTrailChange?.(this.chkFire.checked);
     });
+    this.chkSlowMo.addEventListener("change", () => {
+      visualCb?.onSlowMoReplayChange?.(this.chkSlowMo.checked);
+    });
   }
 
   public syncVisualSettings(s: TheatreVisualSettings): void {
@@ -273,6 +281,9 @@ export class ReplayTheatreBrowser {
     this.chkSaber.checked = s.lightsaber && !s.overheadLight;
     this.chkLightning.checked = s.lightningTrail;
     this.chkFire.checked = s.fireTrail;
+    if (s.slowMoTouchReplays !== undefined) {
+      this.chkSlowMo.checked = s.slowMoTouchReplays;
+    }
   }
 
   public setReplayAvailable(available: boolean): void {

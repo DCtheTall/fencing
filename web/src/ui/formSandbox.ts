@@ -2,7 +2,7 @@ import type { CameraMode } from "../renderer/camera";
 import type { WireframeStyle } from "../renderer/wireframePipeline";
 import type { ReplayLoadSummary } from "../replay/theater";
 import { ARM, FOOTWORK, GUARD_LINE, STANCE_DEPTH } from "../input/controller";
-import { RefCalloutOverlay } from "./refCallout";
+import { RefCalloutOverlay, type TouchReplayWindow } from "./refCallout";
 
 export type SandboxMode = "playground" | "replay" | "posture" | "blade" | "form";
 export type WeaponMode = "epee" | "foil" | "sabre";
@@ -1438,8 +1438,20 @@ export class FormSandboxUI {
     return this.refCallout.isHolding();
   }
 
+  public isRefCalloutActive(): boolean {
+    return this.refCallout.isActive();
+  }
+
   public getRefPauseAtTick(): number | null {
     return this.refCallout.getPauseAtTick();
+  }
+
+  public consumePendingTouchReplay(): TouchReplayWindow | null {
+    return this.refCallout.consumePendingTouchReplay();
+  }
+
+  public clearPendingTouchReplay(): void {
+    this.refCallout.clearPendingTouchReplay();
   }
 
   public activateModeTab(mode: SandboxMode): void {
@@ -1471,7 +1483,7 @@ export class FormSandboxUI {
     }
   }
 
-  public updateHud(snap: HudSnapshot): void {
+  public updateHud(snap: HudSnapshot, skipRefCallout = false): void {
     // Olympic broadcast bottom-center scoreboard (Left = Red, Right = Green, Off-Target = White)
     this.sbEls.p1Score.textContent = String(snap.p1Score);
     this.sbEls.p2Score.textContent = String(snap.p2Score);
@@ -1491,7 +1503,9 @@ export class FormSandboxUI {
     this.sbEls.phase.textContent = weaponTag;
 
     // Update sequential Bangers referee RoW callout overlay
-    this.refCallout.update(snap);
+    if (!skipRefCallout) {
+      this.refCallout.update(snap);
+    }
 
     // Side telemetry
     this.statEls.phase.textContent = snap.matchPhase;

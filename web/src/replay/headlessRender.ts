@@ -32,6 +32,7 @@ export interface HeadlessRenderOptions {
   width?: number;
   height?: number;
   cameraMode?: CameraMode;
+  slowMoTouchReplays?: boolean;
   fencerGender?: FencerGender;
   fencerGenders?: [FencerGender, FencerGender];
   visualSettings: HeadlessVisualSettings;
@@ -249,7 +250,23 @@ export class HeadlessReplayRenderer {
         }
       };
 
-      const drawTick = (tick: number, dt: number, nowMs: number, updateCallout: boolean) => {
+      let slowMoActive: {
+        startTick: number;
+        endTick: number;
+        resumeTick: number;
+        tickFloat: number;
+        lastIntTick: number;
+        endHoldSec: number;
+      } | null = null;
+      const slowMoEnabled = Boolean(opts.slowMoTouchReplays);
+
+      const drawTick = (
+        tick: number,
+        dt: number,
+        nowMs: number,
+        updateCallout: boolean,
+        inSlowMo = false,
+      ) => {
         match!.seek_replay(tick);
         const snap = match!.hud_snapshot() as HudSnapshot;
         renderer!.setBetweenTouches(isBetweenTouchesPhase(snap.matchPhase));
@@ -357,9 +374,13 @@ export class HeadlessReplayRenderer {
         compCtx.save();
         compCtx.scale(width / 1280, height / 720);
         drawScoreboardHud(compCtx, 1280, snap);
-        const refState = refTracker.getRenderState(nowMs);
-        if (refState) {
-          drawRefCallouts(compCtx, 1280, 720, refState);
+        if (inSlowMo) {
+          drawSlowMoBadge(compCtx);
+        } else {
+          const refState = refTracker.getRenderState(nowMs);
+          if (refState) {
+            drawRefCallouts(compCtx, 1280, 720, refState);
+          }
         }
         compCtx.restore();
       };
@@ -384,41 +405,116 @@ export class HeadlessReplayRenderer {
           const dt = Math.min(Math.max((now - lastNow) / 1000, 1 / 240), 0.1);
           lastNow = now;
 
-          const holding = refTracker.isHolding(now);
-          if (!holding && currentTick < totalTicks) {
-            simTimeSec += dt;
-            let targetTick = Math.min(totalTicks, Math.floor(simTimeSec * 60));
-            const clampTick = refTracker.getPauseAtTick(now);
-            if (clampTick !== null && targetTick > clampTick) {
-              targetTick = clampTick;
-              simTimeSec = targetTick / 60;
-            }
-
-            if (targetTick > currentTick) {
-              // Advance intermediate ticks so spark markers & RoW history aren't missed on any frame drop
-              for (let t = currentTick + 1; t <= targetTick; t++) {
+          if (slowMoActive !== null) {
+            const effDt = dt * 0.25;
+            if (slowMoActive.lastIntTick < slowMoActive.endTick) {
+              slowMoActive.tickFloat = Math.min(
+                slowMoActive.endTick,
+                slowMoActive.tickFloat + dt * 60 * 0.25,
+              );
+              const target = Math.floor(slowMoActive.tickFloat);
+              for (let t = slowMoActive.lastIntTick + 1; t <= target; t++) {
                 match!.seek_replay(t);
                 const s = match!.hud_snapshot() as HudSnapshot;
                 pushMarker(s);
-                refTracker.update(s, now);
-                const nextClamp = refTracker.getPauseAtTick(now);
-                if (nextClamp !== null && t >= nextClamp) {
-                  targetTick = t;
-                  simTimeSec = t / 60;
-                  break;
-                }
               }
-              currentTick = targetTick;
+              slowMoActive.lastIntTick = Math.max(slowMoActive.lastIntTick, target);
+              drawTick(slowMoActive.lastIntTick, effDt, now, false, true);
+            } else {
+              slowMoActive.endHoldSec -= dt;
+              drawTick(slowMoActive.lastIntTick, effDt, now, false, true);
+              if (slowMoActive.endHoldSec <= 0) {
+                const resumeT = Math.min(totalTicks, Math.max(currentTick, slowMoActive.resumeTick));
+                slowMoActive = null;
+                activeMarkers.length = 0;
+                renderer!.resetPoseSmoothing();
+                currentTick = resumeT;
+                simTimeSec = resumeT / 60;
+                match!.seek_replay(currentTick);
+              }
             }
+          } else {
+            const holding = refTracker.isHolding(now);
+            if (slowMoEnabled && !refTracker.isActive(now)) {
+              const win = refTracker.consumePendingTouchReplay();
+              if (win && win.endTick > win.startTick) {
+                const clampedEnd = Math.min(totalTicks, win.endTick);
+                const clampedStart = Math.max(0, Math.min(clampedEnd - 1, win.startTick));
+                slowMoActive = {
+                  startTick: clampedStart,
+                  endTick: clampedEnd,
+                  resumeTick: Math.min(totalTicks, win.resumeTick),
+                  tickFloat: clampedStart,
+                  lastIntTick: clampedStart,
+                  endHoldSec: 0.35,
+                };
+                activeMarkers.length = 0;
+                renderer!.resetPoseSmoothing();
+                match!.seek_replay(clampedStart);
+                drawTick(clampedStart, dt * 0.25, now, false, true);
+                requestAnimationFrame(stepFrame);
+                return;
+              }
+            } else if (!slowMoEnabled) {
+              refTracker.clearPendingTouchReplay();
+            }
+
+            if (!holding && currentTick < totalTicks) {
+              simTimeSec += dt;
+              let targetTick = Math.min(totalTicks, Math.floor(simTimeSec * 60));
+              const clampTick = refTracker.getPauseAtTick(now);
+              if (clampTick !== null && targetTick > clampTick) {
+                targetTick = clampTick;
+                simTimeSec = targetTick / 60;
+              }
+
+              if (targetTick > currentTick) {
+                // Advance intermediate ticks so spark markers & RoW history aren't missed on any frame drop
+                for (let t = currentTick + 1; t <= targetTick; t++) {
+                  match!.seek_replay(t);
+                  const s = match!.hud_snapshot() as HudSnapshot;
+                  pushMarker(s);
+                  refTracker.update(s, now);
+                  const nextClamp = refTracker.getPauseAtTick(now);
+                  if (nextClamp !== null && t >= nextClamp) {
+                    targetTick = t;
+                    simTimeSec = t / 60;
+                    break;
+                  }
+                }
+                currentTick = targetTick;
+              }
+            }
+
+            drawTick(currentTick, dt, now, false, false);
           }
 
-          drawTick(currentTick, dt, now, false);
           const pct = Math.min(100, Math.round((currentTick / totalTicks) * 100));
           opts.onProgress?.(pct, currentTick, totalTicks, `Rendering ${width}×${height}... ${pct}%`);
 
           if (currentTick >= totalTicks) {
-            // Wait until the final referee callout finishes + 300ms tail hold
-            if (!refTracker.isActive(now)) {
+            // Wait until the final referee callout + optional 0.25x slow-mo replay finish + 300ms tail hold
+            if (!refTracker.isActive(now) && slowMoActive === null) {
+              if (slowMoEnabled) {
+                const finalWin = refTracker.consumePendingTouchReplay();
+                if (finalWin && finalWin.endTick > finalWin.startTick) {
+                  const clampedEnd = Math.min(totalTicks, finalWin.endTick);
+                  const clampedStart = Math.max(0, Math.min(clampedEnd - 1, finalWin.startTick));
+                  slowMoActive = {
+                    startTick: clampedStart,
+                    endTick: clampedEnd,
+                    resumeTick: totalTicks,
+                    tickFloat: clampedStart,
+                    lastIntTick: clampedStart,
+                    endHoldSec: 0.35,
+                  };
+                  activeMarkers.length = 0;
+                  renderer!.resetPoseSmoothing();
+                  match!.seek_replay(clampedStart);
+                  requestAnimationFrame(stepFrame);
+                  return;
+                }
+              }
               if (endHoldStartMs === null) {
                 endHoldStartMs = now;
               } else if (now - endHoldStartMs >= 300) {
@@ -639,7 +735,8 @@ function drawRefCallouts(
 ): void {
   if (state.lines.length === 0 || state.fadeAlpha <= 0.001) return;
   const cx = width * 0.5;
-  const startY = Math.round(height * 0.21) + 60;
+  // Scoreboard bottom sits at y=94 in 1280x720 canonical coords; place row 1 cleanly below it
+  const startY = Math.max(138, Math.round(height * 0.195));
   const maxRowW = width * 0.90;
   const gapX = Math.round(width * 0.014);
   const rowGapY = Math.round(width * 0.012);
@@ -764,5 +861,36 @@ function drawRefCallouts(
     cursorY += Math.round(row.maxFont * 1.15) + rowGapY;
   }
 
+  ctx.restore();
+}
+
+/** Draws a Grand Palais Nocturne broadcast `● REPLAY  0.25×` badge in canonical 1280×720 space. */
+function drawSlowMoBadge(ctx: CanvasRenderingContext2D): void {
+  ctx.save();
+  const x = 22;
+  const y = 20;
+  const w = 176;
+  const h = 34;
+  roundRectPath(ctx, x, y, w, h, 17);
+  ctx.fillStyle = "rgba(9, 15, 28, 0.88)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(217, 180, 106, 0.72)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Pulsing crimson live-replay dot
+  ctx.beginPath();
+  ctx.arc(x + 18, y + h * 0.5, 5, 0, Math.PI * 2);
+  ctx.fillStyle = "#e8364a";
+  ctx.shadowColor = "rgba(232, 54, 74, 0.85)";
+  ctx.shadowBlur = 8;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  ctx.font = "800 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  ctx.fillStyle = "#ecd08e";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText("REPLAY  ·  0.25×", x + 31, y + h * 0.5 + 0.5);
   ctx.restore();
 }
