@@ -665,90 +665,220 @@ export class WireframeRenderer {
     if (clampedBones > 0) {
       this.model3d.setBodyScaleFromRawBones(boneFloatView, clampedBones);
       const floatCount = clampedBones * 8;
-      if (!this.betweenTouches) {
-        // Active fencing: zero latency, keep smoothed buffer synced for seamless transition into halt/touch pause
+      let p2Start = clampedBones;
+      for (let i = 0; i < clampedBones; i++) {
+        if (boneFloatView[i * 8 + 7] >= 9.5) {
+          p2Start = i;
+          break;
+        }
+      }
+      const p2Off = p2Start * 8;
+      const teleported =
+        this.smoothedBoneCount !== clampedBones ||
+        Math.abs(boneFloatView[0] - this.smoothedBones[0]) > 0.30 ||
+        (p2Off < floatCount && Math.abs(boneFloatView[p2Off] - this.smoothedBones[p2Off]) > 0.30);
+
+      if (teleported) {
         this.smoothedBones.set(boneFloatView.subarray(0, floatCount), 0);
         this.smoothedBoneCount = clampedBones;
-      } else {
-        const p2Off = (clampedBones >> 1) * 8;
-        const teleported =
-          this.smoothedBoneCount !== clampedBones ||
-          Math.abs(boneFloatView[0] - this.smoothedBones[0]) > 0.30 ||
-          (p2Off < floatCount && Math.abs(boneFloatView[p2Off] - this.smoothedBones[p2Off]) > 0.30);
-        if (teleported) {
-          this.smoothedBones.set(boneFloatView.subarray(0, floatCount), 0);
-          this.smoothedBoneCount = clampedBones;
-        } else {
-          // Frame-rate-independent exponential slew (~95 ms time constant; ~0.1605 at 60 Hz)
-          const alpha = 1 - Math.exp(-Math.max(0, dt) * 10.5);
-          // Relax bent blade segments back toward a straight forte axis during touch/halt pauses
-          // so blades don't stay frozen curved in mid-air while fencers adjust stance between touches.
-          let inBlade = false;
-          let bladeTeam = -1;
-          let guardX = 0;
-          let guardY = 0;
-          let guardZ = 0;
-          let dirX = 1;
-          let dirY = 0;
-          let dirZ = 0;
-          let accumLen = 0;
+      } else if (!this.betweenTouches) {
+        // Active fencing: velocity-adaptive One-Euro visual smoothing per limb group
+        // Smooths 30 Hz bot footwork/guard jitter on legs & arms while staying near-zero-lag
+        // on fast lunges/extensions and keeping blade tips 100% locked to exact physics.
+        const safeDt = Math.max(1 / 240, Math.min(0.1, dt));
+        const twoPiDt = 2 * Math.PI * safeDt;
+        const oneEuroAlpha = (dx: number, dy: number, dz: number, minCutoff: number, beta: number): number => {
+          const speed = Math.hypot(dx, dy, dz) / safeDt;
+          const fc = minCutoff + beta * speed;
+          const tau = 1 / (twoPiDt * fc);
+          return 1 / (1 + tau);
+        };
 
-          for (let i = 0; i < clampedBones; i++) {
-            const o = i * 8;
-            const style = boneFloatView[o + 7];
-            const localStyle = style % 10.0;
-            const team = style >= 9.5 ? 1 : 0;
-            const isBladeSeg = localStyle > 1.5 && localStyle < 2.5;
+        // Pass 1: smooth body & limb bones (localIdx 0..12) and track smoothed vs raw sword wrist delta
+        const wristDelta: [number, number, number][] = [
+          [0, 0, 0],
+          [0, 0, 0],
+        ];
+        const bladeSegCounts: [number, number] = [0, 0];
+        for (let i = 0; i < clampedBones; i++) {
+          const style = boneFloatView[i * 8 + 7];
+          const localStyle = style % 10.0;
+          if (localStyle > 1.5 && localStyle < 2.5) {
+            bladeSegCounts[style >= 9.5 ? 1 : 0] += 1;
+          }
+        }
+        const bladeSegSeen: [number, number] = [0, 0];
 
-            let tx0 = boneFloatView[o + 0];
-            let ty0 = boneFloatView[o + 1];
-            let tz0 = boneFloatView[o + 2];
-            let tx1 = boneFloatView[o + 4];
-            let ty1 = boneFloatView[o + 5];
-            let tz1 = boneFloatView[o + 6];
+        for (let i = 0; i < clampedBones; i++) {
+          const o = i * 8;
+          const style = boneFloatView[o + 7];
+          const localStyle = style % 10.0;
+          const team: 0 | 1 = style >= 9.5 ? 1 : 0;
+          const localIdx = team === 0 ? i : i - p2Start;
+          const isBladeSeg = localStyle > 1.5 && localStyle < 2.5;
 
-            if (isBladeSeg) {
-              const segDx = tx1 - tx0;
-              const segDy = ty1 - ty0;
-              const segDz = tz1 - tz0;
-              const segLen = Math.hypot(segDx, segDy, segDz);
-              if (!inBlade || bladeTeam !== team) {
-                inBlade = true;
-                bladeTeam = team;
-                guardX = tx0;
-                guardY = ty0;
-                guardZ = tz0;
-                if (segLen > 1e-5) {
-                  dirX = segDx / segLen;
-                  dirY = segDy / segLen;
-                  dirZ = segDz / segLen;
-                } else {
-                  dirX = team === 0 ? 1 : -1;
-                  dirY = 0;
-                  dirZ = 0;
-                }
-                accumLen = 0;
-              }
-              tx0 = guardX + dirX * accumLen;
-              ty0 = guardY + dirY * accumLen;
-              tz0 = guardZ + dirZ * accumLen;
-              accumLen += segLen;
-              tx1 = guardX + dirX * accumLen;
-              ty1 = guardY + dirY * accumLen;
-              tz1 = guardZ + dirZ * accumLen;
-            } else {
-              inBlade = false;
+          const rx0 = boneFloatView[o + 0];
+          const ry0 = boneFloatView[o + 1];
+          const rz0 = boneFloatView[o + 2];
+          const rx1 = boneFloatView[o + 4];
+          const ry1 = boneFloatView[o + 5];
+          const rz1 = boneFloatView[o + 6];
+
+          if (localIdx <= 12) {
+            let minCutoff = 6.0;
+            let beta = 2.2;
+            if (localIdx >= 3 && localIdx <= 8) {
+              // Front & rear legs
+              minCutoff = 3.2;
+              beta = 1.6;
+            } else if (localIdx === 9 || localIdx === 10) {
+              // Off-hand / balance arm
+              minCutoff = 2.8;
+              beta = 1.4;
+            } else if (localIdx === 11 || localIdx === 12) {
+              // Sword arm (lighter filter to preserve crisp extensions/parries)
+              minCutoff = 5.0;
+              beta = 2.5;
             }
 
-            this.smoothedBones[o + 0] += (tx0 - this.smoothedBones[o + 0]) * alpha;
-            this.smoothedBones[o + 1] += (ty0 - this.smoothedBones[o + 1]) * alpha;
-            this.smoothedBones[o + 2] += (tz0 - this.smoothedBones[o + 2]) * alpha;
+            const a0 = oneEuroAlpha(
+              rx0 - this.smoothedBones[o + 0],
+              ry0 - this.smoothedBones[o + 1],
+              rz0 - this.smoothedBones[o + 2],
+              minCutoff,
+              beta,
+            );
+            const a1 = oneEuroAlpha(
+              rx1 - this.smoothedBones[o + 4],
+              ry1 - this.smoothedBones[o + 5],
+              rz1 - this.smoothedBones[o + 6],
+              minCutoff,
+              beta,
+            );
+            this.smoothedBones[o + 0] += (rx0 - this.smoothedBones[o + 0]) * a0;
+            this.smoothedBones[o + 1] += (ry0 - this.smoothedBones[o + 1]) * a0;
+            this.smoothedBones[o + 2] += (rz0 - this.smoothedBones[o + 2]) * a0;
             this.smoothedBones[o + 3] = boneFloatView[o + 3];
-            this.smoothedBones[o + 4] += (tx1 - this.smoothedBones[o + 4]) * alpha;
-            this.smoothedBones[o + 5] += (ty1 - this.smoothedBones[o + 5]) * alpha;
-            this.smoothedBones[o + 6] += (tz1 - this.smoothedBones[o + 6]) * alpha;
+            this.smoothedBones[o + 4] += (rx1 - this.smoothedBones[o + 4]) * a1;
+            this.smoothedBones[o + 5] += (ry1 - this.smoothedBones[o + 5]) * a1;
+            this.smoothedBones[o + 6] += (rz1 - this.smoothedBones[o + 6]) * a1;
+            this.smoothedBones[o + 7] = style;
+
+            if (localIdx === 12) {
+              wristDelta[team][0] = this.smoothedBones[o + 4] - rx1;
+              wristDelta[team][1] = this.smoothedBones[o + 5] - ry1;
+              wristDelta[team][2] = this.smoothedBones[o + 6] - rz1;
+            }
+          } else if (localIdx === 13) {
+            // Bell guard stays anchored to smoothed sword wrist
+            const wd = wristDelta[team];
+            this.smoothedBones[o + 0] = rx0 + wd[0];
+            this.smoothedBones[o + 1] = ry0 + wd[1];
+            this.smoothedBones[o + 2] = rz0 + wd[2];
+            this.smoothedBones[o + 3] = boneFloatView[o + 3];
+            this.smoothedBones[o + 4] = rx1 + wd[0];
+            this.smoothedBones[o + 5] = ry1 + wd[1];
+            this.smoothedBones[o + 6] = rz1 + wd[2];
+            this.smoothedBones[o + 7] = style;
+          } else if (isBladeSeg) {
+            // Linearly blend wrist offset from 1.0 at guard to 0.0 at tip so guard stays glued to hand
+            // while the blade tip stays 100% locked to exact physics/contact sparks.
+            const wd = wristDelta[team];
+            const totalSegs = Math.max(1, bladeSegCounts[team]);
+            const segIdx = bladeSegSeen[team]++;
+            const w0 = 1 - segIdx / totalSegs;
+            const w1 = 1 - (segIdx + 1) / totalSegs;
+            this.smoothedBones[o + 0] = rx0 + wd[0] * w0;
+            this.smoothedBones[o + 1] = ry0 + wd[1] * w0;
+            this.smoothedBones[o + 2] = rz0 + wd[2] * w0;
+            this.smoothedBones[o + 3] = boneFloatView[o + 3];
+            this.smoothedBones[o + 4] = rx1 + wd[0] * w1;
+            this.smoothedBones[o + 5] = ry1 + wd[1] * w1;
+            this.smoothedBones[o + 6] = rz1 + wd[2] * w1;
+            this.smoothedBones[o + 7] = style;
+          } else {
+            // CoM marker & any auxiliary bones: raw
+            this.smoothedBones[o + 0] = rx0;
+            this.smoothedBones[o + 1] = ry0;
+            this.smoothedBones[o + 2] = rz0;
+            this.smoothedBones[o + 3] = boneFloatView[o + 3];
+            this.smoothedBones[o + 4] = rx1;
+            this.smoothedBones[o + 5] = ry1;
+            this.smoothedBones[o + 6] = rz1;
             this.smoothedBones[o + 7] = style;
           }
+        }
+        activeBones = this.smoothedBones;
+      } else {
+        // Between-touches pause: frame-rate-independent exponential slew (~95 ms time constant; ~0.1605 at 60 Hz)
+        const alpha = 1 - Math.exp(-Math.max(0, dt) * 10.5);
+        // Relax bent blade segments back toward a straight forte axis during touch/halt pauses
+        // so blades don't stay frozen curved in mid-air while fencers adjust stance between touches.
+        let inBlade = false;
+        let bladeTeam = -1;
+        let guardX = 0;
+        let guardY = 0;
+        let guardZ = 0;
+        let dirX = 1;
+        let dirY = 0;
+        let dirZ = 0;
+        let accumLen = 0;
+
+        for (let i = 0; i < clampedBones; i++) {
+          const o = i * 8;
+          const style = boneFloatView[o + 7];
+          const localStyle = style % 10.0;
+          const team = style >= 9.5 ? 1 : 0;
+          const isBladeSeg = localStyle > 1.5 && localStyle < 2.5;
+
+          let tx0 = boneFloatView[o + 0];
+          let ty0 = boneFloatView[o + 1];
+          let tz0 = boneFloatView[o + 2];
+          let tx1 = boneFloatView[o + 4];
+          let ty1 = boneFloatView[o + 5];
+          let tz1 = boneFloatView[o + 6];
+
+          if (isBladeSeg) {
+            const segDx = tx1 - tx0;
+            const segDy = ty1 - ty0;
+            const segDz = tz1 - tz0;
+            const segLen = Math.hypot(segDx, segDy, segDz);
+            if (!inBlade || bladeTeam !== team) {
+              inBlade = true;
+              bladeTeam = team;
+              guardX = tx0;
+              guardY = ty0;
+              guardZ = tz0;
+              if (segLen > 1e-5) {
+                dirX = segDx / segLen;
+                dirY = segDy / segLen;
+                dirZ = segDz / segLen;
+              } else {
+                dirX = team === 0 ? 1 : -1;
+                dirY = 0;
+                dirZ = 0;
+              }
+              accumLen = 0;
+            }
+            tx0 = guardX + dirX * accumLen;
+            ty0 = guardY + dirY * accumLen;
+            tz0 = guardZ + dirZ * accumLen;
+            accumLen += segLen;
+            tx1 = guardX + dirX * accumLen;
+            ty1 = guardY + dirY * accumLen;
+            tz1 = guardZ + dirZ * accumLen;
+          } else {
+            inBlade = false;
+          }
+
+          this.smoothedBones[o + 0] += (tx0 - this.smoothedBones[o + 0]) * alpha;
+          this.smoothedBones[o + 1] += (ty0 - this.smoothedBones[o + 1]) * alpha;
+          this.smoothedBones[o + 2] += (tz0 - this.smoothedBones[o + 2]) * alpha;
+          this.smoothedBones[o + 3] = boneFloatView[o + 3];
+          this.smoothedBones[o + 4] += (tx1 - this.smoothedBones[o + 4]) * alpha;
+          this.smoothedBones[o + 5] += (ty1 - this.smoothedBones[o + 5]) * alpha;
+          this.smoothedBones[o + 6] += (tz1 - this.smoothedBones[o + 6]) * alpha;
+          this.smoothedBones[o + 7] = style;
         }
         activeBones = this.smoothedBones;
       }
