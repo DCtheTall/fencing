@@ -490,7 +490,7 @@ export async function launchRiggingStudio(
           <button class="rig-btn" data-cam="feet">Feet / y=0</button>
           <button class="rig-btn accent" id="rig-hand-edit-topbtn" style="margin-left:4px;">Edit Hand Pose</button>
         </div>
-        <a class="rig-back-link" href="/">Back to Game</a>
+        <a class="rig-back-link" href="./">Back to Game</a>
       </div>
 
       <aside class="rig-panel rig-panel-left">
@@ -1435,19 +1435,19 @@ export async function launchRiggingStudio(
       foilSpec,
       sabreSpec,
     ] = await Promise.all([
-      loadGlb("/models/v2/fencer_male_3d_v2.glb?v=18"),
-      loadGlb("/models/v2/fencer_female_3d_v2.glb?v=9").catch(() => null),
-      loadGlb("/models/v2/fencer_male_cel_v2.glb?v=12").catch(() => null),
-      loadGlb("/models/v2/fencer_female_cel_v2.glb?v=12").catch(() => null),
-      loadGlb("/models/v2/weapon_epee_v2.glb?v=1").catch(() => null),
-      loadGlb("/models/v2/weapon_epee_french_v2.glb?v=1").catch(() => null),
-      loadGlb("/models/v2/weapon_foil_red_v2.glb?v=1").catch(() => null),
-      loadGlb("/models/v2/weapon_foil_green_v2.glb?v=1").catch(() => null),
-      loadGlb("/models/v2/weapon_sabre_v2.glb?v=1").catch(() => null),
-      loadSpecBitmap("/models/v2/weapon_epee_v2_spec.jpg?v=1"),
-      loadSpecBitmap("/models/v2/weapon_epee_french_v2_spec.jpg?v=1"),
-      loadSpecBitmap("/models/v2/weapon_foil_v2_spec.jpg?v=1"),
-      loadSpecBitmap("/models/v2/weapon_sabre_v2_spec.jpg?v=1"),
+      loadGlb("./models/v2/fencer_male_3d_v2.glb?v=18"),
+      loadGlb("./models/v2/fencer_female_3d_v2.glb?v=9").catch(() => null),
+      loadGlb("./models/v2/fencer_male_cel_v2.glb?v=12").catch(() => null),
+      loadGlb("./models/v2/fencer_female_cel_v2.glb?v=12").catch(() => null),
+      loadGlb("./models/v2/weapon_epee_v2.glb?v=1").catch(() => null),
+      loadGlb("./models/v2/weapon_epee_french_v2.glb?v=1").catch(() => null),
+      loadGlb("./models/v2/weapon_foil_red_v2.glb?v=1").catch(() => null),
+      loadGlb("./models/v2/weapon_foil_green_v2.glb?v=1").catch(() => null),
+      loadGlb("./models/v2/weapon_sabre_v2.glb?v=1").catch(() => null),
+      loadSpecBitmap("./models/v2/weapon_epee_v2_spec.jpg?v=1"),
+      loadSpecBitmap("./models/v2/weapon_epee_french_v2_spec.jpg?v=1"),
+      loadSpecBitmap("./models/v2/weapon_foil_v2_spec.jpg?v=1"),
+      loadSpecBitmap("./models/v2/weapon_sabre_v2_spec.jpg?v=1"),
     ]);
     maleV2Parsed = mV2;
     femaleV2Parsed = fV2;
@@ -1466,26 +1466,26 @@ export async function launchRiggingStudio(
         mSabreAlb, fSabreAlb, mCelSabreAlb, fCelSabreAlb,
         mSabreSpec, fSabreSpec, mCelSabreSpec, fCelSabreSpec,
       ] = await Promise.all([
-        loadSpecBitmap("/models/v2/fencer_male_3d_v2_spec_epee.jpg?v=1"),
-        loadSpecBitmap("/models/v2/fencer_female_3d_v2_spec_epee.jpg?v=1"),
-        loadSpecBitmap("/models/v2/fencer_male_cel_v2_spec_epee.jpg?v=1"),
-        loadSpecBitmap("/models/v2/fencer_female_cel_v2_spec_epee.jpg?v=2"),
-        loadSpecBitmap("/models/v2/fencer_male_3d_v2_albedo_foil.jpg?v=1"),
-        loadSpecBitmap("/models/v2/fencer_female_3d_v2_albedo_foil.jpg?v=1"),
-        loadSpecBitmap("/models/v2/fencer_male_cel_v2_albedo_foil.jpg?v=1"),
-        loadSpecBitmap("/models/v2/fencer_female_cel_v2_albedo_foil.jpg?v=2"),
-        loadSpecBitmap("/models/v2/fencer_male_3d_v2_spec_foil.jpg?v=1"),
-        loadSpecBitmap("/models/v2/fencer_female_3d_v2_spec_foil.jpg?v=1"),
-        loadSpecBitmap("/models/v2/fencer_male_cel_v2_spec_foil.jpg?v=1"),
-        loadSpecBitmap("/models/v2/fencer_female_cel_v2_spec_foil.jpg?v=2"),
-        loadSpecBitmap("/models/v2/fencer_male_3d_v2_albedo_sabre.jpg?v=1"),
-        loadSpecBitmap("/models/v2/fencer_female_3d_v2_albedo_sabre.jpg?v=2"),
-        loadSpecBitmap("/models/v2/fencer_male_cel_v2_albedo_sabre.jpg?v=2"),
-        loadSpecBitmap("/models/v2/fencer_female_cel_v2_albedo_sabre.jpg?v=3"),
-        loadSpecBitmap("/models/v2/fencer_male_3d_v2_spec_sabre.jpg?v=1"),
-        loadSpecBitmap("/models/v2/fencer_female_3d_v2_spec_sabre.jpg?v=2"),
-        loadSpecBitmap("/models/v2/fencer_male_cel_v2_spec_sabre.jpg?v=1"),
-        loadSpecBitmap("/models/v2/fencer_female_cel_v2_spec_sabre.jpg?v=2"),
+        loadSpecBitmap("./models/v2/fencer_male_3d_v2_spec_epee.jpg?v=1"),
+        loadSpecBitmap("./models/v2/fencer_female_3d_v2_spec_epee.jpg?v=1"),
+        loadSpecBitmap("./models/v2/fencer_male_cel_v2_spec_epee.jpg?v=1"),
+        loadSpecBitmap("./models/v2/fencer_female_cel_v2_spec_epee.jpg?v=2"),
+        loadSpecBitmap("./models/v2/fencer_male_3d_v2_albedo_foil.jpg?v=1"),
+        loadSpecBitmap("./models/v2/fencer_female_3d_v2_albedo_foil.jpg?v=1"),
+        loadSpecBitmap("./models/v2/fencer_male_cel_v2_albedo_foil.jpg?v=1"),
+        loadSpecBitmap("./models/v2/fencer_female_cel_v2_albedo_foil.jpg?v=2"),
+        loadSpecBitmap("./models/v2/fencer_male_3d_v2_spec_foil.jpg?v=1"),
+        loadSpecBitmap("./models/v2/fencer_female_3d_v2_spec_foil.jpg?v=1"),
+        loadSpecBitmap("./models/v2/fencer_male_cel_v2_spec_foil.jpg?v=1"),
+        loadSpecBitmap("./models/v2/fencer_female_cel_v2_spec_foil.jpg?v=2"),
+        loadSpecBitmap("./models/v2/fencer_male_3d_v2_albedo_sabre.jpg?v=1"),
+        loadSpecBitmap("./models/v2/fencer_female_3d_v2_albedo_sabre.jpg?v=2"),
+        loadSpecBitmap("./models/v2/fencer_male_cel_v2_albedo_sabre.jpg?v=2"),
+        loadSpecBitmap("./models/v2/fencer_female_cel_v2_albedo_sabre.jpg?v=3"),
+        loadSpecBitmap("./models/v2/fencer_male_3d_v2_spec_sabre.jpg?v=1"),
+        loadSpecBitmap("./models/v2/fencer_female_3d_v2_spec_sabre.jpg?v=2"),
+        loadSpecBitmap("./models/v2/fencer_male_cel_v2_spec_sabre.jpg?v=1"),
+        loadSpecBitmap("./models/v2/fencer_female_cel_v2_spec_sabre.jpg?v=2"),
       ]);
       epeeSpecByModel.male_v2 = mSpec;
       epeeSpecByModel.female_3d_v2 = fSpec;
@@ -1515,10 +1515,10 @@ export async function launchRiggingStudio(
     }
     try {
       const [hpResp, hpFemResp, hpCelResp, hpFemCelResp] = await Promise.all([
-        fetch("/models/v2/hand_poses.json", { cache: "no-store" }),
-        fetch("/models/v2/hand_poses_female_3d_v2.json", { cache: "no-store" }).catch(() => null),
-        fetch("/models/v2/hand_poses_male_cel_v2.json", { cache: "no-store" }).catch(() => null),
-        fetch("/models/v2/hand_poses_female_cel_v2.json", { cache: "no-store" }).catch(() => null),
+        fetch("./models/v2/hand_poses.json", { cache: "no-store" }),
+        fetch("./models/v2/hand_poses_female_3d_v2.json", { cache: "no-store" }).catch(() => null),
+        fetch("./models/v2/hand_poses_male_cel_v2.json", { cache: "no-store" }).catch(() => null),
+        fetch("./models/v2/hand_poses_female_cel_v2.json", { cache: "no-store" }).catch(() => null),
       ]);
       if (hpResp.ok) {
         const data = await hpResp.json();
