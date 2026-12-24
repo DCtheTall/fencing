@@ -15,7 +15,7 @@ interface TrailSample {
 
 const MAX_SAMPLES = 128;
 const SUBDIVISIONS = 4; // Catmull-Rom sub-segments per raw sample interval
-const MAX_TRAIL_AGE_MS = 1680;
+const MAX_TRAIL_AGE_MS = 1344; // 25% faster decay than 1680 ms
 const LIGHTNING_TRAIL_AGE_MS = 1260; // 25% faster decay than standard light-painting
 const FIRE_TRAIL_AGE_MS = 620; // Fluid sweeping fire ribbon that dissolves into wisps & embers
 const SABER_TRAIL_AGE_MS = 70; // Ultra-short (~4 frames) crisp directional lightsaber swing smear

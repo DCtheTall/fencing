@@ -1,5 +1,5 @@
 import { WasmMatch } from "../wasm-pkg/sim_wasm";
-import { ArenaCamera } from "../renderer/camera";
+import { ArenaCamera, type CameraMode } from "../renderer/camera";
 import {
   isBetweenTouchesPhase,
   WireframeRenderer,
@@ -31,6 +31,7 @@ export interface HeadlessRenderOptions {
   baseName: string;
   width?: number;
   height?: number;
+  cameraMode?: CameraMode;
   fencerGender?: FencerGender;
   fencerGenders?: [FencerGender, FencerGender];
   visualSettings: HeadlessVisualSettings;
@@ -155,8 +156,11 @@ export class HeadlessReplayRenderer {
       renderer.setMaskFlag(1, resolveFencerMaskFlag(p2FileTag));
 
       const camera = new ArenaCamera();
-      camera.setMode("side");
+      const cameraMode: CameraMode = opts.cameraMode ?? "side";
+      camera.setMode(cameraMode);
+      renderer.setHideP1Mask(cameraMode === "firstPerson");
       const refTracker = new HeadlessRefCalloutTracker();
+      let prevBetweenTouches = false;
 
       const mimeCandidates = [
         "video/webm;codecs=vp9",
@@ -262,12 +266,83 @@ export class HeadlessReplayRenderer {
         }
 
         renderer!.setTouchLights(snap.p1Light, snap.p2Light, snap.p1OffTarget, snap.p2OffTarget);
-        camera.track((snap.p1X + snap.p2X) * 0.5);
+        const focusX =
+          cameraMode === "shoulder" || cameraMode === "firstPerson"
+            ? snap.p1X
+            : (snap.p1X + snap.p2X) * 0.5;
+        camera.track(focusX);
 
         const ptr = match!.bones_ptr();
         const floatLen = match!.bones_f32_len();
         const boneCount = match!.bones_count();
         const boneView = new Float32Array(opts.wasmMemory.buffer, ptr, floatLen);
+
+        if (cameraMode === "firstPerson" && boneView.length >= 24) {
+          const eyeX = 0.5 * (boneView[16] + boneView[20]) + 0.16;
+          const eyeY = 0.45 * boneView[17] + 0.55 * boneView[21];
+          const eyeZ = 0.5 * (boneView[18] + boneView[22]);
+
+          const readForte = (baseIdx: number, endIdx: number): [number, number, number] | null => {
+            const nodes: Array<[number, number, number]> = [];
+            for (let i = baseIdx + 14; i < endIdx; i++) {
+              const o = i * 8;
+              const localStyle = boneView[o + 7] % 10.0;
+              if (localStyle < 1.5 || localStyle > 2.5) break;
+              if (nodes.length === 0) {
+                nodes.push([boneView[o + 0], boneView[o + 1], boneView[o + 2]]);
+              }
+              nodes.push([boneView[o + 4], boneView[o + 5], boneView[o + 6]]);
+            }
+            if (nodes.length < 2) return null;
+            const fIdx = 0.22 * (nodes.length - 1);
+            const i0 = Math.floor(fIdx);
+            const i1 = Math.min(nodes.length - 1, i0 + 1);
+            const frac = fIdx - i0;
+            const a = nodes[i0];
+            const b = nodes[i1];
+            return [
+              a[0] + (b[0] - a[0]) * frac,
+              a[1] + (b[1] - a[1]) * frac,
+              a[2] + (b[2] - a[2]) * frac,
+            ];
+          };
+
+          let p2Start = -1;
+          for (let i = 0; i < boneCount; i++) {
+            if (boneView[i * 8 + 7] >= 9.5) {
+              p2Start = i;
+              break;
+            }
+          }
+          const p1End = p2Start > 0 ? p2Start : boneCount;
+          const p1Forte = readForte(0, p1End);
+          const p2Forte = p2Start > 0 ? readForte(p2Start, boneCount) : null;
+
+          const baseLookX = Math.max(eyeX + 1.8, snap.p2X);
+          const baseLookY = Math.max(0.72, eyeY - 0.38);
+          let lookX = baseLookX;
+          let lookY = baseLookY;
+          let lookZ = 0.0;
+          if (p1Forte && p2Forte) {
+            const midX = Math.max(eyeX + 0.55, 0.5 * (p1Forte[0] + p2Forte[0]));
+            const midY = Math.max(0.60, Math.min(eyeY + 0.18, 0.5 * (p1Forte[1] + p2Forte[1])));
+            const midZ = Math.max(-0.45, Math.min(0.45, 0.5 * (p1Forte[2] + p2Forte[2])));
+            lookX = baseLookX * 0.55 + midX * 0.45;
+            lookY = baseLookY * 0.55 + midY * 0.45;
+            lookZ = midZ * 0.45;
+          }
+          const curBetweenTouches = isBetweenTouchesPhase(snap.matchPhase);
+          const justResetEnGarde = prevBetweenTouches && !curBetweenTouches;
+          camera.updateFirstPerson(
+            [eyeX, eyeY, eyeZ],
+            [lookX, lookY, lookZ],
+            dt,
+            curBetweenTouches,
+            justResetEnGarde,
+          );
+          prevBetweenTouches = curBetweenTouches;
+        }
+
         const torsoPtr = match!.torso_verts_ptr();
         const torsoFloatLen = match!.torso_verts_f32_len();
         const torsoCount = match!.torso_count();

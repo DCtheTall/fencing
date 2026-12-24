@@ -131,6 +131,11 @@ async function bootstrap(): Promise<void> {
         // Let sim-wasm report JSON syntax errors cleanly
       }
       const fencerGenders: [FencerGender, FencerGender] = [p1Gender, p2Gender];
+      const cameraParam = earlyParams.get("camera");
+      const cameraMode =
+        cameraParam === "firstPerson" || cameraParam === "shoulder" || cameraParam === "front34" || cameraParam === "orbit"
+          ? cameraParam
+          : "side";
       const baseName = earlyParams.get("baseName") ?? "replay";
 
       const headless = new HeadlessReplayRenderer();
@@ -140,6 +145,7 @@ async function bootstrap(): Promise<void> {
         baseName,
         width,
         height,
+        cameraMode,
         fencerGenders,
         visualSettings: { style, pixelArt, overheadLight, lightsaber, lightningTrail, fireTrail },
         wasmMemory: wasmExports.memory,
