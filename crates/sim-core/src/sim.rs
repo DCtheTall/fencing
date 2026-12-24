@@ -267,6 +267,8 @@ pub struct MatchState {
     /// Slewed infighting pose blends (~62.5 ms) preventing 1-frame arm flicker.
     /// Defaults to `true` for new matches; pre-smooth `v8.1` replays omitting this field load with `false`.
     pub infighting_smooth_enabled: bool,
+    /// Feature flag for realistic en-garde & high-line (6/4/3) arm/blade posture (default `false`).
+    pub en_garde_v2_enabled: bool,
     /// v9 persistent bout-scale leg stamina (tiny +1.5% halt breath, tuned burn/regen, steep <35%/<20% penalty).
     /// Defaults to `true` for new matches; pre-v9 replays omitting this field load with `false`.
     pub persistent_stamina: bool,
@@ -338,6 +340,9 @@ impl MatchState {
         if weapon == Weapon::Sabre {
             f0.set_sabre_en_garde();
             f1.set_sabre_en_garde();
+        } else if weapon == Weapon::Foil {
+            f0.is_foil = true;
+            f1.is_foil = true;
         }
         Self {
             seed,
@@ -372,6 +377,7 @@ impl MatchState {
             momentum_enabled: true,
             infighting_enabled: true,
             infighting_smooth_enabled: true,
+            en_garde_v2_enabled: false,
             persistent_stamina: true,
             leaps_enabled: true,
             downward_buckle_enabled: true,
@@ -401,6 +407,20 @@ impl MatchState {
                 f.prime_infight_blend = 0.0;
                 f.quinte_infight_blend = 0.0;
                 f.duck_septime_blend = 0.0;
+            }
+        }
+    }
+
+    /// Enables or disables realistic v2 en-garde & high-line (6/4/3) arm/blade posture.
+    pub fn set_en_garde_v2_enabled(&mut self, enabled: bool) {
+        self.en_garde_v2_enabled = enabled;
+        let is_sabre = self.weapon == Weapon::Sabre;
+        let is_foil = self.weapon == Weapon::Foil;
+        for f in &mut self.fencers {
+            f.en_garde_v2_enabled = enabled;
+            f.is_foil = is_foil;
+            if enabled {
+                f.apply_en_garde_v2_pose(is_sabre);
             }
         }
     }
@@ -570,6 +590,7 @@ impl MatchState {
         let momentum_enabled = self.momentum_enabled;
         let infighting_enabled = self.infighting_enabled;
         let infighting_smooth_enabled = self.infighting_smooth_enabled;
+        let en_garde_v2_enabled = self.en_garde_v2_enabled;
         let persistent_stamina = self.persistent_stamina;
         let leaps_enabled = self.leaps_enabled;
         let downward_buckle_enabled = self.downward_buckle_enabled;
@@ -592,6 +613,7 @@ impl MatchState {
         self.set_momentum_enabled(momentum_enabled);
         self.set_infighting_enabled(infighting_enabled);
         self.set_infighting_smooth_enabled(infighting_smooth_enabled);
+        self.set_en_garde_v2_enabled(en_garde_v2_enabled);
         self.set_persistent_stamina(persistent_stamina);
         self.set_leaps_enabled(leaps_enabled);
         self.set_downward_buckle_enabled(downward_buckle_enabled);
@@ -679,6 +701,11 @@ impl MatchState {
             self.fencers[idx].momentum_enabled = self.momentum_enabled;
             self.fencers[idx].infighting_enabled = self.infighting_enabled;
             self.fencers[idx].infighting_smooth_enabled = self.infighting_smooth_enabled;
+            self.fencers[idx].en_garde_v2_enabled = self.en_garde_v2_enabled;
+            self.fencers[idx].is_foil = self.weapon == Weapon::Foil;
+            if self.en_garde_v2_enabled {
+                self.fencers[idx].apply_en_garde_v2_pose(self.weapon == Weapon::Sabre);
+            }
             self.fencers[idx].persistent_stamina = self.persistent_stamina;
             self.fencers[idx].leaps_enabled = self.leaps_enabled;
             self.fencers[idx].high_fleche_cost = self.high_fleche_cost;
@@ -728,6 +755,11 @@ impl MatchState {
             self.fencers[i].momentum_enabled = self.momentum_enabled;
             self.fencers[i].infighting_enabled = self.infighting_enabled;
             self.fencers[i].infighting_smooth_enabled = self.infighting_smooth_enabled;
+            self.fencers[i].en_garde_v2_enabled = self.en_garde_v2_enabled;
+            self.fencers[i].is_foil = self.weapon == Weapon::Foil;
+            if self.en_garde_v2_enabled {
+                self.fencers[i].apply_en_garde_v2_pose(self.weapon == Weapon::Sabre);
+            }
             self.fencers[i].persistent_stamina = self.persistent_stamina;
             self.fencers[i].leaps_enabled = self.leaps_enabled;
             self.fencers[i].high_fleche_cost = self.high_fleche_cost;
@@ -784,6 +816,11 @@ impl MatchState {
             self.fencers[i].momentum_enabled = self.momentum_enabled;
             self.fencers[i].infighting_enabled = self.infighting_enabled;
             self.fencers[i].infighting_smooth_enabled = self.infighting_smooth_enabled;
+            self.fencers[i].en_garde_v2_enabled = self.en_garde_v2_enabled;
+            self.fencers[i].is_foil = self.weapon == Weapon::Foil;
+            if self.en_garde_v2_enabled {
+                self.fencers[i].apply_en_garde_v2_pose(self.weapon == Weapon::Sabre);
+            }
             self.fencers[i].persistent_stamina = self.persistent_stamina;
             self.fencers[i].leaps_enabled = self.leaps_enabled;
             self.fencers[i].high_fleche_cost = self.high_fleche_cost;
@@ -834,6 +871,11 @@ impl MatchState {
             self.fencers[i].momentum_enabled = self.momentum_enabled;
             self.fencers[i].infighting_enabled = self.infighting_enabled;
             self.fencers[i].infighting_smooth_enabled = self.infighting_smooth_enabled;
+            self.fencers[i].en_garde_v2_enabled = self.en_garde_v2_enabled;
+            self.fencers[i].is_foil = self.weapon == Weapon::Foil;
+            if self.en_garde_v2_enabled {
+                self.fencers[i].apply_en_garde_v2_pose(self.weapon == Weapon::Sabre);
+            }
             self.fencers[i].persistent_stamina = self.persistent_stamina;
             self.fencers[i].leaps_enabled = self.leaps_enabled;
             self.fencers[i].high_fleche_cost = self.high_fleche_cost;

@@ -160,6 +160,9 @@ struct ReplayFileJson {
     /// Slewed infighting pose blends (omitted in pre-smooth `v8.1` replays -> `false`).
     #[serde(default, alias = "infighting_smooth_enabled", skip_serializing_if = "Option::is_none")]
     infighting_smooth_enabled: Option<bool>,
+    /// Realistic v2 en-garde & high-line (6/4/3) arm/blade posture (omitted in prior replays -> `false`).
+    #[serde(default, alias = "en_garde_v2_enabled", skip_serializing_if = "Option::is_none")]
+    en_garde_v2_enabled: Option<bool>,
     /// v9 persistent bout-scale leg stamina (omitted in pre-v9 replays -> `false`).
     #[serde(default, alias = "persistent_stamina", skip_serializing_if = "Option::is_none")]
     persistent_stamina: Option<bool>,
@@ -326,6 +329,11 @@ impl WasmMatch {
     /// Enables or disables flèching (`false` completely blocks `FootworkCmd::Fleche`).
     pub fn set_fleche_enabled(&mut self, enabled: bool) {
         self.state.set_fleche_enabled(enabled);
+    }
+
+    /// Enables or disables realistic v2 en-garde & high-line (6/4/3) arm/blade posture.
+    pub fn set_en_garde_v2_enabled(&mut self, enabled: bool) {
+        self.state.set_en_garde_v2_enabled(enabled);
     }
 
     /// Sets the desired stance depth for fencer `idx` (`0 = Standard`, `1 = Deep`, `2 = High`, `3 = Duck`).
@@ -732,6 +740,7 @@ impl WasmMatch {
             momentum_enabled: Some(self.state.momentum_enabled),
             infighting_enabled: Some(self.state.infighting_enabled),
             infighting_smooth_enabled: Some(self.state.infighting_smooth_enabled),
+            en_garde_v2_enabled: Some(self.state.en_garde_v2_enabled),
             persistent_stamina: Some(self.state.persistent_stamina),
             leaps_enabled: Some(self.state.leaps_enabled),
             downward_buckle_enabled: Some(self.state.downward_buckle_enabled),
@@ -769,6 +778,8 @@ impl WasmMatch {
         sim_state.set_infighting_enabled(file.infighting_enabled.unwrap_or(false));
         // Pre-smooth v8.1 replays lacking `infightingSmoothEnabled` replay bit-identically with instant infighting poses
         sim_state.set_infighting_smooth_enabled(file.infighting_smooth_enabled.unwrap_or(false));
+        // Prior replays lacking `enGardeV2Enabled` replay bit-identically with legacy en-garde posture
+        sim_state.set_en_garde_v2_enabled(file.en_garde_v2_enabled.unwrap_or(false));
         // Pre-v9 replays lacking `persistentStamina` replay bit-identically with legacy stamina rates & +10% halt recovery
         sim_state.set_persistent_stamina(file.persistent_stamina.unwrap_or(false));
         // Pre-leap replays lacking `leapsEnabled` replay bit-identically without lateral leaps

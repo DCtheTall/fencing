@@ -641,6 +641,10 @@ pub struct FencerState {
     /// Toggle for slewed infighting pose blends (~62.5 ms) that prevent 1-frame arm flicker.
     /// Defaults to `true` for new matches; set `false` for bit-exact pre-smooth `v8.1` replays.
     pub infighting_smooth_enabled: bool,
+    /// Feature flag for realistic en-garde & high-line (6/4/3) arm/blade posture (default `false` so existing replays stay bit-exact).
+    pub en_garde_v2_enabled: bool,
+    /// Weapon flag for Foil-specific elevated en-garde point pitch under `en_garde_v2_enabled`.
+    pub is_foil: bool,
     /// v9 toggle for persistent bout-scale leg stamina (tiny +1.5% halt breath, slower burn/regen
     /// tuned for 5-touch vs. 15-touch arcs, and steep low-stamina footwork penalty below 35%/20%).
     /// Defaults to `true` for new matches; set `false` for bit-exact pre-v9 replays.
@@ -1045,6 +1049,8 @@ impl FencerState {
             momentum_enabled: true,
             infighting_enabled: true,
             infighting_smooth_enabled: true,
+            en_garde_v2_enabled: false,
+            is_foil: false,
             persistent_stamina: true,
             leaps_enabled: true,
             high_fleche_cost: true,
@@ -1103,6 +1109,73 @@ impl FencerState {
         self.solve_skeleton();
         self.blade.root_pitch = upright_pitch;
         self.blade.root_omega_pitch = 0.0;
+        self.blade.rebuild_nodes(self.facing, self.pose.sword_wrist);
+        self.blade.prev_nodes = self.blade.nodes;
+        self.blade.prev_wrist_pos = self.pose.sword_wrist;
+        self.blade.prev_wrist_vel = Vec3::ZERO;
+        self.pose.blade_tip = self.blade.tip();
+        self.prev_pose = self.pose;
+    }
+
+    /// Weapon-specific en-garde torso/hip yaw (0 = square to opponent, pi/2 = strict side profile).
+    /// Under `en_garde_v2_enabled`:
+    /// - Épée: `1.12 rad` (~64° tighter profile for reach & narrow whole-body target)
+    /// - Foil: `0.94 rad` (~54° balanced 3/4 stance protecting lamé with free shoulder mobility)
+    /// - Sabre: `0.76 rad` (~43.5° open athletic 3/4 stance for explosive linear blitz footwork)
+    #[inline]
+    fn en_garde_base_yaw(&self, is_sabre: bool) -> f64 {
+        if !self.en_garde_v2_enabled {
+            return 1.02;
+        }
+        if is_sabre {
+            0.76
+        } else if self.is_foil {
+            0.94
+        } else {
+            1.12
+        }
+    }
+
+    /// Snap-initializes the fencer into the `en_garde_v2` posture so `MatchPhase::Ready`
+    /// (before "Fence!") matches the active en-garde stance with zero transition pop.
+    pub fn apply_en_garde_v2_pose(&mut self, is_sabre: bool) {
+        if !self.en_garde_v2_enabled {
+            return;
+        }
+        // Weapon-specific hip/torso profile & upright stacked spine
+        let eg_yaw = self.en_garde_base_yaw(is_sabre);
+        let eg_lean = if is_sabre { 0.04 } else { 0.06 };
+        self.torso_yaw = eg_yaw;
+        self.torso_yaw_spring.reset(eg_yaw);
+        self.torso_lean = eg_lean;
+        self.torso_lean_spring.reset(eg_lean);
+        // Épée holds a slightly longer neutral guard (0.56) to threaten the forearm/hand; Foil & Sabre stay at 0.50.
+        self.arm_extension = if !is_sabre && !self.is_foil { 0.56 } else { 0.50 };
+        let (ly_raw, llat_raw) = guard_line_offsets(self.guard_line);
+        // Tighter outside guard alignment so the bell guard shields the forearm without chicken-winging
+        self.line_lat = match self.guard_line {
+            GuardLine::Sixte => if self.is_foil { 0.12 } else { 0.13 },
+            GuardLine::Tierce => 0.15,
+            GuardLine::Quarte => -0.13,
+            _ => llat_raw,
+        };
+        let (pitch, yaw) = if is_sabre {
+            self.line_y = ly_raw - 0.29; // Tierce (+0.04) -> -0.25m: forearm parallel to piste at lower-rib height
+            (1.18, -0.05)                // Upright (~68°), slightly forward-threatening & angled toward centerline
+        } else if self.is_foil {
+            self.line_y = ly_raw - 0.23; // Sixte (+0.02) -> -0.21m: low flat forearm
+            (0.43, -0.06)                // ~24.6° upward (+7.4° above Épée), point aimed at opponent's centerline
+        } else {
+            self.line_y = ly_raw - 0.24; // Sixte (+0.02) -> -0.22m: forearm nearly parallel to piste behind bell guard
+            (0.30, -0.06)                // ~17.2° upward, point aimed at opponent's centerline
+        };
+        self.wrist_pitch = pitch;
+        self.wrist_yaw = yaw;
+        self.solve_skeleton();
+        self.blade.root_pitch = pitch;
+        self.blade.root_yaw = yaw;
+        self.blade.root_omega_pitch = 0.0;
+        self.blade.root_omega_yaw = 0.0;
         self.blade.rebuild_nodes(self.facing, self.pose.sword_wrist);
         self.blade.prev_nodes = self.blade.nodes;
         self.blade.prev_wrist_pos = self.pose.sword_wrist;
@@ -1273,7 +1346,12 @@ impl FencerState {
         eff_params.fleche_speed = params.fleche_speed * speed_mult * pow_det(hs, 0.35);
         let params = &eff_params;
         let base_hip_y = self.stance_hip_y();
-        let base_lean = self.stance_torso_lean();
+        let base_lean = if self.en_garde_v2_enabled && self.stance == StanceDepth::Standard {
+            if is_sabre { 0.04 } else { 0.06 }
+        } else {
+            self.stance_torso_lean()
+        };
+        let base_yaw_eg = self.en_garde_base_yaw(is_sabre);
         let (stance_front_off, stance_rear_off) = self.stance_foot_offsets();
         let noise_seed: u64 = 0x9E37_79B9_7F4A_7C15;
         self.anim_time += dt;
@@ -1282,7 +1360,7 @@ impl FencerState {
         // through second-order spring dynamics for organic weight, anticipation, and settle.
         let mut target_hip_y = base_hip_y;
         let mut target_lean = base_lean;
-        let mut target_yaw = 1.02;
+        let mut target_yaw = base_yaw_eg;
 
         // 1. Update footwork state machine
         match self.footwork {
@@ -1428,7 +1506,7 @@ impl FencerState {
                         // Hips drop slightly deeper during long sweeping steps to keep leg reach authentic
                         target_hip_y = lerp(base_hip_y - 0.015 * hs, (base_hip_y - 0.12 * hs).max(0.58 * hs), hold_t);
                         target_lean = base_lean + dir * lerp(0.03, 0.09, hold_t);
-                        target_yaw = 1.02;
+                        target_yaw = base_yaw_eg;
 
                         let still_holding = (cmd_dir - dir).abs() < 0.5 && cmd_dir != 0.0;
                         let finished_reach = (elapsed >= MIN_STEP_HOLD_SECS && !still_holding)
@@ -1541,7 +1619,7 @@ impl FencerState {
 
                         target_hip_y = base_hip_y;
                         target_lean = base_lean;
-                        target_yaw = 1.02;
+                        target_yaw = base_yaw_eg;
 
                         if progress >= 1.0 {
                             self.front_foot_lift = 0.0;
@@ -1633,7 +1711,7 @@ impl FencerState {
                 let d_smooth = smoothstep(depth);
                 target_hip_y = lerp(base_hip_y, 0.46 * hs, d_smooth) + 0.065 * hs * balestra_hop;
                 target_lean = lerp(base_lean, base_lean.max(0.36), d_smooth);
-                target_yaw = lerp(1.02, 1.10, d_smooth);
+                target_yaw = lerp(base_yaw_eg, (base_yaw_eg + 0.08).min(1.22), d_smooth);
 
                 let still_holding = input.footwork == FootworkCmd::Lunge;
                 let check_balestra_abort =
@@ -1690,7 +1768,7 @@ impl FencerState {
                 let d_smooth = smoothstep(depth);
                 target_hip_y = lerp(base_hip_y, 0.46 * hs, d_smooth);
                 target_lean = lerp(base_lean, base_lean.max(0.36), d_smooth);
-                target_yaw = lerp(1.02, 1.10, d_smooth);
+                target_yaw = lerp(base_yaw_eg, (base_yaw_eg + 0.08).min(1.22), d_smooth);
                 self.front_foot_lift = 0.0;
                 self.rear_foot_lift = 0.0;
 
@@ -1818,7 +1896,7 @@ impl FencerState {
 
                     target_hip_y = lerp(start_hip_y, base_hip_y, s);
                     target_lean = lerp(start_lean, base_lean, s);
-                    target_yaw = lerp(start_yaw, 1.02, s);
+                    target_yaw = lerp(start_yaw, base_yaw_eg, s);
 
                     if progress >= 1.0 {
                         self.front_foot_lift = 0.0;
@@ -1894,7 +1972,7 @@ impl FencerState {
                         self.rear_foot_lift = 0.05 * hs * u_w;
                         target_hip_y = (base_hip_y - 0.07 * hs * u_w).max(0.50 * hs);
                         target_lean = lerp(base_lean, 0.62, u_w);
-                        target_yaw = lerp(1.02, 0.78, u_w);
+                        target_yaw = lerp(base_yaw_eg, 0.78, u_w);
                     } else {
                         let p_burst = clamp((timer - FLECHE_WINDUP_SECS) / burst_dur, 0.0, 1.0);
                         let speed_env = if p_burst < 0.78 {
@@ -2055,7 +2133,7 @@ impl FencerState {
 
                 target_hip_y = (base_hip_y - spring_dip + lift).max(0.50 * hs);
                 target_lean = base_lean + if dir > 0.0 { 0.09 } else { -0.05 };
-                target_yaw = 1.02;
+                target_yaw = base_yaw_eg;
 
                 if elapsed >= duration {
                     self.footwork = FootworkState::EnGarde;
@@ -2211,10 +2289,15 @@ impl FencerState {
         );
 
         // 2. Update sword arm extension & guard line crisply so tactical parries/binds stay exact
+        let neutral_ext = if self.en_garde_v2_enabled {
+            if !is_sabre && !self.is_foil { 0.56 } else { 0.50 }
+        } else {
+            0.42
+        };
         let mut target_ext = match input.arm {
             ArmCmd::Extend => 1.0,
             ArmCmd::Retract => 0.0,
-            ArmCmd::Neutral => 0.42,
+            ArmCmd::Neutral => neutral_ext,
         };
         if matches!(
             self.footwork,
@@ -2246,10 +2329,39 @@ impl FencerState {
         } else {
             0.0
         };
-        let (target_ly_raw, target_llat) = guard_line_offsets(self.guard_line);
-        // In upright Sabre en-garde, the guard sits slightly lower (lower-chest height) so the
-        // vertical blade covers both the torso and head cleanly.
-        let target_ly = target_ly_raw - 0.18 * sabre_upright;
+        let (target_ly_raw, target_llat_raw) = guard_line_offsets(self.guard_line);
+        let is_high_guard_line = matches!(
+            self.guard_line,
+            GuardLine::Tierce | GuardLine::Quarte | GuardLine::Sixte
+        );
+        let ext_guard = clamp((0.88 - self.arm_extension) / 0.32, 0.0, 1.0);
+        // In `en_garde_v2_enabled`, high lines (6, 4, 3) hold the forearm low & nearly horizontal
+        // with compact lateral guard coverage (hiding the forearm behind the bell guard) while
+        // leaving low lines (2, 7, 8) and overhead lines (1, 5) untouched.
+        let target_ly = if self.en_garde_v2_enabled && is_high_guard_line {
+            if is_sabre {
+                target_ly_raw - 0.29 * sabre_upright - 0.20 * (1.0 - sabre_upright) * ext_guard
+            } else if self.is_foil {
+                target_ly_raw - 0.23 * ext_guard
+            } else {
+                target_ly_raw - 0.24 * ext_guard
+            }
+        } else {
+            // In upright Sabre en-garde, the guard sits slightly lower (lower-chest height) so the
+            // vertical blade covers both the torso and head cleanly.
+            target_ly_raw - 0.18 * sabre_upright
+        };
+        let target_llat = if self.en_garde_v2_enabled && is_high_guard_line {
+            let compact_lat = match self.guard_line {
+                GuardLine::Sixte => if self.is_foil { 0.12 } else { 0.13 },
+                GuardLine::Tierce => 0.15,
+                GuardLine::Quarte => -0.13,
+                _ => target_llat_raw,
+            };
+            lerp(target_llat_raw, compact_lat, ext_guard)
+        } else {
+            target_llat_raw
+        };
         let line_alpha = clamp(16.0 * dt, 0.0, 1.0);
         self.line_y += (target_ly - self.line_y) * line_alpha;
         self.line_lat += (target_llat - self.line_lat) * line_alpha;
@@ -2300,11 +2412,39 @@ impl FencerState {
         // In Sabre en-garde (Quarte/Sixte with neutral arm), the blade is held upright (nearly
         // perpendicular to the ground, ~73°) and drops horizontal when extending (e.g. Point-in-Line)
         // or actively swinging downward into a cut. Quinte (5) holds the blade horizontally overhead.
+        // Foil en-garde points ~7.5° higher (~24.6°, 0.43 rad) than Épée (~17.2°, 0.30 rad).
+        // Sabre stays upright (~68°, 1.18 rad), slightly forward-threatening toward the opponent.
+        // Inward yaw bias (-0.06 in Sixte/Tierce, +0.06 in Quarte) keeps the point on the opponent's centerline.
+        let base_high_pitch_v2 = if self.is_foil && !is_sabre { 0.43 } else { 0.30 };
+        let high_guard_pitch_v2 = lerp(0.06, base_high_pitch_v2, ext_guard);
+        let sabre_pitch_v2 = if self.en_garde_v2_enabled { 1.18 } else { 1.28 };
         let (line_pitch_bias, line_yaw_bias) = match self.guard_line {
             GuardLine::Prime => (-0.78, -0.18),
             GuardLine::Seconde => (-0.48, 0.16),
-            GuardLine::Tierce => (lerp(0.06, 1.28, sabre_upright), 0.08),
-            GuardLine::Quarte | GuardLine::Sixte => (lerp(0.04, 1.28, sabre_upright), 0.0),
+            GuardLine::Tierce => (
+                lerp(
+                    if self.en_garde_v2_enabled { high_guard_pitch_v2 } else { 0.06 },
+                    sabre_pitch_v2,
+                    sabre_upright,
+                ),
+                if self.en_garde_v2_enabled { lerp(0.04, -0.05, ext_guard) } else { 0.08 },
+            ),
+            GuardLine::Quarte => (
+                lerp(
+                    if self.en_garde_v2_enabled { high_guard_pitch_v2 } else { 0.04 },
+                    sabre_pitch_v2,
+                    sabre_upright,
+                ),
+                if self.en_garde_v2_enabled { lerp(0.0, 0.06, ext_guard) } else { 0.0 },
+            ),
+            GuardLine::Sixte => (
+                lerp(
+                    if self.en_garde_v2_enabled { high_guard_pitch_v2 } else { 0.04 },
+                    sabre_pitch_v2,
+                    sabre_upright,
+                ),
+                if self.en_garde_v2_enabled { lerp(0.0, -0.06, ext_guard) } else { 0.0 },
+            ),
             GuardLine::Quinte => (0.08, if is_sabre { -0.95 } else { -0.85 }),
             GuardLine::Septime | GuardLine::Octave => (-0.14, 0.0),
         };
@@ -2980,7 +3120,16 @@ impl FencerState {
             wrist_target = wrist_target.lerp(blended_infight_wrist, clamp(total_infight, 0.0, 1.0));
         }
 
-        let normal_elbow_pole = up.scale(-0.85) + right.scale(0.45) + fwd.scale(-0.20);
+        let normal_elbow_pole = if self.en_garde_v2_enabled
+            && matches!(
+                self.guard_line,
+                GuardLine::Tierce | GuardLine::Quarte | GuardLine::Sixte
+            ) {
+            // Float the weapon elbow ~1 fist-width forward & clear of the ribs (relaxed & dropped)
+            up.scale(-0.88) + right.scale(0.42) + fwd.scale(0.18)
+        } else {
+            up.scale(-0.85) + right.scale(0.45) + fwd.scale(-0.20)
+        };
         let quinte_elbow_pole = up.scale(-0.15) + right.scale(0.88) + fwd.scale(0.32);
         let outside_retract_pole = fwd.scale(-0.75) + up.scale(-0.55) + right.scale(0.65);
         // Inside-line retraction drops the upper arm straight down outside the torso along shoulder_axis
