@@ -45,6 +45,8 @@ jobs:
 
       - name: Build static demo bundle (public frontend + v14.0 ONNX bots + v14_0 replays only)
         working-directory: web
+        env:
+          VITE_BLADE_SEGMENTS: "16"
         run: npm run build
 
       - name: Add .nojekyll for GitHub Pages

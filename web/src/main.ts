@@ -73,12 +73,11 @@ function resolveWeaponFlag(): WeaponMode {
 }
 
 const LIVE_BLADE_SEGMENTS = 16;
-const REPLAY_DEFAULT_BLADE_SEGMENTS = 8;
+const REPLAY_DEFAULT_BLADE_SEGMENTS = 16;
 
 /**
  * Blade segment count flag. Priority: `?segments=N` (alias `?bladeSegments=N`) URL query param,
- * then the `VITE_BLADE_SEGMENTS` env var at dev-server/build time, then mode default
- * (`16` for bout/drill/live modes, `8` for `?theatre` replay mode before a replay is loaded;
+ * then the `VITE_BLADE_SEGMENTS` env var at dev-server/build time, then mode default (`16`;
  * loaded replays always adopt their own recorded `bladeSegments`).
  */
 function resolveBladeSegmentsFlag(defaultSegments: number): number {
@@ -335,6 +334,48 @@ async function bootstrap(): Promise<void> {
   let homeLauncher: HomeLauncherUI | null = null;
   let fencerBuilder: FencerBuilderUI | null = null;
   let boutLobby: BoutLobbyUI | null = null;
+  let awaitingBoutReady = false;
+  let readyGamepadRequireRelease = false;
+
+  const boutReadyOverlay = document.createElement("div");
+  boutReadyOverlay.id = "bout-ready-overlay";
+  boutReadyOverlay.className = "bout-ready-overlay hidden";
+  boutReadyOverlay.innerHTML = `
+    <div class="bout-ready-card">
+      <div class="bout-ready-eyebrow">EN GARDE · PRÊTS?</div>
+      <div id="bout-ready-matchup" class="bout-ready-matchup">Ready to Fence</div>
+      <button id="btn-bout-ready" class="bout-ready-btn" type="button">Ready</button>
+      <div class="bout-ready-hint">Click Ready or press any gamepad button to begin</div>
+    </div>
+  `;
+  document.body.appendChild(boutReadyOverlay);
+  const boutReadyMatchupEl = boutReadyOverlay.querySelector("#bout-ready-matchup") as HTMLElement;
+  const boutReadyBtnEl = boutReadyOverlay.querySelector("#btn-bout-ready") as HTMLButtonElement;
+
+  const hideBoutReady = () => {
+    awaitingBoutReady = false;
+    readyGamepadRequireRelease = false;
+    boutReadyOverlay.classList.add("hidden");
+  };
+
+  const confirmBoutReady = () => {
+    if (!awaitingBoutReady) return;
+    hideBoutReady();
+    accumulator = 0;
+    paused = false;
+  };
+
+  const showBoutReady = (weaponLabel: string, opponentLabel: string) => {
+    boutReadyMatchupEl.textContent = `${weaponLabel.toUpperCase()} · vs ${opponentLabel}`;
+    awaitingBoutReady = true;
+    readyGamepadRequireRelease = true;
+    paused = true;
+    accumulator = 0;
+    boutReadyOverlay.classList.remove("hidden");
+    boutReadyBtnEl.focus();
+  };
+
+  boutReadyBtnEl.addEventListener("click", () => confirmBoutReady());
   const v14OnnxBot = new V14OnnxBotEngine();
   let activeNeuralBotId: string | null = null;
   let activeOnnxBot = false;
@@ -1620,6 +1661,7 @@ async function bootstrap(): Promise<void> {
 
     const showHome = () => {
       paused = true;
+      hideBoutReady();
       document.body.classList.add("lobby-mode");
       inBoutBar.classList.add("hidden");
       fencerBuilder?.hide();
@@ -1631,6 +1673,7 @@ async function bootstrap(): Promise<void> {
 
     const showBuilder = () => {
       paused = true;
+      hideBoutReady();
       document.body.classList.add("lobby-mode");
       inBoutBar.classList.add("hidden");
       homeLauncher?.hide();
@@ -1642,6 +1685,7 @@ async function bootstrap(): Promise<void> {
 
     const showBoutLobby = () => {
       paused = true;
+      hideBoutReady();
       document.body.classList.add("lobby-mode");
       inBoutBar.classList.add("hidden");
       homeLauncher?.hide();
@@ -1783,9 +1827,9 @@ async function bootstrap(): Promise<void> {
         setupArenaPositions();
         input.centerWrist();
         playerAssists.reset();
-        paused = false;
         document.body.classList.add("lobby-mode");
         inBoutBar.classList.remove("hidden");
+        showBoutReady(setup.weapon, setup.opponent.label);
       },
       onCameraChange: (mode) => setActiveCameraView(mode),
       onStyleChange: (style) => {
@@ -1913,6 +1957,29 @@ async function bootstrap(): Promise<void> {
     if (boutLobby?.isVisible()) {
       const gp = input.pollGamepadLobby();
       boutLobby.updateGamepadPreview(gp);
+    } else if (awaitingBoutReady) {
+      // Poll gamepad buttons ONLY (ignore analog sticks) to dismiss the pre-bout Ready gate.
+      const pads = typeof navigator.getGamepads === "function" ? navigator.getGamepads() : [];
+      let anyButtonHeld = false;
+      for (let p = 0; p < pads.length; p++) {
+        const pad = pads[p];
+        if (!pad || !pad.connected) continue;
+        for (let b = 0; b < pad.buttons.length; b++) {
+          const btn = pad.buttons[b];
+          if (btn && (btn.pressed || btn.value > 0.5)) {
+            anyButtonHeld = true;
+            break;
+          }
+        }
+        if (anyButtonHeld) break;
+      }
+      if (readyGamepadRequireRelease) {
+        if (!anyButtonHeld) {
+          readyGamepadRequireRelease = false;
+        }
+      } else if (anyButtonHeld) {
+        confirmBoutReady();
+      }
     } else if (sandboxMode === "replay") {
       if (liveSlowMo !== null) {
         if (!theater.playing) {
