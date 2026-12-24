@@ -1206,10 +1206,10 @@ impl FencerState {
                 }
                 _ => {
                     let mut drain_rate = match self.stance {
-                        StanceDepth::Duck => 0.088,
-                        StanceDepth::Deep => 0.055,
-                        StanceDepth::Standard => 0.032,
-                        StanceDepth::High => 0.016,
+                        StanceDepth::Duck => 0.080,
+                        StanceDepth::Deep => 0.035,
+                        StanceDepth::Standard => 0.013,
+                        StanceDepth::High => 0.006,
                     } * burn_mult;
                     if self.momentum_enabled && self.footwork_momentum.abs() > 0.50 {
                         let excess = clamp((self.footwork_momentum.abs() - 0.50) / 0.50, 0.0, 1.0);

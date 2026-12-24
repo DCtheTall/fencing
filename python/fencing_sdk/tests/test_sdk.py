@@ -113,9 +113,11 @@ def test_agent_match_and_replay_export(tmp_path, weapon: Weapon):
     assert tel.score_p1 + tel.score_p2 > 0
     data = json.loads(rpath.read_text())
     assert data["weapon"] == weapon.value
-    assert data["p2LeftHanded"] is True
+    # Opposite-handed bouts always place the left-handed fencer on P1 (left) and right-handed on P2 (right)
+    assert data["p1LeftHanded"] is True
+    assert data.get("p2LeftHanded", False) is False
     if weapon == Weapon.EPEE:
-        assert data["p2FrenchGrip"] is True
+        assert data["p1FrenchGrip"] is True
 
 
 def test_round_robin():

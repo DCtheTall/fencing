@@ -91,6 +91,8 @@ def run_group_stage(
                 pair_idx += 1
                 a = _apply_height_mode(bots[i](), height_mode)
                 b = _apply_height_mode(bots[j](), height_mode)
+                if (not a.loadout.left_handed) and b.loadout.left_handed:
+                    a, b = b, a
                 seed = base_seed + pair_idx
                 h_tag = ("L" if a.loadout.left_handed else "R") + "v" + ("L" if b.loadout.left_handed else "R")
                 rpath = (
@@ -143,6 +145,9 @@ def run_de(
     def bout(a_cls: type, b_cls: type, label: str, tag_file: str, seed: int) -> tuple[type, type]:
         a = _apply_height_mode(a_cls(), height_mode)
         b = _apply_height_mode(b_cls(), height_mode)
+        if (not a.loadout.left_handed) and b.loadout.left_handed:
+            a, b = b, a
+            a_cls, b_cls = b_cls, a_cls
         h_tag = ("L" if a.loadout.left_handed else "R") + "v" + ("L" if b.loadout.left_handed else "R")
         rpath = (
             os.path.join(out_dir, f"DE_V140_{tag_file}_{a.name}_{a.loadout.height_m:.2f}m_vs_{b.name}_{b.loadout.height_m:.2f}m_{h_tag}_s{seed}.replay.json")

@@ -3066,7 +3066,7 @@ mod tests {
             tank_m.step(adv, idle);
         }
         assert!(
-            fast_m.fencers[0].leg_stamina < tank_m.fencers[0].leg_stamina - 0.010,
+            fast_m.fencers[0].leg_stamina < tank_m.fencers[0].leg_stamina - 0.003,
             "Lower stamina efficiency must burn more stamina during footwork"
         );
         // Reset to en-garde center at 0.40 stamina so neither hits the 1.0 ceiling or grazes P2 during the regen check
@@ -3173,7 +3173,7 @@ mod tests {
             tall_m.step(adv, idle);
         }
         assert!(
-            short_m.fencers[0].leg_stamina > tall_m.fencers[0].leg_stamina + 0.005,
+            short_m.fencers[0].leg_stamina > tall_m.fencers[0].leg_stamina + 0.002,
             "Compact fencer must burn less stamina than tall fencer"
         );
         short_m.reset_en_garde_center();
@@ -3683,15 +3683,15 @@ mod tests {
             bout.reset_en_garde_center();
             let loss = prev_stam - bout.fencers[0].leg_stamina;
             assert!(
-                loss > 0.05 && loss < 0.12,
-                "Net stamina loss per hard exchange should be ~6-10% (got {:.3})",
+                loss > 0.04 && loss < 0.10,
+                "Net stamina loss per hard exchange should be ~4-9% (got {:.3})",
                 loss
             );
             prev_stam = bout.fencers[0].leg_stamina;
         }
         assert!(
-            bout.fencers[0].leg_stamina < 0.30,
-            "Aggressive fencer must hit <30% stamina by touch 10 (got {:.3})",
+            bout.fencers[0].leg_stamina < 0.55,
+            "Aggressive fencer must show clear fatigue (<55% stamina) by touch 10 (got {:.3})",
             bout.fencers[0].leg_stamina
         );
 

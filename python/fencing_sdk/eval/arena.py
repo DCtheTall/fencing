@@ -139,10 +139,15 @@ def run_match(
             f"Weapon mismatch: {agent1.name} ({agent1.loadout.weapon}) vs {agent2.name} ({agent2.loadout.weapon})"
         )
 
+    # Broadcast open-chest convention: when opposite-handed fencers bout,
+    # always place the left-handed fencer on the left (side 0) and right-handed on the right (side 1).
+    swapped = (not agent1.loadout.left_handed) and agent2.loadout.left_handed
+    left_agent, right_agent = (agent2, agent1) if swapped else (agent1, agent2)
+
     env = _make_sim_env(
         num_envs=1,
-        p1_loadout=agent1.loadout,
-        p2_loadout=agent2.loadout,
+        p1_loadout=left_agent.loadout,
+        p2_loadout=right_agent.loadout,
         seed=seed,
         score_limit=score_limit,
         bout_duration_secs=bout_duration_secs,
@@ -161,8 +166,8 @@ def run_match(
         fleche_enabled=fleche_enabled,
     )
     obs = env.reset()
-    agent1.reset(seed=seed, side=0)
-    agent2.reset(seed=seed + 1, side=1)
+    left_agent.reset(seed=seed, side=0)
+    right_agent.reset(seed=seed + 1, side=1)
 
     telemetry = BoutTelemetry(
         p1_name=agent1.name,
@@ -176,14 +181,14 @@ def run_match(
     lim2 = ActionRateLimiter(max_actions_per_sec) if max_actions_per_sec is not None else None
 
     while not done and telemetry.ticks < max_ticks:
-        a1 = agent1.act_raw(obs[0, 0])
-        a2 = agent2.act_raw(obs[0, 1])
+        a_left = left_agent.act_raw(obs[0, 0])
+        a_right = right_agent.act_raw(obs[0, 1])
         if lim1 is not None:
-            a1 = lim1.filter(telemetry.ticks, a1)
+            a_left = lim1.filter(telemetry.ticks, a_left)
         if lim2 is not None:
-            a2 = lim2.filter(telemetry.ticks, a2)
-        acts[0, 0] = a1
-        acts[0, 1] = a2
+            a_right = lim2.filter(telemetry.ticks, a_right)
+        acts[0, 0] = a_left
+        acts[0, 1] = a_right
         obs, _rew, dones, info = env.step(acts)
         sc = (int(info["scores"][0, 0]), int(info["scores"][0, 1]))
         scored = sc != prev_scores
@@ -193,11 +198,23 @@ def run_match(
                 lim1.reset_phrase()
             if lim2 is not None:
                 lim2.reset_phrase()
-        telemetry.record_tick(obs[0, 0], obs[0, 1], scored=scored, bind_loss=info.get("bind_loss", [None])[0])
+        raw_bl = info.get("bind_loss", [None])[0]
+        if swapped:
+            bl = raw_bl[::-1] if raw_bl is not None else None
+            telemetry.record_tick(obs[0, 1], obs[0, 0], scored=scored, bind_loss=bl)
+        else:
+            telemetry.record_tick(obs[0, 0], obs[0, 1], scored=scored, bind_loss=raw_bl)
         done = bool(dones[0])
 
-    s1, s2 = env.scores(0)
-    telemetry.finalize(int(s1), int(s2), env.winner(0), env.state_hash(0))
+    s_left, s_right = env.scores(0)
+    raw_winner = env.winner(0)
+    if swapped:
+        s1, s2 = int(s_right), int(s_left)
+        winner = (1 - raw_winner) if raw_winner in (0, 1) else raw_winner
+    else:
+        s1, s2 = int(s_left), int(s_right)
+        winner = raw_winner
+    telemetry.finalize(s1, s2, winner, env.state_hash(0))
 
     if replay_path is not None:
         os.makedirs(os.path.dirname(os.path.abspath(replay_path)), exist_ok=True)
@@ -227,6 +244,8 @@ def run_round_robin(
     for i in range(len(agents)):
         for j in range(i + 1, len(agents)):
             a1, a2 = agents[i], agents[j]
+            if (not a1.loadout.left_handed) and a2.loadout.left_handed:
+                a1, a2 = a2, a1
             seed = base_seed + match_idx
             rpath = None
             if replay_dir is not None:
