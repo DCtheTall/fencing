@@ -262,6 +262,7 @@ async function bootstrap(): Promise<void> {
     if (match.blade_segments() !== bladeSegments) {
       match.set_blade_segments(bladeSegments);
     }
+    match.set_en_garde_v2_enabled(true);
     match.set_handedness(0, p1LeftHanded);
     match.set_handedness(1, p2LeftHanded);
     match.set_french_grip(0, p1FrenchGrip);
@@ -1752,7 +1753,7 @@ async function bootstrap(): Promise<void> {
             shoeColor: [number, number, number] | null;
             gender?: string | null;
           };
-          if (setup.opponent.id.startsWith("v14_0:")) {
+          if (setup.opponent.id.startsWith("v14_1:") || setup.opponent.id.startsWith("v14_0:")) {
             const entry = await v14OnnxBot.selectBot(setup.opponent.id, 42);
             activeOnnxBot = true;
             botLoadout = entry.loadout;

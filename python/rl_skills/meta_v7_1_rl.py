@@ -274,18 +274,22 @@ def run_meta_live_validation(
     val_vs_v13_1: bool = False,
     val_vs_v13_2: bool = False,
     val_vs_v13_3: bool = False,
+    val_vs_v14_0: bool = False,
     fleche_enabled: bool = True,
+    en_garde_v2_enabled: bool = False,
     tactics_ts_path: Path | None = None,
 ) -> tuple[float, float]:
-    """Runs live 15-touch Olympic H2H validation (v14: vs v13.3; v13.3: vs v13.2; v13.2: vs v13.1; v13: vs v12.4)."""
+    """Runs live 15-touch Olympic H2H validation (v14.1: vs v14.0; v14: vs v13.3; v13.3: vs v13.2; v13.2: vs v13.1; v13: vs v12.4)."""
     import fencing_sdk.skills.tactical_v5 as tv5
     from fencing_sdk.eval.arena import run_match
 
     ts_path, _ = export_meta_checkpoint(meta_pol, weapon_name, mode_bias_np, out_dir, filename_prefix="_val_tmp", quiet=True, seg_decs=seg_decs)
     w_idx = WEAPON_TO_IDX[weapon_name]
 
-    if val_vs_v12_4 or val_vs_v13_1 or val_vs_v13_2 or val_vs_v13_3:
-        if val_vs_v13_3:
+    if val_vs_v12_4 or val_vs_v13_1 or val_vs_v13_2 or val_vs_v13_3 or val_vs_v14_0:
+        if val_vs_v14_0:
+            from bots.fie_tournament_v14_0 import V140_BY_WEAPON as _VAL_BY_W, _apply_height_mode
+        elif val_vs_v13_3:
             from bots.fie_tournament_v13_3 import V133_BY_WEAPON as _VAL_BY_W, _apply_height_mode
         elif val_vs_v13_2:
             from bots.fie_tournament_v13_2 import V132_BY_WEAPON as _VAL_BY_W, _apply_height_mode
@@ -301,7 +305,7 @@ def run_meta_live_validation(
                 a = _apply_height_mode(cls(left_handed=False), "olympic")
                 b = _apply_height_mode(cls(left_handed=b_left), "olympic")
                 orig_decide = a.decide
-                def _wrap_cand(obs, _orig=orig_decide, _mp=str(ts_path), _tp=tactics_ts_path, _pi=(val_vs_v13_1 or val_vs_v13_2 or val_vs_v13_3)):
+                def _wrap_cand(obs, _orig=orig_decide, _mp=str(ts_path), _tp=tactics_ts_path, _pi=(val_vs_v13_1 or val_vs_v13_2 or val_vs_v13_3 or val_vs_v14_0)):
                     p_m, p_t, p_pi = tv5._FORCE_META_CKPT_OVERRIDE, tv5._FORCE_CKPT_OVERRIDE, tv5._FORCE_PIL_INTERRUPT
                     tv5._FORCE_META_CKPT_OVERRIDE = _mp
                     if _tp is not None:
@@ -322,6 +326,7 @@ def run_meta_live_validation(
                     persistent_stamina=True, high_fleche_cost=True,
                     footwork_v2_enabled=True, sticky_tip_enabled=True,
                     fleche_enabled=fleche_enabled,
+                    en_garde_v2_enabled=en_garde_v2_enabled,
                 )
                 ts += res.score_p1
                 tr += res.score_p2
@@ -377,6 +382,10 @@ def run_meta_live_validation(
 
 
 def train_meta(args: argparse.Namespace) -> None:
+    is_v14_1 = bool(getattr(args, "v14_1", False))
+    if is_v14_1:
+        args.v14 = True
+        args.en_garde_v2 = True
     is_v14 = bool(getattr(args, "v14", False))
     if is_v14:
         args.no_fleche = True
@@ -527,6 +536,7 @@ def train_meta(args: argparse.Namespace) -> None:
                 momentum_enabled=True,
                 persistent_stamina=is_v9,
                 fleche_enabled=not bool(getattr(args, "no_fleche", False)),
+                en_garde_v2_enabled=bool(getattr(args, "en_garde_v2", False)),
             )
             hi = cursor + envs_per_bucket
             buckets.append((cursor, hi, env))
@@ -1227,7 +1237,9 @@ def train_meta(args: argparse.Namespace) -> None:
                 meta_pol, weapon.value, mode_bias_np, out_dir,
                 blade_segments=args.blade_segments, seg_decs=seg_decs,
                 val_vs_v12_4=is_v13, val_vs_v13_1=is_v13_2, val_vs_v13_2=is_v13_3,
-                val_vs_v13_3=is_v14, fleche_enabled=not bool(getattr(args, "no_fleche", False)),
+                val_vs_v13_3=is_v14, val_vs_v14_0=is_v14_1,
+                fleche_enabled=not bool(getattr(args, "no_fleche", False)),
+                en_garde_v2_enabled=bool(getattr(args, "en_garde_v2", False)),
                 tactics_ts_path=_tac_ts,
             )
             is_best = (val_wr, val_ind) > best_val_score
@@ -1235,7 +1247,7 @@ def train_meta(args: argparse.Namespace) -> None:
                 best_val_score = (val_wr, val_ind)
                 export_meta_checkpoint(meta_pol, weapon.value, mode_bias_np, out_dir, filename_prefix="best", quiet=True, seg_decs=seg_decs)
             tag_b = " ** NEW BEST -> best_policy.ts.pt **" if is_best else ""
-            val_lbl = "v13.3 (18b 15t no-fleche)" if is_v14 else ("v13.2 (18b 15t Oly)" if is_v13_3 else ("v13.1 (18b 15t Oly)" if is_v13_2 else ("v12.4 (18b 15t Oly)" if is_v13 else "v7.0 (16b 15t Oly)")))
+            val_lbl = "v14.0 (18b 15t v2)" if is_v14_1 else ("v13.3 (18b 15t no-fleche)" if is_v14 else ("v13.2 (18b 15t Oly)" if is_v13_3 else ("v13.1 (18b 15t Oly)" if is_v13_2 else ("v12.4 (18b 15t Oly)" if is_v13 else "v7.0 (16b 15t Oly)"))))
             lg_str = ""
             if meta_pol.n_loops > 1 and meta_pol.loop_out_gate is not None:
                 lg_mean = float(torch.tanh(meta_pol.loop_out_gate).abs().mean().item())
@@ -1311,7 +1323,9 @@ def main() -> None:
     p.add_argument("--v13_2", action="store_true", help="Use v13.2 Anti-PiL Hardening: 50/50 Static + Tempo-Snap PiL snipers + v13.1 validation")
     p.add_argument("--v13_3", action="store_true", help="Use v13.3 Human-Meta Polish: 33/33/33 Static PiL + Tempo-Snap PiL + Opp-Flèche rush + v13.2 validation")
     p.add_argument("--v14", action="store_true", help="Use v14.0 No-Flèche Generation: enables --no-fleche + v13.3 live validation under fleche_enabled=False")
+    p.add_argument("--v14_1", action="store_true", help="Use v14.1 En-Garde v2 + Aerobic Stamina: enables --v14 --no-fleche --en-garde-v2 + v14.0 live validation")
     p.add_argument("--no-fleche", action="store_true", help="Completely disable FootworkCmd::Fleche in all weapons (fleche_enabled=False)")
+    p.add_argument("--en-garde-v2", action="store_true", help="Enable coach-refined en_garde_v2_enabled posture across all 3 weapons")
     p.add_argument("--sniper-opp", action="store_true", help="v11.2+: 15%% Tall Patient Line-Sniper opponent slots")
     p.add_argument("--rand-builds", action="store_true", help="v11.1+: ~15%% skewed/suboptimal opponent heights & stat builds")
     p.add_argument("--snapshot-pool", type=int, default=6, help="PFSP Meta snapshot ring size (12 for v11.1)")

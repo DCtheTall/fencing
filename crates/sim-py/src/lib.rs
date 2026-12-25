@@ -159,6 +159,8 @@ struct ReplayFileJson {
     post_halt_physics_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     fleche_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    en_garde_v2_enabled: Option<bool>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -200,6 +202,7 @@ pub struct ParallelFencingEnv {
     footwork_v2_enabled: bool,
     post_halt_physics_enabled: bool,
     fleche_enabled: bool,
+    en_garde_v2_enabled: bool,
 }
 
 #[pymethods]
@@ -242,7 +245,8 @@ impl ParallelFencingEnv {
         sticky_tip_enabled = true,
         footwork_v2_enabled = true,
         post_halt_physics_enabled = true,
-        fleche_enabled = false
+        fleche_enabled = false,
+        en_garde_v2_enabled = false
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -283,6 +287,7 @@ impl ParallelFencingEnv {
         footwork_v2_enabled: bool,
         post_halt_physics_enabled: bool,
         fleche_enabled: bool,
+        en_garde_v2_enabled: bool,
     ) -> PyResult<Self> {
         if num_envs == 0 {
             return Err(PyValueError::new_err("num_envs must be >= 1"));
@@ -346,6 +351,7 @@ impl ParallelFencingEnv {
             st.set_footwork_v2_enabled(footwork_v2_enabled);
             st.set_post_halt_physics_enabled(post_halt_physics_enabled);
             st.set_fleche_enabled(fleche_enabled);
+            st.set_en_garde_v2_enabled(en_garde_v2_enabled);
             if p1_left_handed {
                 st.set_handedness(0, true);
             }
@@ -429,6 +435,7 @@ impl ParallelFencingEnv {
             footwork_v2_enabled,
             post_halt_physics_enabled,
             fleche_enabled,
+            en_garde_v2_enabled,
         })
     }
 
@@ -472,6 +479,7 @@ impl ParallelFencingEnv {
         let footwork_v2_enabled = self.footwork_v2_enabled;
         let post_halt_physics_enabled = self.post_halt_physics_enabled;
         let fleche_enabled = self.fleche_enabled;
+        let en_garde_v2_enabled = self.en_garde_v2_enabled;
 
         py.detach(|| {
             self.slots
@@ -495,6 +503,7 @@ impl ParallelFencingEnv {
             st.set_footwork_v2_enabled(footwork_v2_enabled);
             st.set_post_halt_physics_enabled(post_halt_physics_enabled);
             st.set_fleche_enabled(fleche_enabled);
+            st.set_en_garde_v2_enabled(en_garde_v2_enabled);
                     if handedness[0] {
                         st.set_handedness(0, true);
                     }
@@ -606,6 +615,7 @@ impl ParallelFencingEnv {
         let footwork_v2_enabled = self.footwork_v2_enabled;
         let post_halt_physics_enabled = self.post_halt_physics_enabled;
         let fleche_enabled = self.fleche_enabled;
+        let en_garde_v2_enabled = self.en_garde_v2_enabled;
 
         py.detach(|| {
             self.slots
@@ -692,6 +702,7 @@ impl ParallelFencingEnv {
             st.set_footwork_v2_enabled(footwork_v2_enabled);
             st.set_post_halt_physics_enabled(post_halt_physics_enabled);
             st.set_fleche_enabled(fleche_enabled);
+            st.set_en_garde_v2_enabled(en_garde_v2_enabled);
                             if handedness[0] {
                                 st.set_handedness(0, true);
                             }
@@ -956,6 +967,7 @@ impl ParallelFencingEnv {
             footwork_v2_enabled: Some(slot.state.footwork_v2_enabled),
             post_halt_physics_enabled: Some(slot.state.post_halt_physics_enabled),
             fleche_enabled: Some(slot.state.fleche_enabled),
+            en_garde_v2_enabled: Some(slot.state.en_garde_v2_enabled),
             final_hash: format!("{:016x}", slot.replay.final_hash),
             scores: slot.state.scores,
             frames: slot

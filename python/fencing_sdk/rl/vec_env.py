@@ -33,6 +33,7 @@ def _make_sim_env(
     footwork_v2_enabled: bool = True,
     post_halt_physics_enabled: bool = True,
     fleche_enabled: bool = False,
+    en_garde_v2_enabled: bool = False,
 ) -> sim_py.ParallelFencingEnv:
     kwargs: dict[str, Any] = dict(
         num_envs=num_envs,
@@ -74,6 +75,7 @@ def _make_sim_env(
             footwork_v2_enabled=footwork_v2_enabled,
             post_halt_physics_enabled=post_halt_physics_enabled,
             fleche_enabled=fleche_enabled,
+            en_garde_v2_enabled=en_garde_v2_enabled,
         )
     except TypeError:
         return sim_py.ParallelFencingEnv(**kwargs)
@@ -110,6 +112,7 @@ class FencingRLVecEnv:
         footwork_v2_enabled: bool = True,
         post_halt_physics_enabled: bool = True,
         fleche_enabled: bool = False,
+        en_garde_v2_enabled: bool = False,
     ) -> None:
         self.num_envs = num_envs
         self.loadout = loadout if loadout is not None else Loadout()
@@ -142,6 +145,7 @@ class FencingRLVecEnv:
             footwork_v2_enabled=footwork_v2_enabled,
             post_halt_physics_enabled=post_halt_physics_enabled,
             fleche_enabled=fleche_enabled,
+            en_garde_v2_enabled=en_garde_v2_enabled,
         )
         self._last_obs = np.zeros((num_envs, 2, OBS_DIM), dtype=np.float32)
 

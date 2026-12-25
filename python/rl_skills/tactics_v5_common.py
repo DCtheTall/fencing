@@ -1070,9 +1070,14 @@ def train_weapon_tactics(
     parser.add_argument("--v13_2", action="store_true", help="v13.2 Anti-PiL Tempo-Snap Hardening: 10%% Tempo-Snap multi-line PiL + impact walk-in penalty + v13.1 validation")
     parser.add_argument("--v13_3", action="store_true", help="v13.3 Human-Meta Polish: adds 5%% Tall Opposition-Flèche/Straight-4 rush + 2.5%% Idle target + v13.2 validation")
     parser.add_argument("--v14", action="store_true", help="v14.0 No-Flèche Generation: enables --no-fleche + v13.3 live validation under fleche_enabled=False")
+    parser.add_argument("--v14_1", action="store_true", help="v14.1 En-Garde v2 + Aerobic Stamina: enables --v14 --no-fleche --en-garde-v2 + v14.0 live validation")
     parser.add_argument("--no-fleche", action="store_true", help="Completely disable FootworkCmd::Fleche in all weapons (fleche_enabled=False)")
+    parser.add_argument("--en-garde-v2", action="store_true", help="Enable coach-refined en_garde_v2_enabled posture across all 3 weapons")
     parser.add_argument("--pred-coef", type=float, default=0.0, help="v10.1+: auxiliary predictive world-model MSE loss weight (e.g. 0.15)")
     args = parser.parse_args()
+    if getattr(args, "v14_1", False):
+        args.v14 = True
+        args.en_garde_v2 = True
     if getattr(args, "v14", False):
         args.v13_3 = True
         args.no_fleche = True
@@ -1224,6 +1229,7 @@ def train_weapon_tactics(
                     blade_segments=args.blade_segments,
                     persistent_stamina=bool(getattr(args, "v9", False)),
                     fleche_enabled=not bool(getattr(args, "no_fleche", False)),
+                    en_garde_v2_enabled=bool(getattr(args, "en_garde_v2", False)),
                 )
                 hi = offset + envs_per_bucket
                 buckets.append((offset, hi, env))
@@ -1965,11 +1971,14 @@ def train_weapon_tactics(
             use_v132_val = bool(getattr(args, "v13_2", False))
             use_v133_val = bool(getattr(args, "v13_3", False))
             use_v14_val = bool(getattr(args, "v14", False))
+            use_v141_val = bool(getattr(args, "v14_1", False))
             val_wr, val_ind = run_fast_live_validation(
                 policy.cpu(), weapon.value, skills, out_dir, _exp,
                 blade_segments=args.blade_segments, v6_mode=v6_mode,
                 val_vs_v12_4=use_v13_val, val_vs_v13_1=use_v132_val, val_vs_v13_2=use_v133_val,
-                val_vs_v13_3=use_v14_val, fleche_enabled=not bool(getattr(args, "no_fleche", False)),
+                val_vs_v13_3=use_v14_val, val_vs_v14_0=use_v141_val,
+                fleche_enabled=not bool(getattr(args, "no_fleche", False)),
+                en_garde_v2_enabled=bool(getattr(args, "en_garde_v2", False)),
             )
             is_best = (val_wr, val_ind) > best_val_score
             if is_best:
@@ -1980,7 +1989,7 @@ def train_weapon_tactics(
                     out_dir / "best.pt",
                 )
             tag_b = " ** NEW BEST -> best_policy.ts.pt **" if is_best else ""
-            val_lbl = "v13.3 18b no-fleche" if use_v14_val else ("v13.2 18b" if use_v133_val else ("v13.1 18b" if use_v132_val else ("v12.4 18b" if use_v13_val else ("v5.2+v4.5+v4.4 24b" if v6_mode else "v4.5+v4.4+v3.3 24b"))))
+            val_lbl = "v14.0 18b v2" if use_v141_val else ("v13.3 18b no-fleche" if use_v14_val else ("v13.2 18b" if use_v133_val else ("v13.1 18b" if use_v132_val else ("v12.4 18b" if use_v13_val else ("v5.2+v4.5+v4.4 24b" if v6_mode else "v4.5+v4.4+v3.3 24b")))))
             print(f"  >> VAL [{weapon.value.upper()} u={upd:4d}] vs({val_lbl}): WR={val_wr:5.1f}% Ind={val_ind:+.2f}/b{tag_b}")
 
         if upd % args.save_interval == 0 or upd == args.updates:

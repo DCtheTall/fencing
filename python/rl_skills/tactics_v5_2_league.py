@@ -476,12 +476,16 @@ def run_fast_live_validation(
     val_vs_v13_1: bool = False,
     val_vs_v13_2: bool = False,
     val_vs_v13_3: bool = False,
+    val_vs_v14_0: bool = False,
     fleche_enabled: bool = True,
+    en_garde_v2_enabled: bool = False,
 ) -> tuple[float, float]:
-    """Runs live validation bouts to pick best_policy (v14: vs v13.3; v13.3: vs v13.2; v13.2: vs v13.1; v13: vs v12.4)."""
+    """Runs live validation bouts to pick best_policy (v14.1: vs v14.0; v14: vs v13.3; v13.3: vs v13.2; v13.2: vs v13.1; v13: vs v12.4)."""
     import fencing_sdk.skills.tactical_v5 as tv5
-    if val_vs_v12_4 or val_vs_v13_1 or val_vs_v13_2 or val_vs_v13_3:
-        if val_vs_v13_3:
+    if val_vs_v12_4 or val_vs_v13_1 or val_vs_v13_2 or val_vs_v13_3 or val_vs_v14_0:
+        if val_vs_v14_0:
+            from bots.fie_tournament_v14_0 import V140_BY_WEAPON as _VAL_BY_W, _apply_height_mode
+        elif val_vs_v13_3:
             from bots.fie_tournament_v13_3 import V133_BY_WEAPON as _VAL_BY_W, _apply_height_mode
         elif val_vs_v13_2:
             from bots.fie_tournament_v13_2 import V132_BY_WEAPON as _VAL_BY_W, _apply_height_mode
@@ -499,7 +503,7 @@ def run_fast_live_validation(
                 a = _apply_height_mode(cls(left_handed=False), "olympic")
                 b = _apply_height_mode(cls(left_handed=b_lh), "olympic")
                 orig_a = a.decide
-                def _wrap_a(obs, _orig=orig_a, _ts=ts_path, _pi=(val_vs_v13_1 or val_vs_v13_2 or val_vs_v13_3)):
+                def _wrap_a(obs, _orig=orig_a, _ts=ts_path, _pi=(val_vs_v13_1 or val_vs_v13_2 or val_vs_v13_3 or val_vs_v14_0)):
                     p_ck = tv5._FORCE_CKPT_OVERRIDE
                     p_pi = tv5._FORCE_PIL_INTERRUPT
                     tv5._FORCE_CKPT_OVERRIDE = _ts
@@ -519,6 +523,7 @@ def run_fast_live_validation(
                     persistent_stamina=True, high_fleche_cost=True,
                     footwork_v2_enabled=True, sticky_tip_enabled=True,
                     fleche_enabled=fleche_enabled,
+                    en_garde_v2_enabled=en_garde_v2_enabled,
                 )
                 if res.score_p1 > res.score_p2:
                     wins += 1

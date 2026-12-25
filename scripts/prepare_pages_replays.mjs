@@ -9,9 +9,9 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
-const srcDir = path.join(repoRoot, "replays", "v14_0");
+const srcDir = path.join(repoRoot, "replays", "v14_1");
 const destRoot = path.join(repoRoot, "web", "public", "replays");
-const destVersionDir = path.join(destRoot, "v14_0");
+const destVersionDir = path.join(destRoot, "v14_1");
 
 function boutPriority(name) {
   const u = name.toUpperCase();
@@ -50,7 +50,7 @@ function walk(dir, weaponHint) {
       fs.copyFileSync(full, destFile);
       const st = fs.statSync(destFile);
       if (st.mtimeMs > latestMtime) latestMtime = st.mtimeMs;
-      const relPath = path.join("v14_0", relFromVersion).split(path.sep).join("/");
+      const relPath = path.join("v14_1", relFromVersion).split(path.sep).join("/");
       replays.push({
         path: relPath,
         name: entry.name.replace(/\.replay\.json$/i, ""),
@@ -75,7 +75,7 @@ replays.sort((a, b) => {
 const manifest = {
   versions: [
     {
-      version: "v14_0",
+      version: "v14_1",
       mtimeMs: Math.round(latestMtime),
       replays,
     },
@@ -84,4 +84,4 @@ const manifest = {
 
 fs.writeFileSync(path.join(destRoot, "manifest.json"), JSON.stringify(manifest, null, 2));
 const totalMb = replays.reduce((acc, r) => acc + r.size, 0) / (1024 * 1024);
-console.log(`Prepared ${replays.length} v14_0 replays (${totalMb.toFixed(2)} MB) in ${destRoot}`);
+console.log(`Prepared ${replays.length} v14_1 replays (${totalMb.toFixed(2)} MB) in ${destRoot}`);

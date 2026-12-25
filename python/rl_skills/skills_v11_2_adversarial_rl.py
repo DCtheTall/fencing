@@ -827,6 +827,7 @@ def main() -> None:
     parser.add_argument("--resume-from", type=str, default="", help="Optional source checkpoint dir when --resume is set")
     parser.add_argument("--fleche-discipline", action="store_true", help="v12.1: persistent_stamina + high_fleche_cost=True + stamina-burn & non-fleche FLECHE tax")
     parser.add_argument("--no-fleche", action="store_true", help="Completely disable FootworkCmd::Fleche in all weapons (fleche_enabled=False)")
+    parser.add_argument("--en-garde-v2", action="store_true", help="Enable coach-refined en_garde_v2_enabled posture across all 3 weapons")
     parser.add_argument("--allow-fresh", action="store_true", help="Allow starting without Stage 1 checkpoints (smoke tests)")
     args = parser.parse_args()
 
@@ -962,6 +963,7 @@ def main() -> None:
             high_fleche_cost=bool(getattr(args, "fleche_discipline", False)),
             footwork_v2_enabled=bool(getattr(args, "fleche_discipline", False)),
             fleche_enabled=not bool(getattr(args, "no_fleche", False)),
+            en_garde_v2_enabled=bool(getattr(args, "en_garde_v2", False)),
         )
         buckets.append((offset, offset + n_slots, w, env))
         plist = weapon_pairs[w]
