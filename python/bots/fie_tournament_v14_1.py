@@ -103,7 +103,7 @@ def run_group_stage(
                 res = run_match(
                     a, b, seed=seed, score_limit=score_limit, bout_duration_secs=540.0 if score_limit == 15 else 180.0,
                     max_ticks=36000 if score_limit == 15 else 10800,
-                    blade_segments=blade_segments, max_actions_per_sec=max_aps, replay_path=rpath, fleche_enabled=False, en_garde_v2_enabled=True,
+                    blade_segments=blade_segments, max_actions_per_sec=max_aps, replay_path=rpath, fleche_enabled=False, en_garde_v2_enabled=True, offhand_v2_enabled=True,
                 )
                 s1, s2 = res.score_p1, res.score_p2
                 standings[a.name][2] += s1; standings[a.name][3] += s2
@@ -156,7 +156,7 @@ def run_de(
         )
         res = run_match(
             a, b, seed=seed, score_limit=15, bout_duration_secs=540.0,
-            max_ticks=36000, blade_segments=blade_segments, max_actions_per_sec=max_aps, replay_path=rpath, fleche_enabled=False, en_garde_v2_enabled=True,
+            max_ticks=36000, blade_segments=blade_segments, max_actions_per_sec=max_aps, replay_path=rpath, fleche_enabled=False, en_garde_v2_enabled=True, offhand_v2_enabled=True,
         )
         p1, p2 = res.score_p1, res.score_p2
         winner, loser = (a_cls, b_cls) if p1 >= p2 else (b_cls, a_cls)
@@ -212,7 +212,7 @@ def run_mirror_suite(
                 res = run_match(
                     a, b, seed=seed, score_limit=score_limit, bout_duration_secs=360.0 if score_limit >= 15 else 180.0,
                     max_ticks=24000 if score_limit >= 15 else 10800, blade_segments=blade_segments, max_actions_per_sec=15, persistent_stamina=True,
-                    high_fleche_cost=high_fleche_cost, fleche_enabled=False, en_garde_v2_enabled=True,
+                    high_fleche_cost=high_fleche_cost, fleche_enabled=False, en_garde_v2_enabled=True, offhand_v2_enabled=True,
                 )
                 s1, s2 = res.score_p1, res.score_p2
                 bts += s1; btr += s2

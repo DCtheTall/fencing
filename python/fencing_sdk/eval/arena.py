@@ -133,6 +133,7 @@ def run_match(
     post_halt_physics_enabled: bool = True,
     fleche_enabled: bool = False,
     en_garde_v2_enabled: bool = False,
+    offhand_v2_enabled: bool = False,
 ) -> BoutTelemetry:
     """Runs a deterministic 1v1 bout between two `FencerAgent`s and optionally saves `.replay.json`."""
     if agent1.loadout.weapon != agent2.loadout.weapon:
@@ -166,6 +167,7 @@ def run_match(
         post_halt_physics_enabled=post_halt_physics_enabled,
         fleche_enabled=fleche_enabled,
         en_garde_v2_enabled=en_garde_v2_enabled,
+        offhand_v2_enabled=offhand_v2_enabled,
     )
     obs = env.reset()
     left_agent.reset(seed=seed, side=0)
@@ -240,6 +242,7 @@ def run_round_robin(
     post_halt_physics_enabled: bool = True,
     fleche_enabled: bool = False,
     en_garde_v2_enabled: bool = False,
+    offhand_v2_enabled: bool = False,
 ) -> list[BoutTelemetry]:
     """Runs a full round-robin pool among `agents` (useful for benchmarking the 12 archetypal bots)."""
     results: list[BoutTelemetry] = []
@@ -269,6 +272,7 @@ def run_round_robin(
                     post_halt_physics_enabled=post_halt_physics_enabled,
                     fleche_enabled=fleche_enabled,
                     en_garde_v2_enabled=en_garde_v2_enabled,
+                    offhand_v2_enabled=offhand_v2_enabled,
                 )
             )
             match_idx += 1
