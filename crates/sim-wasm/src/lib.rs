@@ -163,6 +163,9 @@ struct ReplayFileJson {
     /// Realistic v2 en-garde & high-line (6/4/3) arm/blade posture (omitted in prior replays -> `false`).
     #[serde(default, alias = "en_garde_v2_enabled", skip_serializing_if = "Option::is_none")]
     en_garde_v2_enabled: Option<bool>,
+    /// Relaxed modern v2 off-hand arm poses & organic shoulder rotations (omitted in prior replays -> `false`).
+    #[serde(default, alias = "offhand_v2_enabled", skip_serializing_if = "Option::is_none")]
+    offhand_v2_enabled: Option<bool>,
     /// v9 persistent bout-scale leg stamina (omitted in pre-v9 replays -> `false`).
     #[serde(default, alias = "persistent_stamina", skip_serializing_if = "Option::is_none")]
     persistent_stamina: Option<bool>,
@@ -334,6 +337,16 @@ impl WasmMatch {
     /// Enables or disables realistic v2 en-garde & high-line (6/4/3) arm/blade posture.
     pub fn set_en_garde_v2_enabled(&mut self, enabled: bool) {
         self.state.set_en_garde_v2_enabled(enabled);
+    }
+
+    /// Enables or disables relaxed modern v2 off-hand arm poses & movement-coupled shoulder rotations.
+    pub fn set_offhand_v2_enabled(&mut self, enabled: bool) {
+        self.state.set_offhand_v2_enabled(enabled);
+    }
+
+    /// Returns whether relaxed modern v2 off-hand arm poses are enabled on the active match.
+    pub fn offhand_v2_enabled(&self) -> bool {
+        self.state.offhand_v2_enabled
     }
 
     /// Sets the desired stance depth for fencer `idx` (`0 = Standard`, `1 = Deep`, `2 = High`, `3 = Duck`).
@@ -741,6 +754,7 @@ impl WasmMatch {
             infighting_enabled: Some(self.state.infighting_enabled),
             infighting_smooth_enabled: Some(self.state.infighting_smooth_enabled),
             en_garde_v2_enabled: Some(self.state.en_garde_v2_enabled),
+            offhand_v2_enabled: Some(self.state.offhand_v2_enabled),
             persistent_stamina: Some(self.state.persistent_stamina),
             leaps_enabled: Some(self.state.leaps_enabled),
             downward_buckle_enabled: Some(self.state.downward_buckle_enabled),
@@ -780,6 +794,8 @@ impl WasmMatch {
         sim_state.set_infighting_smooth_enabled(file.infighting_smooth_enabled.unwrap_or(false));
         // Prior replays lacking `enGardeV2Enabled` replay bit-identically with legacy en-garde posture
         sim_state.set_en_garde_v2_enabled(file.en_garde_v2_enabled.unwrap_or(false));
+        // Prior replays lacking `offhandV2Enabled` replay bit-identically with legacy off-hand arm posture
+        sim_state.set_offhand_v2_enabled(file.offhand_v2_enabled.unwrap_or(false));
         // Pre-v9 replays lacking `persistentStamina` replay bit-identically with legacy stamina rates & +10% halt recovery
         sim_state.set_persistent_stamina(file.persistent_stamina.unwrap_or(false));
         // Pre-leap replays lacking `leapsEnabled` replay bit-identically without lateral leaps

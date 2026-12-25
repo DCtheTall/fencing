@@ -269,6 +269,8 @@ pub struct MatchState {
     pub infighting_smooth_enabled: bool,
     /// Feature flag for realistic en-garde & high-line (6/4/3) arm/blade posture (default `false`).
     pub en_garde_v2_enabled: bool,
+    /// Feature flag for relaxed modern off-hand arm poses & organic shoulder rotations (default `false`).
+    pub offhand_v2_enabled: bool,
     /// v9 persistent bout-scale leg stamina (tiny +1.5% halt breath, tuned burn/regen, steep <35%/<20% penalty).
     /// Defaults to `true` for new matches; pre-v9 replays omitting this field load with `false`.
     pub persistent_stamina: bool,
@@ -378,6 +380,7 @@ impl MatchState {
             infighting_enabled: true,
             infighting_smooth_enabled: true,
             en_garde_v2_enabled: false,
+            offhand_v2_enabled: false,
             persistent_stamina: true,
             leaps_enabled: true,
             downward_buckle_enabled: true,
@@ -419,9 +422,24 @@ impl MatchState {
         for f in &mut self.fencers {
             f.en_garde_v2_enabled = enabled;
             f.is_foil = is_foil;
+            f.is_sabre = is_sabre;
             if enabled {
                 f.apply_en_garde_v2_pose(is_sabre);
             }
+        }
+    }
+
+    /// Enables or disables relaxed modern v2 off-hand arm poses & movement-coupled shoulder rotations.
+    pub fn set_offhand_v2_enabled(&mut self, enabled: bool) {
+        self.offhand_v2_enabled = enabled;
+        let is_sabre = self.weapon == Weapon::Sabre;
+        let is_foil = self.weapon == Weapon::Foil;
+        for f in &mut self.fencers {
+            f.offhand_v2_enabled = enabled;
+            f.is_foil = is_foil;
+            f.is_sabre = is_sabre;
+            f.solve_skeleton();
+            f.prev_pose = f.pose;
         }
     }
 
@@ -591,6 +609,7 @@ impl MatchState {
         let infighting_enabled = self.infighting_enabled;
         let infighting_smooth_enabled = self.infighting_smooth_enabled;
         let en_garde_v2_enabled = self.en_garde_v2_enabled;
+        let offhand_v2_enabled = self.offhand_v2_enabled;
         let persistent_stamina = self.persistent_stamina;
         let leaps_enabled = self.leaps_enabled;
         let downward_buckle_enabled = self.downward_buckle_enabled;
@@ -614,6 +633,7 @@ impl MatchState {
         self.set_infighting_enabled(infighting_enabled);
         self.set_infighting_smooth_enabled(infighting_smooth_enabled);
         self.set_en_garde_v2_enabled(en_garde_v2_enabled);
+        self.set_offhand_v2_enabled(offhand_v2_enabled);
         self.set_persistent_stamina(persistent_stamina);
         self.set_leaps_enabled(leaps_enabled);
         self.set_downward_buckle_enabled(downward_buckle_enabled);
@@ -702,9 +722,14 @@ impl MatchState {
             self.fencers[idx].infighting_enabled = self.infighting_enabled;
             self.fencers[idx].infighting_smooth_enabled = self.infighting_smooth_enabled;
             self.fencers[idx].en_garde_v2_enabled = self.en_garde_v2_enabled;
+            self.fencers[idx].offhand_v2_enabled = self.offhand_v2_enabled;
             self.fencers[idx].is_foil = self.weapon == Weapon::Foil;
+            self.fencers[idx].is_sabre = self.weapon == Weapon::Sabre;
             if self.en_garde_v2_enabled {
                 self.fencers[idx].apply_en_garde_v2_pose(self.weapon == Weapon::Sabre);
+            } else if self.offhand_v2_enabled {
+                self.fencers[idx].solve_skeleton();
+                self.fencers[idx].prev_pose = self.fencers[idx].pose;
             }
             self.fencers[idx].persistent_stamina = self.persistent_stamina;
             self.fencers[idx].leaps_enabled = self.leaps_enabled;
@@ -756,9 +781,14 @@ impl MatchState {
             self.fencers[i].infighting_enabled = self.infighting_enabled;
             self.fencers[i].infighting_smooth_enabled = self.infighting_smooth_enabled;
             self.fencers[i].en_garde_v2_enabled = self.en_garde_v2_enabled;
+            self.fencers[i].offhand_v2_enabled = self.offhand_v2_enabled;
             self.fencers[i].is_foil = self.weapon == Weapon::Foil;
+            self.fencers[i].is_sabre = self.weapon == Weapon::Sabre;
             if self.en_garde_v2_enabled {
                 self.fencers[i].apply_en_garde_v2_pose(self.weapon == Weapon::Sabre);
+            } else if self.offhand_v2_enabled {
+                self.fencers[i].solve_skeleton();
+                self.fencers[i].prev_pose = self.fencers[i].pose;
             }
             self.fencers[i].persistent_stamina = self.persistent_stamina;
             self.fencers[i].leaps_enabled = self.leaps_enabled;
@@ -817,9 +847,14 @@ impl MatchState {
             self.fencers[i].infighting_enabled = self.infighting_enabled;
             self.fencers[i].infighting_smooth_enabled = self.infighting_smooth_enabled;
             self.fencers[i].en_garde_v2_enabled = self.en_garde_v2_enabled;
+            self.fencers[i].offhand_v2_enabled = self.offhand_v2_enabled;
             self.fencers[i].is_foil = self.weapon == Weapon::Foil;
+            self.fencers[i].is_sabre = self.weapon == Weapon::Sabre;
             if self.en_garde_v2_enabled {
                 self.fencers[i].apply_en_garde_v2_pose(self.weapon == Weapon::Sabre);
+            } else if self.offhand_v2_enabled {
+                self.fencers[i].solve_skeleton();
+                self.fencers[i].prev_pose = self.fencers[i].pose;
             }
             self.fencers[i].persistent_stamina = self.persistent_stamina;
             self.fencers[i].leaps_enabled = self.leaps_enabled;
@@ -872,9 +907,14 @@ impl MatchState {
             self.fencers[i].infighting_enabled = self.infighting_enabled;
             self.fencers[i].infighting_smooth_enabled = self.infighting_smooth_enabled;
             self.fencers[i].en_garde_v2_enabled = self.en_garde_v2_enabled;
+            self.fencers[i].offhand_v2_enabled = self.offhand_v2_enabled;
             self.fencers[i].is_foil = self.weapon == Weapon::Foil;
+            self.fencers[i].is_sabre = self.weapon == Weapon::Sabre;
             if self.en_garde_v2_enabled {
                 self.fencers[i].apply_en_garde_v2_pose(self.weapon == Weapon::Sabre);
+            } else if self.offhand_v2_enabled {
+                self.fencers[i].solve_skeleton();
+                self.fencers[i].prev_pose = self.fencers[i].pose;
             }
             self.fencers[i].persistent_stamina = self.persistent_stamina;
             self.fencers[i].leaps_enabled = self.leaps_enabled;

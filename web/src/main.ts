@@ -263,6 +263,8 @@ async function bootstrap(): Promise<void> {
       match.set_blade_segments(bladeSegments);
     }
     match.set_en_garde_v2_enabled(true);
+    match.set_offhand_v2_enabled(true);
+    renderer.setOffHandV2Enabled(true);
     match.set_handedness(0, p1LeftHanded);
     match.set_handedness(1, p2LeftHanded);
     match.set_french_grip(0, p1FrenchGrip);
@@ -865,6 +867,7 @@ async function bootstrap(): Promise<void> {
       }
       renderer.setFrenchGrip(0, Boolean(summary.p1FrenchGrip));
       renderer.setFrenchGrip(1, Boolean(summary.p2FrenchGrip));
+      renderer.setOffHandV2Enabled(match.offhand_v2_enabled());
       const vsParts = fileName ? fileName.split(/(?:_vs_|\s+vs\.?\s+)/i) : [];
       const p1FileTag = vsParts.length >= 2 ? vsParts[0] : undefined;
       const p2FileTag = vsParts.length >= 2 ? vsParts.slice(1).join(" ") : undefined;

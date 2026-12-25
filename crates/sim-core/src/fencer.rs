@@ -643,8 +643,17 @@ pub struct FencerState {
     pub infighting_smooth_enabled: bool,
     /// Feature flag for realistic en-garde & high-line (6/4/3) arm/blade posture (default `false` so existing replays stay bit-exact).
     pub en_garde_v2_enabled: bool,
-    /// Weapon flag for Foil-specific elevated en-garde point pitch under `en_garde_v2_enabled`.
+    /// Feature flag for relaxed modern off-hand arm poses & subtle movement-coupled shoulder rotations
+    /// (default `false` so existing replays stay bit-exact).
+    pub offhand_v2_enabled: bool,
+    /// Weapon flag for Foil-specific posture under `en_garde_v2_enabled` / `offhand_v2_enabled`.
     pub is_foil: bool,
+    /// Weapon flag for Sabre-specific off-hand posture under `offhand_v2_enabled`.
+    pub is_sabre: bool,
+    /// Deterministic phase clock for organic off-hand shoulder rotations under `offhand_v2_enabled`.
+    pub off_arm_motion_time: f64,
+    /// Smoothed movement energy `[0, 1]` scaling organic off-hand shoulder rotations under `offhand_v2_enabled`.
+    pub off_arm_motion_energy: f64,
     /// v9 toggle for persistent bout-scale leg stamina (tiny +1.5% halt breath, slower burn/regen
     /// tuned for 5-touch vs. 15-touch arcs, and steep low-stamina footwork penalty below 35%/20%).
     /// Defaults to `true` for new matches; set `false` for bit-exact pre-v9 replays.
@@ -1050,7 +1059,11 @@ impl FencerState {
             infighting_enabled: true,
             infighting_smooth_enabled: true,
             en_garde_v2_enabled: false,
+            offhand_v2_enabled: false,
             is_foil: false,
+            is_sabre: false,
+            off_arm_motion_time: 0.0,
+            off_arm_motion_energy: 0.0,
             persistent_stamina: true,
             leaps_enabled: true,
             high_fleche_cost: true,
@@ -2265,6 +2278,21 @@ impl FencerState {
         self.off_arm_spring
             .update(dt, off_arm_target, 3.2 * freq_mult, 0.72, 0.0);
 
+        if self.offhand_v2_enabled {
+            self.is_sabre = is_sabre;
+            let speed_norm = clamp(self.prev_root_vx.abs() / 1.4, 0.0, 1.0);
+            let accel_norm = clamp(root_ax.abs() / 6.0, 0.0, 1.0);
+            let raw_energy = clamp(speed_norm * 0.85 + accel_norm * 0.45, 0.0, 1.0);
+            let rate = if raw_energy > self.off_arm_motion_energy {
+                9.0
+            } else {
+                3.5
+            };
+            self.off_arm_motion_energy +=
+                (raw_energy - self.off_arm_motion_energy) * clamp(rate * dt, 0.0, 1.0);
+            self.off_arm_motion_time += dt * (0.65 + 1.15 * self.off_arm_motion_energy);
+        }
+
         // Route blade parry/bind impulse into upper-spine yaw & shoulder dip recoil springs
         let defl_delta = self.blade.arm_deflection - self.prev_arm_deflection;
         self.prev_arm_deflection = self.blade.arm_deflection;
@@ -3171,19 +3199,96 @@ impl FencerState {
         // Negative drive (retreat/braking) tucks slightly inward; positive drive (advance/lunge)
         // whips backward and downward to conserve angular momentum.
         let off_drive = clamp(self.off_arm_spring.y, -0.35, 1.20);
-        let off_hand_en_garde =
-            off_shoulder + fwd.scale(-0.28 * hs) + up.scale(0.24 * hs) + right.scale(-0.10 * hs);
-        let off_hand_lunge =
-            off_shoulder + fwd.scale(-0.48 * hs) + up.scale(-0.14 * hs) + right.scale(-0.16 * hs);
-        let off_hand_tuck =
-            off_shoulder + fwd.scale(-0.18 * hs) + up.scale(0.18 * hs) + right.scale(-0.04 * hs);
-        let off_hand_target = if off_drive >= 0.0 {
-            off_hand_en_garde.lerp(off_hand_lunge, off_drive.min(1.0))
-                + fwd.scale(-0.06 * hs * (off_drive - 1.0).max(0.0))
+        let (off_hand_target, off_elbow_pole) = if self.offhand_v2_enabled {
+            // Relaxed modern off-hand arm posture per weapon:
+            // Upper arm hangs comfortably down & slightly back (not stretched behind the fencer),
+            // and the forearm angles naturally toward the open side of the torso (-right) at a
+            // relaxed ~95-100 deg bend with 0 deg forearm twist:
+            // - Épée: relaxed at lower-chest / upper-waist height
+            // - Foil: relaxed slightly lower at waist / lower-rib height
+            // - Sabre: relaxed lowest near hip / waist height
+            let (eg_f, eg_u, eg_r, tk_f, tk_u, tk_r, lg_f, lg_u, lg_r) = if self.is_sabre {
+                (-0.22, -0.24, -0.24, -0.18, -0.27, -0.22, -0.55, -0.18, -0.12)
+            } else if self.is_foil {
+                (-0.24, -0.18, -0.26, -0.20, -0.21, -0.24, -0.55, -0.14, -0.14)
+            } else {
+                (-0.26, -0.14, -0.28, -0.22, -0.17, -0.25, -0.56, -0.10, -0.14)
+            };
+            let off_hand_en_garde = off_shoulder
+                + fwd.scale(eg_f * hs)
+                + up.scale(eg_u * hs)
+                + right.scale(eg_r * hs);
+            let off_hand_lunge = off_shoulder
+                + fwd.scale(lg_f * hs)
+                + up.scale(lg_u * hs)
+                + right.scale(lg_r * hs);
+            let off_hand_tuck = off_shoulder
+                + fwd.scale(tk_f * hs)
+                + up.scale(tk_u * hs)
+                + right.scale(tk_r * hs);
+            let base_target = if off_drive >= 0.0 {
+                off_hand_en_garde.lerp(off_hand_lunge, off_drive.min(1.0))
+                    + fwd.scale(-0.06 * hs * (off_drive - 1.0).max(0.0))
+            } else {
+                off_hand_en_garde.lerp(off_hand_tuck, (-off_drive / 0.35).min(1.0))
+            };
+            let lunge_w = clamp(off_drive, 0.0, 1.0);
+            // Pole points down & slightly back so the elbow hangs naturally beside the rear ribs
+            // while the forearm angles toward the open torso side (-right) with 0 deg twist.
+            let base_pole = (fwd.scale(-0.55) + up.scale(-0.82))
+                .lerp(fwd.scale(-0.65) + up.scale(-0.70) + right.scale(-0.25), lunge_w);
+
+            // Deterministic organic multi-harmonic shoulder rotations scaled by footwork movement
+            // (tapered softly during full lunge so the counterweight whip stays crisp).
+            let t = self.off_arm_motion_time;
+            let seed = if self.facing >= 0.0 { 0.0 } else { 3.713 };
+            let move_scale = (0.20 + 0.80 * self.off_arm_motion_energy) * (1.0 - 0.55 * lunge_w);
+            let sin_d = |a: f64| sin_cos_det(a).0;
+            let w_pitch = 0.52 * sin_d(t * 1.47 + seed)
+                + 0.31 * sin_d(t * 2.71 + seed * 1.63 + 0.85)
+                + 0.17 * sin_d(t * 4.39 + seed * 0.71 + 2.10);
+            let w_yaw = 0.50 * sin_d(t * 1.19 + seed * 1.29 + 1.40)
+                + 0.32 * sin_d(t * 2.33 + seed * 0.83 + 2.95)
+                + 0.18 * sin_d(t * 3.87 + seed * 1.91 + 0.45);
+            let w_roll = 0.55 * sin_d(t * 1.03 + seed * 2.11 + 2.30)
+                + 0.28 * sin_d(t * 2.11 + seed * 1.17 + 0.60)
+                + 0.17 * sin_d(t * 3.53 + seed * 1.43 + 3.80);
+
+            let pitch_rad = w_pitch * 0.095 * move_scale; // up to ~±5.4 deg
+            let yaw_rad = w_yaw * 0.105 * move_scale;     // up to ~±6.0 deg
+            let roll_rad = w_roll * 0.110 * move_scale;   // up to ~±6.3 deg
+
+            let rot_axis = |v: Vec3, axis: Vec3, ang: f64| -> Vec3 {
+                let (s, c) = sin_cos_det(ang);
+                v.scale(c) + axis.cross(v).scale(s) + axis.scale(axis.dot(v) * (1.0 - c))
+            };
+
+            let mut rel = base_target - off_shoulder;
+            let mut pole = base_pole;
+            rel = rot_axis(rel, right, pitch_rad);
+            rel = rot_axis(rel, up, yaw_rad);
+            pole = rot_axis(pole, right, pitch_rad);
+            pole = rot_axis(pole, up, yaw_rad);
+            let roll_axis = rel.normalize_or(fwd.scale(-1.0));
+            pole = rot_axis(pole, roll_axis, roll_rad);
+
+            (off_shoulder + rel, pole)
         } else {
-            off_hand_en_garde.lerp(off_hand_tuck, (-off_drive / 0.35).min(1.0))
+            let off_hand_en_garde =
+                off_shoulder + fwd.scale(-0.28 * hs) + up.scale(0.24 * hs) + right.scale(-0.10 * hs);
+            let off_hand_lunge =
+                off_shoulder + fwd.scale(-0.48 * hs) + up.scale(-0.14 * hs) + right.scale(-0.16 * hs);
+            let off_hand_tuck =
+                off_shoulder + fwd.scale(-0.18 * hs) + up.scale(0.18 * hs) + right.scale(-0.04 * hs);
+            let target = if off_drive >= 0.0 {
+                off_hand_en_garde.lerp(off_hand_lunge, off_drive.min(1.0))
+                    + fwd.scale(-0.06 * hs * (off_drive - 1.0).max(0.0))
+            } else {
+                off_hand_en_garde.lerp(off_hand_tuck, (-off_drive / 0.35).min(1.0))
+            };
+            let pole = fwd.scale(-0.7) + up.scale(-0.6) + right.scale(-0.3);
+            (target, pole)
         };
-        let off_elbow_pole = fwd.scale(-0.7) + up.scale(-0.6) + right.scale(-0.3);
         let (off_elbow, off_hand) = solve_two_bone_ik(
             off_shoulder,
             off_hand_target,
@@ -3384,6 +3489,10 @@ impl FencerState {
         }
         if self.balestra_hop_window > 0.0 {
             h.write_f64(self.balestra_hop_window);
+        }
+        if self.offhand_v2_enabled {
+            h.write_f64(self.off_arm_motion_time);
+            h.write_f64(self.off_arm_motion_energy);
         }
         h.write_f64(self.anim_time);
         h.write_f64(self.hip_y_spring.yd);

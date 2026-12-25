@@ -1298,6 +1298,7 @@ export class Model3DRenderer {
   private offHandLungeOverrides: HandPoseOverrides | null = null;
   private offHandLungeBlend: [number, number] = [0, 0];
   private offHandLungePrevMs: [number, number] = [0, 0];
+  private offHandV2Enabled = false;
   private fingerIdleMotionEnabled = true;
   // Built-in per-model sculpted v2 hand poses (used automatically during bouting, drills & replay theatre)
   private v2HandPoses: Partial<
@@ -2169,6 +2170,10 @@ export class Model3DRenderer {
 
   public setFingerIdleMotionEnabled(enabled: boolean): void {
     this.fingerIdleMotionEnabled = enabled;
+  }
+
+  public setOffHandV2Enabled(enabled: boolean): void {
+    this.offHandV2Enabled = enabled;
   }
 
   public getDefaultGripOffset(
@@ -3543,6 +3548,15 @@ export class Model3DRenderer {
           curl += (lCurl - curl) * lungeW;
           splay += (lSplay - splay) * lungeW;
           roll += (lRoll - roll) * lungeW;
+        }
+        // Under offhand_v2_enabled, extend the off-hand fingers slightly straighter during lunge
+        // while keeping the neutral off-hand pose untouched.
+        if (this.offHandV2Enabled && side === "Left") {
+          const v2LungeW = this.offHandLungeBlend[team];
+          if (v2LungeW > 0.001) {
+            const straighten = finger === "Thumb" ? 0.22 : 0.40;
+            curl *= 1.0 - straighten * v2LungeW;
+          }
         }
         if (useOffIdle && seg <= 3) {
           // Subtle non-repeating multi-harmonic organic finger micro-motion during footwork

@@ -503,6 +503,10 @@ export class WireframeRenderer {
     this.model3d.setFrenchGrip(idx, enabled);
   }
 
+  public setOffHandV2Enabled(enabled: boolean): void {
+    this.model3d.setOffHandV2Enabled(enabled);
+  }
+
   public setShoeColor(idx: 0 | 1, rgb: [number, number, number] | null): void {
     this.model3d.setShoeColor(idx, rgb);
   }
