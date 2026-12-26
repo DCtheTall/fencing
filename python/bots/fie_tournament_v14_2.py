@@ -234,8 +234,8 @@ def run_mirror_suite(
 def main() -> None:
     p = argparse.ArgumentParser(description="v14.2 27-Fencer FIE Tournament & Cross-Generation Benchmark")
     p.add_argument("--weapons", nargs="+", default=["epee", "foil", "sabre"], choices=["epee", "foil", "sabre"])
-    p.add_argument("--group-stage", action="store_true", help="Run 15-touch 9-fencer group stage (36 bouts/weapon)")
-    p.add_argument("--poule-5", action="store_true", help="Run 5-touch 9-fencer FIE poule group stage")
+    p.add_argument("--group-stage", action="store_true", help="Alias for --poule-5 (5-touch 9-fencer FIE poule group stage; use --rr-15 for 15-touch round-robin)")
+    p.add_argument("--poule-5", action="store_true", help="Run 5-touch 9-fencer FIE poule group stage (default for FIE tournament)")
     p.add_argument("--rr-15", action="store_true", help="Run separate 15-touch 9-fencer round-robin saved to replays/v14_2_rr15/")
     p.add_argument("--score-limit", type=int, default=15, help="Score limit for --compare mirrors (5 or 15)")
     p.add_argument("--de", action="store_true", help="Run 9-fencer FIE DE bracket (Play-In + 3 rounds, 9 bouts/weapon)")
@@ -261,15 +261,11 @@ def main() -> None:
                             setattr(m, attr, None)
 
     seed_orders: dict[str, list[str]] = {w: [c.name for c in V142_BY_WEAPON[w]] for w in args.weapons}
-    if args.poule_5:
+    run_poules = bool(args.poule_5 or args.group_stage or (not args.de and not args.rr_15 and not args.compare))
+    if run_poules:
         seed_orders = run_group_stage(
             args.weapons, save_replays=args.save_replays, blade_segments=args.blade_segments,
             height_mode=args.height_mode, score_limit=5, replay_subdir="v14_2", tag_prefix="V142_POULE",
-        )
-    elif args.group_stage:
-        seed_orders = run_group_stage(
-            args.weapons, save_replays=args.save_replays, blade_segments=args.blade_segments,
-            height_mode=args.height_mode, score_limit=15, replay_subdir="v14_2", tag_prefix="V142_GRP",
         )
     if args.de:
         for w in args.weapons:
