@@ -283,6 +283,16 @@ export class HeadlessReplayRenderer {
         }
 
         renderer!.setTouchLights(snap.p1Light, snap.p2Light, snap.p1OffTarget, snap.p2OffTarget);
+        renderer!.setScoreMachineState(
+          snap.p1Score,
+          snap.p2Score,
+          snap.boutClockSecs,
+          snap.p1Light,
+          snap.p2Light,
+          snap.p1OffTarget,
+          snap.p2OffTarget,
+          snap.priorityFencer,
+        );
         const focusX =
           cameraMode === "shoulder" || cameraMode === "firstPerson"
             ? snap.p1X

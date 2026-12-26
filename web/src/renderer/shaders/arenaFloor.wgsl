@@ -166,18 +166,20 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     floorCol += ledRCol * (tightR * 0.52 + wideR * 0.19) * ledRInt * reflBoost;
     floorCol += dynFloorLight * (0.45 + 0.55 * fres);
 
-    // Dim cool-blue ground floodlights 10 m behind each end of the piste (X = +-17 m, Z = 0)
+    // Dim cool-blue/UV ground floodlights behind each end of the piste + warm gold / blacklight purple Grand Palais floor bounce
     let backPool1 = exp(-(pow(x + 17.0, 2.0) * 0.012 + z * z * 0.045));
     let backPool2 = exp(-(pow(x - 17.0, 2.0) * 0.012 + z * z * 0.045));
-    floorCol += vec3<f32>(0.12, 0.34, 0.86) * (backPool1 + backPool2) * (0.14 + 0.14 * fres) * mix(1.0, 0.25, overhead);
+    let endFloodCol = mix(vec3<f32>(0.24, 0.14, 0.78), vec3<f32>(0.92, 0.68, 0.30), overhead);
+    floorCol += endFloodCol * (backPool1 + backPool2) * (0.12 + 0.14 * fres) * mix(0.75, 0.28, overhead);
 
     // Subtle soft podium ambient occlusion right against the skirting
     let skirtAo = smoothstep(0.0, 0.35, max(max(0.0, ax - 8.4), max(0.0, az - 1.4)));
-    floorCol *= mix(0.62, 1.0, skirtAo);
+    floorCol *= mix(0.58, 1.0, skirtAo);
 
-    // Very subtle distant cyan ribbon reflection pushed far back near the stands (Z around -14..-22)
-    let standGlow = exp(-pow((z + 16.0) * 0.13, 2.0)) * 0.07 * 0.03;
-    floorCol += vec3<f32>(0.10, 0.65, 0.88) * standGlow * (0.5 + 0.5 * fres);
+    // Subtle distant Grand Palais column uplight reflection across the glossy arena floor (Z < -4m)
+    let distantWash = smoothstep(-3.2, -13.0, z) * (0.45 + 0.55 * fres);
+    let washCol = mix(vec3<f32>(0.24, 0.10, 0.62), vec3<f32>(0.68, 0.46, 0.18), overhead);
+    floorCol += washCol * distantWash * mix(0.11, 0.09, overhead);
 
     return vec4<f32>(clamp(floorCol, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
   }

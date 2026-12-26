@@ -527,6 +527,28 @@ export class WireframeRenderer {
     this.model3d.setTouchLights(p1Valid, p2Valid, p1Off, p2Off);
   }
 
+  public setScoreMachineState(
+    p1Score: number,
+    p2Score: number,
+    clockSecs: number,
+    p1Valid: boolean,
+    p2Valid: boolean,
+    p1OffTarget: boolean,
+    p2OffTarget: boolean,
+    priorityFencer: number | null,
+  ): void {
+    this.model3d.setScoreMachineState({
+      p1Score,
+      p2Score,
+      clockSecs,
+      p1Valid,
+      p2Valid,
+      p1OffTarget,
+      p2OffTarget,
+      priority: priorityFencer === 0 ? 1 : priorityFencer === 1 ? 2 : 0,
+    });
+  }
+
   public setOverheadLight(enabled: boolean): void {
     this.model3d.overheadLightEnabled = enabled;
   }

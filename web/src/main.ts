@@ -1756,7 +1756,7 @@ async function bootstrap(): Promise<void> {
             shoeColor: [number, number, number] | null;
             gender?: string | null;
           };
-          if (setup.opponent.id.startsWith("v14_1:") || setup.opponent.id.startsWith("v14_0:")) {
+          if (setup.opponent.id.startsWith("v14_2:") || setup.opponent.id.startsWith("v14_1:") || setup.opponent.id.startsWith("v14_0:")) {
             const entry = await v14OnnxBot.selectBot(setup.opponent.id, 42);
             activeOnnxBot = true;
             botLoadout = entry.loadout;
@@ -2138,6 +2138,16 @@ async function bootstrap(): Promise<void> {
     updateInBoutGamepadHud(input.getGamepadState());
     ui.updateHud(snap, liveSlowMo !== null);
     renderer.setTouchLights(snap.p1Light, snap.p2Light, snap.p1OffTarget, snap.p2OffTarget);
+    renderer.setScoreMachineState(
+      snap.p1Score,
+      snap.p2Score,
+      snap.boutClockSecs,
+      snap.p1Light,
+      snap.p2Light,
+      snap.p1OffTarget,
+      snap.p2OffTarget,
+      snap.priorityFencer,
+    );
     renderer.setBetweenTouches(isBetweenTouchesPhase(snap.matchPhase));
     const showMidpoint =
       camera.mode !== "shoulder" &&

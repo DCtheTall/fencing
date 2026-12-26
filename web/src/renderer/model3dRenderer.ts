@@ -6,9 +6,17 @@ import weightHeatmapShaderCode from "./shaders/weightHeatmap.wgsl?raw";
 import arenaFloorShaderCode from "./shaders/arenaFloor.wgsl?raw";
 import arenaPropsShaderCode from "./shaders/arenaProps.wgsl?raw";
 import arenaBackdropShaderCode from "./shaders/arenaBackdrop.wgsl?raw";
+import arenaVolumetricShaderCode from "./shaders/arenaVolumetric.wgsl?raw";
+import arenaScoreFaceShaderCode from "./shaders/arenaScoreFace.wgsl?raw";
 import cubeBlurShaderCode from "./shaders/cubeBlur.wgsl?raw";
 import planarBlurShaderCode from "./shaders/planarBlur.wgsl?raw";
-import { buildArenaPropsMesh, buildBackdropCylinderMesh } from "./arenaGeometry";
+import {
+  buildArenaPropsMesh,
+  buildBackdropCylinderMesh,
+  buildScoreMachineFaceMesh,
+  buildVolumetricConesMesh,
+} from "./arenaGeometry";
+import { ScoreMachineDisplay, type ScoreMachineState } from "./scoreMachineDisplay";
 import { type DynamicPointLight } from "./bladeTrailRenderer";
 import { loadGlb, type ParsedGlbMesh } from "./glbLoader";
 
@@ -1178,6 +1186,14 @@ export class Model3DRenderer {
   private arenaPropsPipeline: GPURenderPipeline;
   private arenaPropsBuffer: GPUBuffer;
   private arenaPropsVertCount: number;
+  private volumetricPipeline: GPURenderPipeline;
+  private volumetricBuffer: GPUBuffer;
+  private volumetricVertCount: number;
+  private scoreFacePipeline: GPURenderPipeline;
+  private scoreFaceBuffer: GPUBuffer;
+  private scoreFaceVertCount: number;
+  private scoreFaceBindGroup: GPUBindGroup;
+  private scoreDisplay: ScoreMachineDisplay;
   private backdropPipeline: GPURenderPipeline;
   private backdropBindGroupLayout: GPUBindGroupLayout;
   private backdropBindGroup: GPUBindGroup | null = null;
@@ -1780,6 +1796,91 @@ export class Model3DRenderer {
       depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "less-equal" },
     });
 
+    // Additive Fresnel-faded volumetric spotlight cones descending onto the 14m piste
+    const volMesh = buildVolumetricConesMesh();
+    this.volumetricVertCount = volMesh.vertexCount;
+    this.volumetricBuffer = device.createBuffer({
+      size: volMesh.data.byteLength,
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(this.volumetricBuffer, 0, volMesh.data.buffer as ArrayBuffer);
+    const volShader = device.createShaderModule({ code: arenaVolumetricShaderCode });
+    this.volumetricPipeline = device.createRenderPipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [cameraBindGroupLayout] }),
+      vertex: {
+        module: volShader,
+        entryPoint: "vs_main",
+        buffers: [
+          {
+            arrayStride: 28,
+            attributes: [
+              { shaderLocation: 0, offset: 0, format: "float32x3" },
+              { shaderLocation: 1, offset: 12, format: "float32x3" },
+              { shaderLocation: 2, offset: 24, format: "float32" },
+            ],
+          },
+        ],
+      },
+      fragment: {
+        module: volShader,
+        entryPoint: "fs_main",
+        targets: [
+          {
+            format,
+            blend: {
+              color: { srcFactor: "one", dstFactor: "one", operation: "add" },
+              alpha: { srcFactor: "one", dstFactor: "one", operation: "add" },
+            },
+          },
+        ],
+      },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "less-equal" },
+    });
+
+    // Live 3D Favero-style scoring machine faceplate (7-segment score, clock & Red/Green/White lamps)
+    const scoreFaceMesh = buildScoreMachineFaceMesh();
+    this.scoreFaceVertCount = scoreFaceMesh.vertexCount;
+    this.scoreFaceBuffer = device.createBuffer({
+      size: scoreFaceMesh.data.byteLength,
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(this.scoreFaceBuffer, 0, scoreFaceMesh.data.buffer as ArrayBuffer);
+    this.scoreDisplay = new ScoreMachineDisplay(device);
+    const scoreFaceSampler = device.createSampler({
+      magFilter: "linear",
+      minFilter: "linear",
+    });
+    this.scoreFaceBindGroup = device.createBindGroup({
+      layout: this.backdropBindGroupLayout,
+      entries: [
+        { binding: 0, resource: this.scoreDisplay.texture.createView() },
+        { binding: 1, resource: scoreFaceSampler },
+      ],
+    });
+    const scoreFaceShader = device.createShaderModule({ code: arenaScoreFaceShaderCode });
+    this.scoreFacePipeline = device.createRenderPipeline({
+      layout: device.createPipelineLayout({
+        bindGroupLayouts: [cameraBindGroupLayout, this.backdropBindGroupLayout],
+      }),
+      vertex: {
+        module: scoreFaceShader,
+        entryPoint: "vs_main",
+        buffers: [
+          {
+            arrayStride: 20,
+            attributes: [
+              { shaderLocation: 0, offset: 0, format: "float32x3" },
+              { shaderLocation: 1, offset: 12, format: "float32x2" },
+            ],
+          },
+        ],
+      },
+      fragment: { module: scoreFaceShader, entryPoint: "fs_main", targets: [{ format }] },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
+    });
+
     this.outlineBindGroupLayout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
@@ -2108,6 +2209,10 @@ export class Model3DRenderer {
    * which drive the podium edge LEDs, referee desk repeater lamps, reflective floor bounce,
    * and reactive rim/under-light on the fencers.
    */
+  public setScoreMachineState(state: ScoreMachineState): void {
+    this.scoreDisplay.update(state);
+  }
+
   public setTouchLights(p1Valid: boolean, p2Valid: boolean, p1Off: boolean, p2Off: boolean): void {
     if (p1Valid) {
       this.p1TouchLight = [1.0, 0.16, 0.16, 1.0];
@@ -2617,7 +2722,7 @@ export class Model3DRenderer {
       this.loadImageTexture("./models/v2/masks/flag_geo.png?v=2"),
       this.loadImageTexture("./models/v2/masks/flag_ukr.png?v=2"),
       this.loadImageTexture("./models/v2/masks/flag_ven.png?v=2"),
-      this.loadImageTexture("./textures/grand_palais_backdrop.jpg?v=1"),
+      this.loadImageTexture("./textures/grand_palais_backdrop.jpg?v=2"),
     ]);
     this.maskFlagTextures.set("usa", usaFlagTex);
     this.maskFlagTextures.set("fra", fraFlagTex);
@@ -4422,11 +4527,22 @@ export class Model3DRenderer {
     pass.setPipeline(this.floorPipeline);
     pass.setBindGroup(0, this.cameraBindGroup);
     pass.draw(12);
-    // 3. Raised podium skirting, reactive Left/Right LED strips, and centered referee scoring desk
+    // 3. Raised podium skirting, reactive Left/Right LED strips, referee/video desk, repeaters & truss
     pass.setPipeline(this.arenaPropsPipeline);
     pass.setBindGroup(0, this.cameraBindGroup);
     pass.setVertexBuffer(0, this.arenaPropsBuffer);
     pass.draw(this.arenaPropsVertCount);
+    // 4. Live 3D Favero-style scoring machine faceplate (7-segment score, clock & touch lamps)
+    pass.setPipeline(this.scoreFacePipeline);
+    pass.setBindGroup(0, this.cameraBindGroup);
+    pass.setBindGroup(1, this.scoreFaceBindGroup);
+    pass.setVertexBuffer(0, this.scoreFaceBuffer);
+    pass.draw(this.scoreFaceVertCount);
+    // 5. Soft additive volumetric spotlight cones descending onto the 14m strip
+    pass.setPipeline(this.volumetricPipeline);
+    pass.setBindGroup(0, this.cameraBindGroup);
+    pass.setVertexBuffer(0, this.volumetricBuffer);
+    pass.draw(this.volumetricVertCount);
   }
 
   private captureRigTelemetry(
