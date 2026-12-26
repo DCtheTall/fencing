@@ -106,6 +106,7 @@ ATOM_DISTANCE_BIND_LOCK = 15
 ATOM_TEMPO_SNAP_PIL = 16
 ATOM_OPP_FLECHE_RUSH = 17
 ATOM_IDLE_TARGET = 18
+ATOM_AIP_SNIPER = 19
 
 # Tactical observation dimension:
 # 76 (aug ego obs) + 8 (skill one-hot) + 4 (tempo/score) + 10 (loadout/stats) + 6 (option context) = 104
@@ -737,6 +738,35 @@ def _step_atomic_batch(
         act[m, 4] = 0.0
         act[m, 5] = 0.0
 
+    # 19: AIP_SNIPER (v14.2: Attack-in-Preparation / Stop-Hit predator; holds poised 2.35-2.65m measure and
+    # fires a fast aimed extension-lunge the instant the opponent steps inside 2.45m unprepared/off-line)
+    m = atom_id == ATOM_AIP_SNIPER
+    if np.any(m):
+        my_bl = obs[m, 49]
+        closing_spd = obs[m, 1] * 10.0
+        opp_arm = obs[m, 12]
+        opp_tip_y = obs[m, 37]
+        blade_gap_m = np.linalg.norm(obs[m, 21:24] - obs[m, 36:39], axis=-1)
+        unprepared = (opp_arm < 0.58) | (blade_gap_m > 0.20)
+        trigger_stop_hit = (dist[m] <= 2.45) & (dist[m] >= 1.55) & (closing_spd > 0.30) & unprepared & (my_bl < 0.20)
+        too_close_beaten = (my_bl >= 0.20) | (dist[m] < 1.55)
+        too_far = dist[m] > 2.75
+        act[m, 0] = np.where(
+            trigger_stop_hit,
+            3.0,
+            np.where(too_close_beaten & (rear_wall[m] > 0.90), 2.0, np.where(too_far, 1.0, 0.0)),
+        )
+        act[m, 1] = np.where(trigger_stop_hit, 1.0, 0.0)
+        # Closed Sixte vs same-handed, Quarte vs opposite-handed for clean counter-line stop-hits
+        act[m, 2] = np.where(same_handed[m], 1.0, 0.0)
+        w_code = np.round(obs[m, 42]).astype(np.int32)
+        epee_pitch = np.where(opp_tip_y > 1.28, -0.28, -0.18)
+        foil_pitch = np.where(opp_tip_y > 1.26, -0.22, -0.14)
+        sabre_pitch = np.where(opp_tip_y > 1.26, -0.16, -0.08)
+        act[m, 3] = np.where(trigger_stop_hit, np.where(w_code == 0, epee_pitch, np.where(w_code == 1, foil_pitch, sabre_pitch)), -0.08)
+        act[m, 4] = np.where(trigger_stop_hit, np.where(same_handed[m], -0.18, 0.16), 0.0)
+        act[m, 5] = 0.0
+
     return act
 
 
@@ -1071,10 +1101,15 @@ def train_weapon_tactics(
     parser.add_argument("--v13_3", action="store_true", help="v13.3 Human-Meta Polish: adds 5%% Tall Opposition-Flèche/Straight-4 rush + 2.5%% Idle target + v13.2 validation")
     parser.add_argument("--v14", action="store_true", help="v14.0 No-Flèche Generation: enables --no-fleche + v13.3 live validation under fleche_enabled=False")
     parser.add_argument("--v14_1", action="store_true", help="v14.1 En-Garde v2 + Aerobic Stamina: enables --v14 --no-fleche --en-garde-v2 + v14.0 live validation")
+    parser.add_argument("--v14_2", action="store_true", help="v14.2 Fluidity & Tempo Respect: enables --v14_1 --offhand-v2 + AiP stop-hit predator + phrase commitment + v14.1 live validation")
     parser.add_argument("--no-fleche", action="store_true", help="Completely disable FootworkCmd::Fleche in all weapons (fleche_enabled=False)")
     parser.add_argument("--en-garde-v2", action="store_true", help="Enable coach-refined en_garde_v2_enabled posture across all 3 weapons")
+    parser.add_argument("--offhand-v2", action="store_true", help="Enable relaxed modern offhand_v2_enabled posture across all 3 weapons")
     parser.add_argument("--pred-coef", type=float, default=0.0, help="v10.1+: auxiliary predictive world-model MSE loss weight (e.g. 0.15)")
     args = parser.parse_args()
+    if getattr(args, "v14_2", False):
+        args.v14_1 = True
+        args.offhand_v2 = True
     if getattr(args, "v14_1", False):
         args.v14 = True
         args.en_garde_v2 = True
@@ -1230,6 +1265,7 @@ def train_weapon_tactics(
                     persistent_stamina=bool(getattr(args, "v9", False)),
                     fleche_enabled=not bool(getattr(args, "no_fleche", False)),
                     en_garde_v2_enabled=bool(getattr(args, "en_garde_v2", False)),
+                    offhand_v2_enabled=bool(getattr(args, "offhand_v2", False)),
                 )
                 hi = offset + envs_per_bucket
                 buckets.append((offset, hi, env))
@@ -1423,6 +1459,11 @@ def train_weapon_tactics(
     cur_opt_p1 = np.zeros(N, dtype=np.int64)
     cur_opt_p2 = np.zeros(N, dtype=np.int64)
     dec_count = np.zeros(N, dtype=np.int64)
+    ep_sub_step = np.zeros(N, dtype=np.int64)
+    ep_tip_jerk_ema = np.zeros(N, dtype=np.float32)
+    ep_prev_contact = np.zeros(N, dtype=bool)
+    ep_contact_events = np.zeros(N, dtype=np.int32)
+    ep_last_clean_contact = np.full(N, -999, dtype=np.int64)
     recent_fleche_decs = np.zeros(N, dtype=np.int64)
     consec_simul = np.zeros(N, dtype=np.int32)
     prev_dist_tac = (obs_p1[:, 0] * 7.0).copy()
@@ -1531,6 +1572,7 @@ def train_weapon_tactics(
                     torch.from_numpy(x1), h_p1, torch.from_numpy(slot_sid), deterministic=False
                 )
             opt1_np = opt1_t.numpy()
+            prev_opt_p1 = cur_opt_p1.copy()
             buf_opt[t] = opt1_np
             buf_lp[t] = lp1_t.numpy()
             buf_val[t] = val1_t.numpy()
@@ -1623,9 +1665,10 @@ def train_weapon_tactics(
             m_fleche_opp = slot_opp_mode == 10
             if np.any(m_fleche_opp):
                 fl_idxs = np.flatnonzero(m_fleche_opp)
+                _m10_opt = OptionSpec("ATOM", ATOM_AIP_SNIPER, (), "AiPSniper") if getattr(args, "v14_2", False) else OptionSpec("ATOM", ATOM_OPP_FLECHE_RUSH, (), "OppFlecheRush")
                 exec_p2.assign_options(
                     fl_idxs,
-                    [OptionSpec("ATOM", ATOM_OPP_FLECHE_RUSH, (), "OppFlecheRush") for _ in range(len(fl_idxs))],
+                    [_m10_opt for _ in range(len(fl_idxs))],
                     same_handed=slot_same_handed,
                 )
             m_idle_opp = slot_opp_mode == 11
@@ -1639,6 +1682,12 @@ def train_weapon_tactics(
 
             # Execute DECISION_EVERY (3) 15-Hz sub-steps (= 12 physics ticks = 0.20 s)
             step_rew = np.zeros(N, dtype=np.float32)
+            if getattr(args, "v14_2", False):
+                # Subtle phrase-commitment hysteresis: discourage mid-phrase option chatter when calm & outside measure
+                _bg = np.linalg.norm(obs_p1[:, 21:24] - obs_p1[:, 36:39], axis=-1)
+                _opp_fw_now = np.round(obs_p1[:, 10] * 7.0).astype(np.int64)
+                _calm_sw = (dec_count > 0) & (opt1_np != prev_opt_p1) & ((obs_p1[:, 0] * 7.0) > 2.20) & (_bg > 0.16) & (_opp_fw_now != 3) & (_opp_fw_now != 4) & (obs_p1[:, 49] < 0.15)
+                step_rew -= np.where(_calm_sw, 0.005, 0.0)
             ep_done = np.zeros(N, dtype=bool)
             ep_scored = np.zeros(N, dtype=bool)
             ep_hit = np.zeros(N, dtype=bool)
@@ -1689,6 +1738,17 @@ def train_weapon_tactics(
                 ep_double |= dbl
                 ep_offtarget |= oft
                 ep_done |= (sc | ht | dbl | sd_raw)
+                if getattr(args, "v14_2", False):
+                    ep_sub_step += alive.astype(np.int64)
+                    _tv_now = obs_p1[:, 55:58] * 15.0
+                    _tv_prev = prev_p1[:, 55:58] * 15.0
+                    _jerk = np.linalg.norm(_tv_now - _tv_prev, axis=-1)
+                    ep_tip_jerk_ema = np.where(alive, 0.75 * ep_tip_jerk_ema + 0.25 * _jerk, ep_tip_jerk_ema)
+                    _in_c = alive & (obs_p1[:, 45] > 0.5)
+                    _c_rise = _in_c & (~ep_prev_contact)
+                    ep_contact_events += _c_rise.astype(np.int32)
+                    ep_last_clean_contact = np.where(_c_rise & (obs_p1[:, 49] < 0.25), ep_sub_step, ep_last_clean_contact)
+                    ep_prev_contact = np.where(alive, _in_c, ep_prev_contact)
 
                 # Mild hygiene penalties (never farmable)
                 step_rew -= np.where(alive & (obs_p1[:, 53] < 0.20), 0.005, 0.0)
@@ -1709,6 +1769,15 @@ def train_weapon_tactics(
                 step_rew += np.where(ep_scored, 1.0, 0.0)
             else:
                 step_rew += np.where(ep_scored, 1.0 + 0.20 * spd_frac, 0.0)
+            if getattr(args, "v14_2", False) and np.any(ep_scored):
+                # Touch-gated single-light bonuses (100% unfarmable):
+                # (1) Smooth blade-path finish (+0.08 max for low-jerk tip trajectory over last ~0.5s)
+                _smooth_q = np.clip(1.0 - ep_tip_jerk_ema / 6.0, 0.0, 1.0)
+                step_rew += np.where(ep_scored, 0.08 * _smooth_q, 0.0)
+                # (2) Tight, fast single-contact parry-riposte (+0.12 for 1 clean contact + riposte <= 0.80s)
+                _dt_parry = ep_sub_step - ep_last_clean_contact
+                _tight_pr = ep_scored & (ep_contact_events == 1) & (_dt_parry > 0) & (_dt_parry <= 12)
+                step_rew += np.where(_tight_pr, 0.12, 0.0)
             if style_tracker is not None and np.any(ep_scored):
                 sb = style_tracker.compute_bonus(ep_scored, obs_p1, prev_p1, slot_sid, cur_opt_p1, dec_count) * float(args.style_coef)
                 if getattr(args, "v9", False):
@@ -1826,6 +1895,11 @@ def train_weapon_tactics(
                             pfsp.record(s_i, int(p2_sp_sid[i]), bool(slot_same_handed[i]), sc_val)
                             p2_sp_sid[i] = pfsp.sample_opp_sid(s_i, bool(slot_same_handed[i]), rng)
                 dec_count[dones] = 0
+                ep_sub_step[dones] = 0
+                ep_tip_jerk_ema[dones] = 0.0
+                ep_prev_contact[dones] = False
+                ep_contact_events[dones] = 0
+                ep_last_clean_contact[dones] = -999
                 cur_opt_p1[dones] = 0
                 cur_opt_p2[dones] = 0
                 exec_p1.reset_mask(dones)
@@ -1972,13 +2046,15 @@ def train_weapon_tactics(
             use_v133_val = bool(getattr(args, "v13_3", False))
             use_v14_val = bool(getattr(args, "v14", False))
             use_v141_val = bool(getattr(args, "v14_1", False))
+            use_v142_val = bool(getattr(args, "v14_2", False))
             val_wr, val_ind = run_fast_live_validation(
                 policy.cpu(), weapon.value, skills, out_dir, _exp,
                 blade_segments=args.blade_segments, v6_mode=v6_mode,
                 val_vs_v12_4=use_v13_val, val_vs_v13_1=use_v132_val, val_vs_v13_2=use_v133_val,
-                val_vs_v13_3=use_v14_val, val_vs_v14_0=use_v141_val,
+                val_vs_v13_3=use_v14_val, val_vs_v14_0=use_v141_val, val_vs_v14_1=use_v142_val,
                 fleche_enabled=not bool(getattr(args, "no_fleche", False)),
                 en_garde_v2_enabled=bool(getattr(args, "en_garde_v2", False)),
+                offhand_v2_enabled=bool(getattr(args, "offhand_v2", False)),
             )
             is_best = (val_wr, val_ind) > best_val_score
             if is_best:
@@ -1989,7 +2065,7 @@ def train_weapon_tactics(
                     out_dir / "best.pt",
                 )
             tag_b = " ** NEW BEST -> best_policy.ts.pt **" if is_best else ""
-            val_lbl = "v14.0 18b v2" if use_v141_val else ("v13.3 18b no-fleche" if use_v14_val else ("v13.2 18b" if use_v133_val else ("v13.1 18b" if use_v132_val else ("v12.4 18b" if use_v13_val else ("v5.2+v4.5+v4.4 24b" if v6_mode else "v4.5+v4.4+v3.3 24b")))))
+            val_lbl = "v14.1 18b v2" if use_v142_val else ("v14.0 18b v2" if use_v141_val else ("v13.3 18b no-fleche" if use_v14_val else ("v13.2 18b" if use_v133_val else ("v13.1 18b" if use_v132_val else ("v12.4 18b" if use_v13_val else ("v5.2+v4.5+v4.4 24b" if v6_mode else "v4.5+v4.4+v3.3 24b"))))))
             print(f"  >> VAL [{weapon.value.upper()} u={upd:4d}] vs({val_lbl}): WR={val_wr:5.1f}% Ind={val_ind:+.2f}/b{tag_b}")
 
         if upd % args.save_interval == 0 or upd == args.updates:

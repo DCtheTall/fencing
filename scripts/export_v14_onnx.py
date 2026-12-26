@@ -21,9 +21,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT / "python") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "python"))
 
-from bots.epee_v14_1 import ALL_EPEE_V141_BOTS
-from bots.foil_v14_1 import ALL_FOIL_V141_BOTS
-from bots.sabre_v14_1 import ALL_SABRE_V141_BOTS
+from bots.epee_v14_2 import ALL_EPEE_V142_BOTS
+from bots.foil_v14_2 import ALL_FOIL_V142_BOTS
+from bots.sabre_v14_2 import ALL_SABRE_V142_BOTS
 
 OUT_DIR = REPO_ROOT / "web" / "public" / "bots" / "v14"
 CKPT_ROOT = REPO_ROOT / "checkpoints"
@@ -37,33 +37,33 @@ FIRMNESS_TO_WEB = {
 
 BOT_METADATA: dict[str, dict[str, str]] = {
     # Epee
-    "KanoBot": {"display": "Koki Kano", "tag": "French Grip · Hand Sniper · v14.1"},
-    "BorelBot": {"display": "Yannick Borel", "tag": "1.96 m · Prise de Fer · v14.1"},
-    "LimardoBot": {"display": "Rubén Limardo", "tag": "Lefty · Low Line & Tempo · v14.1"},
-    "CannoneBot": {"display": "Romain Cannone", "tag": "Flexible · Broken-Time · v14.1"},
-    "KongBot": {"display": "Vivian Kong", "tag": "Lefty · Counter-Absorb · v14.1"},
-    "ParkBot": {"display": "Sangyoung Park", "tag": "Balestra Reprise · v14.1"},
-    "MalloBot": {"display": "Auriane Mallo", "tag": "Centerline March · v14.1"},
-    "SiklosiBot": {"display": "Gergely Siklósi", "tag": "1.94 m · Fortress Counter · v14.1"},
-    "NadiBot": {"display": "Nedo Nadi", "tag": "Classical Master · v14.1"},
+    "KanoBot": {"display": "Koki Kano", "tag": "French Grip · Hand Sniper · v14.2"},
+    "BorelBot": {"display": "Yannick Borel", "tag": "1.96 m · Prise de Fer · v14.2"},
+    "LimardoBot": {"display": "Rubén Limardo", "tag": "Lefty · Low Line & Tempo · v14.2"},
+    "CannoneBot": {"display": "Romain Cannone", "tag": "Flexible · Broken-Time · v14.2"},
+    "KongBot": {"display": "Vivian Kong", "tag": "Lefty · Counter-Absorb · v14.2"},
+    "ParkBot": {"display": "Sangyoung Park", "tag": "Balestra Reprise · v14.2"},
+    "MalloBot": {"display": "Auriane Mallo", "tag": "Centerline March · v14.2"},
+    "SiklosiBot": {"display": "Gergely Siklósi", "tag": "1.94 m · Fortress Counter · v14.2"},
+    "NadiBot": {"display": "Nedo Nadi", "tag": "Classical Master · v14.2"},
     # Foil
-    "FoconiBot": {"display": "Alessio Foconi", "tag": "Italian March & Parry · v14.1"},
-    "CheungBot": {"display": "Cheung Ka Long", "tag": "Lefty · 1.93 m · Floating Point · v14.1"},
-    "KieferBot": {"display": "Lee Kiefer", "tag": "Lefty · Pocket In-Fighter · v14.1"},
-    "ChoupenitchBot": {"display": "Alexander Choupenitch", "tag": "1.94 m · Absence Trap · v14.1"},
-    "BianchiBot": {"display": "Guillaume Bianchi", "tag": "Duck Void & Infight · v14.1"},
-    "MassialasBot": {"display": "Alexander Massialas", "tag": "Lefty · Counter-Time · v14.1"},
-    "ErrigoBot": {"display": "Arianna Errigo", "tag": "Heavy Beat March · v14.1"},
-    "ShikineBot": {"display": "Takahiro Shikine", "tag": "Slow Crawl & Flick · v14.1"},
+    "FoconiBot": {"display": "Alessio Foconi", "tag": "Italian March & Parry · v14.2"},
+    "CheungBot": {"display": "Cheung Ka Long", "tag": "Lefty · 1.93 m · Floating Point · v14.2"},
+    "KieferBot": {"display": "Lee Kiefer", "tag": "Lefty · Pocket In-Fighter · v14.2"},
+    "ChoupenitchBot": {"display": "Alexander Choupenitch", "tag": "1.94 m · Absence Trap · v14.2"},
+    "BianchiBot": {"display": "Guillaume Bianchi", "tag": "Duck Void & Infight · v14.2"},
+    "MassialasBot": {"display": "Alexander Massialas", "tag": "Lefty · Counter-Time · v14.2"},
+    "ErrigoBot": {"display": "Arianna Errigo", "tag": "Heavy Beat March · v14.2"},
+    "ShikineBot": {"display": "Takahiro Shikine", "tag": "Slow Crawl & Flick · v14.2"},
     # Sabre
-    "OhBot": {"display": "Oh Sang-uk", "tag": "1.92 m · Dual-Gear Box · v14.1"},
-    "SzilagyiBot": {"display": "Áron Szilágyi", "tag": "Razor Pull-Short · v14.1"},
-    "BazadzeBot": {"display": "Sandro Bazadze", "tag": "Stand-Ground Box Wall · v14.1"},
-    "DershwitzBot": {"display": "Eli Dershwitz", "tag": "High-Prep Whip-Over · v14.1"},
-    "HeathcockBot": {"display": "Colin Heathcock", "tag": "Stutter Box & Balestra · v14.1"},
-    "SameleBot": {"display": "Luigi Samele", "tag": "Lefty · 1.93 m · Counter-Time · v14.1"},
-    "ApithyBot": {"display": "Manon Apithy-Brunet", "tag": "Micro-Pull & Clean Riposte · v14.1"},
-    "KharlanBot": {"display": "Olga Kharlan", "tag": "Prep Crash & Skyhook · v14.1"},
+    "OhBot": {"display": "Oh Sang-uk", "tag": "1.92 m · Dual-Gear Box · v14.2"},
+    "SzilagyiBot": {"display": "Áron Szilágyi", "tag": "Razor Pull-Short · v14.2"},
+    "BazadzeBot": {"display": "Sandro Bazadze", "tag": "Stand-Ground Box Wall · v14.2"},
+    "DershwitzBot": {"display": "Eli Dershwitz", "tag": "High-Prep Whip-Over · v14.2"},
+    "HeathcockBot": {"display": "Colin Heathcock", "tag": "Stutter Box & Balestra · v14.2"},
+    "SameleBot": {"display": "Luigi Samele", "tag": "Lefty · 1.93 m · Counter-Time · v14.2"},
+    "ApithyBot": {"display": "Manon Apithy-Brunet", "tag": "Micro-Pull & Clean Riposte · v14.2"},
+    "KharlanBot": {"display": "Olga Kharlan", "tag": "Prep Crash & Skyhook · v14.2"},
 }
 
 
@@ -93,7 +93,7 @@ def export_onnx(
 
 def export_tier1() -> None:
     print("Exporting Tier-1 shared micro-skill GRUs...")
-    base = CKPT_ROOT / "skills_v14_1_adversarial"
+    base = CKPT_ROOT / "skills_v14_2b_adversarial"
     specs = [
         ("skills_a.onnx", base / "skills_v11_2_footwork_evasion" / "skills_v11_2_footwork_evasion_policy.ts.pt", 15, 192),
         ("skills_b.onnx", base / "skills_v11_2_blade_defense" / "skills_v11_2_blade_defense_policy.ts.pt", 19, 256),
@@ -116,7 +116,7 @@ def export_tier1() -> None:
 
 def export_weapon_tiers(weapon: str) -> None:
     print(f"Exporting Tier-2 & Tier-3 Transformers for {weapon}...")
-    t2_dir = CKPT_ROOT / f"tactics_v14_1_league_{weapon}"
+    t2_dir = CKPT_ROOT / (f"tactics_v14_2_league_{weapon}" if weapon == "sabre" else f"tactics_v14_2b_league_{weapon}")
     t2_ts = t2_dir / f"tactics_v6_{weapon}_policy.ts.pt"
     t2_meta = json.loads((t2_dir / f"tactics_v6_{weapon}_meta.json").read_text())
 
@@ -170,7 +170,7 @@ def export_weapon_tiers(weapon: str) -> None:
         json.dumps(compact_t2_meta, separators=(",", ":"))
     )
 
-    t3_dir = CKPT_ROOT / f"meta_v14_1_league_{weapon}"
+    t3_dir = CKPT_ROOT / (f"meta_v14_2_league_{weapon}" if weapon == "sabre" else f"meta_v14_2b_league_{weapon}")
     t3_ts = t3_dir / f"meta_v7_1_{weapon}_policy.ts.pt"
     t3_meta = json.loads((t3_dir / f"meta_v7_1_{weapon}_meta.json").read_text())
 
@@ -215,9 +215,9 @@ def export_roster() -> None:
     print("Exporting 27-bot v14.0 roster manifest...")
     roster: list[dict[str, Any]] = []
     weapon_groups = [
-        ("epee", ALL_EPEE_V141_BOTS),
-        ("foil", ALL_FOIL_V141_BOTS),
-        ("sabre", ALL_SABRE_V141_BOTS),
+        ("epee", ALL_EPEE_V142_BOTS),
+        ("foil", ALL_FOIL_V142_BOTS),
+        ("sabre", ALL_SABRE_V142_BOTS),
     ]
     for weapon, bot_classes in weapon_groups:
         for idx, cls in enumerate(bot_classes):
@@ -226,12 +226,12 @@ def export_roster() -> None:
             info = BOT_METADATA.get(cls.name, {"display": cls.name, "tag": "Olympic v14.0"})
             roster.append(
                 {
-                    "id": f"v14_1:{weapon}:{cls.name}",
+                    "id": f"v14_2:{weapon}:{cls.name}",
                     "name": cls.name,
                     "label": info["display"],
                     "tag": info["tag"],
                     "weapon": weapon,
-                    "gen": "v14.1",
+                    "gen": "v14.2",
                     "primarySkillId": idx * 2,
                     "defensiveSkillId": idx * 2 + 1,
                     "perceptionDelayTicks": int(bot.perception_delay_ticks),
@@ -248,7 +248,7 @@ def export_roster() -> None:
                     },
                 }
             )
-    (OUT_DIR / "roster.json").write_text(json.dumps({"version": "v14.1", "bots": roster}, indent=2))
+    (OUT_DIR / "roster.json").write_text(json.dumps({"version": "v14.2", "bots": roster}, indent=2))
     print(f"  [OK] roster.json ({len(roster)} bots)")
 
 

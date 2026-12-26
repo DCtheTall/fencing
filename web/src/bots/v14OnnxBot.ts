@@ -31,7 +31,7 @@ export interface V14RosterEntry {
   label: string;
   tag: string;
   weapon: WeaponMode;
-  gen: "v14.1";
+  gen: "v14.2";
   primarySkillId: number;
   defensiveSkillId: number;
   perceptionDelayTicks: number;
@@ -757,7 +757,7 @@ export class V14OnnxBotEngine {
   async selectBot(botId: string, seed = 42): Promise<V14RosterEntry> {
     const roster = await this.loadRoster();
     const bot = roster.find((b) => b.id === botId);
-    if (!bot) throw new Error(`Unknown v14.1 bot: ${botId}`);
+    if (!bot) throw new Error(`Unknown v14.2 bot: ${botId}`);
 
     const [, weaponModels] = await Promise.all([
       this.ensureTier1(),

@@ -190,6 +190,12 @@ V141_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v14_1_league_sabre" / "t
 V141_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v14_1_league_epee" / "meta_v7_1_epee_policy.ts.pt"
 V141_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v14_1_league_foil" / "meta_v7_1_foil_policy.ts.pt"
 V141_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v14_1_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
+V142_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v14_2b_league_epee" / "tactics_v6_epee_policy.ts.pt"
+V142_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v14_2b_league_foil" / "tactics_v6_foil_policy.ts.pt"
+V142_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "tactics_v14_2_league_sabre" / "tactics_v6_sabre_policy.ts.pt"
+V142_META_EPEE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v14_2b_league_epee" / "meta_v7_1_epee_policy.ts.pt"
+V142_META_FOIL_CKPT = _REPO_ROOT / "checkpoints" / "meta_v14_2b_league_foil" / "meta_v7_1_foil_policy.ts.pt"
+V142_META_SABRE_CKPT = _REPO_ROOT / "checkpoints" / "meta_v14_2_league_sabre" / "meta_v7_1_sabre_policy.ts.pt"
 _FORCE_CKPT_OVERRIDE: Path | str | None = None
 _FORCE_META_CKPT_OVERRIDE: Path | str | None = None
 _FORCE_PIL_INTERRUPT: bool = False
@@ -426,7 +432,7 @@ class TacticalSkillV5(Skill):
         elif ckpt_path is None:
             ckpt_path = {Weapon.EPEE: V5_EPEE_CKPT, Weapon.FOIL: V5_FOIL_CKPT, Weapon.SABRE: V5_SABRE_CKPT}[weapon]
         self._ckpt_path = Path(ckpt_path)
-        self.pil_interrupt = bool(pil_interrupt or _FORCE_PIL_INTERRUPT or ("v13_2" in str(self._ckpt_path)) or ("v13_3" in str(self._ckpt_path)) or ("v14_0" in str(self._ckpt_path)) or ("v14_1" in str(self._ckpt_path)))
+        self.pil_interrupt = bool(pil_interrupt or _FORCE_PIL_INTERRUPT or ("v13_2" in str(self._ckpt_path)) or ("v13_3" in str(self._ckpt_path)) or ("v14_0" in str(self._ckpt_path)) or ("v14_1" in str(self._ckpt_path)) or ("v14_2" in str(self._ckpt_path)))
         eff_meta_ckpt = _FORCE_META_CKPT_OVERRIDE if _FORCE_META_CKPT_OVERRIDE is not None else meta_ckpt_path
         self._meta_rt: _BoutMetaRuntime | None = None
         if eff_meta_ckpt is not None:

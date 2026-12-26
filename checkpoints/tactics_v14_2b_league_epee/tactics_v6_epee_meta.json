@@ -1,0 +1,1823 @@
+{
+  "group_name": "tactics_v6_epee",
+  "arch": "transformer",
+  "weapon": "epee",
+  "in_dim": 118,
+  "num_skills": 18,
+  "num_options": 10,
+  "hidden_dim": 192,
+  "n_layers": 2,
+  "n_heads": 4,
+  "seq_len": 64,
+  "decision_every": 3,
+  "num_a": 15,
+  "num_b": 19,
+  "num_c": 24,
+  "micro_obs_dim": 71,
+  "micro_skills_root": "checkpoints/skills_v14_2b_adversarial",
+  "skills": [
+    {
+      "local_id": 0,
+      "name": "Kano_SecondIntention_Snipe",
+      "archetype": "HandSniperBot",
+      "options": [
+        {
+          "kind": "A",
+          "local_id": 0,
+          "goal": [
+            2.28,
+            0.0
+          ],
+          "label": "V6MicroSpacing"
+        },
+        {
+          "kind": "A",
+          "local_id": 13,
+          "goal": [
+            -1.0,
+            0.8
+          ],
+          "label": "V10LeapTempoBreak"
+        },
+        {
+          "kind": "C",
+          "local_id": 8,
+          "goal": [
+            0.0,
+            0.1
+          ],
+          "label": "V6EpeeHandPick"
+        },
+        {
+          "kind": "C",
+          "local_id": 3,
+          "goal": [
+            0.0,
+            0.65
+          ],
+          "label": "V6LimbStopHit"
+        },
+        {
+          "kind": "C",
+          "local_id": 12,
+          "goal": [
+            0.9,
+            -0.04
+          ],
+          "label": "V6AttackInPrep"
+        },
+        {
+          "kind": "C",
+          "local_id": 0,
+          "goal": [
+            1.0,
+            -0.05,
+            0.0
+          ],
+          "label": "V6FeintDisengage"
+        },
+        {
+          "kind": "A",
+          "local_id": 7,
+          "goal": [
+            1.0,
+            1.34
+          ],
+          "label": "V6CrashInJam"
+        },
+        {
+          "kind": "A",
+          "local_id": 14,
+          "goal": [
+            1.0,
+            0.05
+          ],
+          "label": "V11StanceLoomFeint"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 7,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeFoot"
+        },
+        {
+          "kind": "C",
+          "local_id": 23,
+          "goal": [
+            1.0,
+            0.0
+          ],
+          "label": "V112PatientLineSnipe"
+        }
+      ]
+    },
+    {
+      "local_id": 1,
+      "name": "Kano_ScoreAware_AntiDouble_Defense",
+      "archetype": "HandSniperBot",
+      "options": [
+        {
+          "kind": "A",
+          "local_id": 1,
+          "goal": [
+            -0.04,
+            0.0,
+            0.22
+          ],
+          "label": "V6PullShort"
+        },
+        {
+          "kind": "B",
+          "local_id": 9,
+          "goal": [
+            1.0,
+            -0.04
+          ],
+          "label": "V6OppositionCounterShield"
+        },
+        {
+          "kind": "B",
+          "local_id": 12,
+          "goal": [
+            1.0,
+            0.8
+          ],
+          "label": "V6CounterBindOut"
+        },
+        {
+          "kind": "B",
+          "local_id": 10,
+          "goal": [
+            1.0,
+            0.92
+          ],
+          "label": "V6LowLineSweepParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 0,
+          "goal": [
+            1.0,
+            0.0,
+            0.92
+          ],
+          "label": "V6ActiveParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 11,
+          "goal": [
+            1.0,
+            0.92
+          ],
+          "label": "V6ExtendedCounterParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 17,
+          "goal": [
+            1.0,
+            0.02
+          ],
+          "label": "V111TempoArresto"
+        },
+        {
+          "kind": "B",
+          "local_id": 16,
+          "goal": [
+            1.0,
+            0.8
+          ],
+          "label": "V11BladeSearchRange"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 8,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeArm"
+        },
+        {
+          "kind": "A",
+          "local_id": 11,
+          "goal": [
+            2.3,
+            0.7
+          ],
+          "label": "V10BondEnArriere"
+        }
+      ]
+    },
+    {
+      "local_id": 2,
+      "name": "Borel_PhoneBooth_BindChain",
+      "archetype": "PriseDeFerBot",
+      "options": [
+        {
+          "kind": "ATOM",
+          "local_id": 0,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "AdvanceGuard"
+        },
+        {
+          "kind": "C",
+          "local_id": 14,
+          "goal": [
+            1.0,
+            0.88
+          ],
+          "label": "V6CouleGlide"
+        },
+        {
+          "kind": "B",
+          "local_id": 1,
+          "goal": [
+            1.0,
+            0.92
+          ],
+          "label": "V6BladeBeat"
+        },
+        {
+          "kind": "B",
+          "local_id": 2,
+          "goal": [
+            1.0,
+            0.9
+          ],
+          "label": "V6OppositionBind"
+        },
+        {
+          "kind": "B",
+          "local_id": 5,
+          "goal": [
+            1.0,
+            1.0
+          ],
+          "label": "V6PriseDeFer"
+        },
+        {
+          "kind": "C",
+          "local_id": 7,
+          "goal": [
+            0.0,
+            0.0,
+            0.18
+          ],
+          "label": "V6DerobementEvade"
+        },
+        {
+          "kind": "C",
+          "local_id": 21,
+          "goal": [
+            1.0,
+            0.02
+          ],
+          "label": "V111FiloOpposition"
+        },
+        {
+          "kind": "B",
+          "local_id": 12,
+          "goal": [
+            1.0,
+            0.75
+          ],
+          "label": "V6CounterBindOut"
+        },
+        {
+          "kind": "B",
+          "local_id": 16,
+          "goal": [
+            1.0,
+            0.8
+          ],
+          "label": "V11BladeSearchRange"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "RetreatGuard"
+        }
+      ]
+    },
+    {
+      "local_id": 3,
+      "name": "Borel_SingleTempo_Ambush",
+      "archetype": "PriseDeFerBot",
+      "options": [
+        {
+          "kind": "A",
+          "local_id": 3,
+          "goal": [
+            -0.05,
+            0.0,
+            1.0
+          ],
+          "label": "V6FlecheBurst"
+        },
+        {
+          "kind": "B",
+          "local_id": 9,
+          "goal": [
+            1.0,
+            -0.04
+          ],
+          "label": "V6OppositionCounterShield"
+        },
+        {
+          "kind": "B",
+          "local_id": 12,
+          "goal": [
+            1.0,
+            0.8
+          ],
+          "label": "V6CounterBindOut"
+        },
+        {
+          "kind": "B",
+          "local_id": 10,
+          "goal": [
+            1.0,
+            0.92
+          ],
+          "label": "V6LowLineSweepParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 5,
+          "goal": [
+            1.0,
+            1.0
+          ],
+          "label": "V6PriseDeFer"
+        },
+        {
+          "kind": "C",
+          "local_id": 1,
+          "goal": [
+            -0.08,
+            0.0,
+            0.92
+          ],
+          "label": "V6PrecisionThrust"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 6,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeTorso"
+        },
+        {
+          "kind": "C",
+          "local_id": 19,
+          "goal": [
+            1.0,
+            0.05
+          ],
+          "label": "V11HighLineAbsence"
+        },
+        {
+          "kind": "B",
+          "local_id": 18,
+          "goal": [
+            1.0,
+            0.85
+          ],
+          "label": "V112AdvancingBeatEntry"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "RetreatGuard"
+        }
+      ]
+    },
+    {
+      "local_id": 4,
+      "name": "Limardo_HighFeint_LowDive",
+      "archetype": "FootTouchBot",
+      "options": [
+        {
+          "kind": "A",
+          "local_id": 12,
+          "goal": [
+            0.05,
+            0.92
+          ],
+          "label": "V10ForwardMomentumLeap"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 0,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "AdvanceGuard"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 7,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeFoot"
+        },
+        {
+          "kind": "C",
+          "local_id": 3,
+          "goal": [
+            1.0,
+            0.75
+          ],
+          "label": "V6LimbStopHitFoot"
+        },
+        {
+          "kind": "C",
+          "local_id": 9,
+          "goal": [
+            -0.2,
+            0.0,
+            0.5
+          ],
+          "label": "V6UnderGuardFlick"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 6,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeTorso"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 8,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeArm"
+        },
+        {
+          "kind": "A",
+          "local_id": 14,
+          "goal": [
+            1.0,
+            0.05
+          ],
+          "label": "V11StanceLoomFeint"
+        },
+        {
+          "kind": "B",
+          "local_id": 10,
+          "goal": [
+            1.0,
+            0.92
+          ],
+          "label": "V6LowLineSweepParry"
+        },
+        {
+          "kind": "C",
+          "local_id": 23,
+          "goal": [
+            1.0,
+            0.0
+          ],
+          "label": "V112PatientLineSnipe"
+        }
+      ]
+    },
+    {
+      "local_id": 5,
+      "name": "Limardo_TempoChess_Trap",
+      "archetype": "FootTouchBot",
+      "options": [
+        {
+          "kind": "A",
+          "local_id": 11,
+          "goal": [
+            2.3,
+            0.7
+          ],
+          "label": "V10BondEnArriere"
+        },
+        {
+          "kind": "A",
+          "local_id": 7,
+          "goal": [
+            1.0,
+            1.34
+          ],
+          "label": "V6CrashInJam"
+        },
+        {
+          "kind": "B",
+          "local_id": 7,
+          "goal": [
+            0.75,
+            0.92
+          ],
+          "label": "V6LowInvitationParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 6,
+          "goal": [
+            1.0,
+            -0.05,
+            0.0
+          ],
+          "label": "V6YieldingParry"
+        },
+        {
+          "kind": "A",
+          "local_id": 1,
+          "goal": [
+            -0.06,
+            0.0,
+            0.22
+          ],
+          "label": "V6PullShort"
+        },
+        {
+          "kind": "A",
+          "local_id": 4,
+          "goal": [
+            1.0,
+            -0.14,
+            0.0
+          ],
+          "label": "V6EsquiveVoid"
+        },
+        {
+          "kind": "B",
+          "local_id": 17,
+          "goal": [
+            1.0,
+            0.02
+          ],
+          "label": "V111TempoArresto"
+        },
+        {
+          "kind": "B",
+          "local_id": 16,
+          "goal": [
+            1.0,
+            0.8
+          ],
+          "label": "V11BladeSearchRange"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 5,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "StaminaRecover"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "RetreatGuard"
+        }
+      ]
+    },
+    {
+      "local_id": 6,
+      "name": "Cannone_BrokenTime_Fleche",
+      "archetype": "FlecheFlickerBot",
+      "options": [
+        {
+          "kind": "ATOM",
+          "local_id": 2,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "IdleFreeze"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 0,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "AdvanceGuard"
+        },
+        {
+          "kind": "A",
+          "local_id": 12,
+          "goal": [
+            0.05,
+            0.92
+          ],
+          "label": "V10ForwardMomentumLeap"
+        },
+        {
+          "kind": "A",
+          "local_id": 3,
+          "goal": [
+            -0.06,
+            0.0,
+            1.0
+          ],
+          "label": "V6FlecheBurst"
+        },
+        {
+          "kind": "C",
+          "local_id": 2,
+          "goal": [
+            0.04,
+            0.0,
+            0.5
+          ],
+          "label": "V6AngledFlick"
+        },
+        {
+          "kind": "C",
+          "local_id": 0,
+          "goal": [
+            1.0,
+            -0.06,
+            0.0
+          ],
+          "label": "V6FeintDisengage"
+        },
+        {
+          "kind": "A",
+          "local_id": 7,
+          "goal": [
+            1.0,
+            1.34
+          ],
+          "label": "V6CrashInJam"
+        },
+        {
+          "kind": "C",
+          "local_id": 19,
+          "goal": [
+            1.0,
+            0.05
+          ],
+          "label": "V11HighLineAbsence"
+        },
+        {
+          "kind": "B",
+          "local_id": 18,
+          "goal": [
+            1.0,
+            0.85
+          ],
+          "label": "V112AdvancingBeatEntry"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "RetreatGuard"
+        }
+      ]
+    },
+    {
+      "local_id": 7,
+      "name": "Cannone_DuckVoid_CounterTrap",
+      "archetype": "FlecheFlickerBot",
+      "options": [
+        {
+          "kind": "ATOM",
+          "local_id": 11,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "DuckInvite"
+        },
+        {
+          "kind": "A",
+          "local_id": 4,
+          "goal": [
+            1.0,
+            -0.14,
+            0.0
+          ],
+          "label": "V6EsquiveVoid"
+        },
+        {
+          "kind": "C",
+          "local_id": 2,
+          "goal": [
+            0.04,
+            0.0,
+            0.5
+          ],
+          "label": "V6AngledFlick"
+        },
+        {
+          "kind": "C",
+          "local_id": 9,
+          "goal": [
+            -0.18,
+            0.0,
+            0.5
+          ],
+          "label": "V6UnderGuardFlick"
+        },
+        {
+          "kind": "B",
+          "local_id": 12,
+          "goal": [
+            1.0,
+            0.8
+          ],
+          "label": "V6CounterBindOut"
+        },
+        {
+          "kind": "B",
+          "local_id": 8,
+          "goal": [
+            1.0,
+            -0.05
+          ],
+          "label": "V6InfightingPrimeQuinte"
+        },
+        {
+          "kind": "B",
+          "local_id": 11,
+          "goal": [
+            1.0,
+            0.92
+          ],
+          "label": "V6ExtendedCounterParry"
+        },
+        {
+          "kind": "A",
+          "local_id": 3,
+          "goal": [
+            -0.08,
+            0.0,
+            1.0
+          ],
+          "label": "V6FlecheBurst"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 6,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeTorso"
+        },
+        {
+          "kind": "A",
+          "local_id": 11,
+          "goal": [
+            2.3,
+            0.7
+          ],
+          "label": "V10BondEnArriere"
+        }
+      ]
+    },
+    {
+      "local_id": 8,
+      "name": "KongSouthpawAbsorbTrap",
+      "archetype": "KongBot",
+      "options": [
+        {
+          "kind": "B",
+          "local_id": 15,
+          "goal": [
+            0.0,
+            0.75
+          ],
+          "label": "V8SouthpawAngledLine"
+        },
+        {
+          "kind": "B",
+          "local_id": 14,
+          "goal": [
+            1.0,
+            0.85
+          ],
+          "label": "V8CounterTimeParry"
+        },
+        {
+          "kind": "A",
+          "local_id": 1,
+          "goal": [
+            2.25,
+            0.85
+          ],
+          "label": "V6PullShortWhiff"
+        },
+        {
+          "kind": "C",
+          "local_id": 8,
+          "goal": [
+            0.0,
+            0.15
+          ],
+          "label": "V6EpeeHandPick"
+        },
+        {
+          "kind": "C",
+          "local_id": 3,
+          "goal": [
+            0.0,
+            0.0,
+            0.9
+          ],
+          "label": "V6LimbStopHit"
+        },
+        {
+          "kind": "B",
+          "local_id": 9,
+          "goal": [
+            1.0,
+            0.0
+          ],
+          "label": "V6OppositionCounterShield"
+        },
+        {
+          "kind": "B",
+          "local_id": 12,
+          "goal": [
+            1.0,
+            0.8
+          ],
+          "label": "V6CounterBindOut"
+        },
+        {
+          "kind": "B",
+          "local_id": 16,
+          "goal": [
+            1.0,
+            0.8
+          ],
+          "label": "V11BladeSearchRange"
+        },
+        {
+          "kind": "A",
+          "local_id": 10,
+          "goal": [
+            1.0,
+            0.0
+          ],
+          "label": "V8DeepCrouchDuckVoid"
+        },
+        {
+          "kind": "C",
+          "local_id": 23,
+          "goal": [
+            1.0,
+            0.0
+          ],
+          "label": "V112PatientLineSnipe"
+        }
+      ]
+    },
+    {
+      "local_id": 9,
+      "name": "KongClutchCounterSurge",
+      "archetype": "KongBot",
+      "options": [
+        {
+          "kind": "B",
+          "local_id": 15,
+          "goal": [
+            0.0,
+            0.65
+          ],
+          "label": "V8SouthpawAngledLine"
+        },
+        {
+          "kind": "C",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.95
+          ],
+          "label": "V6PrecisionThrust"
+        },
+        {
+          "kind": "C",
+          "local_id": 8,
+          "goal": [
+            0.0,
+            0.12
+          ],
+          "label": "V6EpeeHandPick"
+        },
+        {
+          "kind": "A",
+          "local_id": 8,
+          "goal": [
+            0.05,
+            0.9
+          ],
+          "label": "V8BalestraBurst"
+        },
+        {
+          "kind": "C",
+          "local_id": 17,
+          "goal": [
+            0.9,
+            0.0
+          ],
+          "label": "V8LowSeptimeDuckInfight"
+        },
+        {
+          "kind": "B",
+          "local_id": 13,
+          "goal": [
+            1.0,
+            0.85
+          ],
+          "label": "V8SwordArmBladeTrap"
+        },
+        {
+          "kind": "C",
+          "local_id": 21,
+          "goal": [
+            1.0,
+            0.02
+          ],
+          "label": "V111FiloOpposition"
+        },
+        {
+          "kind": "B",
+          "local_id": 14,
+          "goal": [
+            -1.0,
+            0.9
+          ],
+          "label": "V8CounterTimeParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 18,
+          "goal": [
+            1.0,
+            0.85
+          ],
+          "label": "V112AdvancingBeatEntry"
+        },
+        {
+          "kind": "A",
+          "local_id": 13,
+          "goal": [
+            -1.0,
+            0.8
+          ],
+          "label": "V10LeapTempoBreak"
+        }
+      ]
+    },
+    {
+      "local_id": 10,
+      "name": "ParkBalestraReprisePiston",
+      "archetype": "ParkBot",
+      "options": [
+        {
+          "kind": "A",
+          "local_id": 8,
+          "goal": [
+            0.05,
+            0.95
+          ],
+          "label": "V8BalestraBurst"
+        },
+        {
+          "kind": "C",
+          "local_id": 18,
+          "goal": [
+            0.05,
+            0.95
+          ],
+          "label": "V8ForwardRepriseChain"
+        },
+        {
+          "kind": "A",
+          "local_id": 3,
+          "goal": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "label": "V6FlecheBurst"
+        },
+        {
+          "kind": "C",
+          "local_id": 12,
+          "goal": [
+            0.9,
+            0.0
+          ],
+          "label": "V6AttackInPrep"
+        },
+        {
+          "kind": "C",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.95
+          ],
+          "label": "V6PrecisionThrust"
+        },
+        {
+          "kind": "C",
+          "local_id": 0,
+          "goal": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "label": "V6FeintDisengage"
+        },
+        {
+          "kind": "A",
+          "local_id": 7,
+          "goal": [
+            1.0,
+            1.3
+          ],
+          "label": "V6CrashInJam"
+        },
+        {
+          "kind": "A",
+          "local_id": 14,
+          "goal": [
+            1.0,
+            0.05
+          ],
+          "label": "V11StanceLoomFeint"
+        },
+        {
+          "kind": "B",
+          "local_id": 18,
+          "goal": [
+            1.0,
+            0.85
+          ],
+          "label": "V112AdvancingBeatEntry"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 6,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeTorso"
+        }
+      ]
+    },
+    {
+      "local_id": 11,
+      "name": "ParkInfightPrimeArmTrap",
+      "archetype": "ParkBot",
+      "options": [
+        {
+          "kind": "C",
+          "local_id": 16,
+          "goal": [
+            0.0,
+            -0.1
+          ],
+          "label": "V8OverheadPrimeQuinteInfight"
+        },
+        {
+          "kind": "C",
+          "local_id": 16,
+          "goal": [
+            1.0,
+            -0.15
+          ],
+          "label": "V8OverheadQuinteInfight"
+        },
+        {
+          "kind": "B",
+          "local_id": 13,
+          "goal": [
+            1.0,
+            0.9
+          ],
+          "label": "V8SwordArmBladeTrap"
+        },
+        {
+          "kind": "C",
+          "local_id": 6,
+          "goal": [
+            0.0,
+            0.0,
+            0.95
+          ],
+          "label": "V6InfightingRemise"
+        },
+        {
+          "kind": "C",
+          "local_id": 18,
+          "goal": [
+            0.0,
+            0.9
+          ],
+          "label": "V8ForwardRepriseChain"
+        },
+        {
+          "kind": "C",
+          "local_id": 17,
+          "goal": [
+            0.85,
+            0.05
+          ],
+          "label": "V8LowSeptimeDuckInfight"
+        },
+        {
+          "kind": "A",
+          "local_id": 7,
+          "goal": [
+            -1.0,
+            1.25
+          ],
+          "label": "V6CrashInJam"
+        },
+        {
+          "kind": "B",
+          "local_id": 0,
+          "goal": [
+            0.0,
+            0.9,
+            0.95
+          ],
+          "label": "V6ActiveParry"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 12,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "RetractClose"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "RetreatGuard"
+        }
+      ]
+    },
+    {
+      "local_id": 12,
+      "name": "MalloCenterlineMarchLock",
+      "archetype": "MalloBot",
+      "options": [
+        {
+          "kind": "C",
+          "local_id": 14,
+          "goal": [
+            1.0,
+            0.9
+          ],
+          "label": "V6CouleGlide"
+        },
+        {
+          "kind": "B",
+          "local_id": 1,
+          "goal": [
+            1.0,
+            0.92
+          ],
+          "label": "V6BladeBeat"
+        },
+        {
+          "kind": "B",
+          "local_id": 2,
+          "goal": [
+            1.0,
+            0.9
+          ],
+          "label": "V6OppositionBind"
+        },
+        {
+          "kind": "C",
+          "local_id": 1,
+          "goal": [
+            -0.06,
+            0.0,
+            0.94
+          ],
+          "label": "V6PrecisionThrust"
+        },
+        {
+          "kind": "A",
+          "local_id": 8,
+          "goal": [
+            0.05,
+            0.92
+          ],
+          "label": "V8BalestraBurst"
+        },
+        {
+          "kind": "C",
+          "local_id": 18,
+          "goal": [
+            0.05,
+            0.92
+          ],
+          "label": "V8ForwardRepriseChain"
+        },
+        {
+          "kind": "C",
+          "local_id": 21,
+          "goal": [
+            1.0,
+            0.02
+          ],
+          "label": "V111FiloOpposition"
+        },
+        {
+          "kind": "C",
+          "local_id": 19,
+          "goal": [
+            1.0,
+            0.05
+          ],
+          "label": "V11HighLineAbsence"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 6,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeTorso"
+        },
+        {
+          "kind": "A",
+          "local_id": 12,
+          "goal": [
+            0.05,
+            0.92
+          ],
+          "label": "V10ForwardMomentumLeap"
+        }
+      ]
+    },
+    {
+      "local_id": 13,
+      "name": "MalloDeepLungeBindCounter",
+      "archetype": "MalloBot",
+      "options": [
+        {
+          "kind": "B",
+          "local_id": 9,
+          "goal": [
+            1.0,
+            -0.04
+          ],
+          "label": "V6OppositionCounterShield"
+        },
+        {
+          "kind": "B",
+          "local_id": 12,
+          "goal": [
+            1.0,
+            0.85
+          ],
+          "label": "V6CounterBindOut"
+        },
+        {
+          "kind": "B",
+          "local_id": 14,
+          "goal": [
+            1.0,
+            0.88
+          ],
+          "label": "V8CounterTimeParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 0,
+          "goal": [
+            1.0,
+            0.0,
+            0.92
+          ],
+          "label": "V6ActiveParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 13,
+          "goal": [
+            1.0,
+            0.85
+          ],
+          "label": "V8SwordArmBladeTrap"
+        },
+        {
+          "kind": "C",
+          "local_id": 1,
+          "goal": [
+            -0.06,
+            0.0,
+            0.94
+          ],
+          "label": "V6PrecisionThrust"
+        },
+        {
+          "kind": "C",
+          "local_id": 18,
+          "goal": [
+            0.05,
+            0.9
+          ],
+          "label": "V8ForwardRepriseChain"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 6,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeTorso"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 8,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeArm"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 1,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "RetreatGuard"
+        }
+      ]
+    },
+    {
+      "local_id": 14,
+      "name": "SiklosiGeometricFortress",
+      "archetype": "SiklosiBot",
+      "options": [
+        {
+          "kind": "B",
+          "local_id": 0,
+          "goal": [
+            1.0,
+            0.0,
+            0.94
+          ],
+          "label": "V6ActiveParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 4,
+          "goal": [
+            1.0,
+            0.0
+          ],
+          "label": "V6CircularCounterParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 7,
+          "goal": [
+            0.75,
+            0.92
+          ],
+          "label": "V6LowInvitationParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 10,
+          "goal": [
+            1.0,
+            0.94
+          ],
+          "label": "V6LowLineSweepParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 11,
+          "goal": [
+            1.0,
+            0.94
+          ],
+          "label": "V6ExtendedCounterParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 14,
+          "goal": [
+            1.0,
+            0.9
+          ],
+          "label": "V8CounterTimeParry"
+        },
+        {
+          "kind": "A",
+          "local_id": 1,
+          "goal": [
+            -0.04,
+            0.0,
+            0.22
+          ],
+          "label": "V6PullShort"
+        },
+        {
+          "kind": "B",
+          "local_id": 16,
+          "goal": [
+            1.0,
+            0.8
+          ],
+          "label": "V11BladeSearchRange"
+        },
+        {
+          "kind": "A",
+          "local_id": 11,
+          "goal": [
+            2.3,
+            0.7
+          ],
+          "label": "V10BondEnArriere"
+        },
+        {
+          "kind": "C",
+          "local_id": 23,
+          "goal": [
+            1.0,
+            0.0
+          ],
+          "label": "V112PatientLineSnipe"
+        }
+      ]
+    },
+    {
+      "local_id": 15,
+      "name": "SiklosiSecondIntentionRiposte",
+      "archetype": "SiklosiBot",
+      "options": [
+        {
+          "kind": "B",
+          "local_id": 14,
+          "goal": [
+            -1.0,
+            0.9
+          ],
+          "label": "V8CounterTimeParry"
+        },
+        {
+          "kind": "C",
+          "local_id": 1,
+          "goal": [
+            -0.06,
+            0.0,
+            0.95
+          ],
+          "label": "V6PrecisionThrust"
+        },
+        {
+          "kind": "C",
+          "local_id": 8,
+          "goal": [
+            0.0,
+            0.12
+          ],
+          "label": "V6EpeeHandPick"
+        },
+        {
+          "kind": "B",
+          "local_id": 10,
+          "goal": [
+            1.0,
+            0.92
+          ],
+          "label": "V6LowLineSweepParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 2,
+          "goal": [
+            1.0,
+            0.9
+          ],
+          "label": "V6OppositionBind"
+        },
+        {
+          "kind": "C",
+          "local_id": 0,
+          "goal": [
+            1.0,
+            -0.05,
+            0.0
+          ],
+          "label": "V6FeintDisengage"
+        },
+        {
+          "kind": "B",
+          "local_id": 17,
+          "goal": [
+            1.0,
+            0.02
+          ],
+          "label": "V111TempoArresto"
+        },
+        {
+          "kind": "A",
+          "local_id": 14,
+          "goal": [
+            1.0,
+            0.05
+          ],
+          "label": "V11StanceLoomFeint"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 6,
+          "goal": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "label": "LungeTorso"
+        },
+        {
+          "kind": "A",
+          "local_id": 13,
+          "goal": [
+            -1.0,
+            0.8
+          ],
+          "label": "V10LeapTempoBreak"
+        }
+      ]
+    },
+    {
+      "local_id": 16,
+      "name": "NadiSpadaFiloLegatura",
+      "archetype": "NadiBot",
+      "options": [
+        {
+          "kind": "C",
+          "local_id": 21,
+          "goal": [
+            1.0,
+            0.02
+          ],
+          "label": "V111FiloOpposition"
+        },
+        {
+          "kind": "B",
+          "local_id": 2,
+          "goal": [
+            1.0,
+            0.9
+          ],
+          "label": "V6OppositionBind"
+        },
+        {
+          "kind": "B",
+          "local_id": 5,
+          "goal": [
+            1.0,
+            1.0
+          ],
+          "label": "V6PriseDeFer"
+        },
+        {
+          "kind": "C",
+          "local_id": 0,
+          "goal": [
+            1.0,
+            -0.04,
+            0.0
+          ],
+          "label": "V6FeintDisengage"
+        },
+        {
+          "kind": "C",
+          "local_id": 1,
+          "goal": [
+            -0.04,
+            0.0,
+            0.94
+          ],
+          "label": "V6PrecisionThrust"
+        },
+        {
+          "kind": "C",
+          "local_id": 12,
+          "goal": [
+            0.9,
+            0.0
+          ],
+          "label": "V6AttackInPrep"
+        },
+        {
+          "kind": "B",
+          "local_id": 16,
+          "goal": [
+            1.0,
+            0.8
+          ],
+          "label": "V11BladeSearchRange"
+        },
+        {
+          "kind": "B",
+          "local_id": 17,
+          "goal": [
+            1.0,
+            0.02
+          ],
+          "label": "V111TempoArresto"
+        },
+        {
+          "kind": "B",
+          "local_id": 18,
+          "goal": [
+            1.0,
+            0.85
+          ],
+          "label": "V112AdvancingBeatEntry"
+        },
+        {
+          "kind": "ATOM",
+          "local_id": 0,
+          "goal": [],
+          "label": "AdvanceGuard"
+        }
+      ]
+    },
+    {
+      "local_id": 17,
+      "name": "NadiSpadaTempoArresto",
+      "archetype": "NadiBot",
+      "options": [
+        {
+          "kind": "B",
+          "local_id": 17,
+          "goal": [
+            1.0,
+            0.02
+          ],
+          "label": "V111TempoArresto"
+        },
+        {
+          "kind": "B",
+          "local_id": 14,
+          "goal": [
+            1.0,
+            0.92
+          ],
+          "label": "V8CounterTimeParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 0,
+          "goal": [
+            1.0,
+            0.0,
+            0.95
+          ],
+          "label": "V6ActiveParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 4,
+          "goal": [
+            1.0,
+            0.0
+          ],
+          "label": "V6CircularParry"
+        },
+        {
+          "kind": "B",
+          "local_id": 9,
+          "goal": [
+            1.0,
+            -0.04
+          ],
+          "label": "V6OppositionShield"
+        },
+        {
+          "kind": "A",
+          "local_id": 4,
+          "goal": [
+            1.0,
+            -0.14,
+            0.0
+          ],
+          "label": "V6EsquiveVoid"
+        },
+        {
+          "kind": "B",
+          "local_id": 16,
+          "goal": [
+            1.0,
+            0.8
+          ],
+          "label": "V11BladeSearchRange"
+        },
+        {
+          "kind": "B",
+          "local_id": 3,
+          "goal": [
+            0.9,
+            0.02
+          ],
+          "label": "V6PointInLine"
+        },
+        {
+          "kind": "A",
+          "local_id": 11,
+          "goal": [
+            2.3,
+            0.7
+          ],
+          "label": "V10BondEnArriere"
+        },
+        {
+          "kind": "C",
+          "local_id": 23,
+          "goal": [
+            1.0,
+            0.0
+          ],
+          "label": "V112PatientLineSnipe"
+        }
+      ]
+    }
+  ]
+}

@@ -1,953 +1,953 @@
 {
   "versions": [
     {
-      "version": "v14_1",
-      "mtimeMs": 1798217454665,
+      "version": "v14_2",
+      "mtimeMs": 1798294167546,
       "replays": [
         {
-          "path": "v14_1/epee/DE_V141_GOLD_KanoBot_1.73m_vs_ParkBot_1.77m_RvR_s27508.replay.json",
-          "name": "DE_V141_GOLD_KanoBot_1.73m_vs_ParkBot_1.77m_RvR_s27508",
+          "path": "v14_2/epee/DE_V142_GOLD_LimardoBot_1.79m_vs_BorelBot_1.96m_LvR_s27508.replay.json",
+          "name": "DE_V142_GOLD_LimardoBot_1.79m_vs_BorelBot_1.96m_LvR_s27508",
           "weapon": "epee",
-          "size": 184634,
-          "mtimeMs": 1798217454635
+          "size": 307705,
+          "mtimeMs": 1798294167399
         },
         {
-          "path": "v14_1/epee/DE_V141_BRONZE_SiklosiBot_1.94m_vs_CannoneBot_1.80m_RvR_s27509.replay.json",
-          "name": "DE_V141_BRONZE_SiklosiBot_1.94m_vs_CannoneBot_1.80m_RvR_s27509",
+          "path": "v14_2/epee/DE_V142_BRONZE_KanoBot_1.73m_vs_MalloBot_1.83m_RvR_s27509.replay.json",
+          "name": "DE_V142_BRONZE_KanoBot_1.73m_vs_MalloBot_1.83m_RvR_s27509",
           "weapon": "epee",
-          "size": 207197,
-          "mtimeMs": 1798217454634
+          "size": 184839,
+          "mtimeMs": 1798294167398
         },
         {
-          "path": "v14_1/epee/DE_V141_SF1_SiklosiBot_1.94m_vs_KanoBot_1.73m_RvR_s27506.replay.json",
-          "name": "DE_V141_SF1_SiklosiBot_1.94m_vs_KanoBot_1.73m_RvR_s27506",
+          "path": "v14_2/epee/DE_V142_SF1_KanoBot_1.73m_vs_BorelBot_1.96m_RvR_s27506.replay.json",
+          "name": "DE_V142_SF1_KanoBot_1.73m_vs_BorelBot_1.96m_RvR_s27506",
           "weapon": "epee",
-          "size": 207919,
-          "mtimeMs": 1798217454636
+          "size": 183169,
+          "mtimeMs": 1798294167404
         },
         {
-          "path": "v14_1/epee/DE_V141_SF2_CannoneBot_1.80m_vs_ParkBot_1.77m_RvR_s27507.replay.json",
-          "name": "DE_V141_SF2_CannoneBot_1.80m_vs_ParkBot_1.77m_RvR_s27507",
+          "path": "v14_2/epee/DE_V142_SF2_LimardoBot_1.79m_vs_MalloBot_1.83m_LvR_s27507.replay.json",
+          "name": "DE_V142_SF2_LimardoBot_1.79m_vs_MalloBot_1.83m_LvR_s27507",
           "weapon": "epee",
-          "size": 168237,
-          "mtimeMs": 1798217454636
+          "size": 294503,
+          "mtimeMs": 1798294167405
         },
         {
-          "path": "v14_1/epee/DE_V141_QF1_BorelBot_1.96m_vs_SiklosiBot_1.94m_RvR_s27502.replay.json",
-          "name": "DE_V141_QF1_BorelBot_1.96m_vs_SiklosiBot_1.94m_RvR_s27502",
+          "path": "v14_2/epee/DE_V142_QF1_KongBot_1.78m_vs_KanoBot_1.73m_LvR_s27502.replay.json",
+          "name": "DE_V142_QF1_KongBot_1.78m_vs_KanoBot_1.73m_LvR_s27502",
           "weapon": "epee",
-          "size": 219011,
-          "mtimeMs": 1798217454635
+          "size": 273712,
+          "mtimeMs": 1798294167401
         },
         {
-          "path": "v14_1/epee/DE_V141_QF2_NadiBot_1.88m_vs_KanoBot_1.73m_RvR_s27503.replay.json",
-          "name": "DE_V141_QF2_NadiBot_1.88m_vs_KanoBot_1.73m_RvR_s27503",
+          "path": "v14_2/epee/DE_V142_QF2_BorelBot_1.96m_vs_SiklosiBot_1.94m_RvR_s27503.replay.json",
+          "name": "DE_V142_QF2_BorelBot_1.96m_vs_SiklosiBot_1.94m_RvR_s27503",
           "weapon": "epee",
-          "size": 118456,
-          "mtimeMs": 1798217454635
+          "size": 202589,
+          "mtimeMs": 1798294167402
         },
         {
-          "path": "v14_1/epee/DE_V141_QF3_MalloBot_1.83m_vs_CannoneBot_1.80m_RvR_s27504.replay.json",
-          "name": "DE_V141_QF3_MalloBot_1.83m_vs_CannoneBot_1.80m_RvR_s27504",
+          "path": "v14_2/epee/DE_V142_QF3_LimardoBot_1.79m_vs_ParkBot_1.77m_LvR_s27504.replay.json",
+          "name": "DE_V142_QF3_LimardoBot_1.79m_vs_ParkBot_1.77m_LvR_s27504",
           "weapon": "epee",
-          "size": 180851,
-          "mtimeMs": 1798217454635
+          "size": 261494,
+          "mtimeMs": 1798294167403
         },
         {
-          "path": "v14_1/epee/DE_V141_QF4_LimardoBot_1.79m_vs_ParkBot_1.77m_LvR_s27505.replay.json",
-          "name": "DE_V141_QF4_LimardoBot_1.79m_vs_ParkBot_1.77m_LvR_s27505",
+          "path": "v14_2/epee/DE_V142_QF4_MalloBot_1.83m_vs_NadiBot_1.88m_RvR_s27505.replay.json",
+          "name": "DE_V142_QF4_MalloBot_1.83m_vs_NadiBot_1.88m_RvR_s27505",
           "weapon": "epee",
-          "size": 210982,
-          "mtimeMs": 1798217454636
+          "size": 269771,
+          "mtimeMs": 1798294167403
         },
         {
-          "path": "v14_1/epee/DE_V141_PLAYIN_KongBot_1.78m_vs_SiklosiBot_1.94m_LvR_s27501.replay.json",
-          "name": "DE_V141_PLAYIN_KongBot_1.78m_vs_SiklosiBot_1.94m_LvR_s27501",
+          "path": "v14_2/epee/DE_V142_PLAYIN_KongBot_1.78m_vs_CannoneBot_1.80m_LvR_s27501.replay.json",
+          "name": "DE_V142_PLAYIN_KongBot_1.78m_vs_CannoneBot_1.80m_LvR_s27501",
           "weapon": "epee",
-          "size": 226510,
-          "mtimeMs": 1798217454635
+          "size": 218188,
+          "mtimeMs": 1798294167400
         },
         {
-          "path": "v14_1/epee/V141_GRP_BorelBot_vs_CannoneBot_RvR_s27611.replay.json",
-          "name": "V141_GRP_BorelBot_vs_CannoneBot_RvR_s27611",
+          "path": "v14_2/epee/V142_GRP_BorelBot_vs_CannoneBot_RvR_s27611.replay.json",
+          "name": "V142_GRP_BorelBot_vs_CannoneBot_RvR_s27611",
           "weapon": "epee",
-          "size": 203723,
-          "mtimeMs": 1798217454636
+          "size": 284481,
+          "mtimeMs": 1798294167406
         },
         {
-          "path": "v14_1/epee/V141_GRP_BorelBot_vs_MalloBot_RvR_s27614.replay.json",
-          "name": "V141_GRP_BorelBot_vs_MalloBot_RvR_s27614",
+          "path": "v14_2/epee/V142_GRP_BorelBot_vs_MalloBot_RvR_s27614.replay.json",
+          "name": "V142_GRP_BorelBot_vs_MalloBot_RvR_s27614",
           "weapon": "epee",
-          "size": 170900,
-          "mtimeMs": 1798217454636
+          "size": 168495,
+          "mtimeMs": 1798294167407
         },
         {
-          "path": "v14_1/epee/V141_GRP_BorelBot_vs_NadiBot_RvR_s27616.replay.json",
-          "name": "V141_GRP_BorelBot_vs_NadiBot_RvR_s27616",
+          "path": "v14_2/epee/V142_GRP_BorelBot_vs_NadiBot_RvR_s27616.replay.json",
+          "name": "V142_GRP_BorelBot_vs_NadiBot_RvR_s27616",
           "weapon": "epee",
-          "size": 190492,
-          "mtimeMs": 1798217454636
+          "size": 235045,
+          "mtimeMs": 1798294167408
         },
         {
-          "path": "v14_1/epee/V141_GRP_BorelBot_vs_ParkBot_RvR_s27613.replay.json",
-          "name": "V141_GRP_BorelBot_vs_ParkBot_RvR_s27613",
+          "path": "v14_2/epee/V142_GRP_BorelBot_vs_ParkBot_RvR_s27613.replay.json",
+          "name": "V142_GRP_BorelBot_vs_ParkBot_RvR_s27613",
           "weapon": "epee",
-          "size": 144003,
-          "mtimeMs": 1798217454637
+          "size": 194750,
+          "mtimeMs": 1798294167409
         },
         {
-          "path": "v14_1/epee/V141_GRP_BorelBot_vs_SiklosiBot_RvR_s27615.replay.json",
-          "name": "V141_GRP_BorelBot_vs_SiklosiBot_RvR_s27615",
+          "path": "v14_2/epee/V142_GRP_BorelBot_vs_SiklosiBot_RvR_s27615.replay.json",
+          "name": "V142_GRP_BorelBot_vs_SiklosiBot_RvR_s27615",
           "weapon": "epee",
-          "size": 149088,
-          "mtimeMs": 1798217454637
+          "size": 139238,
+          "mtimeMs": 1798294167409
         },
         {
-          "path": "v14_1/epee/V141_GRP_CannoneBot_vs_MalloBot_RvR_s27625.replay.json",
-          "name": "V141_GRP_CannoneBot_vs_MalloBot_RvR_s27625",
+          "path": "v14_2/epee/V142_GRP_CannoneBot_vs_MalloBot_RvR_s27625.replay.json",
+          "name": "V142_GRP_CannoneBot_vs_MalloBot_RvR_s27625",
           "weapon": "epee",
-          "size": 245796,
-          "mtimeMs": 1798217454637
+          "size": 188314,
+          "mtimeMs": 1798294167410
         },
         {
-          "path": "v14_1/epee/V141_GRP_CannoneBot_vs_NadiBot_RvR_s27627.replay.json",
-          "name": "V141_GRP_CannoneBot_vs_NadiBot_RvR_s27627",
+          "path": "v14_2/epee/V142_GRP_CannoneBot_vs_NadiBot_RvR_s27627.replay.json",
+          "name": "V142_GRP_CannoneBot_vs_NadiBot_RvR_s27627",
           "weapon": "epee",
-          "size": 117868,
-          "mtimeMs": 1798217454637
+          "size": 219742,
+          "mtimeMs": 1798294167411
         },
         {
-          "path": "v14_1/epee/V141_GRP_CannoneBot_vs_ParkBot_RvR_s27624.replay.json",
-          "name": "V141_GRP_CannoneBot_vs_ParkBot_RvR_s27624",
+          "path": "v14_2/epee/V142_GRP_CannoneBot_vs_ParkBot_RvR_s27624.replay.json",
+          "name": "V142_GRP_CannoneBot_vs_ParkBot_RvR_s27624",
           "weapon": "epee",
-          "size": 130676,
-          "mtimeMs": 1798217454637
+          "size": 91370,
+          "mtimeMs": 1798294167412
         },
         {
-          "path": "v14_1/epee/V141_GRP_CannoneBot_vs_SiklosiBot_RvR_s27626.replay.json",
-          "name": "V141_GRP_CannoneBot_vs_SiklosiBot_RvR_s27626",
+          "path": "v14_2/epee/V142_GRP_CannoneBot_vs_SiklosiBot_RvR_s27626.replay.json",
+          "name": "V142_GRP_CannoneBot_vs_SiklosiBot_RvR_s27626",
           "weapon": "epee",
-          "size": 104787,
-          "mtimeMs": 1798217454637
+          "size": 211893,
+          "mtimeMs": 1798294167413
         },
         {
-          "path": "v14_1/epee/V141_GRP_KanoBot_vs_BorelBot_RvR_s27602.replay.json",
-          "name": "V141_GRP_KanoBot_vs_BorelBot_RvR_s27602",
+          "path": "v14_2/epee/V142_GRP_KanoBot_vs_BorelBot_RvR_s27602.replay.json",
+          "name": "V142_GRP_KanoBot_vs_BorelBot_RvR_s27602",
           "weapon": "epee",
-          "size": 297304,
-          "mtimeMs": 1798217454638
+          "size": 366874,
+          "mtimeMs": 1798294167415
         },
         {
-          "path": "v14_1/epee/V141_GRP_KanoBot_vs_CannoneBot_RvR_s27604.replay.json",
-          "name": "V141_GRP_KanoBot_vs_CannoneBot_RvR_s27604",
+          "path": "v14_2/epee/V142_GRP_KanoBot_vs_CannoneBot_RvR_s27604.replay.json",
+          "name": "V142_GRP_KanoBot_vs_CannoneBot_RvR_s27604",
           "weapon": "epee",
-          "size": 301067,
-          "mtimeMs": 1798217454638
+          "size": 263175,
+          "mtimeMs": 1798294167416
         },
         {
-          "path": "v14_1/epee/V141_GRP_KanoBot_vs_MalloBot_RvR_s27607.replay.json",
-          "name": "V141_GRP_KanoBot_vs_MalloBot_RvR_s27607",
+          "path": "v14_2/epee/V142_GRP_KanoBot_vs_MalloBot_RvR_s27607.replay.json",
+          "name": "V142_GRP_KanoBot_vs_MalloBot_RvR_s27607",
           "weapon": "epee",
-          "size": 210492,
-          "mtimeMs": 1798217454638
+          "size": 135573,
+          "mtimeMs": 1798294167416
         },
         {
-          "path": "v14_1/epee/V141_GRP_KanoBot_vs_NadiBot_RvR_s27609.replay.json",
-          "name": "V141_GRP_KanoBot_vs_NadiBot_RvR_s27609",
+          "path": "v14_2/epee/V142_GRP_KanoBot_vs_NadiBot_RvR_s27609.replay.json",
+          "name": "V142_GRP_KanoBot_vs_NadiBot_RvR_s27609",
           "weapon": "epee",
-          "size": 261027,
-          "mtimeMs": 1798217454638
+          "size": 114812,
+          "mtimeMs": 1798294167417
         },
         {
-          "path": "v14_1/epee/V141_GRP_KanoBot_vs_ParkBot_RvR_s27606.replay.json",
-          "name": "V141_GRP_KanoBot_vs_ParkBot_RvR_s27606",
+          "path": "v14_2/epee/V142_GRP_KanoBot_vs_ParkBot_RvR_s27606.replay.json",
+          "name": "V142_GRP_KanoBot_vs_ParkBot_RvR_s27606",
           "weapon": "epee",
-          "size": 136920,
-          "mtimeMs": 1798217454638
+          "size": 218425,
+          "mtimeMs": 1798294167418
         },
         {
-          "path": "v14_1/epee/V141_GRP_KanoBot_vs_SiklosiBot_RvR_s27608.replay.json",
-          "name": "V141_GRP_KanoBot_vs_SiklosiBot_RvR_s27608",
+          "path": "v14_2/epee/V142_GRP_KanoBot_vs_SiklosiBot_RvR_s27608.replay.json",
+          "name": "V142_GRP_KanoBot_vs_SiklosiBot_RvR_s27608",
           "weapon": "epee",
-          "size": 145999,
-          "mtimeMs": 1798217454638
+          "size": 318050,
+          "mtimeMs": 1798294167420
         },
         {
-          "path": "v14_1/epee/V141_GRP_KongBot_vs_BorelBot_LvR_s27612.replay.json",
-          "name": "V141_GRP_KongBot_vs_BorelBot_LvR_s27612",
+          "path": "v14_2/epee/V142_GRP_KongBot_vs_BorelBot_LvR_s27612.replay.json",
+          "name": "V142_GRP_KongBot_vs_BorelBot_LvR_s27612",
           "weapon": "epee",
-          "size": 328111,
-          "mtimeMs": 1798217454639
+          "size": 266997,
+          "mtimeMs": 1798294167421
         },
         {
-          "path": "v14_1/epee/V141_GRP_KongBot_vs_CannoneBot_LvR_s27623.replay.json",
-          "name": "V141_GRP_KongBot_vs_CannoneBot_LvR_s27623",
+          "path": "v14_2/epee/V142_GRP_KongBot_vs_CannoneBot_LvR_s27623.replay.json",
+          "name": "V142_GRP_KongBot_vs_CannoneBot_LvR_s27623",
           "weapon": "epee",
-          "size": 244683,
-          "mtimeMs": 1798217454639
+          "size": 278264,
+          "mtimeMs": 1798294167422
         },
         {
-          "path": "v14_1/epee/V141_GRP_KongBot_vs_KanoBot_LvR_s27605.replay.json",
-          "name": "V141_GRP_KongBot_vs_KanoBot_LvR_s27605",
+          "path": "v14_2/epee/V142_GRP_KongBot_vs_KanoBot_LvR_s27605.replay.json",
+          "name": "V142_GRP_KongBot_vs_KanoBot_LvR_s27605",
           "weapon": "epee",
-          "size": 172848,
-          "mtimeMs": 1798217454639
+          "size": 229746,
+          "mtimeMs": 1798294167422
         },
         {
-          "path": "v14_1/epee/V141_GRP_KongBot_vs_MalloBot_LvR_s27629.replay.json",
-          "name": "V141_GRP_KongBot_vs_MalloBot_LvR_s27629",
+          "path": "v14_2/epee/V142_GRP_KongBot_vs_MalloBot_LvR_s27629.replay.json",
+          "name": "V142_GRP_KongBot_vs_MalloBot_LvR_s27629",
           "weapon": "epee",
-          "size": 217095,
-          "mtimeMs": 1798217454639
+          "size": 139247,
+          "mtimeMs": 1798294167423
         },
         {
-          "path": "v14_1/epee/V141_GRP_KongBot_vs_NadiBot_LvR_s27631.replay.json",
-          "name": "V141_GRP_KongBot_vs_NadiBot_LvR_s27631",
+          "path": "v14_2/epee/V142_GRP_KongBot_vs_NadiBot_LvR_s27631.replay.json",
+          "name": "V142_GRP_KongBot_vs_NadiBot_LvR_s27631",
           "weapon": "epee",
-          "size": 227853,
-          "mtimeMs": 1798217454640
+          "size": 368936,
+          "mtimeMs": 1798294167425
         },
         {
-          "path": "v14_1/epee/V141_GRP_KongBot_vs_ParkBot_LvR_s27628.replay.json",
-          "name": "V141_GRP_KongBot_vs_ParkBot_LvR_s27628",
+          "path": "v14_2/epee/V142_GRP_KongBot_vs_ParkBot_LvR_s27628.replay.json",
+          "name": "V142_GRP_KongBot_vs_ParkBot_LvR_s27628",
           "weapon": "epee",
-          "size": 290524,
-          "mtimeMs": 1798217454640
+          "size": 168512,
+          "mtimeMs": 1798294167425
         },
         {
-          "path": "v14_1/epee/V141_GRP_KongBot_vs_SiklosiBot_LvR_s27630.replay.json",
-          "name": "V141_GRP_KongBot_vs_SiklosiBot_LvR_s27630",
+          "path": "v14_2/epee/V142_GRP_KongBot_vs_SiklosiBot_LvR_s27630.replay.json",
+          "name": "V142_GRP_KongBot_vs_SiklosiBot_LvR_s27630",
           "weapon": "epee",
-          "size": 288371,
-          "mtimeMs": 1798217454641
+          "size": 111820,
+          "mtimeMs": 1798294167426
         },
         {
-          "path": "v14_1/epee/V141_GRP_LimardoBot_vs_BorelBot_LvR_s27610.replay.json",
-          "name": "V141_GRP_LimardoBot_vs_BorelBot_LvR_s27610",
+          "path": "v14_2/epee/V142_GRP_LimardoBot_vs_BorelBot_LvR_s27610.replay.json",
+          "name": "V142_GRP_LimardoBot_vs_BorelBot_LvR_s27610",
           "weapon": "epee",
-          "size": 300404,
-          "mtimeMs": 1798217454641
+          "size": 342129,
+          "mtimeMs": 1798294167427
         },
         {
-          "path": "v14_1/epee/V141_GRP_LimardoBot_vs_CannoneBot_LvR_s27617.replay.json",
-          "name": "V141_GRP_LimardoBot_vs_CannoneBot_LvR_s27617",
+          "path": "v14_2/epee/V142_GRP_LimardoBot_vs_CannoneBot_LvR_s27617.replay.json",
+          "name": "V142_GRP_LimardoBot_vs_CannoneBot_LvR_s27617",
           "weapon": "epee",
-          "size": 237282,
-          "mtimeMs": 1798217454641
+          "size": 287601,
+          "mtimeMs": 1798294167428
         },
         {
-          "path": "v14_1/epee/V141_GRP_LimardoBot_vs_KanoBot_LvR_s27603.replay.json",
-          "name": "V141_GRP_LimardoBot_vs_KanoBot_LvR_s27603",
+          "path": "v14_2/epee/V142_GRP_LimardoBot_vs_KanoBot_LvR_s27603.replay.json",
+          "name": "V142_GRP_LimardoBot_vs_KanoBot_LvR_s27603",
           "weapon": "epee",
-          "size": 247953,
-          "mtimeMs": 1798217454641
+          "size": 208333,
+          "mtimeMs": 1798294167430
         },
         {
-          "path": "v14_1/epee/V141_GRP_LimardoBot_vs_KongBot_LvL_s27618.replay.json",
-          "name": "V141_GRP_LimardoBot_vs_KongBot_LvL_s27618",
+          "path": "v14_2/epee/V142_GRP_LimardoBot_vs_KongBot_LvL_s27618.replay.json",
+          "name": "V142_GRP_LimardoBot_vs_KongBot_LvL_s27618",
           "weapon": "epee",
-          "size": 436031,
-          "mtimeMs": 1798217454641
+          "size": 444637,
+          "mtimeMs": 1798294167431
         },
         {
-          "path": "v14_1/epee/V141_GRP_LimardoBot_vs_MalloBot_LvR_s27620.replay.json",
-          "name": "V141_GRP_LimardoBot_vs_MalloBot_LvR_s27620",
+          "path": "v14_2/epee/V142_GRP_LimardoBot_vs_MalloBot_LvR_s27620.replay.json",
+          "name": "V142_GRP_LimardoBot_vs_MalloBot_LvR_s27620",
           "weapon": "epee",
-          "size": 306770,
-          "mtimeMs": 1798217454641
+          "size": 254741,
+          "mtimeMs": 1798294167433
         },
         {
-          "path": "v14_1/epee/V141_GRP_LimardoBot_vs_NadiBot_LvR_s27622.replay.json",
-          "name": "V141_GRP_LimardoBot_vs_NadiBot_LvR_s27622",
+          "path": "v14_2/epee/V142_GRP_LimardoBot_vs_NadiBot_LvR_s27622.replay.json",
+          "name": "V142_GRP_LimardoBot_vs_NadiBot_LvR_s27622",
           "weapon": "epee",
-          "size": 365750,
-          "mtimeMs": 1798217454642
+          "size": 355789,
+          "mtimeMs": 1798294167434
         },
         {
-          "path": "v14_1/epee/V141_GRP_LimardoBot_vs_ParkBot_LvR_s27619.replay.json",
-          "name": "V141_GRP_LimardoBot_vs_ParkBot_LvR_s27619",
+          "path": "v14_2/epee/V142_GRP_LimardoBot_vs_ParkBot_LvR_s27619.replay.json",
+          "name": "V142_GRP_LimardoBot_vs_ParkBot_LvR_s27619",
           "weapon": "epee",
-          "size": 300430,
-          "mtimeMs": 1798217454642
+          "size": 230127,
+          "mtimeMs": 1798294167436
         },
         {
-          "path": "v14_1/epee/V141_GRP_LimardoBot_vs_SiklosiBot_LvR_s27621.replay.json",
-          "name": "V141_GRP_LimardoBot_vs_SiklosiBot_LvR_s27621",
+          "path": "v14_2/epee/V142_GRP_LimardoBot_vs_SiklosiBot_LvR_s27621.replay.json",
+          "name": "V142_GRP_LimardoBot_vs_SiklosiBot_LvR_s27621",
           "weapon": "epee",
-          "size": 397995,
-          "mtimeMs": 1798217454642
+          "size": 379570,
+          "mtimeMs": 1798294167438
         },
         {
-          "path": "v14_1/epee/V141_GRP_MalloBot_vs_NadiBot_RvR_s27636.replay.json",
-          "name": "V141_GRP_MalloBot_vs_NadiBot_RvR_s27636",
+          "path": "v14_2/epee/V142_GRP_MalloBot_vs_NadiBot_RvR_s27636.replay.json",
+          "name": "V142_GRP_MalloBot_vs_NadiBot_RvR_s27636",
           "weapon": "epee",
-          "size": 150744,
-          "mtimeMs": 1798217454642
+          "size": 122569,
+          "mtimeMs": 1798294167438
         },
         {
-          "path": "v14_1/epee/V141_GRP_MalloBot_vs_SiklosiBot_RvR_s27635.replay.json",
-          "name": "V141_GRP_MalloBot_vs_SiklosiBot_RvR_s27635",
+          "path": "v14_2/epee/V142_GRP_MalloBot_vs_SiklosiBot_RvR_s27635.replay.json",
+          "name": "V142_GRP_MalloBot_vs_SiklosiBot_RvR_s27635",
           "weapon": "epee",
-          "size": 122274,
-          "mtimeMs": 1798217454642
+          "size": 150408,
+          "mtimeMs": 1798294167439
         },
         {
-          "path": "v14_1/epee/V141_GRP_ParkBot_vs_MalloBot_RvR_s27632.replay.json",
-          "name": "V141_GRP_ParkBot_vs_MalloBot_RvR_s27632",
+          "path": "v14_2/epee/V142_GRP_ParkBot_vs_MalloBot_RvR_s27632.replay.json",
+          "name": "V142_GRP_ParkBot_vs_MalloBot_RvR_s27632",
           "weapon": "epee",
-          "size": 141858,
-          "mtimeMs": 1798217454643
+          "size": 157978,
+          "mtimeMs": 1798294167440
         },
         {
-          "path": "v14_1/epee/V141_GRP_ParkBot_vs_NadiBot_RvR_s27634.replay.json",
-          "name": "V141_GRP_ParkBot_vs_NadiBot_RvR_s27634",
+          "path": "v14_2/epee/V142_GRP_ParkBot_vs_NadiBot_RvR_s27634.replay.json",
+          "name": "V142_GRP_ParkBot_vs_NadiBot_RvR_s27634",
           "weapon": "epee",
-          "size": 183496,
-          "mtimeMs": 1798217454643
+          "size": 125257,
+          "mtimeMs": 1798294167440
         },
         {
-          "path": "v14_1/epee/V141_GRP_ParkBot_vs_SiklosiBot_RvR_s27633.replay.json",
-          "name": "V141_GRP_ParkBot_vs_SiklosiBot_RvR_s27633",
+          "path": "v14_2/epee/V142_GRP_ParkBot_vs_SiklosiBot_RvR_s27633.replay.json",
+          "name": "V142_GRP_ParkBot_vs_SiklosiBot_RvR_s27633",
           "weapon": "epee",
-          "size": 142159,
-          "mtimeMs": 1798217454643
+          "size": 157535,
+          "mtimeMs": 1798294167442
         },
         {
-          "path": "v14_1/epee/V141_GRP_SiklosiBot_vs_NadiBot_RvR_s27637.replay.json",
-          "name": "V141_GRP_SiklosiBot_vs_NadiBot_RvR_s27637",
+          "path": "v14_2/epee/V142_GRP_SiklosiBot_vs_NadiBot_RvR_s27637.replay.json",
+          "name": "V142_GRP_SiklosiBot_vs_NadiBot_RvR_s27637",
           "weapon": "epee",
-          "size": 164378,
-          "mtimeMs": 1798217454643
+          "size": 274403,
+          "mtimeMs": 1798294167443
         },
         {
-          "path": "v14_1/foil/DE_V141_GOLD_FoconiBot_1.74m_vs_BianchiBot_1.78m_RvR_s27608.replay.json",
-          "name": "DE_V141_GOLD_FoconiBot_1.74m_vs_BianchiBot_1.78m_RvR_s27608",
+          "path": "v14_2/foil/DE_V142_GOLD_FoconiBot_1.74m_vs_ChoupenitchBot_1.94m_RvR_s27608.replay.json",
+          "name": "DE_V142_GOLD_FoconiBot_1.74m_vs_ChoupenitchBot_1.94m_RvR_s27608",
           "weapon": "foil",
-          "size": 517849,
-          "mtimeMs": 1798217454644
+          "size": 490572,
+          "mtimeMs": 1798294167446
         },
         {
-          "path": "v14_1/foil/DE_V141_BRONZE_ChoupenitchBot_1.94m_vs_ErrigoBot_1.80m_RvR_s27609.replay.json",
-          "name": "DE_V141_BRONZE_ChoupenitchBot_1.94m_vs_ErrigoBot_1.80m_RvR_s27609",
+          "path": "v14_2/foil/DE_V142_BRONZE_KieferBot_1.66m_vs_ErrigoBot_1.80m_LvR_s27609.replay.json",
+          "name": "DE_V142_BRONZE_KieferBot_1.66m_vs_ErrigoBot_1.80m_LvR_s27609",
           "weapon": "foil",
-          "size": 456557,
-          "mtimeMs": 1798217454643
+          "size": 548829,
+          "mtimeMs": 1798294167444
         },
         {
-          "path": "v14_1/foil/DE_V141_SF1_FoconiBot_1.74m_vs_ChoupenitchBot_1.94m_RvR_s27606.replay.json",
-          "name": "DE_V141_SF1_FoconiBot_1.74m_vs_ChoupenitchBot_1.94m_RvR_s27606",
+          "path": "v14_2/foil/DE_V142_SF1_FoconiBot_1.74m_vs_ErrigoBot_1.80m_RvR_s27606.replay.json",
+          "name": "DE_V142_SF1_FoconiBot_1.74m_vs_ErrigoBot_1.80m_RvR_s27606",
           "weapon": "foil",
-          "size": 428487,
-          "mtimeMs": 1798217454645
+          "size": 404492,
+          "mtimeMs": 1798294167455
         },
         {
-          "path": "v14_1/foil/DE_V141_SF2_ErrigoBot_1.80m_vs_BianchiBot_1.78m_RvR_s27607.replay.json",
-          "name": "DE_V141_SF2_ErrigoBot_1.80m_vs_BianchiBot_1.78m_RvR_s27607",
+          "path": "v14_2/foil/DE_V142_SF2_KieferBot_1.66m_vs_ChoupenitchBot_1.94m_LvR_s27607.replay.json",
+          "name": "DE_V142_SF2_KieferBot_1.66m_vs_ChoupenitchBot_1.94m_LvR_s27607",
           "weapon": "foil",
-          "size": 432020,
-          "mtimeMs": 1798217454645
+          "size": 580321,
+          "mtimeMs": 1798294167457
         },
         {
-          "path": "v14_1/foil/DE_V141_QF1_FoconiBot_1.74m_vs_ShikineBot_1.74m_RvR_s27602.replay.json",
-          "name": "DE_V141_QF1_FoconiBot_1.74m_vs_ShikineBot_1.74m_RvR_s27602",
+          "path": "v14_2/foil/DE_V142_QF1_FoconiBot_1.74m_vs_NadiBot_1.88m_RvR_s27602.replay.json",
+          "name": "DE_V142_QF1_FoconiBot_1.74m_vs_NadiBot_1.88m_RvR_s27602",
           "weapon": "foil",
-          "size": 733679,
-          "mtimeMs": 1798217454644
+          "size": 430727,
+          "mtimeMs": 1798294167450
         },
         {
-          "path": "v14_1/foil/DE_V141_QF2_KieferBot_1.66m_vs_ChoupenitchBot_1.94m_LvR_s27603.replay.json",
-          "name": "DE_V141_QF2_KieferBot_1.66m_vs_ChoupenitchBot_1.94m_LvR_s27603",
+          "path": "v14_2/foil/DE_V142_QF2_MassialasBot_1.89m_vs_ErrigoBot_1.80m_LvR_s27603.replay.json",
+          "name": "DE_V142_QF2_MassialasBot_1.89m_vs_ErrigoBot_1.80m_LvR_s27603",
           "weapon": "foil",
-          "size": 654627,
-          "mtimeMs": 1798217454644
+          "size": 537009,
+          "mtimeMs": 1798294167451
         },
         {
-          "path": "v14_1/foil/DE_V141_QF3_MassialasBot_1.89m_vs_ErrigoBot_1.80m_LvR_s27604.replay.json",
-          "name": "DE_V141_QF3_MassialasBot_1.89m_vs_ErrigoBot_1.80m_LvR_s27604",
+          "path": "v14_2/foil/DE_V142_QF3_KieferBot_1.66m_vs_BianchiBot_1.78m_LvR_s27604.replay.json",
+          "name": "DE_V142_QF3_KieferBot_1.66m_vs_BianchiBot_1.78m_LvR_s27604",
           "weapon": "foil",
-          "size": 847171,
-          "mtimeMs": 1798217454645
+          "size": 449726,
+          "mtimeMs": 1798294167453
         },
         {
-          "path": "v14_1/foil/DE_V141_QF4_BianchiBot_1.78m_vs_NadiBot_1.88m_RvR_s27605.replay.json",
-          "name": "DE_V141_QF4_BianchiBot_1.78m_vs_NadiBot_1.88m_RvR_s27605",
+          "path": "v14_2/foil/DE_V142_QF4_ChoupenitchBot_1.94m_vs_ShikineBot_1.74m_RvR_s27605.replay.json",
+          "name": "DE_V142_QF4_ChoupenitchBot_1.94m_vs_ShikineBot_1.74m_RvR_s27605",
           "weapon": "foil",
-          "size": 638657,
-          "mtimeMs": 1798217454645
+          "size": 441697,
+          "mtimeMs": 1798294167454
         },
         {
-          "path": "v14_1/foil/DE_V141_PLAYIN_CheungBot_1.93m_vs_ShikineBot_1.74m_LvR_s27601.replay.json",
-          "name": "DE_V141_PLAYIN_CheungBot_1.93m_vs_ShikineBot_1.74m_LvR_s27601",
+          "path": "v14_2/foil/DE_V142_PLAYIN_CheungBot_1.93m_vs_NadiBot_1.88m_LvR_s27601.replay.json",
+          "name": "DE_V142_PLAYIN_CheungBot_1.93m_vs_NadiBot_1.88m_LvR_s27601",
           "weapon": "foil",
-          "size": 892456,
-          "mtimeMs": 1798217454644
+          "size": 778371,
+          "mtimeMs": 1798294167448
         },
         {
-          "path": "v14_1/foil/V141_GRP_BianchiBot_vs_ErrigoBot_RvR_s27729.replay.json",
-          "name": "V141_GRP_BianchiBot_vs_ErrigoBot_RvR_s27729",
+          "path": "v14_2/foil/V142_GRP_BianchiBot_vs_ErrigoBot_RvR_s27729.replay.json",
+          "name": "V142_GRP_BianchiBot_vs_ErrigoBot_RvR_s27729",
           "weapon": "foil",
-          "size": 622637,
-          "mtimeMs": 1798217454646
+          "size": 379585,
+          "mtimeMs": 1798294167458
         },
         {
-          "path": "v14_1/foil/V141_GRP_BianchiBot_vs_NadiBot_RvR_s27731.replay.json",
-          "name": "V141_GRP_BianchiBot_vs_NadiBot_RvR_s27731",
+          "path": "v14_2/foil/V142_GRP_BianchiBot_vs_NadiBot_RvR_s27731.replay.json",
+          "name": "V142_GRP_BianchiBot_vs_NadiBot_RvR_s27731",
           "weapon": "foil",
-          "size": 674176,
-          "mtimeMs": 1798217454646
+          "size": 643635,
+          "mtimeMs": 1798294167459
         },
         {
-          "path": "v14_1/foil/V141_GRP_BianchiBot_vs_ShikineBot_RvR_s27730.replay.json",
-          "name": "V141_GRP_BianchiBot_vs_ShikineBot_RvR_s27730",
+          "path": "v14_2/foil/V142_GRP_BianchiBot_vs_ShikineBot_RvR_s27730.replay.json",
+          "name": "V142_GRP_BianchiBot_vs_ShikineBot_RvR_s27730",
           "weapon": "foil",
-          "size": 450065,
-          "mtimeMs": 1798217454646
+          "size": 668938,
+          "mtimeMs": 1798294167460
         },
         {
-          "path": "v14_1/foil/V141_GRP_CheungBot_vs_BianchiBot_LvR_s27712.replay.json",
-          "name": "V141_GRP_CheungBot_vs_BianchiBot_LvR_s27712",
+          "path": "v14_2/foil/V142_GRP_CheungBot_vs_BianchiBot_LvR_s27712.replay.json",
+          "name": "V142_GRP_CheungBot_vs_BianchiBot_LvR_s27712",
           "weapon": "foil",
-          "size": 432749,
-          "mtimeMs": 1798217454646
+          "size": 563665,
+          "mtimeMs": 1798294167462
         },
         {
-          "path": "v14_1/foil/V141_GRP_CheungBot_vs_ChoupenitchBot_LvR_s27711.replay.json",
-          "name": "V141_GRP_CheungBot_vs_ChoupenitchBot_LvR_s27711",
+          "path": "v14_2/foil/V142_GRP_CheungBot_vs_ChoupenitchBot_LvR_s27711.replay.json",
+          "name": "V142_GRP_CheungBot_vs_ChoupenitchBot_LvR_s27711",
           "weapon": "foil",
-          "size": 404893,
-          "mtimeMs": 1798217454647
+          "size": 533885,
+          "mtimeMs": 1798294167464
         },
         {
-          "path": "v14_1/foil/V141_GRP_CheungBot_vs_ErrigoBot_LvR_s27714.replay.json",
-          "name": "V141_GRP_CheungBot_vs_ErrigoBot_LvR_s27714",
+          "path": "v14_2/foil/V142_GRP_CheungBot_vs_ErrigoBot_LvR_s27714.replay.json",
+          "name": "V142_GRP_CheungBot_vs_ErrigoBot_LvR_s27714",
           "weapon": "foil",
-          "size": 552011,
-          "mtimeMs": 1798217454647
+          "size": 538959,
+          "mtimeMs": 1798294167465
         },
         {
-          "path": "v14_1/foil/V141_GRP_CheungBot_vs_FoconiBot_LvR_s27702.replay.json",
-          "name": "V141_GRP_CheungBot_vs_FoconiBot_LvR_s27702",
+          "path": "v14_2/foil/V142_GRP_CheungBot_vs_FoconiBot_LvR_s27702.replay.json",
+          "name": "V142_GRP_CheungBot_vs_FoconiBot_LvR_s27702",
           "weapon": "foil",
-          "size": 348841,
-          "mtimeMs": 1798217454647
+          "size": 399979,
+          "mtimeMs": 1798294167467
         },
         {
-          "path": "v14_1/foil/V141_GRP_CheungBot_vs_KieferBot_LvL_s27710.replay.json",
-          "name": "V141_GRP_CheungBot_vs_KieferBot_LvL_s27710",
+          "path": "v14_2/foil/V142_GRP_CheungBot_vs_KieferBot_LvL_s27710.replay.json",
+          "name": "V142_GRP_CheungBot_vs_KieferBot_LvL_s27710",
           "weapon": "foil",
-          "size": 480879,
-          "mtimeMs": 1798217454647
+          "size": 576057,
+          "mtimeMs": 1798294167468
         },
         {
-          "path": "v14_1/foil/V141_GRP_CheungBot_vs_MassialasBot_LvL_s27713.replay.json",
-          "name": "V141_GRP_CheungBot_vs_MassialasBot_LvL_s27713",
+          "path": "v14_2/foil/V142_GRP_CheungBot_vs_MassialasBot_LvL_s27713.replay.json",
+          "name": "V142_GRP_CheungBot_vs_MassialasBot_LvL_s27713",
           "weapon": "foil",
-          "size": 780397,
-          "mtimeMs": 1798217454648
+          "size": 588662,
+          "mtimeMs": 1798294167471
         },
         {
-          "path": "v14_1/foil/V141_GRP_CheungBot_vs_NadiBot_LvR_s27716.replay.json",
-          "name": "V141_GRP_CheungBot_vs_NadiBot_LvR_s27716",
+          "path": "v14_2/foil/V142_GRP_CheungBot_vs_NadiBot_LvR_s27716.replay.json",
+          "name": "V142_GRP_CheungBot_vs_NadiBot_LvR_s27716",
           "weapon": "foil",
-          "size": 758945,
-          "mtimeMs": 1798217454649
+          "size": 675603,
+          "mtimeMs": 1798294167473
         },
         {
-          "path": "v14_1/foil/V141_GRP_CheungBot_vs_ShikineBot_LvR_s27715.replay.json",
-          "name": "V141_GRP_CheungBot_vs_ShikineBot_LvR_s27715",
+          "path": "v14_2/foil/V142_GRP_CheungBot_vs_ShikineBot_LvR_s27715.replay.json",
+          "name": "V142_GRP_CheungBot_vs_ShikineBot_LvR_s27715",
           "weapon": "foil",
-          "size": 993888,
-          "mtimeMs": 1798217454649
+          "size": 358156,
+          "mtimeMs": 1798294167474
         },
         {
-          "path": "v14_1/foil/V141_GRP_ChoupenitchBot_vs_BianchiBot_RvR_s27723.replay.json",
-          "name": "V141_GRP_ChoupenitchBot_vs_BianchiBot_RvR_s27723",
+          "path": "v14_2/foil/V142_GRP_ChoupenitchBot_vs_BianchiBot_RvR_s27723.replay.json",
+          "name": "V142_GRP_ChoupenitchBot_vs_BianchiBot_RvR_s27723",
           "weapon": "foil",
-          "size": 395471,
-          "mtimeMs": 1798217454649
+          "size": 358033,
+          "mtimeMs": 1798294167475
         },
         {
-          "path": "v14_1/foil/V141_GRP_ChoupenitchBot_vs_ErrigoBot_RvR_s27725.replay.json",
-          "name": "V141_GRP_ChoupenitchBot_vs_ErrigoBot_RvR_s27725",
+          "path": "v14_2/foil/V142_GRP_ChoupenitchBot_vs_ErrigoBot_RvR_s27725.replay.json",
+          "name": "V142_GRP_ChoupenitchBot_vs_ErrigoBot_RvR_s27725",
           "weapon": "foil",
-          "size": 669214,
-          "mtimeMs": 1798217454650
+          "size": 385849,
+          "mtimeMs": 1798294167476
         },
         {
-          "path": "v14_1/foil/V141_GRP_ChoupenitchBot_vs_NadiBot_RvR_s27727.replay.json",
-          "name": "V141_GRP_ChoupenitchBot_vs_NadiBot_RvR_s27727",
+          "path": "v14_2/foil/V142_GRP_ChoupenitchBot_vs_NadiBot_RvR_s27727.replay.json",
+          "name": "V142_GRP_ChoupenitchBot_vs_NadiBot_RvR_s27727",
           "weapon": "foil",
-          "size": 676603,
-          "mtimeMs": 1798217454650
+          "size": 464718,
+          "mtimeMs": 1798294167477
         },
         {
-          "path": "v14_1/foil/V141_GRP_ChoupenitchBot_vs_ShikineBot_RvR_s27726.replay.json",
-          "name": "V141_GRP_ChoupenitchBot_vs_ShikineBot_RvR_s27726",
+          "path": "v14_2/foil/V142_GRP_ChoupenitchBot_vs_ShikineBot_RvR_s27726.replay.json",
+          "name": "V142_GRP_ChoupenitchBot_vs_ShikineBot_RvR_s27726",
           "weapon": "foil",
-          "size": 529029,
-          "mtimeMs": 1798217454650
+          "size": 733046,
+          "mtimeMs": 1798294167479
         },
         {
-          "path": "v14_1/foil/V141_GRP_ErrigoBot_vs_NadiBot_RvR_s27736.replay.json",
-          "name": "V141_GRP_ErrigoBot_vs_NadiBot_RvR_s27736",
+          "path": "v14_2/foil/V142_GRP_ErrigoBot_vs_NadiBot_RvR_s27736.replay.json",
+          "name": "V142_GRP_ErrigoBot_vs_NadiBot_RvR_s27736",
           "weapon": "foil",
-          "size": 782790,
-          "mtimeMs": 1798217454651
+          "size": 633626,
+          "mtimeMs": 1798294167481
         },
         {
-          "path": "v14_1/foil/V141_GRP_ErrigoBot_vs_ShikineBot_RvR_s27735.replay.json",
-          "name": "V141_GRP_ErrigoBot_vs_ShikineBot_RvR_s27735",
+          "path": "v14_2/foil/V142_GRP_ErrigoBot_vs_ShikineBot_RvR_s27735.replay.json",
+          "name": "V142_GRP_ErrigoBot_vs_ShikineBot_RvR_s27735",
           "weapon": "foil",
-          "size": 759887,
-          "mtimeMs": 1798217454651
+          "size": 681501,
+          "mtimeMs": 1798294167483
         },
         {
-          "path": "v14_1/foil/V141_GRP_FoconiBot_vs_BianchiBot_RvR_s27705.replay.json",
-          "name": "V141_GRP_FoconiBot_vs_BianchiBot_RvR_s27705",
+          "path": "v14_2/foil/V142_GRP_FoconiBot_vs_BianchiBot_RvR_s27705.replay.json",
+          "name": "V142_GRP_FoconiBot_vs_BianchiBot_RvR_s27705",
           "weapon": "foil",
-          "size": 582871,
-          "mtimeMs": 1798217454651
+          "size": 402731,
+          "mtimeMs": 1798294167484
         },
         {
-          "path": "v14_1/foil/V141_GRP_FoconiBot_vs_ChoupenitchBot_RvR_s27704.replay.json",
-          "name": "V141_GRP_FoconiBot_vs_ChoupenitchBot_RvR_s27704",
+          "path": "v14_2/foil/V142_GRP_FoconiBot_vs_ChoupenitchBot_RvR_s27704.replay.json",
+          "name": "V142_GRP_FoconiBot_vs_ChoupenitchBot_RvR_s27704",
           "weapon": "foil",
-          "size": 298475,
-          "mtimeMs": 1798217454651
+          "size": 380564,
+          "mtimeMs": 1798294167485
         },
         {
-          "path": "v14_1/foil/V141_GRP_FoconiBot_vs_ErrigoBot_RvR_s27707.replay.json",
-          "name": "V141_GRP_FoconiBot_vs_ErrigoBot_RvR_s27707",
+          "path": "v14_2/foil/V142_GRP_FoconiBot_vs_ErrigoBot_RvR_s27707.replay.json",
+          "name": "V142_GRP_FoconiBot_vs_ErrigoBot_RvR_s27707",
           "weapon": "foil",
-          "size": 404839,
-          "mtimeMs": 1798217454652
+          "size": 603546,
+          "mtimeMs": 1798294167487
         },
         {
-          "path": "v14_1/foil/V141_GRP_FoconiBot_vs_NadiBot_RvR_s27709.replay.json",
-          "name": "V141_GRP_FoconiBot_vs_NadiBot_RvR_s27709",
+          "path": "v14_2/foil/V142_GRP_FoconiBot_vs_NadiBot_RvR_s27709.replay.json",
+          "name": "V142_GRP_FoconiBot_vs_NadiBot_RvR_s27709",
           "weapon": "foil",
-          "size": 519425,
-          "mtimeMs": 1798217454652
+          "size": 479243,
+          "mtimeMs": 1798294167488
         },
         {
-          "path": "v14_1/foil/V141_GRP_FoconiBot_vs_ShikineBot_RvR_s27708.replay.json",
-          "name": "V141_GRP_FoconiBot_vs_ShikineBot_RvR_s27708",
+          "path": "v14_2/foil/V142_GRP_FoconiBot_vs_ShikineBot_RvR_s27708.replay.json",
+          "name": "V142_GRP_FoconiBot_vs_ShikineBot_RvR_s27708",
           "weapon": "foil",
-          "size": 483659,
-          "mtimeMs": 1798217454652
+          "size": 574931,
+          "mtimeMs": 1798294167490
         },
         {
-          "path": "v14_1/foil/V141_GRP_KieferBot_vs_BianchiBot_LvR_s27718.replay.json",
-          "name": "V141_GRP_KieferBot_vs_BianchiBot_LvR_s27718",
+          "path": "v14_2/foil/V142_GRP_KieferBot_vs_BianchiBot_LvR_s27718.replay.json",
+          "name": "V142_GRP_KieferBot_vs_BianchiBot_LvR_s27718",
           "weapon": "foil",
-          "size": 676905,
-          "mtimeMs": 1798217454652
+          "size": 460549,
+          "mtimeMs": 1798294167491
         },
         {
-          "path": "v14_1/foil/V141_GRP_KieferBot_vs_ChoupenitchBot_LvR_s27717.replay.json",
-          "name": "V141_GRP_KieferBot_vs_ChoupenitchBot_LvR_s27717",
+          "path": "v14_2/foil/V142_GRP_KieferBot_vs_ChoupenitchBot_LvR_s27717.replay.json",
+          "name": "V142_GRP_KieferBot_vs_ChoupenitchBot_LvR_s27717",
           "weapon": "foil",
-          "size": 511252,
-          "mtimeMs": 1798217454653
+          "size": 339607,
+          "mtimeMs": 1798294167492
         },
         {
-          "path": "v14_1/foil/V141_GRP_KieferBot_vs_ErrigoBot_LvR_s27720.replay.json",
-          "name": "V141_GRP_KieferBot_vs_ErrigoBot_LvR_s27720",
+          "path": "v14_2/foil/V142_GRP_KieferBot_vs_ErrigoBot_LvR_s27720.replay.json",
+          "name": "V142_GRP_KieferBot_vs_ErrigoBot_LvR_s27720",
           "weapon": "foil",
-          "size": 534901,
-          "mtimeMs": 1798217454653
+          "size": 447911,
+          "mtimeMs": 1798294167494
         },
         {
-          "path": "v14_1/foil/V141_GRP_KieferBot_vs_FoconiBot_LvR_s27703.replay.json",
-          "name": "V141_GRP_KieferBot_vs_FoconiBot_LvR_s27703",
+          "path": "v14_2/foil/V142_GRP_KieferBot_vs_FoconiBot_LvR_s27703.replay.json",
+          "name": "V142_GRP_KieferBot_vs_FoconiBot_LvR_s27703",
           "weapon": "foil",
-          "size": 460684,
-          "mtimeMs": 1798217454653
+          "size": 382560,
+          "mtimeMs": 1798294167495
         },
         {
-          "path": "v14_1/foil/V141_GRP_KieferBot_vs_MassialasBot_LvL_s27719.replay.json",
-          "name": "V141_GRP_KieferBot_vs_MassialasBot_LvL_s27719",
+          "path": "v14_2/foil/V142_GRP_KieferBot_vs_MassialasBot_LvL_s27719.replay.json",
+          "name": "V142_GRP_KieferBot_vs_MassialasBot_LvL_s27719",
           "weapon": "foil",
-          "size": 747322,
-          "mtimeMs": 1798217454653
+          "size": 622223,
+          "mtimeMs": 1798294167497
         },
         {
-          "path": "v14_1/foil/V141_GRP_KieferBot_vs_NadiBot_LvR_s27722.replay.json",
-          "name": "V141_GRP_KieferBot_vs_NadiBot_LvR_s27722",
+          "path": "v14_2/foil/V142_GRP_KieferBot_vs_NadiBot_LvR_s27722.replay.json",
+          "name": "V142_GRP_KieferBot_vs_NadiBot_LvR_s27722",
           "weapon": "foil",
-          "size": 493527,
-          "mtimeMs": 1798217454653
+          "size": 401858,
+          "mtimeMs": 1798294167498
         },
         {
-          "path": "v14_1/foil/V141_GRP_KieferBot_vs_ShikineBot_LvR_s27721.replay.json",
-          "name": "V141_GRP_KieferBot_vs_ShikineBot_LvR_s27721",
+          "path": "v14_2/foil/V142_GRP_KieferBot_vs_ShikineBot_LvR_s27721.replay.json",
+          "name": "V142_GRP_KieferBot_vs_ShikineBot_LvR_s27721",
           "weapon": "foil",
-          "size": 739972,
-          "mtimeMs": 1798217454654
+          "size": 612137,
+          "mtimeMs": 1798294167499
         },
         {
-          "path": "v14_1/foil/V141_GRP_MassialasBot_vs_BianchiBot_LvR_s27728.replay.json",
-          "name": "V141_GRP_MassialasBot_vs_BianchiBot_LvR_s27728",
+          "path": "v14_2/foil/V142_GRP_MassialasBot_vs_BianchiBot_LvR_s27728.replay.json",
+          "name": "V142_GRP_MassialasBot_vs_BianchiBot_LvR_s27728",
           "weapon": "foil",
-          "size": 497606,
-          "mtimeMs": 1798217454654
+          "size": 431641,
+          "mtimeMs": 1798294167501
         },
         {
-          "path": "v14_1/foil/V141_GRP_MassialasBot_vs_ChoupenitchBot_LvR_s27724.replay.json",
-          "name": "V141_GRP_MassialasBot_vs_ChoupenitchBot_LvR_s27724",
+          "path": "v14_2/foil/V142_GRP_MassialasBot_vs_ChoupenitchBot_LvR_s27724.replay.json",
+          "name": "V142_GRP_MassialasBot_vs_ChoupenitchBot_LvR_s27724",
           "weapon": "foil",
-          "size": 769507,
-          "mtimeMs": 1798217454654
+          "size": 373225,
+          "mtimeMs": 1798294167502
         },
         {
-          "path": "v14_1/foil/V141_GRP_MassialasBot_vs_ErrigoBot_LvR_s27732.replay.json",
-          "name": "V141_GRP_MassialasBot_vs_ErrigoBot_LvR_s27732",
+          "path": "v14_2/foil/V142_GRP_MassialasBot_vs_ErrigoBot_LvR_s27732.replay.json",
+          "name": "V142_GRP_MassialasBot_vs_ErrigoBot_LvR_s27732",
           "weapon": "foil",
-          "size": 798992,
-          "mtimeMs": 1798217454655
+          "size": 666503,
+          "mtimeMs": 1798294167504
         },
         {
-          "path": "v14_1/foil/V141_GRP_MassialasBot_vs_FoconiBot_LvR_s27706.replay.json",
-          "name": "V141_GRP_MassialasBot_vs_FoconiBot_LvR_s27706",
+          "path": "v14_2/foil/V142_GRP_MassialasBot_vs_FoconiBot_LvR_s27706.replay.json",
+          "name": "V142_GRP_MassialasBot_vs_FoconiBot_LvR_s27706",
           "weapon": "foil",
-          "size": 401770,
-          "mtimeMs": 1798217454655
+          "size": 483403,
+          "mtimeMs": 1798294167505
         },
         {
-          "path": "v14_1/foil/V141_GRP_MassialasBot_vs_NadiBot_LvR_s27734.replay.json",
-          "name": "V141_GRP_MassialasBot_vs_NadiBot_LvR_s27734",
+          "path": "v14_2/foil/V142_GRP_MassialasBot_vs_NadiBot_LvR_s27734.replay.json",
+          "name": "V142_GRP_MassialasBot_vs_NadiBot_LvR_s27734",
           "weapon": "foil",
-          "size": 648703,
-          "mtimeMs": 1798217454655
+          "size": 330654,
+          "mtimeMs": 1798294167506
         },
         {
-          "path": "v14_1/foil/V141_GRP_MassialasBot_vs_ShikineBot_LvR_s27733.replay.json",
-          "name": "V141_GRP_MassialasBot_vs_ShikineBot_LvR_s27733",
+          "path": "v14_2/foil/V142_GRP_MassialasBot_vs_ShikineBot_LvR_s27733.replay.json",
+          "name": "V142_GRP_MassialasBot_vs_ShikineBot_LvR_s27733",
           "weapon": "foil",
-          "size": 1116171,
-          "mtimeMs": 1798217454656
+          "size": 635636,
+          "mtimeMs": 1798294167508
         },
         {
-          "path": "v14_1/foil/V141_GRP_ShikineBot_vs_NadiBot_RvR_s27737.replay.json",
-          "name": "V141_GRP_ShikineBot_vs_NadiBot_RvR_s27737",
+          "path": "v14_2/foil/V142_GRP_ShikineBot_vs_NadiBot_RvR_s27737.replay.json",
+          "name": "V142_GRP_ShikineBot_vs_NadiBot_RvR_s27737",
           "weapon": "foil",
-          "size": 933118,
-          "mtimeMs": 1798217454656
+          "size": 975331,
+          "mtimeMs": 1798294167509
         },
         {
-          "path": "v14_1/sabre/DE_V141_GOLD_SameleBot_1.93m_vs_HeathcockBot_1.85m_LvR_s27708.replay.json",
-          "name": "DE_V141_GOLD_SameleBot_1.93m_vs_HeathcockBot_1.85m_LvR_s27708",
+          "path": "v14_2/sabre/DE_V142_GOLD_SameleBot_1.93m_vs_HeathcockBot_1.85m_LvR_s27708.replay.json",
+          "name": "DE_V142_GOLD_SameleBot_1.93m_vs_HeathcockBot_1.85m_LvR_s27708",
           "weapon": "sabre",
-          "size": 197056,
-          "mtimeMs": 1798217454657
+          "size": 184293,
+          "mtimeMs": 1798294167511
         },
         {
-          "path": "v14_1/sabre/DE_V141_BRONZE_OhBot_1.92m_vs_NadiBot_1.88m_RvR_s27709.replay.json",
-          "name": "DE_V141_BRONZE_OhBot_1.92m_vs_NadiBot_1.88m_RvR_s27709",
+          "path": "v14_2/sabre/DE_V142_BRONZE_KharlanBot_1.73m_vs_ApithyBot_1.78m_RvR_s27709.replay.json",
+          "name": "DE_V142_BRONZE_KharlanBot_1.73m_vs_ApithyBot_1.78m_RvR_s27709",
           "weapon": "sabre",
-          "size": 308800,
-          "mtimeMs": 1798217454657
+          "size": 254744,
+          "mtimeMs": 1798294167510
         },
         {
-          "path": "v14_1/sabre/DE_V141_SF1_SameleBot_1.93m_vs_OhBot_1.92m_LvR_s27706.replay.json",
-          "name": "DE_V141_SF1_SameleBot_1.93m_vs_OhBot_1.92m_LvR_s27706",
+          "path": "v14_2/sabre/DE_V142_SF1_KharlanBot_1.73m_vs_HeathcockBot_1.85m_RvR_s27706.replay.json",
+          "name": "DE_V142_SF1_KharlanBot_1.73m_vs_HeathcockBot_1.85m_RvR_s27706",
           "weapon": "sabre",
-          "size": 211691,
-          "mtimeMs": 1798217454658
+          "size": 174540,
+          "mtimeMs": 1798294167516
         },
         {
-          "path": "v14_1/sabre/DE_V141_SF2_NadiBot_1.88m_vs_HeathcockBot_1.85m_RvR_s27707.replay.json",
-          "name": "DE_V141_SF2_NadiBot_1.88m_vs_HeathcockBot_1.85m_RvR_s27707",
+          "path": "v14_2/sabre/DE_V142_SF2_SameleBot_1.93m_vs_ApithyBot_1.78m_LvR_s27707.replay.json",
+          "name": "DE_V142_SF2_SameleBot_1.93m_vs_ApithyBot_1.78m_LvR_s27707",
           "weapon": "sabre",
-          "size": 187686,
-          "mtimeMs": 1798217454658
+          "size": 174227,
+          "mtimeMs": 1798294167518
         },
         {
-          "path": "v14_1/sabre/DE_V141_QF1_SameleBot_1.93m_vs_SzilagyiBot_1.80m_LvR_s27702.replay.json",
-          "name": "DE_V141_QF1_SameleBot_1.93m_vs_SzilagyiBot_1.80m_LvR_s27702",
+          "path": "v14_2/sabre/DE_V142_QF1_NadiBot_1.88m_vs_KharlanBot_1.73m_RvR_s27702.replay.json",
+          "name": "DE_V142_QF1_NadiBot_1.88m_vs_KharlanBot_1.73m_RvR_s27702",
           "weapon": "sabre",
-          "size": 166092,
-          "mtimeMs": 1798217454658
+          "size": 188640,
+          "mtimeMs": 1798294167513
         },
         {
-          "path": "v14_1/sabre/DE_V141_QF2_OhBot_1.92m_vs_BazadzeBot_1.86m_RvR_s27703.replay.json",
-          "name": "DE_V141_QF2_OhBot_1.92m_vs_BazadzeBot_1.86m_RvR_s27703",
+          "path": "v14_2/sabre/DE_V142_QF2_HeathcockBot_1.85m_vs_DershwitzBot_1.83m_RvR_s27703.replay.json",
+          "name": "DE_V142_QF2_HeathcockBot_1.85m_vs_DershwitzBot_1.83m_RvR_s27703",
           "weapon": "sabre",
-          "size": 242166,
-          "mtimeMs": 1798217454658
+          "size": 192348,
+          "mtimeMs": 1798294167514
         },
         {
-          "path": "v14_1/sabre/DE_V141_QF3_DershwitzBot_1.83m_vs_NadiBot_1.88m_RvR_s27704.replay.json",
-          "name": "DE_V141_QF3_DershwitzBot_1.83m_vs_NadiBot_1.88m_RvR_s27704",
+          "path": "v14_2/sabre/DE_V142_QF3_SameleBot_1.93m_vs_BazadzeBot_1.86m_LvR_s27704.replay.json",
+          "name": "DE_V142_QF3_SameleBot_1.93m_vs_BazadzeBot_1.86m_LvR_s27704",
           "weapon": "sabre",
-          "size": 209169,
-          "mtimeMs": 1798217454658
+          "size": 199315,
+          "mtimeMs": 1798294167515
         },
         {
-          "path": "v14_1/sabre/DE_V141_QF4_HeathcockBot_1.85m_vs_KharlanBot_1.73m_RvR_s27705.replay.json",
-          "name": "DE_V141_QF4_HeathcockBot_1.85m_vs_KharlanBot_1.73m_RvR_s27705",
+          "path": "v14_2/sabre/DE_V142_QF4_ApithyBot_1.78m_vs_SzilagyiBot_1.80m_RvR_s27705.replay.json",
+          "name": "DE_V142_QF4_ApithyBot_1.78m_vs_SzilagyiBot_1.80m_RvR_s27705",
           "weapon": "sabre",
-          "size": 140925,
-          "mtimeMs": 1798217454658
+          "size": 260100,
+          "mtimeMs": 1798294167515
         },
         {
-          "path": "v14_1/sabre/DE_V141_PLAYIN_ApithyBot_1.78m_vs_SzilagyiBot_1.80m_RvR_s27701.replay.json",
-          "name": "DE_V141_PLAYIN_ApithyBot_1.78m_vs_SzilagyiBot_1.80m_RvR_s27701",
+          "path": "v14_2/sabre/DE_V142_PLAYIN_OhBot_1.92m_vs_KharlanBot_1.73m_RvR_s27701.replay.json",
+          "name": "DE_V142_PLAYIN_OhBot_1.92m_vs_KharlanBot_1.73m_RvR_s27701",
           "weapon": "sabre",
-          "size": 225124,
-          "mtimeMs": 1798217454657
+          "size": 157242,
+          "mtimeMs": 1798294167512
         },
         {
-          "path": "v14_1/sabre/V141_GRP_ApithyBot_vs_KharlanBot_RvR_s27835.replay.json",
-          "name": "V141_GRP_ApithyBot_vs_KharlanBot_RvR_s27835",
+          "path": "v14_2/sabre/V142_GRP_ApithyBot_vs_KharlanBot_RvR_s27835.replay.json",
+          "name": "V142_GRP_ApithyBot_vs_KharlanBot_RvR_s27835",
           "weapon": "sabre",
-          "size": 258259,
-          "mtimeMs": 1798217454659
+          "size": 215402,
+          "mtimeMs": 1798294167519
         },
         {
-          "path": "v14_1/sabre/V141_GRP_ApithyBot_vs_NadiBot_RvR_s27836.replay.json",
-          "name": "V141_GRP_ApithyBot_vs_NadiBot_RvR_s27836",
+          "path": "v14_2/sabre/V142_GRP_ApithyBot_vs_NadiBot_RvR_s27836.replay.json",
+          "name": "V142_GRP_ApithyBot_vs_NadiBot_RvR_s27836",
           "weapon": "sabre",
-          "size": 233158,
-          "mtimeMs": 1798217454659
+          "size": 166460,
+          "mtimeMs": 1798294167520
         },
         {
-          "path": "v14_1/sabre/V141_GRP_BazadzeBot_vs_ApithyBot_RvR_s27820.replay.json",
-          "name": "V141_GRP_BazadzeBot_vs_ApithyBot_RvR_s27820",
+          "path": "v14_2/sabre/V142_GRP_BazadzeBot_vs_ApithyBot_RvR_s27820.replay.json",
+          "name": "V142_GRP_BazadzeBot_vs_ApithyBot_RvR_s27820",
           "weapon": "sabre",
-          "size": 214509,
-          "mtimeMs": 1798217454659
+          "size": 230123,
+          "mtimeMs": 1798294167521
         },
         {
-          "path": "v14_1/sabre/V141_GRP_BazadzeBot_vs_DershwitzBot_RvR_s27817.replay.json",
-          "name": "V141_GRP_BazadzeBot_vs_DershwitzBot_RvR_s27817",
+          "path": "v14_2/sabre/V142_GRP_BazadzeBot_vs_DershwitzBot_RvR_s27817.replay.json",
+          "name": "V142_GRP_BazadzeBot_vs_DershwitzBot_RvR_s27817",
           "weapon": "sabre",
-          "size": 158544,
-          "mtimeMs": 1798217454659
+          "size": 134725,
+          "mtimeMs": 1798294167521
         },
         {
-          "path": "v14_1/sabre/V141_GRP_BazadzeBot_vs_HeathcockBot_RvR_s27818.replay.json",
-          "name": "V141_GRP_BazadzeBot_vs_HeathcockBot_RvR_s27818",
+          "path": "v14_2/sabre/V142_GRP_BazadzeBot_vs_HeathcockBot_RvR_s27818.replay.json",
+          "name": "V142_GRP_BazadzeBot_vs_HeathcockBot_RvR_s27818",
           "weapon": "sabre",
-          "size": 184767,
-          "mtimeMs": 1798217454659
+          "size": 195317,
+          "mtimeMs": 1798294167522
         },
         {
-          "path": "v14_1/sabre/V141_GRP_BazadzeBot_vs_KharlanBot_RvR_s27821.replay.json",
-          "name": "V141_GRP_BazadzeBot_vs_KharlanBot_RvR_s27821",
+          "path": "v14_2/sabre/V142_GRP_BazadzeBot_vs_KharlanBot_RvR_s27821.replay.json",
+          "name": "V142_GRP_BazadzeBot_vs_KharlanBot_RvR_s27821",
           "weapon": "sabre",
-          "size": 261228,
-          "mtimeMs": 1798217454659
+          "size": 229473,
+          "mtimeMs": 1798294167523
         },
         {
-          "path": "v14_1/sabre/V141_GRP_BazadzeBot_vs_NadiBot_RvR_s27822.replay.json",
-          "name": "V141_GRP_BazadzeBot_vs_NadiBot_RvR_s27822",
+          "path": "v14_2/sabre/V142_GRP_BazadzeBot_vs_NadiBot_RvR_s27822.replay.json",
+          "name": "V142_GRP_BazadzeBot_vs_NadiBot_RvR_s27822",
           "weapon": "sabre",
-          "size": 142605,
-          "mtimeMs": 1798217454659
+          "size": 224903,
+          "mtimeMs": 1798294167523
         },
         {
-          "path": "v14_1/sabre/V141_GRP_DershwitzBot_vs_ApithyBot_RvR_s27825.replay.json",
-          "name": "V141_GRP_DershwitzBot_vs_ApithyBot_RvR_s27825",
+          "path": "v14_2/sabre/V142_GRP_DershwitzBot_vs_ApithyBot_RvR_s27825.replay.json",
+          "name": "V142_GRP_DershwitzBot_vs_ApithyBot_RvR_s27825",
           "weapon": "sabre",
-          "size": 160135,
-          "mtimeMs": 1798217454660
+          "size": 186285,
+          "mtimeMs": 1798294167524
         },
         {
-          "path": "v14_1/sabre/V141_GRP_DershwitzBot_vs_HeathcockBot_RvR_s27823.replay.json",
-          "name": "V141_GRP_DershwitzBot_vs_HeathcockBot_RvR_s27823",
+          "path": "v14_2/sabre/V142_GRP_DershwitzBot_vs_HeathcockBot_RvR_s27823.replay.json",
+          "name": "V142_GRP_DershwitzBot_vs_HeathcockBot_RvR_s27823",
           "weapon": "sabre",
-          "size": 248916,
-          "mtimeMs": 1798217454660
+          "size": 203846,
+          "mtimeMs": 1798294167525
         },
         {
-          "path": "v14_1/sabre/V141_GRP_DershwitzBot_vs_KharlanBot_RvR_s27826.replay.json",
-          "name": "V141_GRP_DershwitzBot_vs_KharlanBot_RvR_s27826",
+          "path": "v14_2/sabre/V142_GRP_DershwitzBot_vs_KharlanBot_RvR_s27826.replay.json",
+          "name": "V142_GRP_DershwitzBot_vs_KharlanBot_RvR_s27826",
           "weapon": "sabre",
-          "size": 137347,
-          "mtimeMs": 1798217454660
+          "size": 228628,
+          "mtimeMs": 1798294167526
         },
         {
-          "path": "v14_1/sabre/V141_GRP_DershwitzBot_vs_NadiBot_RvR_s27827.replay.json",
-          "name": "V141_GRP_DershwitzBot_vs_NadiBot_RvR_s27827",
+          "path": "v14_2/sabre/V142_GRP_DershwitzBot_vs_NadiBot_RvR_s27827.replay.json",
+          "name": "V142_GRP_DershwitzBot_vs_NadiBot_RvR_s27827",
           "weapon": "sabre",
-          "size": 230544,
-          "mtimeMs": 1798217454660
+          "size": 199306,
+          "mtimeMs": 1798294167526
         },
         {
-          "path": "v14_1/sabre/V141_GRP_HeathcockBot_vs_ApithyBot_RvR_s27829.replay.json",
-          "name": "V141_GRP_HeathcockBot_vs_ApithyBot_RvR_s27829",
+          "path": "v14_2/sabre/V142_GRP_HeathcockBot_vs_ApithyBot_RvR_s27829.replay.json",
+          "name": "V142_GRP_HeathcockBot_vs_ApithyBot_RvR_s27829",
           "weapon": "sabre",
-          "size": 217979,
-          "mtimeMs": 1798217454660
+          "size": 210799,
+          "mtimeMs": 1798294167527
         },
         {
-          "path": "v14_1/sabre/V141_GRP_HeathcockBot_vs_KharlanBot_RvR_s27830.replay.json",
-          "name": "V141_GRP_HeathcockBot_vs_KharlanBot_RvR_s27830",
+          "path": "v14_2/sabre/V142_GRP_HeathcockBot_vs_KharlanBot_RvR_s27830.replay.json",
+          "name": "V142_GRP_HeathcockBot_vs_KharlanBot_RvR_s27830",
           "weapon": "sabre",
-          "size": 160120,
-          "mtimeMs": 1798217454660
+          "size": 128005,
+          "mtimeMs": 1798294167527
         },
         {
-          "path": "v14_1/sabre/V141_GRP_HeathcockBot_vs_NadiBot_RvR_s27831.replay.json",
-          "name": "V141_GRP_HeathcockBot_vs_NadiBot_RvR_s27831",
+          "path": "v14_2/sabre/V142_GRP_HeathcockBot_vs_NadiBot_RvR_s27831.replay.json",
+          "name": "V142_GRP_HeathcockBot_vs_NadiBot_RvR_s27831",
           "weapon": "sabre",
-          "size": 248516,
-          "mtimeMs": 1798217454661
+          "size": 258681,
+          "mtimeMs": 1798294167528
         },
         {
-          "path": "v14_1/sabre/V141_GRP_KharlanBot_vs_NadiBot_RvR_s27837.replay.json",
-          "name": "V141_GRP_KharlanBot_vs_NadiBot_RvR_s27837",
+          "path": "v14_2/sabre/V142_GRP_KharlanBot_vs_NadiBot_RvR_s27837.replay.json",
+          "name": "V142_GRP_KharlanBot_vs_NadiBot_RvR_s27837",
           "weapon": "sabre",
-          "size": 237171,
-          "mtimeMs": 1798217454661
+          "size": 174831,
+          "mtimeMs": 1798294167529
         },
         {
-          "path": "v14_1/sabre/V141_GRP_OhBot_vs_ApithyBot_RvR_s27807.replay.json",
-          "name": "V141_GRP_OhBot_vs_ApithyBot_RvR_s27807",
+          "path": "v14_2/sabre/V142_GRP_OhBot_vs_ApithyBot_RvR_s27807.replay.json",
+          "name": "V142_GRP_OhBot_vs_ApithyBot_RvR_s27807",
           "weapon": "sabre",
-          "size": 171727,
-          "mtimeMs": 1798217454661
+          "size": 218516,
+          "mtimeMs": 1798294167530
         },
         {
-          "path": "v14_1/sabre/V141_GRP_OhBot_vs_BazadzeBot_RvR_s27803.replay.json",
-          "name": "V141_GRP_OhBot_vs_BazadzeBot_RvR_s27803",
+          "path": "v14_2/sabre/V142_GRP_OhBot_vs_BazadzeBot_RvR_s27803.replay.json",
+          "name": "V142_GRP_OhBot_vs_BazadzeBot_RvR_s27803",
           "weapon": "sabre",
-          "size": 192777,
-          "mtimeMs": 1798217454661
+          "size": 215214,
+          "mtimeMs": 1798294167531
         },
         {
-          "path": "v14_1/sabre/V141_GRP_OhBot_vs_DershwitzBot_RvR_s27804.replay.json",
-          "name": "V141_GRP_OhBot_vs_DershwitzBot_RvR_s27804",
+          "path": "v14_2/sabre/V142_GRP_OhBot_vs_DershwitzBot_RvR_s27804.replay.json",
+          "name": "V142_GRP_OhBot_vs_DershwitzBot_RvR_s27804",
           "weapon": "sabre",
-          "size": 217611,
-          "mtimeMs": 1798217454661
+          "size": 182157,
+          "mtimeMs": 1798294167532
         },
         {
-          "path": "v14_1/sabre/V141_GRP_OhBot_vs_HeathcockBot_RvR_s27805.replay.json",
-          "name": "V141_GRP_OhBot_vs_HeathcockBot_RvR_s27805",
+          "path": "v14_2/sabre/V142_GRP_OhBot_vs_HeathcockBot_RvR_s27805.replay.json",
+          "name": "V142_GRP_OhBot_vs_HeathcockBot_RvR_s27805",
           "weapon": "sabre",
-          "size": 178543,
-          "mtimeMs": 1798217454661
+          "size": 136076,
+          "mtimeMs": 1798294167532
         },
         {
-          "path": "v14_1/sabre/V141_GRP_OhBot_vs_KharlanBot_RvR_s27808.replay.json",
-          "name": "V141_GRP_OhBot_vs_KharlanBot_RvR_s27808",
+          "path": "v14_2/sabre/V142_GRP_OhBot_vs_KharlanBot_RvR_s27808.replay.json",
+          "name": "V142_GRP_OhBot_vs_KharlanBot_RvR_s27808",
           "weapon": "sabre",
-          "size": 262904,
-          "mtimeMs": 1798217454661
+          "size": 152447,
+          "mtimeMs": 1798294167533
         },
         {
-          "path": "v14_1/sabre/V141_GRP_OhBot_vs_NadiBot_RvR_s27809.replay.json",
-          "name": "V141_GRP_OhBot_vs_NadiBot_RvR_s27809",
+          "path": "v14_2/sabre/V142_GRP_OhBot_vs_NadiBot_RvR_s27809.replay.json",
+          "name": "V142_GRP_OhBot_vs_NadiBot_RvR_s27809",
           "weapon": "sabre",
-          "size": 271150,
-          "mtimeMs": 1798217454662
+          "size": 277404,
+          "mtimeMs": 1798294167534
         },
         {
-          "path": "v14_1/sabre/V141_GRP_OhBot_vs_SzilagyiBot_RvR_s27802.replay.json",
-          "name": "V141_GRP_OhBot_vs_SzilagyiBot_RvR_s27802",
+          "path": "v14_2/sabre/V142_GRP_OhBot_vs_SzilagyiBot_RvR_s27802.replay.json",
+          "name": "V142_GRP_OhBot_vs_SzilagyiBot_RvR_s27802",
           "weapon": "sabre",
-          "size": 206446,
-          "mtimeMs": 1798217454662
+          "size": 174022,
+          "mtimeMs": 1798294167535
         },
         {
-          "path": "v14_1/sabre/V141_GRP_SameleBot_vs_ApithyBot_LvR_s27832.replay.json",
-          "name": "V141_GRP_SameleBot_vs_ApithyBot_LvR_s27832",
+          "path": "v14_2/sabre/V142_GRP_SameleBot_vs_ApithyBot_LvR_s27832.replay.json",
+          "name": "V142_GRP_SameleBot_vs_ApithyBot_LvR_s27832",
           "weapon": "sabre",
-          "size": 216340,
-          "mtimeMs": 1798217454662
+          "size": 207785,
+          "mtimeMs": 1798294167536
         },
         {
-          "path": "v14_1/sabre/V141_GRP_SameleBot_vs_BazadzeBot_LvR_s27819.replay.json",
-          "name": "V141_GRP_SameleBot_vs_BazadzeBot_LvR_s27819",
+          "path": "v14_2/sabre/V142_GRP_SameleBot_vs_BazadzeBot_LvR_s27819.replay.json",
+          "name": "V142_GRP_SameleBot_vs_BazadzeBot_LvR_s27819",
           "weapon": "sabre",
-          "size": 242124,
-          "mtimeMs": 1798217454663
+          "size": 253247,
+          "mtimeMs": 1798294167537
         },
         {
-          "path": "v14_1/sabre/V141_GRP_SameleBot_vs_DershwitzBot_LvR_s27824.replay.json",
-          "name": "V141_GRP_SameleBot_vs_DershwitzBot_LvR_s27824",
+          "path": "v14_2/sabre/V142_GRP_SameleBot_vs_DershwitzBot_LvR_s27824.replay.json",
+          "name": "V142_GRP_SameleBot_vs_DershwitzBot_LvR_s27824",
           "weapon": "sabre",
-          "size": 163323,
-          "mtimeMs": 1798217454663
+          "size": 173296,
+          "mtimeMs": 1798294167538
         },
         {
-          "path": "v14_1/sabre/V141_GRP_SameleBot_vs_HeathcockBot_LvR_s27828.replay.json",
-          "name": "V141_GRP_SameleBot_vs_HeathcockBot_LvR_s27828",
+          "path": "v14_2/sabre/V142_GRP_SameleBot_vs_HeathcockBot_LvR_s27828.replay.json",
+          "name": "V142_GRP_SameleBot_vs_HeathcockBot_LvR_s27828",
           "weapon": "sabre",
-          "size": 143092,
-          "mtimeMs": 1798217454663
+          "size": 144722,
+          "mtimeMs": 1798294167539
         },
         {
-          "path": "v14_1/sabre/V141_GRP_SameleBot_vs_KharlanBot_LvR_s27833.replay.json",
-          "name": "V141_GRP_SameleBot_vs_KharlanBot_LvR_s27833",
+          "path": "v14_2/sabre/V142_GRP_SameleBot_vs_KharlanBot_LvR_s27833.replay.json",
+          "name": "V142_GRP_SameleBot_vs_KharlanBot_LvR_s27833",
           "weapon": "sabre",
-          "size": 135656,
-          "mtimeMs": 1798217454664
+          "size": 219957,
+          "mtimeMs": 1798294167540
         },
         {
-          "path": "v14_1/sabre/V141_GRP_SameleBot_vs_NadiBot_LvR_s27834.replay.json",
-          "name": "V141_GRP_SameleBot_vs_NadiBot_LvR_s27834",
+          "path": "v14_2/sabre/V142_GRP_SameleBot_vs_NadiBot_LvR_s27834.replay.json",
+          "name": "V142_GRP_SameleBot_vs_NadiBot_LvR_s27834",
           "weapon": "sabre",
-          "size": 222895,
-          "mtimeMs": 1798217454664
+          "size": 217359,
+          "mtimeMs": 1798294167540
         },
         {
-          "path": "v14_1/sabre/V141_GRP_SameleBot_vs_OhBot_LvR_s27806.replay.json",
-          "name": "V141_GRP_SameleBot_vs_OhBot_LvR_s27806",
+          "path": "v14_2/sabre/V142_GRP_SameleBot_vs_OhBot_LvR_s27806.replay.json",
+          "name": "V142_GRP_SameleBot_vs_OhBot_LvR_s27806",
           "weapon": "sabre",
-          "size": 207224,
-          "mtimeMs": 1798217454664
+          "size": 238877,
+          "mtimeMs": 1798294167541
         },
         {
-          "path": "v14_1/sabre/V141_GRP_SameleBot_vs_SzilagyiBot_LvR_s27813.replay.json",
-          "name": "V141_GRP_SameleBot_vs_SzilagyiBot_LvR_s27813",
+          "path": "v14_2/sabre/V142_GRP_SameleBot_vs_SzilagyiBot_LvR_s27813.replay.json",
+          "name": "V142_GRP_SameleBot_vs_SzilagyiBot_LvR_s27813",
           "weapon": "sabre",
-          "size": 155912,
-          "mtimeMs": 1798217454664
+          "size": 206017,
+          "mtimeMs": 1798294167542
         },
         {
-          "path": "v14_1/sabre/V141_GRP_SzilagyiBot_vs_ApithyBot_RvR_s27814.replay.json",
-          "name": "V141_GRP_SzilagyiBot_vs_ApithyBot_RvR_s27814",
+          "path": "v14_2/sabre/V142_GRP_SzilagyiBot_vs_ApithyBot_RvR_s27814.replay.json",
+          "name": "V142_GRP_SzilagyiBot_vs_ApithyBot_RvR_s27814",
           "weapon": "sabre",
-          "size": 271721,
-          "mtimeMs": 1798217454664
+          "size": 196654,
+          "mtimeMs": 1798294167542
         },
         {
-          "path": "v14_1/sabre/V141_GRP_SzilagyiBot_vs_BazadzeBot_RvR_s27810.replay.json",
-          "name": "V141_GRP_SzilagyiBot_vs_BazadzeBot_RvR_s27810",
+          "path": "v14_2/sabre/V142_GRP_SzilagyiBot_vs_BazadzeBot_RvR_s27810.replay.json",
+          "name": "V142_GRP_SzilagyiBot_vs_BazadzeBot_RvR_s27810",
           "weapon": "sabre",
-          "size": 207224,
-          "mtimeMs": 1798217454664
+          "size": 188310,
+          "mtimeMs": 1798294167543
         },
         {
-          "path": "v14_1/sabre/V141_GRP_SzilagyiBot_vs_DershwitzBot_RvR_s27811.replay.json",
-          "name": "V141_GRP_SzilagyiBot_vs_DershwitzBot_RvR_s27811",
+          "path": "v14_2/sabre/V142_GRP_SzilagyiBot_vs_DershwitzBot_RvR_s27811.replay.json",
+          "name": "V142_GRP_SzilagyiBot_vs_DershwitzBot_RvR_s27811",
           "weapon": "sabre",
-          "size": 147941,
-          "mtimeMs": 1798217454665
+          "size": 261722,
+          "mtimeMs": 1798294167544
         },
         {
-          "path": "v14_1/sabre/V141_GRP_SzilagyiBot_vs_HeathcockBot_RvR_s27812.replay.json",
-          "name": "V141_GRP_SzilagyiBot_vs_HeathcockBot_RvR_s27812",
+          "path": "v14_2/sabre/V142_GRP_SzilagyiBot_vs_HeathcockBot_RvR_s27812.replay.json",
+          "name": "V142_GRP_SzilagyiBot_vs_HeathcockBot_RvR_s27812",
           "weapon": "sabre",
-          "size": 170096,
-          "mtimeMs": 1798217454665
+          "size": 121289,
+          "mtimeMs": 1798294167545
         },
         {
-          "path": "v14_1/sabre/V141_GRP_SzilagyiBot_vs_KharlanBot_RvR_s27815.replay.json",
-          "name": "V141_GRP_SzilagyiBot_vs_KharlanBot_RvR_s27815",
+          "path": "v14_2/sabre/V142_GRP_SzilagyiBot_vs_KharlanBot_RvR_s27815.replay.json",
+          "name": "V142_GRP_SzilagyiBot_vs_KharlanBot_RvR_s27815",
           "weapon": "sabre",
-          "size": 105549,
-          "mtimeMs": 1798217454665
+          "size": 221417,
+          "mtimeMs": 1798294167545
         },
         {
-          "path": "v14_1/sabre/V141_GRP_SzilagyiBot_vs_NadiBot_RvR_s27816.replay.json",
-          "name": "V141_GRP_SzilagyiBot_vs_NadiBot_RvR_s27816",
+          "path": "v14_2/sabre/V142_GRP_SzilagyiBot_vs_NadiBot_RvR_s27816.replay.json",
+          "name": "V142_GRP_SzilagyiBot_vs_NadiBot_RvR_s27816",
           "weapon": "sabre",
-          "size": 149496,
-          "mtimeMs": 1798217454665
+          "size": 232582,
+          "mtimeMs": 1798294167546
         }
       ]
     }

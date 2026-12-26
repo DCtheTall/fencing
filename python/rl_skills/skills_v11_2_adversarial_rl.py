@@ -397,6 +397,8 @@ def compute_side_rewards(
     slot_max: np.ndarray | None = None,
     prev_stamina: np.ndarray | None = None,
     fleche_discipline: bool = False,
+    prev_act: np.ndarray | None = None,
+    fluid_precision: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Computes physically-gated rewards & success flags for one side (P1 or P2)."""
     N = len(obs)
@@ -447,6 +449,22 @@ def compute_side_rewards(
         rew -= np.where((~is_fleche_skill) & (fw_cmd == 5), 0.05, 0.0)
         # v12.3: Immediate dense cue for getting blade taken mid-flèche (reinforces Footwork v2's -38% recovery penalty, applies to #14 Fleche too)
         rew -= np.where((my_fw == 5) & (my_bl > 0.25), 0.05, 0.0)
+    if fluid_precision:
+        # v14.2: Smoothness (jerk/chatter) discipline on calm frames + hand-first lunge & clean-touch precision
+        if prev_act is not None:
+            has_prev = step_count > 1
+            calm = has_prev & (my_fw != 3) & (my_fw != 4) & (blade_gap > 0.14) & (my_bl < 0.15) & (opp_bl < 0.15)
+            dw = np.hypot(act[:, 3] - prev_act[:, 3], act[:, 4] - prev_act[:, 4])
+            rew -= np.where(calm, 0.004 * np.maximum(0.0, dw - 0.18), 0.0)
+            fw_now = np.round(act[:, 0]).astype(np.int64)
+            fw_prev = np.round(prev_act[:, 0]).astype(np.int64)
+            fw_chatter = ((fw_now == 1) & (fw_prev == 2)) | ((fw_now == 2) & (fw_prev == 1))
+            rew -= np.where(calm & (dist > 2.2) & fw_chatter, 0.004, 0.0)
+            lunge_start = has_prev & (fw_now == 3) & (fw_prev != 3)
+            rew += np.where(lunge_start & (my_arm > 0.55) & (my_tip[:, 0] > 0.45), 0.03, 0.0)
+        rew += np.where(scored & (~got_hit), 0.10, 0.0)
+        rew -= np.where(is_foil & sim_done & (~scored) & (~got_hit) & (~timeout), 0.10, 0.0)
+        rew -= np.where((slot_weapon == 0) & scored & got_hit, 0.12, 0.0)
 
     # --- Group A gates ---
     ma = slot_grp == GRP_A
@@ -828,8 +846,15 @@ def main() -> None:
     parser.add_argument("--fleche-discipline", action="store_true", help="v12.1: persistent_stamina + high_fleche_cost=True + stamina-burn & non-fleche FLECHE tax")
     parser.add_argument("--no-fleche", action="store_true", help="Completely disable FootworkCmd::Fleche in all weapons (fleche_enabled=False)")
     parser.add_argument("--en-garde-v2", action="store_true", help="Enable coach-refined en_garde_v2_enabled posture across all 3 weapons")
+    parser.add_argument("--offhand-v2", action="store_true", help="Enable relaxed modern offhand_v2_enabled posture across all 3 weapons")
+    parser.add_argument("--v14_2", action="store_true", help="v14.2 Fluidity & Precision: enables --fleche-discipline --no-fleche --en-garde-v2 --offhand-v2 + smoothness & hand-first precision shaping")
     parser.add_argument("--allow-fresh", action="store_true", help="Allow starting without Stage 1 checkpoints (smoke tests)")
     args = parser.parse_args()
+    if getattr(args, "v14_2", False):
+        args.fleche_discipline = True
+        args.no_fleche = True
+        args.en_garde_v2 = True
+        args.offhand_v2 = True
 
     torch.set_num_threads(1)
     rng = np.random.default_rng(args.seed)
@@ -964,6 +989,7 @@ def main() -> None:
             footwork_v2_enabled=bool(getattr(args, "fleche_discipline", False)),
             fleche_enabled=not bool(getattr(args, "no_fleche", False)),
             en_garde_v2_enabled=bool(getattr(args, "en_garde_v2", False)),
+            offhand_v2_enabled=bool(getattr(args, "offhand_v2", False)),
         )
         buckets.append((offset, offset + n_slots, w, env))
         plist = weapon_pairs[w]
@@ -1009,6 +1035,8 @@ def main() -> None:
     prev_p2[:] = p2_perc
     prev_raw_p1[:] = obs_p1
     prev_raw_p2[:] = obs_p2
+    prev_act1 = np.zeros((N, 6), dtype=np.float32)
+    prev_act2 = np.zeros((N, 6), dtype=np.float32)
 
     h1 = {g: torch.zeros(1, N, specs[g][3]) for g in (GRP_A, GRP_B, GRP_C)}
     h2 = {g: torch.zeros(1, N, specs[g][3]) for g in (GRP_A, GRP_B, GRP_C)}
@@ -1137,11 +1165,15 @@ def main() -> None:
             r1, s1 = compute_side_rewards(
                 obs_p1, act1, rew_raw1, sim_done, timeout, step_count, p1_grp, p1_sid, slot_weapon, g_p1, tr1,
                 slot_max=slot_max, prev_stamina=prev_raw_p1[:, 53], fleche_discipline=bool(getattr(args, "fleche_discipline", False)),
+                prev_act=prev_act1, fluid_precision=bool(getattr(args, "v14_2", False)),
             )
             r2, s2 = compute_side_rewards(
                 obs_p2, act2, rew_raw2, sim_done, timeout, step_count, p2_grp, p2_sid, slot_weapon, g_p2, tr2,
                 slot_max=slot_max, prev_stamina=prev_raw_p2[:, 53], fleche_discipline=bool(getattr(args, "fleche_discipline", False)),
+                prev_act=prev_act2, fluid_precision=bool(getattr(args, "v14_2", False)),
             )
+            prev_act1[:] = act1
+            prev_act2[:] = act2
 
             dones = sim_done | (rew_raw1 > 0.5) | (rew_raw1 < -0.5) | timeout
             buf1_rew[t], buf1_done[t] = r1, dones
@@ -1158,6 +1190,8 @@ def main() -> None:
                 step_count[dones] = 0
                 tr1.reset_mask(dones)
                 tr2.reset_mask(dones)
+                prev_act1[dones] = 0.0
+                prev_act2[dones] = 0.0
                 for g in (GRP_A, GRP_B, GRP_C):
                     h1[g][:, done_idxs, :] = 0.0
                     h2[g][:, done_idxs, :] = 0.0
