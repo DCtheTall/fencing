@@ -190,6 +190,9 @@ struct ReplayFileJson {
     /// Allow `FootworkCmd::Fleche` in Épée & Foil (omitted in prior replays -> `true`).
     #[serde(default, alias = "fleche_enabled", skip_serializing_if = "Option::is_none")]
     fleche_enabled: Option<bool>,
+    /// FIE front-foot-behind-en-garde-line start + simultaneous no-touch in-place reset (omitted in prior replays -> `false`).
+    #[serde(default, alias = "fie_reset_rules_enabled", skip_serializing_if = "Option::is_none")]
+    fie_reset_rules_enabled: Option<bool>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -763,6 +766,7 @@ impl WasmMatch {
             footwork_v2_enabled: Some(self.state.footwork_v2_enabled),
             post_halt_physics_enabled: Some(self.state.post_halt_physics_enabled),
             fleche_enabled: Some(self.state.fleche_enabled),
+            fie_reset_rules_enabled: Some(self.state.fie_reset_rules_enabled),
             final_hash: format!("{:016x}", self.replay.final_hash),
             scores: self.state.scores,
             frames,
@@ -812,6 +816,8 @@ impl WasmMatch {
         sim_state.set_post_halt_physics_enabled(file.post_halt_physics_enabled.unwrap_or(false));
         // Prior replays lacking `flecheEnabled` preserve standard flèching (`true`)
         sim_state.set_fleche_enabled(file.fleche_enabled.unwrap_or(true));
+        // Prior replays lacking `fieResetRulesEnabled` preserve legacy `±2.0 m` root_x & center simultaneous reset (`false`)
+        sim_state.set_fie_reset_rules_enabled(file.fie_reset_rules_enabled.unwrap_or(false));
         if file.p1_left_handed {
             sim_state.set_handedness(0, true);
         }

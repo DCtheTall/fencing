@@ -204,6 +204,20 @@ pub const EN_GARDE_FRONT_OFFSET: f64 = 0.34;
 pub const EN_GARDE_REAR_OFFSET: f64 = -0.32;
 pub const EN_GARDE_STANCE_WIDTH: f64 = EN_GARDE_FRONT_OFFSET - EN_GARDE_REAR_OFFSET;
 
+/// Computes the center en-garde `root_x` so the fencer's front foot (including toe) sits cleanly
+/// behind the regulation `±EN_GARDE_X` (`±2.0 m`) line for any height and stance depth.
+pub fn en_garde_center_root_x(facing: f64, height_m: f64, stance: StanceDepth) -> f64 {
+    let hs = clamp(height_m, MIN_FENCER_HEIGHT_M, MAX_FENCER_HEIGHT_M) / DEFAULT_FENCER_HEIGHT_M;
+    let front_off = match stance {
+        StanceDepth::Duck => 0.44,
+        StanceDepth::Deep => 0.40,
+        StanceDepth::Standard => EN_GARDE_FRONT_OFFSET,
+        StanceDepth::High => 0.28,
+    };
+    let toe_reach = (front_off + FOOT_LEN) * hs + 0.02;
+    -facing * (EN_GARDE_X + toe_reach)
+}
+
 /// Minimum tap duration (seconds) so quick taps produce a crisp, fast step.
 const MIN_STEP_HOLD_SECS: f64 = 0.055;
 /// Minimum lunge hold duration (seconds) so quick Space taps produce a crisp half-lunge.

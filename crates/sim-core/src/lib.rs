@@ -1024,10 +1024,12 @@ mod tests {
                 matches!(m.phase, MatchPhase::Fence),
                 "after Priority En-Garde halt, match must resume in Fence, not MatchOver"
             );
+            let exp_p1 = fencer::en_garde_center_root_x(1.0, fencer::DEFAULT_FENCER_HEIGHT_M, StanceDepth::Standard);
+            let exp_p2 = fencer::en_garde_center_root_x(-1.0, fencer::DEFAULT_FENCER_HEIGHT_M, StanceDepth::Standard);
             assert!(
-                (m.fencers[0].root_x - (-2.0)).abs() < 0.05
-                    && (m.fencers[1].root_x - 2.0).abs() < 0.05,
-                "fencers must reset to ±2.0 m en-garde for Priority Minute"
+                (m.fencers[0].root_x - exp_p1).abs() < 0.05
+                    && (m.fencers[1].root_x - exp_p2).abs() < 0.05,
+                "fencers must reset behind ±2.0 m en-garde lines for Priority Minute"
             );
             assert!(
                 m.bout_clock_secs > 59.0 && m.bout_clock_secs <= 60.0,
@@ -1265,7 +1267,7 @@ mod tests {
             m.step(InputState::default(), InputState::default());
         }
         assert!(matches!(m.phase, MatchPhase::Fence));
-        assert!(m.fencers[0].root_x.abs() < 2.5);
+        assert!(m.fencers[0].pose.front_toe.x < -fencer::EN_GARDE_X && m.fencers[0].root_x.abs() < 3.0);
     }
 
     #[test]
@@ -2585,8 +2587,10 @@ mod tests {
             p2_scored: false,
         };
         m.step(idle, idle);
-        assert!((m.fencers[0].root_x - (-fencer::EN_GARDE_X)).abs() < 1e-6);
-        assert!((m.fencers[1].root_x - fencer::EN_GARDE_X).abs() < 1e-6);
+        let exp_p1 = fencer::en_garde_center_root_x(1.0, fencer::DEFAULT_FENCER_HEIGHT_M, StanceDepth::Standard);
+        let exp_p2 = fencer::en_garde_center_root_x(-1.0, fencer::DEFAULT_FENCER_HEIGHT_M, StanceDepth::Standard);
+        assert!((m.fencers[0].root_x - exp_p1).abs() < 1e-6);
+        assert!((m.fencers[1].root_x - exp_p2).abs() < 1e-6);
     }
 
     #[test]
@@ -4400,10 +4404,58 @@ mod tests {
             "fleche_enabled=false must not burn flèche stamina, got {}",
             m_off.fencers[0].leg_stamina
         );
+        let exp_p1 = fencer::en_garde_center_root_x(1.0, fencer::DEFAULT_FENCER_HEIGHT_M, StanceDepth::Standard);
         assert!(
-            (m_off.fencers[0].root_x - (-2.0)).abs() < 1e-4,
+            (m_off.fencers[0].root_x - exp_p1).abs() < 1e-4,
             "fleche_enabled=false should stay at en-garde like Idle, got root_x={}",
             m_off.fencers[0].root_x
         );
+    }
+
+    #[test]
+    fn fie_en_garde_feet_behind_line_and_simultaneous_in_place_reset() {
+        // 1. Both fencers' front toes start strictly behind the ±2.0 m en-garde lines across heights
+        for h in [1.66_f64, 1.80, 1.96] {
+            let mut m = MatchState::new(Weapon::Foil, 1410);
+            m.set_fencer_height(0, h);
+            m.set_fencer_height(1, h);
+            assert!(
+                m.fencers[0].pose.front_toe.x <= -fencer::EN_GARDE_X,
+                "P1 front toe must be behind -2.0 m line for h={h} (got {:.3})",
+                m.fencers[0].pose.front_toe.x
+            );
+            assert!(
+                m.fencers[1].pose.front_toe.x >= fencer::EN_GARDE_X,
+                "P2 front toe must be behind +2.0 m line for h={h} (got {:.3})",
+                m.fencers[1].pose.front_toe.x
+            );
+        }
+
+        // 2. Simultaneous no-touch resets at the touch midpoint (Foil-off-target style), not center lines
+        let idle = InputState::default();
+        for weapon in [Weapon::Foil, Weapon::Sabre] {
+            let mut m = MatchState::new(weapon, 1411);
+            m.place_fencer(0, 2.0);
+            m.place_fencer(1, 3.6);
+            m.scoring_lights = [true, true];
+            m.off_target_lights = [false, false];
+            m.phase = MatchPhase::TouchScored {
+                remaining_ticks: 1,
+                p1_scored: false,
+                p2_scored: false,
+            };
+            m.step(idle, idle);
+            let mid = 0.5 * (m.fencers[0].root_x + m.fencers[1].root_x);
+            assert!(
+                (mid - 2.8).abs() < 0.05,
+                "{weapon:?} simultaneous no-touch must resume around touch midpoint 2.8 m (got {mid:.3})"
+            );
+        }
+
+        // 3. Legacy flag (fie_reset_rules_enabled = false) preserves ±2.0 m start & center simultaneous reset
+        let mut legacy = MatchState::new(Weapon::Foil, 1412);
+        legacy.set_fie_reset_rules_enabled(false);
+        assert!((legacy.fencers[0].root_x - (-fencer::EN_GARDE_X)).abs() < 1e-6);
+        assert!((legacy.fencers[1].root_x - fencer::EN_GARDE_X).abs() < 1e-6);
     }
 }

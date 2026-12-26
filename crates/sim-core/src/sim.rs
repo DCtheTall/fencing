@@ -13,10 +13,11 @@ use crate::collision::{
     SABRE_FINGER_GUARD_RADIUS,
 };
 use crate::fencer::{
-    BalanceParams, BoneInstance, FencerState, FencerStats, FormParams, PrismVertex, BLADE_LEN,
-    DEFAULT_FENCER_HEIGHT_M, EN_GARDE_REAR_OFFSET, EN_GARDE_X, PISTE_HALF_LENGTH,
+    en_garde_center_root_x, BalanceParams, BoneInstance, FencerState, FencerStats, FormParams,
+    PrismVertex, BLADE_LEN, DEFAULT_FENCER_HEIGHT_M, EN_GARDE_REAR_OFFSET, EN_GARDE_X,
+    PISTE_HALF_LENGTH,
 };
-use crate::input::{FootworkCmd, InputState};
+use crate::input::{FootworkCmd, InputState, StanceDepth};
 use crate::math::{clamp, splitmix64, Fnv1a64, Vec3};
 use crate::rules::epee::{evaluate_epee_lockout, is_valid_epee_target};
 use crate::rules::foil::{evaluate_foil_lockout, is_valid_foil_target, FoilRowState};
@@ -298,6 +299,9 @@ pub struct MatchState {
     /// Allow `FootworkCmd::Fleche` in Épée & Foil (`false` completely disables flèching; Sabre always bans it).
     /// Defaults to `true` for new matches and prior replays omitting this field.
     pub fleche_enabled: bool,
+    /// FIE center en-garde front-foot behind `±2.0 m` line + simultaneous no-touch in-place reset
+    /// (Foil-off-target style). Defaults to `true` for new matches; prior replays omitting this field load with `false`.
+    pub fie_reset_rules_enabled: bool,
     /// Active sticky tip anchors for `[P1, P2]` (point weapons only).
     pub tip_anchors: [Option<TipAnchor>; 2],
 }
@@ -333,8 +337,16 @@ impl MatchState {
         let rng_state = splitmix64(seed);
         let mut blade_params = blade_params;
         blade_params.segments = clamp_blade_segments(blade_params.segments);
-        let mut f0 = FencerState::with_blade_segments(1.0, -EN_GARDE_X, blade_params.segments);
-        let mut f1 = FencerState::with_blade_segments(-1.0, EN_GARDE_X, blade_params.segments);
+        let mut f0 = FencerState::with_blade_segments(
+            1.0,
+            en_garde_center_root_x(1.0, DEFAULT_FENCER_HEIGHT_M, StanceDepth::Standard),
+            blade_params.segments,
+        );
+        let mut f1 = FencerState::with_blade_segments(
+            -1.0,
+            en_garde_center_root_x(-1.0, DEFAULT_FENCER_HEIGHT_M, StanceDepth::Standard),
+            blade_params.segments,
+        );
         f0.high_fleche_cost = bout_config.high_fleche_cost;
         f1.high_fleche_cost = bout_config.high_fleche_cost;
         f0.fleche_enabled = bout_config.fleche_enabled;
@@ -389,7 +401,35 @@ impl MatchState {
             footwork_v2_enabled: true,
             post_halt_physics_enabled: true,
             fleche_enabled: bout_config.fleche_enabled,
+            fie_reset_rules_enabled: true,
             tip_anchors: [None, None],
+        }
+    }
+
+    /// Enables or disables FIE front-foot-behind-en-garde-line starting positions and
+    /// Foil-off-target-style in-place resets after simultaneous no-touch halts.
+    pub fn set_fie_reset_rules_enabled(&mut self, enabled: bool) {
+        if self.fie_reset_rules_enabled == enabled {
+            return;
+        }
+        self.fie_reset_rules_enabled = enabled;
+        if self.tick == 0 {
+            for i in 0..2 {
+                let facing = if i == 0 { 1.0 } else { -1.0 };
+                let target_x = if enabled {
+                    en_garde_center_root_x(facing, self.fencer_heights[i], self.fencers[i].stance)
+                } else {
+                    -facing * EN_GARDE_X
+                };
+                let dx = target_x - self.fencers[i].root_x;
+                if dx.abs() > 1e-12 {
+                    self.fencers[i].root_x = target_x;
+                    self.fencers[i].front_foot_x += dx;
+                    self.fencers[i].rear_foot_x += dx;
+                    self.fencers[i].solve_skeleton();
+                    self.fencers[i].prev_pose = self.fencers[i].pose;
+                }
+            }
         }
     }
 
@@ -584,8 +624,27 @@ impl MatchState {
     /// Sets physical fencer height in meters (`[1.60, 2.05]`, default `1.80 m`) for fencer `idx`.
     pub fn set_fencer_height(&mut self, idx: usize, height_m: f64) -> f64 {
         if idx < 2 {
+            let facing = if idx == 0 { 1.0 } else { -1.0 };
+            let old_center_x = if self.fie_reset_rules_enabled {
+                en_garde_center_root_x(facing, self.fencer_heights[idx], self.fencers[idx].stance)
+            } else {
+                -facing * EN_GARDE_X
+            };
+            let at_center_start =
+                self.tick == 0 && (self.fencers[idx].root_x - old_center_x).abs() < 0.02;
             let clamped = self.fencers[idx].set_height_m(height_m);
             self.fencer_heights[idx] = clamped;
+            if self.fie_reset_rules_enabled && at_center_start {
+                let new_x = en_garde_center_root_x(facing, clamped, self.fencers[idx].stance);
+                let dx = new_x - self.fencers[idx].root_x;
+                if dx.abs() > 1e-12 {
+                    self.fencers[idx].root_x = new_x;
+                    self.fencers[idx].front_foot_x += dx;
+                    self.fencers[idx].rear_foot_x += dx;
+                    self.fencers[idx].solve_skeleton();
+                    self.fencers[idx].prev_pose = self.fencers[idx].pose;
+                }
+            }
             clamped
         } else {
             DEFAULT_FENCER_HEIGHT_M
@@ -618,6 +677,7 @@ impl MatchState {
         let footwork_v2_enabled = self.footwork_v2_enabled;
         let post_halt_physics_enabled = self.post_halt_physics_enabled;
         let fleche_enabled = self.fleche_enabled;
+        let fie_reset_rules_enabled = self.fie_reset_rules_enabled;
         *self = Self::with_params(
             weapon,
             seed,
@@ -642,6 +702,7 @@ impl MatchState {
         self.set_footwork_v2_enabled(footwork_v2_enabled);
         self.set_post_halt_physics_enabled(post_halt_physics_enabled);
         self.set_fleche_enabled(fleche_enabled);
+        self.set_fie_reset_rules_enabled(fie_reset_rules_enabled);
         for i in 0..2 {
             if handedness[i] < 0.0 {
                 self.set_handedness(i, true);
@@ -829,8 +890,18 @@ impl MatchState {
         let prev_stances = [self.fencers[0].stance, self.fencers[1].stance];
         let prev_stamina = [self.fencers[0].leg_stamina, self.fencers[1].leg_stamina];
         let n = self.blade_segments();
-        self.fencers[0] = FencerState::with_blade_segments(1.0, -EN_GARDE_X, n);
-        self.fencers[1] = FencerState::with_blade_segments(-1.0, EN_GARDE_X, n);
+        let x0 = if self.fie_reset_rules_enabled {
+            en_garde_center_root_x(1.0, self.fencer_heights[0], prev_stances[0])
+        } else {
+            -EN_GARDE_X
+        };
+        let x1 = if self.fie_reset_rules_enabled {
+            en_garde_center_root_x(-1.0, self.fencer_heights[1], prev_stances[1])
+        } else {
+            EN_GARDE_X
+        };
+        self.fencers[0] = FencerState::with_blade_segments(1.0, x0, n);
+        self.fencers[1] = FencerState::with_blade_segments(-1.0, x1, n);
         if self.weapon == Weapon::Sabre {
             self.fencers[0].set_sabre_en_garde();
             self.fencers[1].set_sabre_en_garde();
@@ -1339,9 +1410,14 @@ impl MatchState {
                         && !p1_scored
                         && !p2_scored
                         && (self.off_target_lights[0] || self.off_target_lights[1]);
-                    if is_foil_off_target {
+                    let is_simultaneous_no_touch = self.fie_reset_rules_enabled
+                        && !p1_scored
+                        && !p2_scored
+                        && self.scoring_lights[0]
+                        && self.scoring_lights[1];
+                    if is_foil_off_target || is_simultaneous_no_touch {
                         let halt_mid_x = 0.5 * (self.fencers[0].root_x + self.fencers[1].root_x);
-                        // Foil off-target: recover 10% leg stamina and resume at touch location
+                        // Foil off-target or simultaneous no-touch: resume at touch location
                         self.reset_en_garde_at_with_stamina(halt_mid_x, 0.10);
                     } else {
                         self.reset_en_garde_center();

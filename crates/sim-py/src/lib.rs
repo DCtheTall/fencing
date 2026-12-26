@@ -163,6 +163,8 @@ struct ReplayFileJson {
     en_garde_v2_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     offhand_v2_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fie_reset_rules_enabled: Option<bool>,
     final_hash: String,
     scores: [u8; 2],
     frames: Vec<ReplayFrameJson>,
@@ -980,6 +982,7 @@ impl ParallelFencingEnv {
             fleche_enabled: Some(slot.state.fleche_enabled),
             en_garde_v2_enabled: Some(slot.state.en_garde_v2_enabled),
             offhand_v2_enabled: Some(slot.state.offhand_v2_enabled),
+            fie_reset_rules_enabled: Some(slot.state.fie_reset_rules_enabled),
             final_hash: format!("{:016x}", slot.replay.final_hash),
             scores: slot.state.scores,
             frames: slot
